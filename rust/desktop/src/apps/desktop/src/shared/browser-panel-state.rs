@@ -3,7 +3,7 @@
 use crate::packages::app_core::src::client::browser_panel_state::{
     BrowserPanelSession, BrowserPanelTab,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const RESERVED_IDS: [&str; 3] = ["__proto__", "constructor", "prototype"];
 
@@ -79,6 +79,42 @@ pub fn as_browser_panel_sessions(value: &Value) -> Option<Vec<BrowserPanelSessio
         result.push(BrowserPanelSession { session_id, tabs, active_browser_id, visible });
     }
     Some(result)
+}
+
+/// The parsed sessions back as the JSON shape the panel session bridge expects.
+pub fn browser_panel_sessions_to_value(sessions: &[BrowserPanelSession]) -> Value {
+    Value::Array(
+        sessions
+            .iter()
+            .map(|session| {
+                let tabs = session
+                    .tabs
+                    .iter()
+                    .map(|tab| {
+                        let mut out = serde_json::Map::new();
+                        out.insert("browserId".into(), json!(tab.browser_id));
+                        if let Some(title) = &tab.title {
+                            out.insert("title".into(), json!(title));
+                        }
+                        if let Some(custom) = &tab.custom_title {
+                            out.insert("customTitle".into(), json!(custom));
+                        }
+                        Value::Object(out)
+                    })
+                    .collect::<Vec<_>>();
+                let active = match &session.active_browser_id {
+                    Some(id) => json!(id),
+                    None => Value::Null,
+                };
+                json!({
+                    "sessionId": session.session_id,
+                    "tabs": tabs,
+                    "activeBrowserId": active,
+                    "visible": session.visible,
+                })
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]

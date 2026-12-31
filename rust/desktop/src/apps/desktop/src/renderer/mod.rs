@@ -1,6 +1,8 @@
 pub mod components;
 pub mod composables;
 pub mod inspector;
+#[path = "internal-page/mod.rs"]
+pub mod internal_page;
 pub mod lib;
 pub mod screenshot;
 #[path = "App.rs"]
@@ -8,6 +10,7 @@ pub mod app;
 
 pub use app::*;
 pub mod api;
+pub mod assets;
 #[path = "browser-control.rs"]
 pub mod browser_control;
 #[path = "browser-overlay.rs"]
@@ -18,6 +21,7 @@ pub mod debug;
 pub mod i18n;
 pub mod main;
 pub mod pin;
+pub mod public;
 pub mod types;
 pub mod uiPreferencesBoot;
 #[path = "web-stubs/mod.rs"]

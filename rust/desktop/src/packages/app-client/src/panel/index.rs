@@ -8,3 +8,16 @@ pub use super::panelRegistry::*;
 pub use super::draftContextKey::*;
 pub use super::panelCloseTargets::*;
 pub use super::sideChatCloseGuard::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::panelApi::*",
+    "super::panelRegistry::*",
+    "super::draftContextKey::*",
+    "super::panelCloseTargets::*",
+    "super::sideChatCloseGuard::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

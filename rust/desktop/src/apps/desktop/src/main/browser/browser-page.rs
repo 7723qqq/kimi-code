@@ -390,6 +390,86 @@ pub trait BrowserPageHost {
     fn is_input_scope_current(&mut self) -> bool;
 }
 
+struct PngNativeImage(Vec<u8>);
+
+impl NativeImage for PngNativeImage {
+    fn is_empty(&self) -> bool { self.0.is_empty() }
+    fn to_png(&self) -> Vec<u8> { self.0.clone() }
+    fn get_size(&self) -> crate::apps::desktop::src::main::browser::browser_image::ImageSize {
+        if self.0.len() >= 24 && &self.0[0..8] == b"\x89PNG\r\n\x1a\n" {
+            crate::apps::desktop::src::main::browser::browser_image::ImageSize {
+                width: u32::from_be_bytes([self.0[16], self.0[17], self.0[18], self.0[19]]),
+                height: u32::from_be_bytes([self.0[20], self.0[21], self.0[22], self.0[23]]),
+            }
+        } else {
+            crate::apps::desktop::src::main::browser::browser_image::ImageSize::default()
+        }
+    }
+    fn resize(&self, _width: u32, _height: u32) -> Box<dyn NativeImage> {
+        Box::new(PngNativeImage(self.0.clone()))
+    }
+}
+
+#[derive(Default)]
+pub struct DesktopBrowserPageHost {
+    pub next_render_token: u64,
+}
+
+impl BrowserPageHost for DesktopBrowserPageHost {
+    fn get_page(&mut self, _browser_id: &str) -> Option<BrowserPageInfo> { None }
+    fn execute_isolated(
+        &mut self,
+        _world_id: i64,
+        _page: &BrowserPageInfo,
+        _code: &str,
+        _timeout_ms: f64,
+    ) -> Result<Value, IsolatedFailure> {
+        Err(IsolatedFailure::Rejected(BrowserPageError::new(
+            "PAGE_NOT_READY",
+            "isolated world execution requires live webContents",
+        )))
+    }
+    fn capture_screenshot(&mut self, _page: &BrowserPageInfo) -> Result<String, String> {
+        Err("screenshot capture requires live webContents".to_string())
+    }
+    fn keep_page_rendering(&mut self, _page: &BrowserPageInfo) -> RenderToken {
+        self.next_render_token += 1;
+        RenderToken(self.next_render_token)
+    }
+    fn release_page_rendering(&mut self, _token: RenderToken) {}
+    fn decode_image(&mut self, data: &[u8]) -> Box<dyn NativeImage> {
+        Box::new(PngNativeImage(data.to_vec()))
+    }
+    fn now_ms(&mut self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0)
+    }
+    fn delay(&mut self, ms: f64, signal: Option<&dyn BrowserWaitAbortSignal>) -> Result<(), BrowserPageError> {
+        let mut waited = 0.0_f64;
+        let target = ms.max(0.0);
+        while waited < target {
+            if signal.is_some_and(|s| s.aborted()) {
+                return Err(BrowserPageError::new("CANCELLED", "wait cancelled"));
+            }
+            let chunk = (target - waited).min(20.0);
+            std::thread::sleep(std::time::Duration::from_secs_f64(chunk / 1000.0));
+            waited += chunk;
+        }
+        Ok(())
+    }
+    fn receipt_wanted(&mut self) -> bool { false }
+    fn capture_receipt(&mut self, _page: &BrowserPageInfo, _frame_code: &str) {}
+    fn send_input(&mut self, method: &str, _params: Option<&BrowserInputParams>) -> Result<Value, BrowserInputError> {
+        Err(BrowserInputError::new(format!("input method '{}' requires live webContents", method)))
+    }
+    fn show_input_feedback(&mut self, _method: &str, _params: Option<&BrowserInputParams>, _active: bool) {}
+    fn set_input_active(&mut self, _active: bool) -> Result<(), BrowserInputError> { Ok(()) }
+    fn assert_input_allowed(&mut self) -> Result<(), BrowserInputError> { Ok(()) }
+    fn is_input_scope_current(&mut self) -> bool { true }
+}
+
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
@@ -775,7 +855,7 @@ pub fn capture_browser_visual(
         Some(data) => data,
         None => return Err(BrowserPageError::new("INTERNAL_ERROR", "Screenshot was not valid base64.")),
     };
-    let mut image = host.decode_image(&original_data);
+    let image = host.decode_image(&original_data);
     if !same_position(&position, &after) {
         return Err(BrowserPageError::new(
             "PAGE_NOT_READY",
@@ -973,6 +1053,18 @@ pub fn send_click(
         }
     }
     Ok(())
+}
+
+/// `captureRenderedReceipt(webContents, frameCode)`: keeps the page rendering
+/// while capturing a visual receipt and always releases the rendering lease.
+pub fn capture_rendered_receipt(
+    host: &mut dyn BrowserPageHost,
+    page: &BrowserPageInfo,
+    frame_code: &str,
+) {
+    let release = host.keep_page_rendering(page);
+    host.capture_receipt(page, frame_code);
+    host.release_page_rendering(release);
 }
 
 pub fn pause_browser_input(
@@ -2144,7 +2236,7 @@ pub fn drag_browser_visual(
         let from = image_point_to_viewport(&owner.record, from_x, from_y)?;
         let to = image_point_to_viewport(&owner.record, to_x, to_y)?;
         let mut last_point = from;
-        let mut moved = mouse_params("mouseMoved", from);
+        let moved = mouse_params("mouseMoved", from);
         session.send("Input.dispatchMouseEvent", Some(&moved)).map_err(page_error_from_input)?;
         let mut pressed = mouse_params("mousePressed", from);
         pressed.insert("button".into(), json!("left"));
@@ -2236,7 +2328,7 @@ pub fn drag_path_browser_visual(
         let buttons = button_mask(&button);
         let mask = modifier_mask(&modifiers);
         let modifiers_value = if mask == 0 { serde_json::Map::new() } else { serde_json::Map::from_iter([("modifiers".to_string(), json!(mask))]) };
-        let mut emit = |session: &mut PageInputSession<'_>, kind: &str, point: Point, buttons: i64, click_count: Option<i64>| -> Result<(), BrowserPageError> {
+        let emit = |session: &mut PageInputSession<'_>, kind: &str, point: Point, buttons: i64, click_count: Option<i64>| -> Result<(), BrowserPageError> {
             let mut params = mouse_params(kind, point);
             if kind != "mouseMoved" {
                 params.insert("button".into(), json!(button));
@@ -3173,8 +3265,8 @@ mod tests {
         assert_eq!(sent["x"], 20);
         assert_eq!(sent["y"], 40);
         let receipt = host.last_receipt.as_deref().unwrap();
-        // CSS coordinates keep the raw 10/20 point (serialized as 10.0/20.0 by serde_json).
-        assert!(receipt.contains(r#""point":{"x":10.0,"y":20.0}"#));
+        // CSS coordinates keep the raw 10/20 point, serialized like `JSON.stringify`.
+        assert!(receipt.contains(r#""point":{"x":10,"y":20}"#));
         assert!(receipt.contains(BROWSER_ELEMENT_SEMANTICS_SOURCE));
         assert!(receipt.contains(r#"["current-password","new-password","one-time-code","cc-number","cc-csc"]"#));
     }

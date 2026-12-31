@@ -73,6 +73,23 @@ pub fn t_with(key: &str, pairs: &[(&str, &str)]) -> String {
 
 pub fn normalize_locale_for_test(locale: &str) -> Locale { normalize_locale(locale) }
 
+fn flatten_messages(obj: &serde_json::Map<String, serde_json::Value>, prefix: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for (key, value) in obj {
+        let full_key = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+        match value {
+            serde_json::Value::String(s) => {
+                map.insert(full_key, s.clone());
+            }
+            serde_json::Value::Object(nested) => {
+                map.extend(flatten_messages(nested, &full_key));
+            }
+            _ => {}
+        }
+    }
+    map
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

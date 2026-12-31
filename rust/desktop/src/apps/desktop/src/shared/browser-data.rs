@@ -2,6 +2,8 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
+use serde_json::Map;
+use crate::apps::desktop::src::shared::browser_zoom::is_browser_zoom_factor;
 
 #[derive(Clone, Debug, Default)]
 pub struct BrowserCaptureScreenshotData {
@@ -529,5 +531,426 @@ pub fn browser_target_name(capture: &BrowserCaptureData) -> (String, Option<Stri
         }
     }
     (kind.to_string(), None)
+}
+
+// ---------------------------------------------------------------------------
+// `shared/browser-data.ts` validators.
+// ---------------------------------------------------------------------------
+
+fn data_str_max(value: &Value, max: usize) -> bool {
+    value
+        .as_str()
+        .map(|text| text.encode_utf16().count() <= max)
+        .unwrap_or(false)
+}
+
+fn data_number(value: &Value) -> bool {
+    value.as_f64().map(|number| number.is_finite()).unwrap_or(false)
+}
+
+fn is_browser_history_entry_schema(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if !obj.get("id").map(|v| data_str_max(v, 128)).unwrap_or(false) {
+        return false;
+    }
+    if !obj
+        .get("url")
+        .map(|v| data_str_max(v, BROWSER_RECORD_URL_MAX))
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if !obj
+        .get("title")
+        .map(|v| data_str_max(v, BROWSER_RECORD_TITLE_MAX))
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if let Some(favicon) = obj.get("favicon") {
+        if !favicon.is_string() {
+            return false;
+        }
+    }
+    obj.get("visitedAt").map(data_number).unwrap_or(false)
+}
+
+fn is_browser_download_entry_schema(obj: &Map<String, Value>) -> bool {
+    if !obj.get("id").map(|v| data_str_max(v, 128)).unwrap_or(false) {
+        return false;
+    }
+    if !obj
+        .get("url")
+        .map(|v| data_str_max(v, BROWSER_RECORD_URL_MAX))
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    for key in ["urlTruncated", "pathTruncated"] {
+        if let Some(flag) = obj.get(key) {
+            if !flag.is_boolean() {
+                return false;
+            }
+        }
+    }
+    if !obj
+        .get("filename")
+        .map(|v| data_str_max(v, BROWSER_RECORD_FILENAME_MAX))
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if let Some(save_path) = obj.get("savePath") {
+        if !data_str_max(save_path, BROWSER_RECORD_PATH_MAX) {
+            return false;
+        }
+    }
+    if !matches!(
+        obj.get("state").and_then(Value::as_str),
+        Some("progressing" | "completed" | "cancelled" | "interrupted")
+    ) {
+        return false;
+    }
+    for key in ["startedAt", "receivedBytes", "totalBytes"] {
+        if !obj.get(key).map(data_number).unwrap_or(false) {
+            return false;
+        }
+    }
+    if let Some(ended_at) = obj.get("endedAt") {
+        if !data_number(ended_at) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_browser_download_item_schema(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if !is_browser_download_entry_schema(obj) {
+        return false;
+    }
+    for key in ["fileMissing", "active", "resumable"] {
+        if let Some(flag) = obj.get(key) {
+            if !flag.is_boolean() {
+                return false;
+            }
+        }
+    }
+    if let Some(speed) = obj.get("speed") {
+        if !data_number(speed) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `isBrowserDownloadItems`: `BrowserDownloadItemsSchema.Check`.
+pub fn is_browser_download_items(value: &Value) -> bool {
+    let Some(items) = value.as_array() else {
+        return false;
+    };
+    items.len() <= 100 && items.iter().all(is_browser_download_item_schema)
+}
+
+fn is_browser_saved_presets_schema(value: &Value) -> bool {
+    let Some(items) = value.as_array() else {
+        return false;
+    };
+    items.len() <= crate::apps::desktop::src::shared::browser_user_agent::BROWSER_USER_AGENT_SAVED_PRESETS_MAX
+        && items.iter().all(crate::apps::desktop::src::shared::browser_user_agent::is_browser_user_agent_saved_preset)
+}
+
+fn is_browser_preferences_schema(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    for key in ["agentControl", "subagentControl", "agentLocalFiles", "askWhereToSave"] {
+        if obj.get(key).and_then(Value::as_bool).is_none() {
+            return false;
+        }
+    }
+    if !obj
+        .get("searchEngine")
+        .and_then(Value::as_str)
+        .map(is_browser_search_engine)
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if !obj.get("autoplay").map(is_browser_autoplay).unwrap_or(false) {
+        return false;
+    }
+    if !obj.get("sound").map(is_browser_sound).unwrap_or(false) {
+        return false;
+    }
+    if !obj.get("defaultZoomFactor").map(is_browser_zoom_factor).unwrap_or(false) {
+        return false;
+    }
+    let Some(custom) = obj.get("customUserAgent") else {
+        return false;
+    };
+    if !custom.is_null() {
+        let Some(text) = custom.as_str() else {
+            return false;
+        };
+        if !is_browser_custom_user_agent(text) {
+            return false;
+        }
+    }
+    if !obj
+        .get("userAgentPresets")
+        .map(is_browser_saved_presets_schema)
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if let Some(directory) = obj.get("agentDownloadDirectory") {
+        let Some(text) = directory.as_str() else {
+            return false;
+        };
+        let units = text.encode_utf16().count();
+        if !(1..=4096).contains(&units) {
+            return false;
+        }
+    }
+    if let Some(limit) = obj.get("agentDownloadLimitBytes") {
+        if !limit.is_null() {
+            let Some(number) = limit.as_f64() else {
+                return false;
+            };
+            if !(number.is_finite()
+                && number.fract() == 0.0
+                && (1.0..=9_007_199_254_740_991.0).contains(&number))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn is_browser_agent_download_location(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if !obj.get("path").map(|v| data_str_max(v, 4096)).unwrap_or(false) {
+        return false;
+    }
+    if obj.get("custom").and_then(Value::as_bool).is_none() {
+        return false;
+    }
+    if obj.get("fallback").and_then(Value::as_bool).is_none() {
+        return false;
+    }
+    matches!(
+        obj.get("access").and_then(Value::as_str),
+        Some("unknown" | "granted" | "denied")
+    )
+}
+
+/// `isBrowserDataSnapshot`: `BrowserDataSnapshotSchema.Check`.
+pub fn is_browser_data_snapshot(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    let Some(history) = obj.get("history").and_then(Value::as_array) else {
+        return false;
+    };
+    if history.len() > 200 || !history.iter().all(is_browser_history_entry_schema) {
+        return false;
+    }
+    if !obj.get("preferences").map(is_browser_preferences_schema).unwrap_or(false) {
+        return false;
+    }
+    if !obj
+        .get("defaultUserAgent")
+        .map(|v| data_str_max(v, 2048))
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if let Some(location) = obj.get("agentDownloads") {
+        if !is_browser_agent_download_location(location) {
+            return false;
+        }
+    }
+    true
+}
+
+pub const BROWSER_AGENT_DOWNLOAD_LIMIT_DEFAULT: i64 = 1_024_i64.pow(3);
+pub const BROWSER_AGENT_DOWNLOAD_LIMITS: [i64; 4] = [
+    100 * 1_024_i64.pow(2),
+    500 * 1_024_i64.pow(2),
+    1_024_i64.pow(3),
+    5 * 1_024_i64.pow(3),
+];
+
+const BROWSER_DATA_DOWNLOAD_ID_MAX: usize = 128;
+const BROWSER_DATA_DOWNLOAD_ACTIONS: &[&str] = &["open", "show", "pause", "resume", "cancel", "retry"];
+const BROWSER_DATA_PATCH_KEYS: &[&str] = &[
+    "agentControl",
+    "subagentControl",
+    "agentLocalFiles",
+    "searchEngine",
+    "autoplay",
+    "sound",
+    "askWhereToSave",
+    "defaultZoomFactor",
+    "customUserAgent",
+    "userAgentPresets",
+    "agentDownloadDirectory",
+    "agentDownloadLimitBytes",
+];
+const BROWSER_DATA_MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowserDownloadAction {
+    pub id: String,
+    pub action: String,
+}
+
+/// TS `isBrowserDownloadsWatch`.
+pub fn is_browser_downloads_watch(value: &Value) -> bool {
+    value.is_boolean()
+}
+
+/// TS `isBrowserDownloadId`.
+pub fn is_browser_download_id(value: &Value) -> bool {
+    value
+        .as_str()
+        .map(|text| {
+            let units = text.encode_utf16().count();
+            (1..=BROWSER_DATA_DOWNLOAD_ID_MAX).contains(&units)
+        })
+        .unwrap_or(false)
+}
+
+/// TS `asBrowserDownloadAction`.
+pub fn as_browser_download_action(value: &Value) -> Option<BrowserDownloadAction> {
+    let record = value.as_object()?;
+    if record.len() != 2 {
+        return None;
+    }
+    let id = record.get("id")?.as_str()?;
+    let units = id.encode_utf16().count();
+    if !(1..=BROWSER_DATA_DOWNLOAD_ID_MAX).contains(&units) {
+        return None;
+    }
+    let action = record.get("action")?.as_str()?;
+    if !BROWSER_DATA_DOWNLOAD_ACTIONS.contains(&action) {
+        return None;
+    }
+    Some(BrowserDownloadAction {
+        id: id.to_string(),
+        action: action.to_string(),
+    })
+}
+
+/// TS `isBrowserPreferencesPatch`.
+pub fn is_browser_preferences_patch(value: &Value) -> bool {
+    let Some(record) = value.as_object() else {
+        return false;
+    };
+    if !record
+        .keys()
+        .all(|key| BROWSER_DATA_PATCH_KEYS.contains(&key.as_str()))
+    {
+        return false;
+    }
+    for (key, field) in record {
+        let ok = match key.as_str() {
+            "agentControl" | "subagentControl" | "agentLocalFiles" | "askWhereToSave" => {
+                field.is_boolean()
+            }
+            "searchEngine" => field
+                .as_str()
+                .map(is_browser_search_engine)
+                .unwrap_or(false),
+            "autoplay" => is_browser_autoplay(field),
+            "sound" => is_browser_sound(field),
+            "defaultZoomFactor" => field
+                .as_f64()
+                .map(|number| number.is_finite() && (0.5..=2.0).contains(&number))
+                .unwrap_or(false),
+            "customUserAgent" => {
+                field.is_null()
+                    || field
+                        .as_str()
+                        .map(is_browser_custom_user_agent)
+                        .unwrap_or(false)
+            }
+            "userAgentPresets" => {
+                is_browser_saved_presets_schema(field)
+                    && crate::apps::desktop::src::shared::browser_user_agent::is_browser_user_agent_saved_presets(field)
+            }
+            "agentDownloadDirectory" => field.is_null(),
+            "agentDownloadLimitBytes" => match field {
+                Value::Null => true,
+                other => other
+                    .as_f64()
+                    .map(|number| {
+                        number.is_finite()
+                            && number.fract() == 0.0
+                            && (1.0..=BROWSER_DATA_MAX_SAFE_INTEGER).contains(&number)
+                    })
+                    .unwrap_or(false),
+            },
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod browser_data_schema_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn validates_download_action_id_watch_and_limits() {
+        assert_eq!(BROWSER_AGENT_DOWNLOAD_LIMIT_DEFAULT, 1_073_741_824);
+        assert_eq!(BROWSER_AGENT_DOWNLOAD_LIMITS.len(), 4);
+        assert!(is_browser_downloads_watch(&json!(true)));
+        assert!(!is_browser_downloads_watch(&json!("true")));
+        assert!(is_browser_download_id(&json!("dl-1")));
+        assert!(!is_browser_download_id(&json!("")));
+        assert!(!is_browser_download_id(&json!("a".repeat(129))));
+        assert_eq!(
+            as_browser_download_action(&json!({ "id": "dl-1", "action": "retry" })),
+            Some(BrowserDownloadAction {
+                id: "dl-1".into(),
+                action: "retry".into(),
+            })
+        );
+        assert_eq!(
+            as_browser_download_action(&json!({ "id": "dl-1", "action": "delete" })),
+            None
+        );
+        assert_eq!(
+            as_browser_download_action(&json!({ "id": "dl-1", "action": "open", "extra": 1 })),
+            None
+        );
+    }
+
+    #[core::prelude::v1::test]
+    fn validates_preferences_patch_strictly() {
+        assert!(is_browser_preferences_patch(&json!({
+            "agentControl": true,
+            "defaultZoomFactor": 1.25,
+            "agentDownloadDirectory": null,
+            "agentDownloadLimitBytes": 1024
+        })));
+        assert!(!is_browser_preferences_patch(&json!({ "unknown": true })));
+        assert!(!is_browser_preferences_patch(&json!({ "defaultZoomFactor": 3.0 })));
+        assert!(!is_browser_preferences_patch(&json!({ "agentDownloadDirectory": "/tmp" })));
+        assert!(!is_browser_preferences_patch(&json!({ "agentDownloadLimitBytes": 0 })));
+        assert!(!is_browser_preferences_patch(&json!({ "agentDownloadLimitBytes": 1.5 })));
+    }
 }
 

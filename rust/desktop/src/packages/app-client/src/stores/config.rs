@@ -224,6 +224,151 @@ pub fn context_inspector_enabled(
     }
 }
 
+pub fn active_experimental_profile<'a>(
+    server_profile: Option<&'a str>,
+    has_desktop_bridge: bool,
+) -> Option<&'a str> {
+    server_profile.or(if has_desktop_bridge { Some("desktop") } else { None })
+}
+
+pub fn enqueue_legacy_local_experimental_migration(
+    pending: &mut BTreeMap<String, bool>,
+    patch: &BTreeMap<String, bool>,
+) {
+    for (id, enabled) in patch {
+        if *enabled {
+            pending.insert(id.clone(), true);
+        }
+    }
+}
+
+pub fn drain_legacy_local_experimental_migration(
+    pending: &mut BTreeMap<String, bool>,
+) -> BTreeMap<String, bool> {
+    std::mem::take(pending)
+}
+
+thread_local! {
+    static CONFIG_HOOKS: std::cell::RefCell<Option<ConfigHooks>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_config_hooks(hooks: Option<ConfigHooks>) {
+    CONFIG_HOOKS.with(|slot| *slot.borrow_mut() = hooks);
+}
+
+/// Stateful counterpart of `useConfigStore` (`packages/app-client/src/stores/config.ts`).
+#[derive(Clone, Debug, Default)]
+pub struct ConfigStoreState {
+    pub config: Option<serde_json::Value>,
+    pub write_generation: u64,
+    pub loaded_generation: u64,
+    pub server_meta: Option<serde_json::Value>,
+    pub beta_features_enabled: bool,
+    pub pending_legacy_migration: BTreeMap<String, bool>,
+}
+
+impl ConfigStoreState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn note_config_write(&mut self) -> u64 {
+        self.write_generation = self.write_generation.wrapping_add(1);
+        self.write_generation
+    }
+
+    pub fn load_config(
+        &mut self,
+        fetch: &mut dyn FnMut() -> Result<serde_json::Value, String>,
+    ) -> &'static str {
+        let gen = self.write_generation;
+        match fetch() {
+            Ok(cfg) => {
+                if gen != self.write_generation {
+                    return "superseded";
+                }
+                self.config = Some(cfg);
+                self.loaded_generation = gen;
+                "committed"
+            }
+            Err(_) => "failed",
+        }
+    }
+
+    pub fn update_config_now(
+        &mut self,
+        patch: &serde_json::Value,
+        apply: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, String>,
+    ) -> bool {
+        let _ = self.note_config_write();
+        match apply(patch) {
+            Ok(next) => {
+                self.config = Some(next);
+                CONFIG_HOOKS.with(|slot| {
+                    if let Some(ref hooks) = *slot.borrow() {
+                        if let Some(ref cb) = hooks.on_config_changed {
+                            cb();
+                        }
+                    }
+                });
+                true
+            }
+            Err(err) => {
+                CONFIG_HOOKS.with(|slot| {
+                    if let Some(ref hooks) = *slot.borrow() {
+                        if let Some(ref cb) = hooks.push_operation_failure {
+                            cb("updateConfig", &err);
+                        }
+                    }
+                });
+                false
+            }
+        }
+    }
+
+    pub fn update_config(
+        &mut self,
+        patch: &serde_json::Value,
+        apply: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, String>,
+    ) -> bool {
+        self.update_config_now(patch, apply)
+    }
+
+    pub fn refresh_server_meta(
+        &mut self,
+        fetch: &mut dyn FnMut() -> Result<serde_json::Value, String>,
+    ) -> bool {
+        match fetch() {
+            Ok(meta) => {
+                self.server_meta = Some(meta);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub fn set_beta_features_enabled(
+        &mut self,
+        enabled: bool,
+        apply: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, String>,
+    ) -> bool {
+        let patch = serde_json::json!({ "beta": enabled });
+        let ok = self.update_config_now(&patch, apply);
+        if ok {
+            self.beta_features_enabled = enabled;
+        }
+        ok
+    }
+}
+
+pub fn config_store() -> std::rc::Rc<std::cell::RefCell<ConfigStoreState>> {
+    thread_local! { static STORE: std::rc::Rc<std::cell::RefCell<ConfigStoreState>> = std::rc::Rc::new(std::cell::RefCell::new(ConfigStoreState::new())); }
+    STORE.with(Clone::clone)
+}
+
+pub fn use_config_store() -> std::rc::Rc<std::cell::RefCell<ConfigStoreState>> { config_store() }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,5 +466,301 @@ mod tests {
         assert!(context_inspector_enabled(None, false, false, true));
         assert!(!context_inspector_enabled(None, false, false, false));
         assert!(!context_inspector_enabled(Some(&feature("c", false)), true, true, true));
+    }
+
+    #[core::prelude::v1::test]
+    fn resolves_experimental_profile_and_queues_legacy_migration() {
+        assert_eq!(active_experimental_profile(Some("web"), true), Some("web"));
+        assert_eq!(active_experimental_profile(None, true), Some("desktop"));
+        assert_eq!(active_experimental_profile(None, false), None);
+
+        let mut pending = BTreeMap::new();
+        let patch = BTreeMap::from([("a".to_string(), true), ("b".to_string(), false)]);
+        enqueue_legacy_local_experimental_migration(&mut pending, &patch);
+        assert_eq!(pending.get("a"), Some(&true));
+        assert!(!pending.contains_key("b"));
+        let drained = drain_legacy_local_experimental_migration(&mut pending);
+        assert_eq!(drained.len(), 1);
+        assert!(pending.is_empty());
+    }
+}
+
+pub trait ConfigSignalSink {
+    fn set_server_host_profile(&mut self, profile: Option<&str>);
+    fn set_context_inspector_enabled(&mut self, enabled: bool);
+    fn set_session_mentions(&mut self, enabled: bool);
+    fn set_sidebar_tabs(&mut self, enabled: bool);
+    fn read_storage(&self, key: &str) -> Option<String>;
+    fn sync_legacy_key(&mut self, key: &str, action: LegacyKeyAction);
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExperimentalSignalsSnapshot {
+    pub profile: Option<String>,
+    pub context_inspector: bool,
+    pub session_mentions: bool,
+    pub sidebar_multi_tab: bool,
+}
+
+impl ConfigStoreState {
+    pub fn sync_client_experimental_signals(
+        &self,
+        features: &[ServerExperimentalFeature],
+        flags: &BTreeMap<String, bool>,
+        beta_enabled: bool,
+        profile: Option<&str>,
+        sink: &mut dyn ConfigSignalSink,
+    ) -> ExperimentalSignalsSnapshot {
+        sink.set_server_host_profile(profile);
+        let find = |id: &str| features.iter().find(|f| f.id == id);
+        let flag = |id: &str| flags.get(id).copied().unwrap_or(false);
+        let context_raw = sink.read_storage("kimi-web.context-inspector");
+        let context_enabled = context_inspector_enabled(
+            find("context_inspector"),
+            beta_enabled,
+            flag("context_inspector"),
+            context_raw.as_deref() == Some("true"),
+        );
+        sink.set_context_inspector_enabled(context_enabled);
+
+        let mentions_raw = sink.read_storage("kimi-web.session-mentions");
+        let mentions_enabled = experimental_signal_enabled(
+            find("session_mentions"),
+            flag("session_mentions"),
+            mentions_raw.as_deref(),
+            "1",
+        );
+        sink.set_session_mentions(mentions_enabled);
+
+        let tabs_raw = sink.read_storage("kimi-web.sidebar-multi-tab");
+        let tabs_enabled = experimental_signal_enabled(
+            find("sidebar_multi_tab"),
+            flag("sidebar_multi_tab"),
+            tabs_raw.as_deref(),
+            "1",
+        );
+        sink.set_sidebar_tabs(tabs_enabled);
+
+        ExperimentalSignalsSnapshot {
+            profile: profile.map(str::to_string),
+            context_inspector: context_enabled,
+            session_mentions: mentions_enabled,
+            sidebar_multi_tab: tabs_enabled,
+        }
+    }
+
+    pub fn set_experimental_flag_now(
+        &mut self,
+        id: &str,
+        on: bool,
+        profile: Option<&str>,
+        has_desktop_bridge: bool,
+        master: Option<&BetaMaster>,
+        features: &mut Vec<ServerExperimentalFeature>,
+        flags: &mut BTreeMap<String, bool>,
+        assembled_restart_features: &[String],
+        apply: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, String>,
+        sync_legacy: &mut dyn FnMut(&str, LegacyKeyAction),
+    ) -> bool {
+        let Some(target_profile) = active_experimental_profile(profile, has_desktop_bridge) else {
+            return false;
+        };
+        let existing = features.iter().find(|f| f.id == id);
+        let plan = plan_experimental_flag(id, on, existing, master, features);
+        let Some(bucket_patch) = plan.bucket_patch else {
+            return false;
+        };
+        let patch = serde_json::json!({
+            "experimental": {
+                target_profile: bucket_patch
+            }
+        });
+        if !self.update_config_now(&patch, apply) {
+            return false;
+        }
+        let server_owns = existing.is_some();
+        if let Some((key, action)) = sync_legacy_local_experimental_key(id, on, server_owns) {
+            sync_legacy(&key, action);
+        }
+        if plan.detach_from_beta_master {
+            for feature in features.iter_mut() {
+                if feature.stage != "beta" || feature.source == "env" {
+                    continue;
+                }
+                let next_enabled = detached_feature_enabled(feature, &bucket_patch);
+                feature.enabled = next_enabled;
+                feature.active = resolve_optimistic_feature_active(
+                    feature,
+                    next_enabled,
+                    assembled_restart_features,
+                );
+                feature.source = "config".to_string();
+                feature.config_value = Some(next_enabled);
+            }
+            *flags = build_active_experimental_flags(flags, features);
+        } else if let Some(feature) = features.iter_mut().find(|f| f.id == id) {
+            let next_active = resolve_optimistic_feature_active(
+                feature,
+                on,
+                assembled_restart_features,
+            );
+            feature.enabled = on;
+            feature.active = next_active;
+            feature.source = "config".to_string();
+            feature.config_value = Some(on);
+            flags.insert(id.to_string(), next_active);
+            *flags = build_active_experimental_flags(flags, features);
+        } else {
+            flags.insert(id.to_string(), on);
+        }
+        true
+    }
+
+    pub fn set_experimental_flag(
+        &mut self,
+        id: &str,
+        on: bool,
+        profile: Option<&str>,
+        has_desktop_bridge: bool,
+        master: Option<&BetaMaster>,
+        features: &mut Vec<ServerExperimentalFeature>,
+        flags: &mut BTreeMap<String, bool>,
+        assembled_restart_features: &[String],
+        apply: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, String>,
+        sync_legacy: &mut dyn FnMut(&str, LegacyKeyAction),
+    ) -> bool {
+        self.set_experimental_flag_now(
+            id,
+            on,
+            profile,
+            has_desktop_bridge,
+            master,
+            features,
+            flags,
+            assembled_restart_features,
+            apply,
+            sync_legacy,
+        )
+    }
+
+    pub fn set_notify_user_enabled(
+        &mut self,
+        on: bool,
+        profile: Option<&str>,
+        has_desktop_bridge: bool,
+        master: Option<&BetaMaster>,
+        features: &mut Vec<ServerExperimentalFeature>,
+        flags: &mut BTreeMap<String, bool>,
+        assembled_restart_features: &[String],
+        apply: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, String>,
+        sync_legacy: &mut dyn FnMut(&str, LegacyKeyAction),
+    ) -> bool {
+        self.set_experimental_flag(
+            "notify_user",
+            on,
+            profile,
+            has_desktop_bridge,
+            master,
+            features,
+            flags,
+            assembled_restart_features,
+            apply,
+            sync_legacy,
+        )
+    }
+
+    pub fn set_prompt_prediction_enabled(
+        &mut self,
+        on: bool,
+        profile: Option<&str>,
+        has_desktop_bridge: bool,
+        master: Option<&BetaMaster>,
+        features: &mut Vec<ServerExperimentalFeature>,
+        flags: &mut BTreeMap<String, bool>,
+        assembled_restart_features: &[String],
+        apply: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, String>,
+        sync_legacy: &mut dyn FnMut(&str, LegacyKeyAction),
+    ) -> bool {
+        self.set_experimental_flag(
+            "prompt_prediction",
+            on,
+            profile,
+            has_desktop_bridge,
+            master,
+            features,
+            flags,
+            assembled_restart_features,
+            apply,
+            sync_legacy,
+        )
+    }
+
+    pub fn set_prompt_optimizer_config(
+        &mut self,
+        timeout_ms: Option<u64>,
+        effort: Option<&str>,
+        apply: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, String>,
+    ) -> bool {
+        let mut inner = serde_json::Map::new();
+        if let Some(ms) = timeout_ms {
+            inner.insert("timeoutMs".to_string(), serde_json::json!(ms));
+        }
+        if let Some(e) = effort {
+            inner.insert("effort".to_string(), serde_json::json!(e));
+        }
+        let patch = serde_json::json!({ "promptOptimizer": inner });
+        self.update_config(&patch, apply)
+    }
+
+    pub fn set_advisor_config(
+        &mut self,
+        enabled: Option<bool>,
+        model: Option<&str>,
+        effort: Option<&str>,
+        timeout_ms: Option<u64>,
+        apply: &mut dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, String>,
+    ) -> bool {
+        let mut inner = serde_json::Map::new();
+        if let Some(v) = enabled {
+            inner.insert("enabled".to_string(), serde_json::json!(v));
+        }
+        if let Some(v) = model {
+            inner.insert("model".to_string(), serde_json::json!(v));
+        }
+        if let Some(v) = effort {
+            inner.insert("effort".to_string(), serde_json::json!(v));
+        }
+        if let Some(v) = timeout_ms {
+            inner.insert("timeoutMs".to_string(), serde_json::json!(v));
+        }
+        let patch = serde_json::json!({ "advisor": inner });
+        self.update_config(&patch, apply)
+    }
+
+    pub fn load_from_client_api(&mut self) -> Result<(), String> {
+        let api = crate::packages::app_client::src::client::deps::get_kimi_web_api()?;
+        let generation = self.write_generation;
+        let config = api.call("getConfig", &serde_json::json!([]))?;
+        if self.write_generation == generation { self.config = Some(config); self.loaded_generation = generation; }
+        Ok(())
+    }
+
+    pub fn update_from_client_api(&mut self, patch: &serde_json::Value) -> Result<(), String> {
+        let api = crate::packages::app_client::src::client::deps::get_kimi_web_api()?;
+        self.note_config_write();
+        let next = api.call("setConfig", &serde_json::json!([patch]))?;
+        self.config = Some(next);
+        let callback = CONFIG_HOOKS.with(|slot| slot.borrow().as_ref().and_then(|hooks| hooks.on_config_changed.clone()));
+        if let Some(callback) = callback { callback(); }
+        Ok(())
+    }
+
+    pub fn refresh_meta_from_client_api(&mut self) -> Result<(), String> {
+        self.server_meta = Some(crate::packages::app_client::src::client::deps::get_kimi_web_api()?.call("getMeta", &serde_json::json!([]))?);
+        Ok(())
+    }
+
+    pub fn reset_config(&mut self) {
+        *self = Self::default();
     }
 }

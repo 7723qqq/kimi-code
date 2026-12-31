@@ -33,6 +33,55 @@ pub fn reset_vibrancy_state() {
     s.started = false;
 }
 
+fn bridge(available: bool) -> bool {
+    available
+}
+
+pub fn use_vibrancy() -> bool {
+    vibrancy_enabled()
+}
+
+pub struct DesktopVibrancyHost {
+    pub is_macos: bool,
+    pub state_file: std::path::PathBuf,
+    pub session: std::collections::HashMap<String, String>,
+    pub search: std::collections::HashMap<String, String>,
+    pub painted_class: bool,
+}
+
+impl Default for DesktopVibrancyHost {
+    fn default() -> Self {
+        Self {
+            is_macos: cfg!(target_os = "macos"),
+            state_file: crate::apps::desktop::src::main::app::ui_state::default_ui_state_file(),
+            session: std::collections::HashMap::new(),
+            search: std::collections::HashMap::new(),
+            painted_class: true,
+        }
+    }
+}
+
+impl VibrancyHost for DesktopVibrancyHost {
+    fn is_macos_desktop(&self) -> bool { self.is_macos }
+    fn session_get(&mut self, key: &str) -> Result<Option<String>, String> {
+        Ok(self.session.get(key).cloned())
+    }
+    fn session_set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        self.session.insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+    fn search_param(&mut self, key: &str) -> Option<String> {
+        self.search.get(key).cloned()
+    }
+    fn paint_class(&mut self, on: bool) { self.painted_class = on; }
+    fn get_vibrancy(&mut self) -> Result<bool, String> {
+        Ok(crate::apps::desktop::src::main::app::ui_state::is_vibrancy_enabled(&self.state_file))
+    }
+    fn set_vibrancy(&mut self, on: bool) {
+        crate::apps::desktop::src::main::app::ui_state::set_vibrancy_enabled(on, &self.state_file);
+    }
+}
+
 pub fn vibrancy_enabled() -> bool { state().lock().unwrap().enabled }
 
 pub fn init_vibrancy(host: &mut impl VibrancyHost) {

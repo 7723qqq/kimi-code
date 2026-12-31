@@ -19,6 +19,16 @@ pub fn scroll_key_direction(key: &str, shift_key: bool) -> i8 {
     }
 }
 
+pub fn nested_scroller_takes_upward_scroll(scroll_height: f64, client_height: f64, scroll_top: f64, overflow_y: &str, overscroll_y: &str) -> bool {
+    if scroll_height <= client_height + 1.0 {
+        return false;
+    }
+    if scroll_top > 1.0 {
+        return true;
+    }
+    (overflow_y == "auto" || overflow_y == "scroll") && (overscroll_y == "contain" || overscroll_y == "none")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

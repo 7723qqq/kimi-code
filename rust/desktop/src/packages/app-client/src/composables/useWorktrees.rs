@@ -264,6 +264,10 @@ pub fn use_worktrees_default() -> Result<UseWorktrees, String> {
     Ok(useWorktrees(get_kimi_web_api()?))
 }
 
+fn message_of(error: &str) -> String {
+    error.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -29,6 +29,50 @@ pub trait KimiWebApiClient: Send + Sync {
     fn config(&self) -> DaemonKimiWebApiConfig;
 }
 
+#[derive(Clone)]
+pub struct DesktopKimiWebApiClient {
+    pub config: DaemonKimiWebApiConfig,
+    client: Arc<crate::packages::app_core::src::api::daemon::client::DaemonKimiWebApi>,
+}
+
+impl KimiWebApiClient for DesktopKimiWebApiClient {
+    fn config(&self) -> DaemonKimiWebApiConfig { self.config.clone() }
+}
+
+impl crate::packages::app_client::src::client::deps::KimiWebApi for DesktopKimiWebApiClient {
+    fn call(&self, method: &str, params: &Value) -> Result<Value, String> { self.client.call(method, params) }
+}
+
+pub struct DesktopKimiWebApiFactory {
+    http: crate::packages::app_core::src::api::daemon::http::Http,
+    root_origin: String,
+}
+
+impl DesktopKimiWebApiFactory {
+    pub fn new(http: crate::packages::app_core::src::api::daemon::http::Http) -> Self {
+        let root_origin = if http.addr.starts_with("http://") || http.addr.starts_with("https://") { http.addr.clone() } else { format!("http://{}", http.addr) };
+        Self { http, root_origin }
+    }
+}
+
+impl KimiWebApiFactory for DesktopKimiWebApiFactory {
+    type Client = DesktopKimiWebApiClient;
+    fn daemon_client(&self, config: DaemonKimiWebApiConfig) -> Arc<Self::Client> {
+        let client = crate::packages::app_core::src::api::daemon::client::DaemonKimiWebApi::new(self.http.clone());
+        let prefix = format!("{}/api/v1/hosts/", self.root_origin.trim_end_matches('/'));
+        let client = config.origin.strip_prefix(&prefix).and_then(|rest| rest.strip_suffix("/proxy"))
+            .map(|host| client.for_host(&crate::packages::app_core::src::api::pathEncoding::percent_decode(host))).unwrap_or(client);
+        Arc::new(DesktopKimiWebApiClient { config, client: Arc::new(client) })
+    }
+    fn host_router(&self, primary: Arc<Self::Client>, _client_for_host: &mut dyn FnMut(&str) -> Arc<Self::Client>) -> Arc<Self::Client> { primary }
+}
+
+pub fn create_desktop_kimi_web_api(http: crate::packages::app_core::src::api::daemon::http::Http) -> Arc<crate::packages::app_core::src::api::daemon::client::DaemonKimiWebApi> {
+    let factory = DesktopKimiWebApiFactory::new(http);
+    let api = createKimiWebApi(&CreateKimiWebApiDeps { origin: factory.root_origin.clone(), ..Default::default() }, &factory);
+    api.client.clone()
+}
+
 pub trait KimiWebApiFactory {
     type Client: KimiWebApiClient + 'static;
     fn daemon_client(&self, config: DaemonKimiWebApiConfig) -> Arc<Self::Client>;

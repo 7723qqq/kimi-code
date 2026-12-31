@@ -85,6 +85,28 @@ pub fn active_session_id() -> Option<String> {
     store_slot().lock().unwrap().active_session_id.clone()
 }
 
+pub fn reconcile_work_baseline(
+    current_sessions: &[crate::packages::app_core::src::api::types::AppSession],
+    baseline_sessions: &[crate::packages::app_core::src::api::types::AppSession],
+    run: &crate::packages::app_client::src::composables::useSessionWorkReconcile::SessionWorkBaselineRun,
+    approvals_by_session: &std::collections::HashMap<String, usize>,
+    questions_by_session: &std::collections::HashMap<String, usize>,
+) -> crate::packages::app_client::src::composables::useSessionWorkReconcile::SessionWorkReconcileOutcome {
+    crate::packages::app_client::src::composables::useSessionWorkReconcile::apply_session_work_baseline(
+        current_sessions,
+        baseline_sessions,
+        run,
+        approvals_by_session,
+        questions_by_session,
+    )
+}
+
+pub fn session_held_prompt_entries(
+    sessions: &[crate::packages::app_core::src::api::types::AppSession],
+) -> Vec<String> {
+    crate::packages::app_client::src::composables::useSessionWorktreeSync::held_prompt_entries(sessions)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

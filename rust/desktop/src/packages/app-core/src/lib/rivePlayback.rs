@@ -53,6 +53,10 @@ impl RivePlaybackGate {
     }
 }
 
+pub fn bind_rive_playback(page_hidden: bool) -> RivePlaybackGate {
+    RivePlaybackGate::new(page_hidden)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

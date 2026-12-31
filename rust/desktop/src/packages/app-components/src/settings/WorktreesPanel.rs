@@ -88,6 +88,19 @@ pub fn worktree_size_text(bytes: i64) -> String {
         content: gpui_kit::Stateful<gpui_kit::Div>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let mut col = div().flex().flex_col().gap_2();
+        if let Some(prompt) = crate::packages::app_client::src::composables::worktreeProjectPrompt::current_worktree_project_prompt() {
+            col = col.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .border(px(1.))
+                    .border_color(th.accent)
+                    .text_size(px(12.))
+                    .text_color(th.text)
+                    .child(prompt.project),
+            );
+        }
         let list = data.get("list").cloned().unwrap_or(Value::Null);
         let items = Self::settings_array(&list, &["items"]);
         let total_bytes = list.get("total_size_bytes").and_then(Value::as_i64).unwrap_or(0);
@@ -210,28 +223,80 @@ pub fn worktree_size_text(bytes: i64) -> String {
             });
             actions = actions.child(btn_refresh);
             col = col.child(actions);
+            let env_opts = vec![
+                crate::packages::app_components::src::worktree::CreateEnvironmentPicker::EnvironmentOption {
+                    id: "local".to_string(),
+                    icon: "🗀".to_string(),
+                    label: "Local".to_string(),
+                    description: String::new(),
+                    disabled: false,
+                    loading: false,
+                },
+            ];
+            let mut branch_rows: Vec<crate::packages::app_components::src::worktree::CreateSourceBranchPicker::BranchGroupRow> = Vec::new();
+            let mut seen_branches: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for item in &items {
+                let b = Self::settings_pick(item, &["branch", "head_branch"]);
+                if !b.is_empty() && seen_branches.insert(b.clone()) {
+                    let idx = branch_rows.len();
+                    branch_rows.push(crate::packages::app_components::src::worktree::CreateSourceBranchPicker::BranchGroupRow {
+                        row: crate::packages::app_components::src::worktree::CreateSourceBranchPicker::BranchRow {
+                            key: b.clone(),
+                            branch: b,
+                            include_local_changes: false,
+                            selected: idx == 0,
+                            remote: None,
+                        },
+                        index: idx,
+                    });
+                }
+            }
+            let selected_branch = branch_rows
+                .first()
+                .map(|r| r.row.branch.clone())
+                .unwrap_or_default();
+            let branch_groups: Vec<crate::packages::app_components::src::worktree::CreateSourceBranchPicker::BranchGroup> =
+                if branch_rows.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![crate::packages::app_components::src::worktree::CreateSourceBranchPicker::BranchGroup {
+                        key: "local".to_string(),
+                        label: "Local",
+                        rows: branch_rows,
+                    }]
+                };
+            col = col.child(
+                crate::packages::app_components::src::worktree::CreatePicker::create_picker_el(
+                    &self.tr("tab.worktrees"),
+                    false,
+                    th,
+                    Some(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                crate::packages::app_components::src::worktree::CreateEnvironmentPicker::create_environment_picker_el(
+                                    &env_opts,
+                                    "local",
+                                    false,
+                                    th,
+                                ),
+                            )
+                            .child(
+                                crate::packages::app_components::src::worktree::CreateSourceBranchPicker::create_source_branch_picker_el(
+                                    &selected_branch,
+                                    &branch_groups,
+                                    false,
+                                    th,
+                                ),
+                            )
+                            .into_any_element(),
+                    ),
+                ),
+            );
         }
         if !self.wt_confirm_paths.is_empty() {
-            let mut confirm_col = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .px(px(10.))
-                .py(px(8.))
-                .rounded(px(8.))
-                .border(px(0.5))
-                .border_color(th.danger)
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(th.danger)
-                        .child(tr_fmt_named(
-                            self.locale(),
-                            "确认删除 {n} 个工作树?",
-                            &[("n", self.wt_confirm_paths.len().to_string())],
-                        )),
-                );
             let inspect_items: Vec<Value> = self
                 .wt_m_inspect
                 .as_ref()
@@ -239,26 +304,32 @@ pub fn worktree_size_text(bytes: i64) -> String {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            let mut delete_items: Vec<crate::packages::app_components::src::worktree::manage_delete_list::ManageDeleteListItem> = Vec::new();
             for path in self.wt_confirm_paths.clone() {
                 let base = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
-                let mut line = base.clone();
-                if let Some(risk) = inspect_items
+                let loss = inspect_items
                     .iter()
                     .find(|i| i.get("path").and_then(Value::as_str) == Some(path.as_str()))
-                {
-                    let un = risk.get("uncommitted_files").and_then(Value::as_i64).unwrap_or(0);
-                    let up = risk.get("unpushed_commits").and_then(Value::as_i64).unwrap_or(0);
-                    if un > 0 || up > 0 {
-                        line.push_str(&format!("（未提交 {un} · 未推送 {up}）"));
-                    }
-                }
-                confirm_col = confirm_col.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(th.muted)
-                        .child(line),
-                );
+                    .and_then(|risk| {
+                        let un = risk.get("uncommitted_files").and_then(Value::as_i64).unwrap_or(0);
+                        let up = risk.get("unpushed_commits").and_then(Value::as_i64).unwrap_or(0);
+                        (un > 0 || up > 0).then(|| format!("未提交 {un} · 未推送 {up}"))
+                    });
+                delete_items.push(crate::packages::app_components::src::worktree::manage_delete_list::ManageDeleteListItem {
+                    key: path.clone(),
+                    name: base,
+                    meta: path,
+                    loss,
+                    name_is_directory: true,
+                    state: None,
+                    state_text: None,
+                });
             }
+            let confirm_title = tr_fmt_named(
+                self.locale(),
+                "确认删除 {n} 个工作树?",
+                &[("n", self.wt_confirm_paths.len().to_string())],
+            );
             let del_branch = self.wt_m_delete_branch;
             let btn_branch = self.settings_btn(
                 "wt-delete-branch",
@@ -285,15 +356,44 @@ pub fn worktree_size_text(bytes: i64) -> String {
                     this.wt_m_inspect = None;
                     cx.notify();
                 });
-            confirm_col = confirm_col.child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(btn_branch)
-                    .child(btn_do_delete)
-                    .child(btn_cancel_delete),
+            col = col.child(
+                crate::apps::desktop::src::renderer::components::dialogs::WorktreeDialog::worktree_dialog_el(
+                    &crate::apps::desktop::src::renderer::components::dialogs::WorktreeDialog::WorktreeDialogState {
+                        props: crate::apps::desktop::src::renderer::components::dialogs::WorktreeDialog::Props {
+                            open: true,
+                            workspace: self.settings_data.get("workspaces").cloned().unwrap_or(Value::Null),
+                            activeSessionId: self.selected.clone(),
+                            sessionBusy: self.is_running,
+                        },
+                        name: String::new(),
+                        base: String::new(),
+                        branch: String::new(),
+                        pending_removal: self.wt_m_inspect.clone(),
+                        discard_all: self.wt_m_delete_branch,
+                        force: false,
+                        action_busy: false,
+                        listing_current_checkout_root: None,
+                        events: Vec::new(),
+                    },
+                ),
             );
-            col = col.child(confirm_col);
+            col = col.child(
+                crate::packages::app_components::src::worktree::ManageDeleteDialog::manage_delete_dialog_el(
+                    &confirm_title,
+                    crate::packages::app_components::src::worktree::manage_delete_list::manage_delete_list_el(
+                        &delete_items,
+                        th,
+                    )
+                    .into_any_element(),
+                    vec![
+                        btn_branch.into_any_element(),
+                        btn_do_delete.into_any_element(),
+                        btn_cancel_delete.into_any_element(),
+                    ],
+                    th,
+                )
+                .border_color(th.danger),
+            );
         }
         if items.is_empty() {
             col = col.child(
@@ -425,9 +525,6 @@ pub fn worktree_size_text(bytes: i64) -> String {
                 let size_b = entry.get("size_bytes").and_then(Value::as_i64).unwrap_or(0);
                 let mut details: Vec<String> = Vec::new();
                 let st = Self::worktree_size_text(size_b);
-                if !st.is_empty() {
-                    details.push(st);
-                }
                 if sessions.is_empty() {
                     details.push("无关联会话".to_string());
                 } else if sessions.len() > 1 {
@@ -446,9 +543,9 @@ pub fn worktree_size_text(bytes: i64) -> String {
                     .find(|(p, _)| *p == path)
                     .map(|(_, m)| m.clone());
                 let mut row = div().flex().items_center().gap_2().px(px(10.));
+                let is_sel = self.wt_batch_mode && self.wt_selected.contains(&path);
                 if self.wt_batch_mode {
                     let sel_path = path.clone();
-                    let is_sel = self.wt_selected.contains(&path);
                     let btn_sel = self.settings_btn(
                         "wt-row-select",
                         if busy {
@@ -474,23 +571,26 @@ pub fn worktree_size_text(bytes: i64) -> String {
                     );
                     row = row.child(btn_sel);
                 }
-                let mut meta_line = title.clone();
+                let mut note_parts: Vec<String> = Vec::new();
                 if is_archived {
-                    meta_line.push_str(" · 已归档");
+                    note_parts.push("已归档".to_string());
                 }
                 if !branch.is_empty() {
-                    meta_line.push_str(&format!(" · {branch}"));
+                    note_parts.push(branch.clone());
                 }
-                if !details.is_empty() {
-                    meta_line.push_str(&format!(" · {}", details.join(" · ")));
-                }
+                note_parts.extend(details.into_iter().filter(|d| *d != st));
+                let note_line = note_parts.join(" · ");
                 row = row.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(12.))
-                        .text_color(th.text)
-                        .child(meta_line),
+                    crate::packages::app_components::src::worktree::ManageWorktreeRow::manage_worktree_row_el(
+                        &title,
+                        &st,
+                        &note_line,
+                        is_sel,
+                        th,
+                        None,
+                    )
+                    .flex_1()
+                    .min_w_0(),
                 );
                 if let Some(fmsg) = &failed_msg {
                     row = row.child(
@@ -536,4 +636,98 @@ pub fn worktree_size_text(bytes: i64) -> String {
         }
         content.child(col)
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorktreePanelState {
+    pub collapsed: std::collections::HashSet<String>,
+    pub batch_mode: bool,
+    pub selected: std::collections::HashSet<String>,
+    pub output_path: Option<String>,
+    pub refreshing_sizes: bool,
+    pub delete_request_pending: bool,
+    pub manage_view_tracked: bool,
+}
+
+pub fn toggle_in(set: &mut std::collections::HashSet<String>, key: &str) {
+    if !set.remove(key) {
+        set.insert(key.to_string());
+    }
+}
+
+pub fn is_expanded(state: &WorktreePanelState, key: &str) -> bool {
+    !state.collapsed.contains(key)
+}
+
+pub fn group_selected(state: &WorktreePanelState, deletable: &[String]) -> bool {
+    !deletable.is_empty() && deletable.iter().all(|p| state.selected.contains(p))
+}
+
+pub fn toggle_group_selection(state: &mut WorktreePanelState, deletable: &[String]) {
+    let select = !group_selected(state, deletable);
+    for path in deletable {
+        if select {
+            state.selected.insert(path.clone());
+        } else {
+            state.selected.remove(path);
+        }
+    }
+}
+
+pub fn exit_batch(state: &mut WorktreePanelState) {
+    state.batch_mode = false;
+    state.selected.clear();
+}
+
+pub fn request_delete(state: &WorktreePanelState, paths: &[String]) -> bool {
+    !paths.is_empty() && !state.delete_request_pending
+}
+
+pub fn toggle_output(state: &mut WorktreePanelState, path: &str) {
+    if state.output_path.as_deref() == Some(path) {
+        state.output_path = None;
+    } else {
+        state.output_path = Some(path.to_string());
+    }
+}
+
+pub fn refresh(state: &mut WorktreePanelState) -> bool {
+    if state.refreshing_sizes {
+        return false;
+    }
+    state.refreshing_sizes = true;
+    true
+}
+
+pub fn track_manage_viewed(
+    state: &mut WorktreePanelState,
+    mount_settled: bool,
+    loaded: bool,
+    total_size_bytes: Option<u64>,
+    project_count: usize,
+    worktree_count: usize,
+    reminder_shown: bool,
+) -> Option<Value> {
+    let total = total_size_bytes?;
+    if state.manage_view_tracked || !mount_settled || !loaded {
+        return None;
+    }
+    state.manage_view_tracked = true;
+    let mb: u64 = 1024 * 1024;
+    let gb: u64 = 1024 * mb;
+    let bucket = if total < 100 * mb {
+        "<100mb"
+    } else if total < gb {
+        "100mb-1gb"
+    } else if total < 5 * gb {
+        "1-5gb"
+    } else {
+        "5gb+"
+    };
+    Some(json!({
+        "project_count": project_count,
+        "worktree_count": worktree_count,
+        "total_size_bucket": bucket,
+        "disk_reminder_shown": reminder_shown,
+    }))
 }

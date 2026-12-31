@@ -245,6 +245,10 @@ pub fn formatTokenSpeed(speed: f64) -> String {
     }
 }
 
+fn usage_tokens(input_other: f64, input_cache_read: f64, input_cache_creation: f64) -> f64 {
+    input_other + input_cache_read + input_cache_creation
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

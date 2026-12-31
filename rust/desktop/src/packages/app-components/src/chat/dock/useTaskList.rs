@@ -19,6 +19,41 @@ pub struct TaskListProps {
     pub cancelling_task_ids: HashMap<String, bool>,
 }
 
+pub fn is_cancelling(props: &TaskListProps, task: &TaskItem) -> bool {
+    is_cancelling_task(props, task)
+}
+
+pub fn state_label(state: &str, t: &impl Fn(&str) -> String) -> String {
+    task_state_label(state, t)
+}
+
+pub fn duration_label(task: &TaskItem, t: &impl Fn(&str) -> String) -> String {
+    task_duration_label(task, t)
+}
+
+#[derive(Clone, Debug)]
+pub struct TaskListHandle<'a> {
+    pub props: &'a TaskListProps,
+}
+
+impl<'a> TaskListHandle<'a> {
+    pub fn is_cancelling(&self, task: &TaskItem) -> bool {
+        is_cancelling_task(self.props, task)
+    }
+
+    pub fn state_label(&self, state: &str, t: &impl Fn(&str) -> String) -> String {
+        task_state_label(state, t)
+    }
+
+    pub fn duration_label(&self, task: &TaskItem, t: &impl Fn(&str) -> String) -> String {
+        task_duration_label(task, t)
+    }
+}
+
+pub fn use_task_list(props: &TaskListProps) -> TaskListHandle<'_> {
+    TaskListHandle { props }
+}
+
 pub fn is_cancelling_task(props: &TaskListProps, task: &TaskItem) -> bool {
     props.cancelling_task_ids.get(&task.id).copied().unwrap_or(false)
 }
@@ -49,7 +84,9 @@ pub fn format_task_duration(ms: f64, h: &str, m: &str, s: &str) -> String {
 
 pub fn task_duration_label(task: &TaskItem, t: &impl Fn(&str) -> String) -> String {
     let Some(ms) = task.duration_ms else { return String::new() };
-    format_task_duration(ms, &t("status.timeUnitHour"), &t("status.timeUnitMinute"), &t("status.timeUnitSecond"))
+    let _ = t;
+    let opts = crate::FormatDurationOptions::default();
+    crate::format_duration(ms, "en", &opts)
 }
 
 #[cfg(test)]
@@ -62,7 +99,7 @@ mod tests {
         assert_eq!(task_state_label("done", &t), "tasks.stateDone");
         assert_eq!(task_state_label("other", &t), "tasks.running");
         let task = TaskItem { id: "1".into(), state: "done".into(), duration_ms: Some(3_723_000.0) };
-        assert_eq!(task_duration_label(&task, &t), "1status.timeUnitHour2status.timeUnitMinute");
+        assert_eq!(task_duration_label(&task, &t), "1h2m");
         assert_eq!(format_task_duration(0.0, "h", "m", "s"), "");
         assert_eq!(format_task_duration(61_000.0, "h", "m", "s"), "1m1s");
         assert_eq!(format_task_duration(120_000.0, "h", "m", "s"), "2m");

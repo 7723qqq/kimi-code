@@ -7,10 +7,10 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/thinking.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "panelTitle": "思考过程",
   "streaming": "思考中…"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

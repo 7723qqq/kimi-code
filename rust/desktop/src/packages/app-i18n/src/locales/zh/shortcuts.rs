@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/shortcuts.ts` (locale data, 79 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/shortcuts.ts` (locale data, 81 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/shortcuts.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "actions": {
     "nextPanelTab": {
       "label": "下一个标签页",
@@ -105,6 +105,10 @@ pub fn locale_tree() -> Value {
       "label": "前进",
       "desc": "前往浏览历史中的下一个会话"
     },
+    "toggleDebugContext": {
+      "label": "显示/隐藏调试上下文",
+      "desc": "在调试模式下切换对话流中隐藏模型上下文的显示与隐藏"
+    },
     "send": {
       "label": "发送消息",
       "desc": "发送输入框中的内容"
@@ -143,7 +147,7 @@ pub fn locale_tree() -> Value {
     "arrowLeft": "左箭头",
     "arrowRight": "右箭头"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -197,6 +201,8 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("actions.navigateBack.desc", "回到上一个查看的会话"),
         ("actions.navigateForward.label", "前进"),
         ("actions.navigateForward.desc", "前往浏览历史中的下一个会话"),
+        ("actions.toggleDebugContext.label", "显示/隐藏调试上下文"),
+        ("actions.toggleDebugContext.desc", "在调试模式下切换对话流中隐藏模型上下文的显示与隐藏"),
         ("actions.send.label", "发送消息"),
         ("actions.send.desc", "发送输入框中的内容"),
         ("actions.newline.label", "换行"),

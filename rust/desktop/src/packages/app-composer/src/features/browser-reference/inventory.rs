@@ -235,6 +235,52 @@ pub fn plan_update(
     Ok(Some(next))
 }
 
+pub fn is_reference_step(step: &InventoryStep) -> bool {
+    matches!(step, InventoryStep::Reference { .. })
+}
+
+pub fn is_capture_step(step: &InventoryStep) -> bool {
+    matches!(step, InventoryStep::Capture { .. })
+}
+
+pub fn browser_reference_inventory(inventory: &BrowserReferenceInventory) -> &BrowserReferenceInventory {
+    inventory
+}
+
+pub fn create_browser_reference_plugin(initial: &BrowserReferenceInitialState) -> BrowserReferenceInventory {
+    BrowserReferenceInventory::from_initial(initial)
+}
+
+pub fn insert_browser_reference_transaction(
+    inventory: &mut BrowserReferenceInventory,
+    capture: BrowserCapture,
+    reference: BrowserReference,
+) -> Result<bool, &'static str> {
+    validate_insert(inventory, &capture, &reference)?;
+    inventory.references.insert(reference.id.clone(), reference);
+    let added = if inventory.captures.contains_key(&capture.id) {
+        false
+    } else {
+        inventory.captures.insert(capture.id.clone(), capture);
+        true
+    };
+    Ok(added)
+}
+
+pub fn update_browser_reference_transaction(
+    inventory: &mut BrowserReferenceInventory,
+    doc: &PmDoc,
+    id: &str,
+    comment: &str,
+    include_screenshot: Option<bool>,
+) -> Result<Option<BrowserReference>, &'static str> {
+    let next = plan_update(inventory, doc, id, comment, include_screenshot)?;
+    if let Some(ref updated) = next {
+        inventory.references.insert(updated.id.clone(), updated.clone());
+    }
+    Ok(next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

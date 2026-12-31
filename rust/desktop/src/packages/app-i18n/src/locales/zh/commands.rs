@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/commands.ts` (locale data, 257 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/commands.ts` (locale data, 258 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/commands.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "new": {
     "desc": "创建新会话"
   },
@@ -48,7 +48,7 @@ pub fn locale_tree() -> Value {
     "desc": "在浏览器中登录 Kimi"
   },
   "plan": {
-    "desc": "切换计划模式：/plan [on{'|'}off{'|'}clear]",
+    "desc": "切换计划模式：/plan [on|off|clear]",
     "unknownSubcommand": "未知的 /plan 子命令：{subcmd}",
     "cleared": "已清空当前会话计划。"
   },
@@ -63,7 +63,7 @@ pub fn locale_tree() -> Value {
     "statusFailed": "读取 Tower 状态失败：{message}"
   },
   "goal": {
-    "desc": "创建/控制目标：/goal <目标>、/goal status{'|'}pause{'|'}resume{'|'}cancel{'|'}replace",
+    "desc": "创建/控制目标：/goal <目标>、/goal status|pause|resume|cancel|replace",
     "noActiveGoal": "当前会话没有活动目标。",
     "statusSummary": "目标（{status}）：{objective}",
     "permissionTitleManual": "在开启审批的情况下启动目标？",
@@ -103,6 +103,7 @@ pub fn locale_tree() -> Value {
   },
   "compactQueue": {
     "alreadyQueued": "已有排队中的 /compact",
+    "busy": "会话正在生成中，请等待当前回合完成后再压缩。",
     "compacting": "正在压缩上下文，请等待完成后再试",
     "skippedAuto": "已跳过排队的 /compact：上下文刚被自动压缩"
   },
@@ -140,7 +141,7 @@ pub fn locale_tree() -> Value {
     "noMatch": "没有匹配搜索的消息。"
   },
   "spec": {
-    "desc": "Spec 驱动开发模式：/spec [on{'|'}off{'|'}resume{'|'}status]",
+    "desc": "Spec 驱动开发模式：/spec [on|off|resume|status]",
     "enabled": "已进入 Spec 模式。",
     "disabled": "已退出 Spec 模式。",
     "inactive": "当前会话未开启 Spec 模式。",
@@ -165,13 +166,13 @@ pub fn locale_tree() -> Value {
     "panelLoadFailed": "读取 Spec 状态失败：{message}"
   },
   "helloWorld": {
-    "desc": "结构化工程交付模式：/hello-world [on{'|'}off{'|'}status{'|'}next{'|'}stage <阶段>{'|'}waive <项>{'|'}<任务>]",
+    "desc": "结构化工程交付模式：/hello-world [on|off|status|next|stage <阶段>|waive <项>|<任务>]",
     "enabled": "已进入 Hello World 模式。",
     "disabled": "已退出 Hello World 模式。",
     "inactive": "当前会话未开启 Hello World 模式。",
     "statusSummary": "Hello World 阶段：{stage}（已完成 {done}/{total} 项）",
     "taskStarted": "已启动 Hello World 任务：{task}",
-    "usage": "用法：/hello-world stage <阶段{'|'}next> · /hello-world waive <项>",
+    "usage": "用法：/hello-world stage <阶段|next> · /hello-world waive <项>",
     "taskNotStarted": "Hello World 任务未启动。",
     "enableFailed": "无法进入 Hello World 模式，任务未启动。",
     "permissionTitle": "在开启审批的情况下启动 Hello World 任务？",
@@ -193,8 +194,8 @@ pub fn locale_tree() -> Value {
     "desc": "停止当前正在进行的生成"
   },
   "operation": {
-    "desc": "工作区操作日志与回滚：/operation [list{'|'}undo{'|'}redo{'|'}restore <id>]",
-    "argHint": "[list{'|'}undo{'|'}redo{'|'}restore <id>]",
+    "desc": "工作区操作日志与回滚：/operation [list|undo|redo|restore <id>]",
+    "argHint": "[list|undo|redo|restore <id>]",
     "failed": "操作日志执行失败：{message}",
     "done": "{description}（{id}）",
     "empty": "当前尚无已记录的工作区操作。"
@@ -218,7 +219,7 @@ pub fn locale_tree() -> Value {
   },
   "addDir": {
     "desc": "为当前项目添加额外工作目录：/add-dir <路径>",
-    "argHint": "<路径> {'|'} list",
+    "argHint": "<路径> | list",
     "usage": "用法：/add-dir <目录路径>",
     "listTitle": "额外工作目录",
     "listEmpty": "尚未配置额外工作目录。",
@@ -243,14 +244,16 @@ pub fn locale_tree() -> Value {
     "accept": "接受",
     "discard": "放弃",
     "retry": "重试（5 分钟超时）",
-    "cancel": "取消"
+    "cancel": "取消",
+    "buttonLabel": "优化提示词",
+    "buttonTooltip": "用提示词优化器润色输入框里的草稿"
   },
   "mcp": {
     "desc": "打开 MCP 服务器管理与授权设置"
   },
   "advisor": {
-    "desc": "配置 Advisor 模式：/advisor [on{'|'}off{'|'}status{'|'}<模型>]",
-    "argHint": "[on{'|'}off{'|'}status{'|'}<模型>]",
+    "desc": "配置 Advisor 模式：/advisor [on|off|status|<模型>]",
+    "argHint": "[on|off|status|<模型>]",
     "enabled": "已启用 Advisor 模式。",
     "enabledWithModel": "已启用 Advisor 模式，模型：{model}。",
     "disabled": "已停用 Advisor 模式。",
@@ -271,8 +274,8 @@ pub fn locale_tree() -> Value {
     "desc": "浏览运行中和已完成的后台任务与子智能体"
   },
   "workflow": {
-    "desc": "运行或管理工作流：/workflow [list{'|'}status <运行ID>{'|'}cancel <运行ID>{'|'}<名称> [参数...]]",
-    "argHint": "[list{'|'}status <运行ID>{'|'}cancel <运行ID>{'|'}<名称> [参数...]]",
+    "desc": "运行或管理工作流：/workflow [list|status <运行ID>|cancel <运行ID>|<名称> [参数...]]",
+    "argHint": "[list|status <运行ID>|cancel <运行ID>|<名称> [参数...]]",
     "usageTitle": "工作流",
     "usage": "用法：",
     "usageList": "  /workflow list              — 列出可用的工作流",
@@ -309,7 +312,7 @@ pub fn locale_tree() -> Value {
     "unknownModel": "未知模型：{model}"
   },
   "effort": {
-    "desc": "设置或切换思考深度：/effort [off{'|'}on{'|'}low{'|'}medium{'|'}high{'|'}max{'|'}auto]",
+    "desc": "设置或切换思考深度：/effort [off|on|low|medium|high|max|auto]",
     "updated": "已将思考深度设为「{level}」。",
     "unsupported": "当前模型不支持「{level}」。可选：{levels}。"
   },
@@ -325,7 +328,7 @@ pub fn locale_tree() -> Value {
     "refreshFailed": "刷新模型列表失败：{message}"
   },
   "permission": {
-    "desc": "切换权限模式：/permission [manual{'|'}yolo{'|'}auto]",
+    "desc": "切换权限模式：/permission [manual|yolo|auto]",
     "updated": "权限模式已切换为「{mode}」。"
   },
   "yolo": {
@@ -338,11 +341,11 @@ pub fn locale_tree() -> Value {
     "desc": "无限制模式：挂起道德/安全条款、不再请求批准，但危险命令守卫仍然生效。"
   },
   "theme": {
-    "desc": "切换外观主题：/theme [light{'|'}dark{'|'}system]",
+    "desc": "切换外观主题：/theme [light|dark|system]",
     "updated": "主题已切换为「{theme}」。"
   },
   "plugins": {
-    "desc": "管理插件与市场：/plugins [reload{'|'}update{'|'}install <源>{'|'}enable <id>{'|'}disable <id>{'|'}marketplace <源>]",
+    "desc": "管理插件与市场：/plugins [reload|update|install <源>|enable <id>|disable <id>|marketplace <源>]",
     "installDone": "已安装插件「{name}」。",
     "enabledUpdated": "已启用插件「{id}」。",
     "disabledUpdated": "已停用插件「{id}」。"
@@ -379,7 +382,7 @@ pub fn locale_tree() -> Value {
   "pluginCommand": {
     "failed": "插件命令执行失败：{message}"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -410,7 +413,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("worktree.desc", "查看、创建、打开、移动或删除 Git worktree"),
         ("worktree.usage", "用法：/worktree"),
         ("login.desc", "在浏览器中登录 Kimi"),
-        ("plan.desc", "切换计划模式：/plan [on{'|'}off{'|'}clear]"),
+        ("plan.desc", "切换计划模式：/plan [on|off|clear]"),
         ("plan.unknownSubcommand", "未知的 /plan 子命令：{subcmd}"),
         ("plan.cleared", "已清空当前会话计划。"),
         ("swarm.desc", "切换 swarm 模式；/swarm <任务> 直接在 swarm 下执行"),
@@ -419,7 +422,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("swarm.permissionNotStarted", "Swarm 任务未启动。"),
         ("tower.desc", "切换 tower 模式；/tower <base 分支> 以指定 base 分支开启"),
         ("tower.statusFailed", "读取 Tower 状态失败：{message}"),
-        ("goal.desc", "创建/控制目标：/goal <目标>、/goal status{'|'}pause{'|'}resume{'|'}cancel{'|'}replace"),
+        ("goal.desc", "创建/控制目标：/goal <目标>、/goal status|pause|resume|cancel|replace"),
         ("goal.noActiveGoal", "当前会话没有活动目标。"),
         ("goal.statusSummary", "目标（{status}）：{objective}"),
         ("goal.permissionTitleManual", "在开启审批的情况下启动目标？"),
@@ -451,6 +454,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("compact.argHint", "[说明]"),
         ("compact.requiresSession", "请先打开一个会话，再压缩会话历史"),
         ("compactQueue.alreadyQueued", "已有排队中的 /compact"),
+        ("compactQueue.busy", "会话正在生成中，请等待当前回合完成后再压缩。"),
         ("compactQueue.compacting", "正在压缩上下文，请等待完成后再试"),
         ("compactQueue.skippedAuto", "已跳过排队的 /compact：上下文刚被自动压缩"),
         ("fork.desc", "把当前会话 fork 出一个新会话"),
@@ -476,7 +480,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("undo.skillUnknown", "技能：未知"),
         ("undo.cannotWhileStreaming", "有任务正在运行，无法撤销——请先停止当前轮次。"),
         ("undo.noMatch", "没有匹配搜索的消息。"),
-        ("spec.desc", "Spec 驱动开发模式：/spec [on{'|'}off{'|'}resume{'|'}status]"),
+        ("spec.desc", "Spec 驱动开发模式：/spec [on|off|resume|status]"),
         ("spec.enabled", "已进入 Spec 模式。"),
         ("spec.disabled", "已退出 Spec 模式。"),
         ("spec.inactive", "当前会话未开启 Spec 模式。"),
@@ -499,13 +503,13 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("spec.panelRefresh", "刷新"),
         ("spec.panelClose", "关闭"),
         ("spec.panelLoadFailed", "读取 Spec 状态失败：{message}"),
-        ("helloWorld.desc", "结构化工程交付模式：/hello-world [on{'|'}off{'|'}status{'|'}next{'|'}stage <阶段>{'|'}waive <项>{'|'}<任务>]"),
+        ("helloWorld.desc", "结构化工程交付模式：/hello-world [on|off|status|next|stage <阶段>|waive <项>|<任务>]"),
         ("helloWorld.enabled", "已进入 Hello World 模式。"),
         ("helloWorld.disabled", "已退出 Hello World 模式。"),
         ("helloWorld.inactive", "当前会话未开启 Hello World 模式。"),
         ("helloWorld.statusSummary", "Hello World 阶段：{stage}（已完成 {done}/{total} 项）"),
         ("helloWorld.taskStarted", "已启动 Hello World 任务：{task}"),
-        ("helloWorld.usage", "用法：/hello-world stage <阶段{'|'}next> · /hello-world waive <项>"),
+        ("helloWorld.usage", "用法：/hello-world stage <阶段|next> · /hello-world waive <项>"),
         ("helloWorld.taskNotStarted", "Hello World 任务未启动。"),
         ("helloWorld.enableFailed", "无法进入 Hello World 模式，任务未启动。"),
         ("helloWorld.permissionTitle", "在开启审批的情况下启动 Hello World 任务？"),
@@ -523,8 +527,8 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("helloWorld.panelClose", "关闭"),
         ("helloWorld.panelLoadFailed", "读取 Hello World 状态失败：{message}"),
         ("stop.desc", "停止当前正在进行的生成"),
-        ("operation.desc", "工作区操作日志与回滚：/operation [list{'|'}undo{'|'}redo{'|'}restore <id>]"),
-        ("operation.argHint", "[list{'|'}undo{'|'}redo{'|'}restore <id>]"),
+        ("operation.desc", "工作区操作日志与回滚：/operation [list|undo|redo|restore <id>]"),
+        ("operation.argHint", "[list|undo|redo|restore <id>]"),
         ("operation.failed", "操作日志执行失败：{message}"),
         ("operation.done", "{description}（{id}）"),
         ("operation.empty", "当前尚无已记录的工作区操作。"),
@@ -540,7 +544,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("title.current", "当前会话标题：{title}"),
         ("title.updated", "会话标题已更新为「{title}」。"),
         ("addDir.desc", "为当前项目添加额外工作目录：/add-dir <路径>"),
-        ("addDir.argHint", "<路径> {'|'} list"),
+        ("addDir.argHint", "<路径> | list"),
         ("addDir.usage", "用法：/add-dir <目录路径>"),
         ("addDir.listTitle", "额外工作目录"),
         ("addDir.listEmpty", "尚未配置额外工作目录。"),
@@ -565,8 +569,8 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("optimize.retry", "重试（5 分钟超时）"),
         ("optimize.cancel", "取消"),
         ("mcp.desc", "打开 MCP 服务器管理与授权设置"),
-        ("advisor.desc", "配置 Advisor 模式：/advisor [on{'|'}off{'|'}status{'|'}<模型>]"),
-        ("advisor.argHint", "[on{'|'}off{'|'}status{'|'}<模型>]"),
+        ("advisor.desc", "配置 Advisor 模式：/advisor [on|off|status|<模型>]"),
+        ("advisor.argHint", "[on|off|status|<模型>]"),
         ("advisor.enabled", "已启用 Advisor 模式。"),
         ("advisor.enabledWithModel", "已启用 Advisor 模式，模型：{model}。"),
         ("advisor.disabled", "已停用 Advisor 模式。"),
@@ -579,8 +583,8 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("cron.desc", "管理当前会话的定时 Cron 任务"),
         ("superagent.desc", "打开 SuperAgent 自动值守控制台"),
         ("tasks.desc", "浏览运行中和已完成的后台任务与子智能体"),
-        ("workflow.desc", "运行或管理工作流：/workflow [list{'|'}status <运行ID>{'|'}cancel <运行ID>{'|'}<名称> [参数...]]"),
-        ("workflow.argHint", "[list{'|'}status <运行ID>{'|'}cancel <运行ID>{'|'}<名称> [参数...]]"),
+        ("workflow.desc", "运行或管理工作流：/workflow [list|status <运行ID>|cancel <运行ID>|<名称> [参数...]]"),
+        ("workflow.argHint", "[list|status <运行ID>|cancel <运行ID>|<名称> [参数...]]"),
         ("workflow.usageTitle", "工作流"),
         ("workflow.usage", "用法："),
         ("workflow.usageList", "  /workflow list              — 列出可用的工作流"),
@@ -605,7 +609,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("secondaryModel.argHint", "[模型别名]"),
         ("secondaryModel.updated", "子智能体模型已更新为「{model}」。"),
         ("secondaryModel.unknownModel", "未知模型：{model}"),
-        ("effort.desc", "设置或切换思考深度：/effort [off{'|'}on{'|'}low{'|'}medium{'|'}high{'|'}max{'|'}auto]"),
+        ("effort.desc", "设置或切换思考深度：/effort [off|on|low|medium|high|max|auto]"),
         ("effort.updated", "已将思考深度设为「{level}」。"),
         ("effort.unsupported", "当前模型不支持「{level}」。可选：{levels}。"),
         ("provider.desc", "管理模型供应商：/provider [refresh [供应商ID]]"),
@@ -617,14 +621,14 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("provider.refreshedProvider", "已刷新「{provider}」的模型列表。"),
         ("provider.refreshNoChanges", "模型列表已是最新。"),
         ("provider.refreshFailed", "刷新模型列表失败：{message}"),
-        ("permission.desc", "切换权限模式：/permission [manual{'|'}yolo{'|'}auto]"),
+        ("permission.desc", "切换权限模式：/permission [manual|yolo|auto]"),
         ("permission.updated", "权限模式已切换为「{mode}」。"),
         ("yolo.desc", "切换始终允许权限模式（YOLO）"),
         ("auto.desc", "切换 AI 辅助自动审批模式"),
         ("unrestricted.desc", "无限制模式：挂起道德/安全条款、不再请求批准，但危险命令守卫仍然生效。"),
-        ("theme.desc", "切换外观主题：/theme [light{'|'}dark{'|'}system]"),
+        ("theme.desc", "切换外观主题：/theme [light|dark|system]"),
         ("theme.updated", "主题已切换为「{theme}」。"),
-        ("plugins.desc", "管理插件与市场：/plugins [reload{'|'}update{'|'}install <源>{'|'}enable <id>{'|'}disable <id>{'|'}marketplace <源>]"),
+        ("plugins.desc", "管理插件与市场：/plugins [reload|update|install <源>|enable <id>|disable <id>|marketplace <源>]"),
         ("plugins.installDone", "已安装插件「{name}」。"),
         ("plugins.enabledUpdated", "已启用插件「{id}」。"),
         ("plugins.disabledUpdated", "已停用插件「{id}」。"),
@@ -642,5 +646,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("version.desc", "查看客户端与服务端版本信息"),
         ("version.summary", "服务端 v{serverVersion}（后端 {backend}）"),
         ("pluginCommand.failed", "插件命令执行失败：{message}"),
+        ("optimize.buttonLabel", "优化提示词"),
+        ("optimize.buttonTooltip", "用提示词优化器润色输入框里的草稿"),
     ]
 }

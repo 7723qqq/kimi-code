@@ -9,6 +9,8 @@ pub const DIAGNOSTICS_RETENTION_MS: i64 = 30 * DAY_MS;
 pub const MAX_INCIDENT_FILES: usize = 20;
 pub const MAX_CRASH_DUMPS: usize = 10;
 pub const MAX_CRASH_DUMP_BYTES: i64 = 50 * 1024 * 1024;
+pub const MAX_NATIVE_TRACE_FILES: usize = 10;
+pub const MAX_NATIVE_TRACE_BYTES: i64 = 256 * 1024 * 1024;
 pub const FIRST_PRUNE_DELAY_MS: i64 = 60_000;
 pub const PRUNE_INTERVAL_MS: i64 = DAY_MS;
 pub const CRASH_DUMP_SCAN_DEPTH: i32 = 3;
@@ -73,7 +75,7 @@ fn stat_files(dir: &Path, accept: impl Fn(&str) -> bool) -> Vec<DiagnosticFile> 
         if !accept(&name) {
             continue;
         }
-        let Ok(metadata) = entry.metadata() else {
+        let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
             continue;
         };
         if !metadata.is_file() {
@@ -102,18 +104,17 @@ pub fn list_crash_dumps(root: &Path, depth: i32) -> Vec<DiagnosticFile> {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if path.is_dir() {
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else { continue; };
+        if metadata.file_type().is_symlink() { continue; }
+        if metadata.is_dir() {
             if depth > 0 {
                 out.extend(list_crash_dumps(&path, depth - 1));
             }
             continue;
         }
-        if !name.ends_with(".dmp") {
+        if !metadata.is_file() || !(name.ends_with(".dmp") || (name.starts_with("native-") && name.ends_with("-signal.json"))) {
             continue;
         }
-        let Ok(metadata) = entry.metadata() else {
-            continue;
-        };
         out.push(DiagnosticFile {
             path: path.to_string_lossy().to_string(),
             mtime_ms: metadata
@@ -133,6 +134,7 @@ pub fn prune_diagnostic_files(now: i64, roots: &[PathBuf], main_log_file: &str, 
     let mut rotated_logs: Vec<DiagnosticFile> = Vec::new();
     let mut incidents: Vec<DiagnosticFile> = Vec::new();
     let mut dumps: Vec<DiagnosticFile> = Vec::new();
+    let mut traces: Vec<DiagnosticFile> = Vec::new();
     let mut seen: Vec<PathBuf> = Vec::new();
     for root in roots {
         if seen.contains(root) {
@@ -142,6 +144,7 @@ pub fn prune_diagnostic_files(now: i64, roots: &[PathBuf], main_log_file: &str, 
         rotated_logs.extend(stat_files(root, |name| rotated_log_index(name, main_log_file).is_some()));
         incidents.extend(stat_files(&root.join(incidents_dir), |name| name.ends_with(".json")));
         dumps.extend(list_crash_dumps(&root.join(crash_dumps_dir), CRASH_DUMP_SCAN_DEPTH));
+        traces.extend(stat_files(&root.join("traces"), |name| name.starts_with("native-") && name.ends_with(".pftrace")));
     }
     let mut removals: Vec<String> = Vec::new();
     for file in &rotated_logs {
@@ -168,12 +171,17 @@ pub fn prune_diagnostic_files(now: i64, roots: &[PathBuf], main_log_file: &str, 
             max_total_bytes: Some(MAX_CRASH_DUMP_BYTES),
         },
     ));
+    removals.extend(select_expired_files(&traces, now, RetentionLimits { max_age_ms: DIAGNOSTICS_RETENTION_MS, max_files: Some(MAX_NATIVE_TRACE_FILES), max_total_bytes: Some(MAX_NATIVE_TRACE_BYTES) }));
     removals.sort();
     removals.dedup();
+    let mut removed = 0;
     for path in &removals {
-        let _ = std::fs::remove_file(path);
+        match std::fs::remove_file(path) {
+            Ok(()) => removed += 1,
+            Err(error) => crate::diagnostics::log::warn(&format!("Could not prune diagnostic file {path}: {error}")),
+        }
     }
-    removals.len()
+    removed
 }
 
 pub const MAX_ROTATED_LOGS: usize = 5;
@@ -235,4 +243,11 @@ pub fn log_retention_self_checks() -> Result<(), String> {
     }
     let _ = std::fs::remove_dir_all(&base);
     Ok(())
+}
+
+/// `scheduleDiagnosticPruning()`: marks pruning as scheduled once per process.
+pub fn schedule_diagnostic_pruning() -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SCHEDULED: AtomicBool = AtomicBool::new(false);
+    !SCHEDULED.swap(true, Ordering::SeqCst)
 }

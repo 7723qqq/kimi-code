@@ -17,16 +17,475 @@ use crate::prelude::*;
 use crate::prelude::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
+pub fn backend_executable(is_packaged: bool, is_windows: bool, app_path: &Path) -> (String, Vec<String>, PathBuf) {
+    if is_packaged {
+        let name = if is_windows {
+            "kimi-desktop-backend.exe"
+        } else {
+            "kimi-desktop-backend"
+        };
+        let cmd = app_path.join("backend").join(name);
+        return (cmd.to_string_lossy().to_string(), Vec::new(), app_path.to_path_buf());
+    }
+    let entry = app_path.join("src").join("backend").join("entry.ts");
+    let bin = std::env::var("KIMI_BUN_BINARY").unwrap_or_else(|_| "bun".to_string());
+    (bin, vec![entry.to_string_lossy().to_string()], app_path.to_path_buf())
+}
+
+fn descendant_pids_of(root_pid: u32, timeout: Duration) -> Vec<u32> {
+    let mut cmd = std::process::Command::new("/bin/ps");
+    cmd.args(["-axo", "pid=,ppid=,stat=,rss=,ucomm="]);
+    let Ok((true, text, _)) = run_command_capped(cmd, timeout, 1024 * 1024) else {
+        return Vec::new();
+    };
+    let entries = crate::apps::desktop::src::main::terminal::processes::parse_unix_process_memory(&text);
+    let mut children: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for entry in &entries {
+        children.entry(entry.ppid).or_default().push(entry.pid);
+    }
+    let mut result = Vec::new();
+    let mut visited = std::collections::HashSet::from([root_pid]);
+    let mut queue = children.remove(&root_pid).unwrap_or_default();
+    let mut idx = 0;
+    while idx < queue.len() {
+        let pid = queue[idx];
+        idx += 1;
+        if !visited.insert(pid) {
+            continue;
+        }
+        result.push(pid);
+        if let Some(kids) = children.remove(&pid) {
+            queue.extend(kids);
+        }
+    }
+    result
+}
+
+fn kill_process_tree_sync(pid: u32) -> bool {
+    kill_process_tree_until(pid, std::time::Instant::now() + Duration::from_millis(TASKKILL_TIMEOUT_MS))
+}
+
+fn kill_process_tree_until(pid: u32, deadline: std::time::Instant) -> bool {
+    if pid == 0 || std::time::Instant::now() >= deadline { return false; }
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = Command::new("taskkill");
+        command.args(["/T", "/F", "/PID", &pid.to_string()]);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let descendants = descendant_pids_of(pid, remaining / 2);
+        let mut command = Command::new("kill");
+        command.arg("-9").args(descendants.iter().rev().map(u32::to_string)).arg(pid.to_string());
+        command
+    };
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut cleanup) = command.spawn() else { return false; };
+    match wait_backend_exit(&mut cleanup, deadline.saturating_duration_since(std::time::Instant::now())) {
+        Ok(true) => cleanup.wait().is_ok_and(|status| status.success()),
+        _ => { let _ = cleanup.kill(); let _ = cleanup.wait(); false }
+    }
+}
+
+#[derive(Default)]
+struct BackendRunControl {
+    stopping: AtomicBool,
+    requests: HttpCancellation,
+    failure: Arc<std::sync::Mutex<Option<String>>>,
+    child: std::sync::Mutex<Option<Arc<std::sync::Mutex<Child>>>>,
+    child_stop_started: AtomicBool,
+    child_stop_thread: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+    shutdown_deadline: std::sync::Mutex<Option<std::time::Instant>>,
+    readers: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+impl BackendRunControl {
+    fn shutdown_deadline(&self) -> std::time::Instant {
+        *self.shutdown_deadline.lock().unwrap_or_else(|error| error.into_inner())
+            .get_or_insert_with(|| std::time::Instant::now() + Duration::from_millis(ENGINE_STOP_TIMEOUT_MS + EXIT_TIMEOUT_MS + TASKKILL_TIMEOUT_MS))
+    }
+
+    fn track_reader(&self, reader: std::thread::JoinHandle<()>) {
+        let mut readers = self.readers.lock().unwrap_or_else(|error| error.into_inner());
+        let mut live = Vec::new();
+        for previous in readers.drain(..) {
+            if previous.is_finished() { let _ = previous.join(); }
+            else { live.push(previous); }
+        }
+        live.push(reader);
+        *readers = live;
+    }
+
+    fn begin_owned_shutdown(&self) {
+        let mut thread_slot = self.child_stop_thread.lock().unwrap_or_else(|error| error.into_inner());
+        let child = self.child.lock().unwrap_or_else(|error| error.into_inner()).clone();
+        let Some(child) = child else { return; };
+        if self.child_stop_started.swap(true, Ordering::SeqCst) { return; }
+        let failure = self.failure.clone();
+        let deadline = self.shutdown_deadline();
+        let thread = std::thread::spawn(move || {
+            let mut child = child.lock().unwrap_or_else(|error| error.into_inner());
+            if let Err(error) = stop_backend_child_until(&mut child, deadline) {
+                *failure.lock().unwrap_or_else(|error| error.into_inner()) = Some(error);
+            }
+        });
+        *thread_slot = Some(thread);
+    }
+
+    fn finish_owned_shutdown(&self) {
+        let deadline = self.shutdown_deadline();
+        self.begin_owned_shutdown();
+        let mut task = self.child_stop_thread.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(thread) = task.as_ref() {
+            while !thread.is_finished() && std::time::Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+            if thread.is_finished() {
+                if task.take().is_some_and(|thread| thread.join().is_err()) {
+                    *self.failure.lock().unwrap_or_else(|error| error.into_inner()) = Some("backend child shutdown task panicked".into());
+                }
+            } else {
+                *self.failure.lock().unwrap_or_else(|error| error.into_inner()) = Some("backend child shutdown exceeded its deadline".into());
+            }
+        }
+        drop(task);
+        let readers = std::mem::take(&mut *self.readers.lock().unwrap_or_else(|error| error.into_inner()));
+        for reader in readers {
+            while !reader.is_finished() && std::time::Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+            if reader.is_finished() { let _ = reader.join(); }
+            else {
+                self.readers.lock().unwrap_or_else(|error| error.into_inner()).push(reader);
+                *self.failure.lock().unwrap_or_else(|error| error.into_inner()) = Some("backend stdout did not close during shutdown".into());
+            }
+        }
+    }
+}
+
+struct BackendThreadGuard(Arc<BackendRunControl>);
+
+impl Drop for BackendThreadGuard {
+    fn drop(&mut self) {
+        self.0.stopping.store(true, Ordering::SeqCst);
+        self.0.requests.cancel();
+        self.0.finish_owned_shutdown();
+    }
+}
+
+pub struct DesktopBackendProcessHandle {
+    control: Arc<BackendRunControl>,
+    thread: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl DesktopBackendProcessHandle {
+    pub fn request_stop(&self) {
+        self.control.shutdown_deadline();
+        self.control.stopping.store(true, Ordering::SeqCst);
+        self.control.requests.cancel();
+        self.control.begin_owned_shutdown();
+    }
+
+    pub fn close(&self) -> Result<(), String> {
+        self.request_stop();
+        let mut thread = self.thread.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(handle) = thread.as_ref() else { return self.shutdown_result(); };
+        let deadline = self.control.shutdown_deadline() + Duration::from_millis(1000);
+        while !handle.is_finished() {
+            if std::time::Instant::now() >= deadline { return Err("desktop backend shutdown exceeded its deadline".into()); }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        thread.take().unwrap().join().map_err(|_| "desktop backend dispatcher panicked during shutdown".to_string())?;
+        self.shutdown_result()
+    }
+
+    fn shutdown_result(&self) -> Result<(), String> {
+        match self.control.failure.lock().unwrap_or_else(|error| error.into_inner()).clone() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
+fn desktop_backends() -> &'static std::sync::Mutex<Vec<Arc<DesktopBackendProcessHandle>>> {
+    static BACKENDS: std::sync::OnceLock<std::sync::Mutex<Vec<Arc<DesktopBackendProcessHandle>>>> = std::sync::OnceLock::new();
+    BACKENDS.get_or_init(Default::default)
+}
+
+pub fn shutdown_desktop_backends() -> Result<(), String> {
+    let backends = std::mem::take(&mut *desktop_backends().lock().unwrap_or_else(|error| error.into_inner()));
+    for backend in &backends { backend.request_stop(); }
+    let mut failures = Vec::new();
+    for backend in backends {
+        if let Err(error) = backend.close() {
+            failures.push(error);
+            desktop_backends().lock().unwrap_or_else(|error| error.into_inner()).push(backend);
+        }
+    }
+    if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
+}
+
+fn backend_process_handle(run: impl FnOnce(Arc<BackendRunControl>) + Send + 'static) -> Arc<DesktopBackendProcessHandle> {
+    let control = Arc::new(BackendRunControl::default());
+    let worker_control = control.clone();
+    let thread = std::thread::spawn(move || {
+        let _shutdown = BackendThreadGuard(worker_control.clone());
+        run(worker_control);
+    });
+    Arc::new(DesktopBackendProcessHandle { control, thread: std::sync::Mutex::new(Some(thread)) })
+}
+
+pub fn start_desktop_backend_process(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) -> Arc<DesktopBackendProcessHandle> {
+    let handle = backend_process_handle(move |control| backend_thread_controlled(cmd_rx, tx, control));
+    desktop_backends().lock().unwrap_or_else(|error| error.into_inner()).push(handle.clone());
+    handle
+}
+
+fn validate_command_attachments(http: &Http, command: &UiCmd) -> Result<(), String> {
+    let (session_id, files) = match command {
+        UiCmd::SendPrompt(session_id, _, files, ..)
+        | UiCmd::SteerNow(session_id, _, files, ..)
+        | UiCmd::GoalAndPrompt(session_id, _, files, ..)
+        | UiCmd::UndoTurn(session_id, _, _, files) => (session_id, files),
+        UiCmd::FlushLocalQueued(_, session_id, _, files, ..)
+        | UiCmd::SideChatSend(session_id, _, _, files, ..) => (session_id, files),
+        UiCmd::OccupiedConfirm(OccupiedRetry::Prompt { id, attachments, .. }, _)
+        | UiCmd::OccupiedConfirm(OccupiedRetry::Undo { id, attachments, .. }, _) => (id, attachments),
+        _ => return Ok(()),
+    };
+    validate_attachment_owners(http, session_id, files)
+}
+
+#[derive(Default)]
+struct PromptOptimizeWorker {
+    active: Option<PromptOptimizeJob>,
+    pending: Option<UiCmd>,
+    last_seq: u64,
+}
+
+struct PromptOptimizeJob {
+    session_id: String,
+    seq: u64,
+    cancellation: crate::packages::app_core::src::api::daemon::http::HttpCancellation,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl PromptOptimizeWorker {
+    fn cancel(&mut self) {
+        if let Some(job) = self.active.as_ref() {
+            job.cancellation.cancel();
+        }
+        if let Some(UiCmd::OptimizePrompt { cancellation, .. }) = self.pending.take() {
+            cancellation.cancel();
+        }
+    }
+
+    fn reap(&mut self, http: &Http, tx: &Sender<BackendMsg>) {
+        if let Some(job) = self.active.as_mut() {
+            if job.thread.as_ref().is_some_and(|thread| thread.is_finished()) {
+                if let Some(thread) = job.thread.take() {
+                    let _ = thread.join();
+                }
+            }
+        }
+        if self.active.as_ref().is_none_or(|job| job.thread.is_none()) {
+            if let Some(command) = self.pending.take() {
+                self.start(command, http, tx);
+            }
+        }
+    }
+
+    fn invalidate_for_command(&mut self, command: &UiCmd) {
+        let session_id = match self.pending.as_ref() {
+            Some(UiCmd::OptimizePrompt { session_id, .. }) => session_id,
+            _ => match self.active.as_ref() {
+                Some(job) => &job.session_id,
+                None => return,
+            },
+        };
+        let invalidate = match command {
+            UiCmd::OpenSession(id) => id != session_id,
+            UiCmd::NewSession(..)
+            | UiCmd::NewSessionIn(..)
+            | UiCmd::NewSessionWithText(..)
+            | UiCmd::NewSessionWithSkill(..)
+            | UiCmd::SwitchManagedWorkspace(..) => true,
+            UiCmd::DeleteSession(id, ..) | UiCmd::ArchiveSession(id) => id == session_id,
+            UiCmd::ArchiveSessions(ids) => ids.contains(session_id),
+            _ => false,
+        };
+        if invalidate {
+            self.cancel();
+        }
+    }
+
+    fn handle_command(&mut self, command: UiCmd, http: &Http, tx: &Sender<BackendMsg>) {
+        match command {
+            UiCmd::CancelOptimizePrompt(session_id, seq) => {
+                if let Some(job) = self.active.as_ref().filter(|job| job.seq == seq && job.session_id == session_id) {
+                    job.cancellation.cancel();
+                }
+                if matches!(self.pending.as_ref(), Some(UiCmd::OptimizePrompt { session_id: pending_id, seq: pending_seq, .. }) if pending_id == &session_id && *pending_seq == seq) {
+                    if let Some(UiCmd::OptimizePrompt { cancellation, .. }) = self.pending.take() {
+                        cancellation.cancel();
+                    }
+                }
+            }
+            command @ UiCmd::OptimizePrompt { .. } => {
+                let UiCmd::OptimizePrompt { seq, cancellation, .. } = &command else { unreachable!(); };
+                if *seq <= self.last_seq || cancellation.is_cancelled() {
+                    return;
+                }
+                self.last_seq = *seq;
+                self.cancel();
+                self.pending = Some(command);
+            }
+            _ => unreachable!("prompt optimizer received an unrelated command"),
+        }
+        self.reap(http, tx);
+    }
+
+    fn start(&mut self, command: UiCmd, http: &Http, tx: &Sender<BackendMsg>) {
+        match command {
+            UiCmd::OptimizePrompt { session_id, seq, text, recent_turns, timeout_ms, cancellation } => {
+                if cancellation.is_cancelled() {
+                    return;
+                }
+                let worker_http = http.clone();
+                let worker_tx = tx.clone();
+                let worker_session = session_id.clone();
+                let worker_cancellation = cancellation.clone();
+                let thread = std::thread::Builder::new().name("prompt-optimize".into()).spawn(move || {
+                    let result = (|| {
+                        let config = worker_http.request_timeout_cancellable(
+                            "GET", "/api/v1/config", None, 40, &worker_cancellation,
+                        )?;
+                        let optimizer = config.get("prompt_optimizer");
+                        let configured_timeout = optimizer
+                            .and_then(|value| value.get("timeout_ms"))
+                            .and_then(Value::as_u64);
+                        let effort = optimizer
+                            .and_then(|value| value.get("effort"))
+                            .and_then(Value::as_str);
+                        crate::packages::app_core::src::api::daemon::client::optimize_prompt(
+                            &worker_http,
+                            &worker_session,
+                            &text,
+                            if recent_turns.is_empty() { None } else { Some(recent_turns.as_slice()) },
+                            timeout_ms.or(configured_timeout),
+                            effort,
+                            Some(&worker_cancellation),
+                        )
+                    })();
+                    if worker_cancellation.is_cancelled() {
+                        return;
+                    }
+                    let message = match result {
+                        Ok(text) => BackendMsg::OptimizedPrompt(seq, worker_session, text),
+                        Err(error) => BackendMsg::OptimizeFailed(
+                            seq,
+                            worker_session,
+                            t(initial_locale(), "commands.optimize.failed").replace("{message}", &error),
+                        ),
+                    };
+                    let _ = worker_tx.send(message);
+                });
+                match thread {
+                    Ok(thread) => {
+                        self.active = Some(PromptOptimizeJob {
+                            session_id,
+                            seq,
+                            cancellation,
+                            thread: Some(thread),
+                        });
+                    }
+                    Err(error) => {
+                        let _ = tx.send(BackendMsg::OptimizeFailed(
+                            seq,
+                            session_id,
+                            t(initial_locale(), "commands.optimize.failed").replace("{message}", &error.to_string()),
+                        ));
+                    }
+                }
+            }
+            _ => unreachable!("prompt optimizer received an unrelated command"),
+        }
+    }
+}
+
+impl Drop for PromptOptimizeWorker {
+    fn drop(&mut self) {
+        self.cancel();
+        if let Some(mut job) = self.active.take() {
+            if let Some(thread) = job.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+}
+
+fn navigate_created_session(
+    http: &Http,
+    current: &mut Option<String>,
+    generation: &Arc<AtomicU64>,
+    tx: &SessionBackendSender,
+    navigation: Option<&SessionNavigationRequest>,
+    session_id: &str,
+) -> bool {
+    let mut apply = || {
+        *current = Some(session_id.to_string());
+        spawn_ws_for(http, generation, session_id, &tx.raw());
+        let message = BackendMsg::Created(session_id.to_string());
+        if let Some(navigation) = navigation {
+            let mut owner = navigation.owner.clone();
+            owner.session_id = session_id.to_string();
+            owner.agent_id = "main".into();
+            let _ = tx.raw().send(BackendMsg::Session(owner, Box::new(message)));
+        } else {
+            let _ = tx.raw().send(message);
+        }
+    };
+    match navigation {
+        Some(navigation) => navigation.commit(apply).is_some(),
+        None => { apply(); true }
+    }
+}
+
+fn submit_owned_interaction(http: &Http, tx: &SessionBackendSender, interaction_id: String, body: Value, failure_prefix: &str) {
+    let mut owner = tx.owner().cloned().unwrap_or_else(|| SessionMessageOwner::new("", ""));
+    owner.agent_id.clear();
+    let session_id = owner.session_id.clone();
+    let is_fixture = cfg!(debug_assertions) && interaction_id.starts_with("fixture-");
+    let feedback = body.get("feedback").and_then(Value::as_str).map(str::to_string);
+    let result = if session_id.is_empty() {
+        Err("interaction submission requires its captured session owner".to_string())
+    } else if is_fixture {
+        Ok(())
+    } else {
+        http.request("POST", &format!("/api/v1/sessions/{}/interactions/{}", url_escape_segment(&session_id), url_escape_segment(&interaction_id)), Some(body))
+            .map(|_| ()).or_else(|error| if is_already_resolved_error(&error) { Ok(()) } else { Err(error) })
+    };
+    let result = result.map_err(|error| format!("{failure_prefix}: {error}"));
+    let succeeded = result.is_ok();
+    let tx = SessionBackendSender::new(tx.raw(), Some(owner));
+    let _ = tx.send(BackendMsg::InteractionSettled(InteractionSubmissionReply { interaction_id, result, feedback }));
+    if succeeded && !is_fixture { spawn_poll_until_settled(http, &session_id, &tx); }
+}
+
 pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
+    backend_thread_controlled(cmd_rx, tx, Arc::new(BackendRunControl::default()));
+}
+
+fn backend_thread_controlled(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>, control: Arc<BackendRunControl>) {
+    let _shutdown = BackendThreadGuard(control.clone());
     start_update_checks(tx.clone());
-    let (http, mut child) = match external_server_connect() {
+    let (http, child) = match external_server_connect() {
         Some(Ok(http)) => (http, None),
         Some(Err(e)) => {
             let _ = tx.send(BackendMsg::Failed(e));
             return;
         }
-        None => match spawn_backend() {
+        None => match spawn_backend_controlled(Some(&control)) {
             Ok((http, spawned)) => {
+                http.attach_lifecycle(control.requests.clone());
                 let session_http = http.clone();
                 std::thread::spawn(move || continue_pending_sessions(session_http));
                 (http, Some(spawned))
@@ -37,6 +496,26 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
             }
         },
     };
+    backend_thread_connected_controlled(cmd_rx, tx, http, child, control);
+}
+
+fn backend_thread_connected(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>, http: Http, child: Option<Child>) {
+    backend_thread_connected_controlled(cmd_rx, tx, http, child, Arc::new(BackendRunControl::default()));
+}
+
+fn backend_thread_connected_controlled(
+    cmd_rx: Receiver<UiCmd>,
+    tx: Sender<BackendMsg>,
+    http: Http,
+    child: Option<Child>,
+    control: Arc<BackendRunControl>,
+) {
+    let _shutdown = BackendThreadGuard(control.clone());
+    *control.child.lock().unwrap_or_else(|error| error.into_inner()) = child.map(|child| Arc::new(std::sync::Mutex::new(child)));
+    if control.stopping.load(Ordering::SeqCst) { control.begin_owned_shutdown(); }
+    http.attach_lifecycle(control.requests.clone());
+    let _renderer_connection = crate::apps::desktop::src::renderer::lib::daemonConnection::DesktopDaemonConnection::attach(&http);
+    let _control_ws = WsControlWorker::start(http.clone(), tx.clone());
     let _ = tx.send(BackendMsg::Ready(http.addr.clone()));
     send_sessions(&http, &tx);
     if let Ok(meta) = http.request("GET", "/api/v1/meta", None) {
@@ -60,34 +539,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
             .and_then(Value::as_array)
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|m| {
-                        let id = pick_str(m, &["model", "id", "name"]);
-                        if id.is_empty() {
-                            return None;
-                        }
-                        let label = pick_str(m, &["display_name", "name", "model", "id"]);
-                        let efforts = m
-                            .get("support_efforts")
-                            .and_then(Value::as_array)
-                            .map(|a| {
-                                a.iter()
-                                    .filter_map(|e| e.as_str().map(|s| s.to_string()))
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default();
-                        let default_effort = m
-                            .get("default_effort")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        Some(ModelInfo {
-                            provider: pick_str(m, &["provider"]),
-                            id,
-                            label,
-                            efforts,
-                            default_effort,
-                        })
-                    })
+                    .filter_map(ModelInfo::from_api_value)
                     .collect()
             })
             .unwrap_or_default();
@@ -100,24 +552,47 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
     let super_generation = Arc::new(AtomicU64::new(0));
     let mut task_watches: std::collections::HashMap<(String, String, String), Arc<AtomicBool>> =
         std::collections::HashMap::new();
+    let mut prompt_optimizer = PromptOptimizeWorker::default();
     let mut last_refresh = std::time::Instant::now();
     loop {
+        if control.stopping.load(Ordering::SeqCst) { break; }
+        prompt_optimizer.reap(&http, &tx);
         if last_refresh.elapsed() >= Duration::from_secs(15) {
             send_sessions(&http, &tx);
             last_refresh = std::time::Instant::now();
         }
-        let cmd = match cmd_rx.recv_timeout(Duration::from_secs(1)) {
+        let cmd = match cmd_rx.recv_timeout(Duration::from_millis(100)) {
             Ok(cmd) => cmd,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                if let Some(child) = child.as_mut() {
-                    let _ = http.request("POST", "/api/v1/shutdown", Some(json!({})));
-                    let _ = child.kill();
-                }
                 break;
             }
         };
+        let (navigation, owner, cmd) = cmd.into_owned_command();
+        if matches!(&cmd, UiCmd::OpenSession(_) | UiCmd::ClearSession)
+            && navigation.as_ref().is_some_and(|request| !request.owner.is_live()) { continue; }
+        prompt_optimizer.invalidate_for_command(&cmd);
+        let owner = owner.or_else(|| navigation.as_ref().map(|request| request.owner.clone()))
+            .or_else(|| cmd.message_owner(current.as_deref()));
+        let tx = SessionBackendSender::new(tx.clone(), owner);
+        if let Err(error) = validate_command_attachments(&http, &cmd) {
+            let message = match &cmd {
+                UiCmd::FlushLocalQueued(entry, session, ..) => BackendMsg::LocalQueueFlushSettled(entry.clone(), session.clone(), false, error, false),
+                UiCmd::SideChatSend(..) => BackendMsg::SideStatus(error),
+                _ => BackendMsg::Failed(error),
+            };
+            let _ = tx.send(message);
+            continue;
+        }
         match cmd {
+            UiCmd::Navigate(..) | UiCmd::SessionOwned(..) => unreachable!("command scope must be unwrapped before dispatch"),
+            UiCmd::ClearSession => {
+                let mut clear = || {
+                    current = None;
+                    ws_generation.fetch_add(1, Ordering::SeqCst);
+                };
+                if let Some(navigation) = &navigation { navigation.commit(clear); } else { clear(); }
+            }
             UiCmd::OpenSession(id) => {
                 task_watches.retain(|(sid, _, _), flag| {
                     if sid == &id {
@@ -128,10 +603,9 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     }
                 });
                 let _ = tx.send(BackendMsg::Status(tr_fmt_named(initial_locale(), "已打开会话 {id}", &[("id", (id).to_string())])));
-                match fetch_turns_page(&http, &id) {
+                match fetch_reconcile_message(&http, &id, "main") {
                     Ok(page) => {
-                        current = Some(id.clone());
-                        let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        let _ = tx.send(page);
                     }
                     Err(e) => {
                         let _ = tx.send(BackendMsg::Failed(e));
@@ -140,12 +614,16 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 fetch_queued(&http, &id, &tx);
                 let agent_ids = discovered_agent_ids(&http, &id);
                 let _ = tx.send(BackendMsg::Agents(agent_ids.clone()));
-                spawn_ws_for_agent(&http, &ws_generation, &id, agent_ids, false, &tx);
+                let apply = || {
+                    current = Some(id.clone());
+                    spawn_ws_for_agent(&http, &ws_generation, &id, agent_ids, false, &tx);
+                };
+                if let Some(navigation) = &navigation { navigation.commit(apply); } else { apply(); }
             }
             UiCmd::OpenAgentView(id, agent_id) => {
-                match fetch_turns_page_for(&http, &id, &agent_id) {
-                    Ok(page) => {
-                        let _ = tx.send(BackendMsg::AgentPage(agent_id, page));
+                match fetch_reconcile_message(&http, &id, &agent_id) {
+                    Ok(message) => {
+                        let _ = tx.send(message);
                     }
                     Err(e) => {
                         let _ = tx.send(BackendMsg::Status(tr_fmt_named(initial_locale(), "加载 agent 记录失败: {e}", &[("e", (e).to_string())])));
@@ -155,7 +633,6 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
             UiCmd::NewSessionIn(root, swarm, tower, worktree_req) => {
                 match create_session(&http, &root, swarm, worktree_req.as_ref()) {
                     Ok(id) => {
-                        current = Some(id.clone());
                         if tower {
                             let _ = http.request(
                                 "POST",
@@ -163,8 +640,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                                 Some(json!({ "agent_config": { "tower_mode": true } })),
                             );
                         }
-                        spawn_ws_for(&http, &ws_generation, &id, &tx);
-                        let _ = tx.send(BackendMsg::Created(id));
+                        navigate_created_session(&http, &mut current, &ws_generation, &tx, navigation.as_ref(), &id);
+                        let tx = SessionBackendSender::session(&tx.raw(), &id, "main");
                         let _ = tx.send(BackendMsg::Turns(vec![]));
                         send_sessions(&http, &tx);
                     }
@@ -176,7 +653,6 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
             UiCmd::NewSession(swarm, tower, worktree_req) => {
                 match create_session(&http, "", swarm, worktree_req.as_ref()) {
                     Ok(id) => {
-                        current = Some(id.clone());
                         if tower {
                             let _ = http.request(
                                 "POST",
@@ -184,8 +660,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                                 Some(json!({ "agent_config": { "tower_mode": true } })),
                             );
                         }
-                        spawn_ws_for(&http, &ws_generation, &id, &tx);
-                        let _ = tx.send(BackendMsg::Created(id));
+                        navigate_created_session(&http, &mut current, &ws_generation, &tx, navigation.as_ref(), &id);
+                        let tx = SessionBackendSender::session(&tx.raw(), &id, "main");
                         let _ = tx.send(BackendMsg::Turns(vec![]));
                         send_sessions(&http, &tx);
                     }
@@ -267,7 +743,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
             UiCmd::OpenBrowserUrl(url) => {
                 let _ = tx.send(BackendMsg::OpenBrowserUrl(url));
             }
-            UiCmd::PickFiles => {
+            UiCmd::PickFiles(origin) => {
                 #[cfg(windows)]
                 {
                     let pick_title = t(initial_locale(), "dialog.pickFiles.title").replace('\'', "''");
@@ -279,7 +755,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                         use std::os::windows::process::CommandExt;
                         cmd.creation_flags(0x0800_0000);
                     }
-                    match cmd.output() {
+                    match run_owned_picker(cmd, &control) {
                         Ok(out) => {
                             let text = String::from_utf8_lossy(&out.stdout);
                             let paths: Vec<String> = text
@@ -288,17 +764,17 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                                 .filter(|l| !l.is_empty())
                                 .collect();
                             if !paths.is_empty() {
-                                let _ = tx.send(BackendMsg::FilesPickedCount(paths.len()));
+                                let _ = tx.send(BackendMsg::FilesPickedCount(origin.clone(), paths.len()));
                                 for path in paths {
                                     if std::path::Path::new(&path).is_dir() {
-                                        let _ = tx.send(BackendMsg::FolderDropped(path));
+                                        let _ = tx.send(BackendMsg::FolderDropped(origin.clone(), path));
                                     } else {
-                                        match upload_file(&http, &path) {
+                                        match upload_file(&http, &path, &origin) {
                                             Ok(file) => {
-                                                let _ = tx.send(BackendMsg::Uploaded(file));
+                                                let _ = tx.send(BackendMsg::Uploaded(file.origin.clone(), file));
                                             }
                                             Err(e) => {
-                                                let _ = tx.send(BackendMsg::UploadFailed(e));
+                                                let _ = tx.send(BackendMsg::UploadFailed(origin.clone(), e));
                                             }
                                         }
                                     }
@@ -332,6 +808,9 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                                     .unwrap_or("")
                                     .contains("REASON_BUSINESS_MEMBER");
                             let status = data.get("status").and_then(Value::as_i64);
+                            if matches!(data["kind"].as_str(), Some("ok") | Some("error")) {
+                                crate::apps::desktop::src::renderer::lib::feedbackReceipt::observe_native_feedback_account(&http, None, data["userInfo"]["userId"].as_str());
+                            }
                             let info = if data.get("kind").and_then(Value::as_str)
                                 == Some("error")
                             {
@@ -489,6 +968,31 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 };
                 let _ = tx.send(BackendMsg::ClientConfig(name, config));
             }
+            UiCmd::ResourceConfigFetch(name, client_version) => {
+                let path = format!(
+                    "/api/v1/resource-configs/{}?client_version={}",
+                    url_escape_segment(&name),
+                    url_escape_segment(&client_version)
+                );
+                let item = match http.request("GET", &path, None) {
+                    Ok(data) => data
+                        .get("item")
+                        .filter(|item| !item.is_null())
+                        .cloned(),
+                    Err(_) => None,
+                };
+                let _ = tx.send(BackendMsg::ResourceConfigItem(name, item));
+            }
+            UiCmd::ResourceConfigShown(name, id) => {
+                let path = format!(
+                    "/api/v1/resource-configs/{}/shown",
+                    url_escape_segment(&name)
+                );
+                let ok = http
+                    .request("POST", &path, Some(json!({ "id": id })))
+                    .is_ok();
+                let _ = tx.send(BackendMsg::ResourceConfigShown(name, id, ok));
+            }
             UiCmd::UiPrefRefresh {
                 legacy,
                 imported,
@@ -520,9 +1024,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 };
                 let _ = tx.send(BackendMsg::WorktreeLookup(path, value));
             }
-            UiCmd::NewSessionWithText(text, attachments, skills, swarm, tower, worktree_req) => match create_session(&http, "", swarm, worktree_req.as_ref()) {
+            UiCmd::NewSessionWithText(text, attachments, skills, swarm, tower, worktree_req) => match create_session_for_attachments(&http, &attachments, swarm, worktree_req.as_ref()) {
                 Ok(id) => {
-                    current = Some(id.clone());
                     if tower {
                         let _ = http.request(
                             "POST",
@@ -530,8 +1033,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                             Some(json!({ "agent_config": { "tower_mode": true } })),
                         );
                     }
-                    spawn_ws_for(&http, &ws_generation, &id, &tx);
-                    let _ = tx.send(BackendMsg::Created(id.clone()));
+                    navigate_created_session(&http, &mut current, &ws_generation, &tx, navigation.as_ref(), &id);
                     send_sessions(&http, &tx);
                     submit_prompt(&http, &id, &text, &attachments, &skills, swarm, tower, &tx, 1, None);
                     let _ = http.request(
@@ -547,7 +1049,6 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
             },
             UiCmd::NewSessionWithSkill(name, path, args, swarm, tower, worktree_req) => match create_session(&http, "", swarm, worktree_req.as_ref()) {
                 Ok(id) => {
-                    current = Some(id.clone());
                     if tower {
                         let _ = http.request(
                             "POST",
@@ -555,8 +1056,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                             Some(json!({ "agent_config": { "tower_mode": true } })),
                         );
                     }
-                    spawn_ws_for(&http, &ws_generation, &id, &tx);
-                    let _ = tx.send(BackendMsg::Created(id.clone()));
+                    navigate_created_session(&http, &mut current, &ws_generation, &tx, navigation.as_ref(), &id);
+                    let tx = SessionBackendSender::session(&tx.raw(), &id, "main");
                     send_sessions(&http, &tx);
                     let mut body = json!({ "prompt_id": promptId::newPromptId() });
                     if !path.is_empty() {
@@ -575,8 +1076,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     ) {
                         Ok(_) => {
                             let _ = tx.send(BackendMsg::Status("技能已激活".into()));
-                            if let Ok(page) = fetch_turns_page(&http, &id) {
-                                let _ = tx.send(BackendMsg::ReconcilePage(page));
+                            if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                                let _ = tx.send(page);
                             }
                         }
                         Err(e) => {
@@ -596,6 +1097,14 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 submit_prompt_for_queue_flush(
                     &http, &id, &text, &attachments, &skills, swarm, tower, &tx, &entry_id,
                 );
+            }
+            UiCmd::QueueAction(request) => {
+                let http_action = http.clone();
+                let tx_action = tx.clone();
+                std::thread::spawn(move || {
+                    let reply = execute_queue_action(&http_action, &request);
+                    let _ = tx_action.send(BackendMsg::QueueActionSettled(reply));
+                });
             }
             UiCmd::SteerQueued(id, prompt_ids) => {
                 match http.request(
@@ -626,14 +1135,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 fetch_queued(&http, &id, &tx);
             }
             UiCmd::AbortQueued(id, prompt_id) => {
-                match http.request_allow(
-                    "POST",
-                    &format!("/api/v1/sessions/{id}/prompts/{prompt_id}:abort"),
-                    None,
-                    40903,
-                ) {
-                    Ok(data) => {
-                        let aborted = data.get("aborted").and_then(Value::as_bool).unwrap_or(false);
+                match abort_queued_prompt(&http, &id, "main", &prompt_id) {
+                    Ok(aborted) => {
                         let _ = tx.send(BackendMsg::Status(
                             if aborted {
                                 "已取消排队任务".into()
@@ -765,8 +1268,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 ) {
                     Ok(_) => {
                         let _ = tx.send(BackendMsg::Undone(opener_text, attachments));
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                     }
                     Err((code, msg, details)) => {
@@ -789,16 +1292,16 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     }
                 }
             }
-            UiCmd::UploadFile(path) => {
+            UiCmd::UploadFile(path, origin) => {
                 if std::path::Path::new(&path).is_dir() {
-                    let _ = tx.send(BackendMsg::FolderDropped(path));
+                    let _ = tx.send(BackendMsg::FolderDropped(origin.clone(), path));
                 } else {
-                    match upload_file(&http, &path) {
+                    match upload_file(&http, &path, &origin) {
                         Ok(file) => {
-                            let _ = tx.send(BackendMsg::Uploaded(file));
+                            let _ = tx.send(BackendMsg::Uploaded(file.origin.clone(), file));
                         }
                         Err(e) => {
-                            let _ = tx.send(BackendMsg::UploadFailed(e));
+                            let _ = tx.send(BackendMsg::UploadFailed(origin.clone(), e));
                         }
                     }
                 }
@@ -833,8 +1336,10 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                                 &tx,
                             );
                             let _ = tx.send(BackendMsg::SideOpened(agent_id.clone()));
-                            if let Ok(page) = fetch_turns_page_for(&http, &id, &agent_id) {
-                                let _ = tx.send(BackendMsg::SidePage(page));
+                            let tx = SessionBackendSender::new(tx.raw(), Some(session_snapshot_owner(&id, &agent_id, "turns", true)));
+                            match fetch_turns_page_for(&http, &id, &agent_id) {
+                                Ok(page) => { let _ = tx.send(BackendMsg::SidePage(page)); }
+                                Err(error) => { let _ = tx.send(BackendMsg::SideStatus(error)); }
                             }
                         }
                     }
@@ -858,16 +1363,17 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     Some(json!({ "agent_id": agent_id })),
                 ) {
                     Ok(_) => {
-                        let _ = tx.send(BackendMsg::Status("已中断侧边生成".into()));
+                        let _ = tx.send(BackendMsg::SideStatus("已中断侧边生成".into()));
                     }
                     Err(e) => {
-                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "中断失败: {e}", &[("e", (e).to_string())])));
+                        let _ = tx.send(BackendMsg::SideStatus(tr_fmt_named(initial_locale(), "中断失败: {e}", &[("e", (e).to_string())])));
                     }
                 }
             }
             UiCmd::SideChatRefresh(id, agent_id) => {
-                if let Ok(page) = fetch_turns_page_for(&http, &id, &agent_id) {
-                    let _ = tx.send(BackendMsg::SidePage(page));
+                match fetch_turns_page_for(&http, &id, &agent_id) {
+                    Ok(page) => { let _ = tx.send(BackendMsg::SidePage(page)); }
+                    Err(error) => { let _ = tx.send(BackendMsg::SideStatus(error)); }
                 }
             }
             UiCmd::MentionSuggest(root, query, gen) => {
@@ -965,8 +1471,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                         if let Ok(rows) = fetch_operation_rows(&http, &id) {
                             let _ = tx.send(BackendMsg::Operations(rows));
                         }
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                     }
                     Err(e) => {
@@ -991,8 +1497,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                         if let Ok(rows) = fetch_operation_rows(&http, &id) {
                             let _ = tx.send(BackendMsg::Operations(rows));
                         }
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                     }
                     Err(e) => {
@@ -1031,8 +1537,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 ) {
                     Ok(_) => {
                         let _ = tx.send(BackendMsg::Status("已接管会话锁".into()));
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                         fetch_queued(&http, &id, &tx);
                         spawn_ws_for(&http, &ws_generation, &id, &tx);
@@ -1100,8 +1606,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                             match http.request_detailed_retry("POST", &path, Some(body)) {
                                 Ok(_) => {
                                     let _ = tx.send(BackendMsg::Status("压缩已提交…".into()));
-                                    if let Ok(page) = fetch_turns_page(&http, &id) {
-                                        let _ = tx.send(BackendMsg::ReconcilePage(page));
+                                    if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                                        let _ = tx.send(page);
                                     }
                                 }
                                 Err((code, msg, details)) => {
@@ -1138,8 +1644,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                             ) {
                                 Ok(_) => {
                                     let _ = tx.send(BackendMsg::Undone(opener_text, attachments));
-                                    if let Ok(page) = fetch_turns_page(&http, &id) {
-                                        let _ = tx.send(BackendMsg::ReconcilePage(page));
+                                    if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                                        let _ = tx.send(page);
                                     }
                                 }
                                 Err((code, msg, details)) => {
@@ -1187,8 +1693,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                             ) {
                                 Ok(_) => {
                                     let _ = tx.send(BackendMsg::Status("技能已激活".into()));
-                                    if let Ok(page) = fetch_turns_page(&http, &id) {
-                                        let _ = tx.send(BackendMsg::ReconcilePage(page));
+                                    if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                                        let _ = tx.send(page);
                                     }
                                 }
                                 Err((code, msg, details)) => {
@@ -1551,10 +2057,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     Ok(data) => match data.get("id").and_then(Value::as_str) {
                         Some(id) => {
                             let id = id.to_string();
-                            current = Some(id.clone());
-                            spawn_ws_for(&http, &ws_generation, &id, &tx);
-                            let _ = tx.send(BackendMsg::Created(id));
-                            let _ = tx.send(BackendMsg::Turns(vec![]));
+                            navigate_created_session(&http, &mut current, &ws_generation, &tx, navigation.as_ref(), &id);
+                            let _ = SessionBackendSender::session(&tx.raw(), &id, "main").send(BackendMsg::Turns(vec![]));
                             send_sessions(&http, &tx);
                         }
                         None => {
@@ -1699,30 +2203,36 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     }
                 }
             }
-            UiCmd::SubmitFeedback(content, include_session, category) => {
-                let mut body = json!({
-                    "kind": "global",
-                    "source": "user_menu",
-                    "category": category,
-                    "content": content,
-                    "client": "desktop",
-                });
-                if include_session {
-                    if let Some(sid) = &current {
-                        body["session_id"] = Value::String(sid.clone());
-                    }
-                }
-                match http.request("POST", "/api/v1/feedback", Some(body)) {
-                    Ok(data) => {
-                        if let Some(fid) = data.get("feedback_id").and_then(Value::as_i64) {
-                            let _ = tx.send(BackendMsg::FeedbackCreated(fid));
+            UiCmd::SubmitFeedback(request, content, include_session, category) => {
+                let http = http.clone();
+                let tx = tx.raw();
+                let session = request.target.session_id().map(str::to_string);
+                let locale = initial_locale();
+                std::thread::spawn(move || {
+                    use crate::apps::desktop::src::renderer::lib::feedbackReceipt::{submit_native_feedback_with_identity, FeedbackAttachment};
+                    let result = (|| {
+                        request.cancel.cancellation().check()?;
+                        if !matches!(request.target, NativeFeedbackTarget::Global { .. }) { return Err("Invalid global feedback target".to_string()); }
+                        if include_session && session.as_deref().is_some_and(|session| http.host_router.ownerOf(session) != request.host_id) {
+                            return Err("Feedback session owner changed".to_string());
                         }
-                        let _ = tx.send(BackendMsg::Status("反馈已提交".into()));
+                        let mut body = json!({
+                            "kind": "global", "source": "user_menu", "category": category,
+                            "content": content, "client": "desktop", "upload_logs": false,
+                            "upload_session": include_session && session.is_some(),
+                        });
+                        let mut attachments = Vec::new();
+                        if let Some(session) = session.as_ref().filter(|_| include_session) {
+                            body["session_id"] = json!(session);
+                            attachments.push(FeedbackAttachment::Session { session_id: session.clone() });
+                        }
+                        submit_native_feedback_with_identity(http.clone(), body, attachments, session, true, locale, request.cancel.clone()).map(|(id, _)| id)
+                    })();
+                    match result {
+                        Ok(id) => { request.bind_receipt(&http, id); let _ = tx.send(BackendMsg::FeedbackCreated(request, id)); }
+                        Err(error) => { let _ = tx.send(BackendMsg::FeedbackFailed(request, false, error)); }
                     }
-                    Err(e) => {
-                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "提交反馈失败: {e}", &[("e", (e).to_string())])));
-                    }
-                }
+                });
             }
             UiCmd::FetchComposerSkills(id) => {
                 match http.request("GET", &format!("/api/v1/sessions/{id}/skills"), None) {
@@ -1754,26 +2264,13 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     Err(_) => {}
                 }
             }
-            UiCmd::FetchMedia(encoded_id) => {
-                let path = match encoded_id.strip_prefix("s:") {
-                    Some(fid) => match &current {
-                        Some(sid) => format!("/api/v1/sessions/{sid}/media/{fid}"),
-                        None => format!("/api/v1/files/{encoded_id}"),
-                    },
-                    None => format!("/api/v1/files/{encoded_id}"),
-                };
-                match http.request_bytes(&path) {
+            UiCmd::FetchMedia(file_id, origin) => {
+                let encoded_id = origin.media_key(&file_id);
+                let result = attachment_media_path(&http, &origin, &file_id).and_then(|path| http.request_bytes(&path));
+                match result {
                     Ok(bytes) => {
-                        let safe: String = encoded_id
-                            .chars()
-                            .map(|c| {
-                                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                                    c
-                                } else {
-                                    '_'
-                                }
-                            })
-                            .collect();
+                        use sha2::{Digest, Sha256};
+                        let safe = format!("{:x}", Sha256::digest(encoded_id.as_bytes()));
                         let dir = kimi_home().join("media-cache");
                         let dest = dir.join(safe);
                         match std::fs::create_dir_all(&dir)
@@ -1895,8 +2392,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 match http.request("POST", &format!("/api/v1/sessions/{id}:init"), Some(json!({}))) {
                     Ok(_) => {
                         let _ = tx.send(BackendMsg::Status(t(initial_locale(), "commands.init.done").to_string()));
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                     }
                     Err(e) => {
@@ -1904,39 +2401,57 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     }
                 }
             }
-            UiCmd::OptimizePrompt(id, text, recent_turns) => {
-                let mut body = json!({ "text": text });
-                if !recent_turns.is_empty() {
-                    body["recent_turns"] = Value::Array(
-                        recent_turns.into_iter().map(Value::String).collect(),
-                    );
-                }
-                match http.request("POST", &format!("/api/v1/sessions/{id}:optimize"), Some(body)) {
-                    Ok(data) => {
-                        let prompt = data
-                            .get("prompt")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        if !prompt.is_empty() {
-                            let _ = tx.send(BackendMsg::OptimizedPrompt(prompt));
-                        }
+            command @ (UiCmd::OptimizePrompt { .. } | UiCmd::CancelOptimizePrompt(..)) => {
+                prompt_optimizer.handle_command(command, &http, &tx);
+            }
+            UiCmd::OptimizeGoal(id, objective, completion_criterion, answers, seq) => {
+                match crate::packages::app_core::src::api::daemon::client::optimize_goal(
+                    &http,
+                    &id,
+                    &objective,
+                    completion_criterion.as_deref(),
+                    answers.as_deref(),
+                    None,
+                    None,
+                ) {
+                    Ok(res) => {
+                        let _ = tx.send(BackendMsg::GoalOptimizeResult(seq, id, res));
                     }
                     Err(e) => {
-                        let msg = t(initial_locale(), "commands.optimize.failed").replace("{message}", &e);
-                        let _ = tx.send(BackendMsg::OptimizeFailed(msg));
+                        let code = e
+                            .strip_prefix("api code ")
+                            .and_then(|rest| rest.split(':').next())
+                            .and_then(|num| num.trim().parse::<i64>().ok());
+                        let _ = tx.send(BackendMsg::GoalOptimizeFailed(seq, code, e));
                     }
                 }
             }
-            UiCmd::ScreenshotAttach => {
-                match capture_screenshot_full()
-                    .and_then(|path| upload_file(&http, &path.to_string_lossy()))
-                {
-                    Ok(file) => {
-                        let _ = tx.send(BackendMsg::Uploaded(file));
+            UiCmd::EditSessionGoal(id, objective, completion_criterion) => {
+                let res = crate::packages::app_core::src::api::daemon::client::edit_session_goal(
+                    &http,
+                    &id,
+                    &objective,
+                    completion_criterion.as_deref(),
+                );
+                match &res {
+                    Ok(_) => {
+                        let _ = tx.send(BackendMsg::Status(t(initial_locale(), "status.goalEditSave").to_string()));
                     }
                     Err(e) => {
-                        let _ = tx.send(BackendMsg::UploadFailed(e));
+                        let _ = tx.send(BackendMsg::Failed(e.clone()));
+                    }
+                }
+                let _ = tx.send(BackendMsg::GoalEdited(res));
+            }
+            UiCmd::ScreenshotAttach(origin) => {
+                match capture_screenshot_full()
+                    .and_then(|path| upload_file(&http, &path.to_string_lossy(), &origin))
+                {
+                    Ok(file) => {
+                        let _ = tx.send(BackendMsg::Uploaded(file.origin.clone(), file));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BackendMsg::UploadFailed(origin.clone(), e));
                     }
                 }
             }
@@ -1964,15 +2479,15 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     }
                 }
             }
-            UiCmd::ScreenshotAttachRegion(x, y, w, h) => {
+            UiCmd::ScreenshotAttachRegion(x, y, w, h, origin) => {
                 match capture_screenshot_region(x, y, w, h)
-                    .and_then(|path| upload_file(&http, &path.to_string_lossy()))
+                    .and_then(|path| upload_file(&http, &path.to_string_lossy(), &origin))
                 {
                     Ok(file) => {
-                        let _ = tx.send(BackendMsg::Uploaded(file));
+                        let _ = tx.send(BackendMsg::Uploaded(file.origin.clone(), file));
                     }
                     Err(e) => {
-                        let _ = tx.send(BackendMsg::UploadFailed(e));
+                        let _ = tx.send(BackendMsg::UploadFailed(origin.clone(), e));
                     }
                 }
             }
@@ -2073,28 +2588,49 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     }
                 }
             }
+            UiCmd::SessionAdminFetch(request, query) => {
+                let http = http.clone();
+                let tx = tx.raw();
+                std::thread::spawn(move || {
+                    let result = if request.scope == http.addr {
+                        fetch_session_admin_page(&http, &query)
+                    } else { Err("session admin backend changed before page fetch".into()) };
+                    let _ = tx.send(BackendMsg::SessionAdminPage(request, result));
+                });
+            }
+            UiCmd::SessionAdminSelectAll(request, query) => {
+                let http = http.clone();
+                let tx = tx.raw();
+                std::thread::spawn(move || {
+                    use crate::packages::app_client::src::client::useSessionAdmin::{collect_session_admin_ids, DesktopSessionAdminApi};
+                    let result = if request.scope == http.addr {
+                        collect_session_admin_ids(&DesktopSessionAdminApi { http }, &query)
+                    } else { Err("session admin backend changed before selection fetch".into()) };
+                    let _ = tx.send(BackendMsg::SessionAdminIds(request, result));
+                });
+            }
+            UiCmd::SessionAdminRun(request, archived, ids) => {
+                let http = http.clone();
+                let tx = tx.raw();
+                std::thread::spawn(move || {
+                    let result = if request.scope != http.addr {
+                        Err("session admin backend changed before batch action".into())
+                    } else if ids.is_empty() {
+                        Err("session admin batch requires at least one id".into())
+                    } else if archived { archive_sessions(&http, &ids) } else { restore_sessions(&http, &ids) };
+                    let refresh = result.as_ref().is_ok_and(|data| data.get("succeeded").and_then(Value::as_u64).unwrap_or(0) > 0);
+                    let _ = tx.send(BackendMsg::SessionAdminAction(request, result));
+                    if refresh { send_sessions(&http, &tx); }
+                });
+            }
             UiCmd::ArchiveSessions(ids) => {
                 if ids.is_empty() {
                     let _ = tx.send(BackendMsg::Status(batch_result_status(&json!({}), "归档")));
                     continue;
                 }
-                let router = http.host_router.clone();
-                let http_batch = http.clone();
-                for chunk in ids.chunks(5000) {
-                    match router.batchByHost(chunk, |_, group| {
-                        http_batch.request(
-                            "POST",
-                            "/api/v1/sessions:archive",
-                            Some(json!({ "ids": group })),
-                        )
-                    }) {
-                        Ok(data) => {
-                            let _ = tx.send(BackendMsg::Status(batch_result_status(&data, "归档")));
-                        }
-                        Err(e) => {
-                            let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "批量归档失败: {e}", &[("e", (e).to_string())])));
-                        }
-                    }
+                match archive_sessions(&http, &ids) {
+                    Ok(data) => { let _ = tx.send(BackendMsg::Status(batch_result_status(&data, "归档"))); }
+                    Err(error) => { let _ = tx.send(BackendMsg::Failed(error)); }
                 }
                 send_sessions(&http, &tx);
                 {
@@ -2116,23 +2652,9 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     let _ = tx.send(BackendMsg::Status(batch_result_status(&json!({}), "恢复")));
                     continue;
                 }
-                let router = http.host_router.clone();
-                let http_batch = http.clone();
-                for chunk in ids.chunks(5000) {
-                    match router.batchByHost(chunk, |_, group| {
-                        http_batch.request(
-                            "POST",
-                            "/api/v1/sessions:restore",
-                            Some(json!({ "ids": group })),
-                        )
-                    }) {
-                        Ok(data) => {
-                            let _ = tx.send(BackendMsg::Status(batch_result_status(&data, "恢复")));
-                        }
-                        Err(e) => {
-                            let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "批量恢复失败: {e}", &[("e", (e).to_string())])));
-                        }
-                    }
+                match restore_sessions(&http, &ids) {
+                    Ok(data) => { let _ = tx.send(BackendMsg::Status(batch_result_status(&data, "恢复"))); }
+                    Err(error) => { let _ = tx.send(BackendMsg::Failed(error)); }
                 }
                 send_sessions(&http, &tx);
                 {
@@ -2152,8 +2674,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
             UiCmd::ReloadSession(id) => {
                 match http.request("POST", &format!("/api/v1/sessions/{id}:reload"), Some(json!({}))) {
                     Ok(_) => {
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                         fetch_queued(&http, &id, &tx);
                     }
@@ -2172,7 +2694,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     );
                 });
             }
-            UiCmd::FetchContextItem(id, agent_id, item_id) => {
+            UiCmd::FetchContextItemRequest(_, id, agent_id, item_id) => {
                 match http.request(
                     "GET",
                     &format!(
@@ -2247,77 +2769,106 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 }
             }
             UiCmd::FeedbackUpdate(feedback_id, body) => {
-                match http.request("PATCH", &format!("/api/v1/feedback/{feedback_id}"), Some(body)) {
-                    Ok(_) => {
-                        let _ = tx.send(BackendMsg::Status("反馈已更新".into()));
+                let http = http.clone();
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    match crate::apps::desktop::src::renderer::lib::feedbackReceipt::update_native_feedback(&http, feedback_id, body) {
+                        Ok(()) => { let _ = tx.send(BackendMsg::Status("反馈已更新".into())); }
+                        Err(error) => { let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "更新反馈失败: {e}", &[("e", error)]))); }
                     }
-                    Err(e) => {
-                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "更新反馈失败: {e}", &[("e", (e).to_string())])));
-                    }
-                }
+                });
             }
             UiCmd::FeedbackUploadSession(feedback_id, session_id) => {
-                match http.request(
-                    "POST",
-                    &format!("/api/v1/feedback/{feedback_id}/attachments/session"),
-                    Some(json!({ "session_id": session_id })),
-                ) {
-                    Ok(_) => {
-                        let _ = tx.send(BackendMsg::Status("会话附件已上传".into()));
+                let http = http.clone();
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    use crate::apps::desktop::src::renderer::lib::feedbackReceipt::{upload_native_feedback_attachments, FeedbackAttachment};
+                    if let Err(error) = upload_native_feedback_attachments(&http, feedback_id, vec![FeedbackAttachment::Session { session_id }]) {
+                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "上传会话附件失败: {e}", &[("e", error)])));
                     }
-                    Err(e) => {
-                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "上传会话附件失败: {e}", &[("e", (e).to_string())])));
-                    }
-                }
+                });
             }
             UiCmd::FeedbackUploadFile(feedback_id, kind, path) => {
-                let result = std::fs::read(&path)
-                    .map_err(|e| tr_fmt_named(initial_locale(), "读取附件失败: {e}", &[("e", (e).to_string())]))
-                    .map(|bytes| (bytes.len(), bytes))
-                    .and_then(|(_len, bytes)| {
-                        let filename = Path::new(&path)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "upload".to_string());
-                        http.request_multipart(
-                            &format!("/api/v1/feedback/{feedback_id}/attachments?kind={kind}"),
-                            "file",
-                            &filename,
-                            guess_media_type(&path),
-                            &bytes,
-                        )
-                    });
-                match result {
-                    Ok(_) => {
-                        let _ = tx.send(BackendMsg::Status("反馈附件已上传".into()));
-                    }
-                    Err(e) => {
-                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "上传反馈附件失败: {e}", &[("e", (e).to_string())])));
-                    }
-                }
+                let http = http.clone();
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    use crate::apps::desktop::src::renderer::lib::feedbackReceipt::{upload_native_feedback_attachments, FeedbackAttachment};
+                    let result = (|| {
+                        if kind != "media" && kind != "diagnostics" { return Err("Unsupported feedback attachment kind".to_string()); }
+                        let size = std::fs::metadata(&path).map_err(|error| error.to_string())?.len();
+                        let mime = crate::apps::desktop::src::renderer::components::feedback::feedbackMedia::native_feedback_mime(&path);
+                        if kind == "media" && !(mime.starts_with("image/") || mime.starts_with("video/")) { return Err("Unsupported feedback media attachment type".to_string()); }
+                        if size == 0 { return Err("Feedback attachment is empty".to_string()); }
+                        if size > 100 * 1024 * 1024 || kind == "media" && mime.starts_with("image/") && size > 10 * 1024 * 1024 { return Err("Feedback attachment is too large".to_string()); }
+                        let name = Path::new(&path).file_name().ok_or("Feedback attachment has no file name")?.to_string_lossy().into_owned();
+                        let file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
+                        let mut bytes = Vec::with_capacity(size as usize);
+                        std::io::Read::read_to_end(&mut std::io::Read::take(file, size.saturating_add(1)), &mut bytes).map_err(|error| error.to_string())?;
+                        if bytes.len() as u64 != size { return Err("Feedback attachment changed while reading".to_string()); }
+                        let attachment = if kind == "diagnostics" { FeedbackAttachment::DiagnosticsFile { name, bytes } } else { FeedbackAttachment::Media { name, mime: mime.into(), bytes } };
+                        upload_native_feedback_attachments(&http, feedback_id, vec![attachment])
+                    })();
+                    if let Err(error) = result { let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "上传反馈附件失败: {e}", &[("e", error)]))); }
+                });
             }
-            UiCmd::TurnFeedback(session_id, turn_id, reply_id, rating) => {
-                match http.request(
-                    "POST",
-                    "/api/v1/feedback",
-                    Some(json!({
-                        "kind": "turn",
-                        "session_id": session_id,
-                        "turn_id": turn_id,
-                        "reply_id": reply_id,
-                        "rating": rating,
-                        "client": "desktop",
-                    })),
-                ) {
-                    Ok(data) => {
-                        if let Some(fid) = data.get("feedback_id").and_then(Value::as_i64) {
-                            let _ = tx.send(BackendMsg::FeedbackCreated(fid));
+            UiCmd::TurnFeedback(request) => {
+                let http = http.clone();
+                let tx = tx.raw();
+                let locale = initial_locale();
+                std::thread::spawn(move || {
+                    use crate::apps::desktop::src::renderer::lib::feedbackReceipt::{cancel_native_feedback_receipt, submit_native_feedback_with_identity, update_native_feedback};
+                    let mut previous_cancelled = false;
+                    let result = (|| -> Result<Option<i64>, String> {
+                        request.cancel.cancellation().check()?;
+                        let NativeFeedbackTarget::Turn { session_id, turn_id, reply_id } = &request.target else {
+                            return Err("Invalid turn feedback target".to_string());
+                        };
+                        if http.host_router.ownerOf(session_id) != request.host_id { return Err("Feedback session owner changed".to_string()); }
+                        match &request.action {
+                            NativeFeedbackAction::Rating { previous_id, cancel_only } => {
+                                if let Some(feedback_id) = previous_id {
+                                    let cancel_http = http.clone();
+                                    let feedback_id = *feedback_id;
+                                    let _cancellation = request.cancel.on_abort(Arc::new(move || cancel_native_feedback_receipt(&cancel_http, feedback_id)));
+                                    update_native_feedback(&http, feedback_id, json!({ "kind": "cancel" }))?;
+                                    previous_cancelled = true;
+                                }
+                                request.cancel.cancellation().check()?;
+                                if *cancel_only { return Ok(None); }
+                                let body = json!({ "kind": "turn", "session_id": session_id, "turn_id": turn_id,
+                                    "reply_id": reply_id, "rating": request.rating, "client": "desktop" });
+                                submit_native_feedback_with_identity(http.clone(), body, Vec::new(), Some(session_id.clone()), false, locale, request.cancel.clone())
+                                    .map(|(id, _)| Some(id))
+                            }
+                            NativeFeedbackAction::Details { feedback_id, body } => {
+                                let cancel_http = http.clone();
+                                let feedback_id = *feedback_id;
+                                let _cancellation = request.cancel.on_abort(Arc::new(move || cancel_native_feedback_receipt(&cancel_http, feedback_id)));
+                                update_native_feedback(&http, feedback_id, body.clone())?;
+                                request.cancel.cancellation().check()?;
+                                Ok(None)
+                            }
+                            NativeFeedbackAction::Global => Err("Invalid turn feedback action".to_string()),
+                        }
+                    })();
+                    match result {
+                        Ok(Some(id)) => { request.bind_receipt(&http, id); let _ = tx.send(BackendMsg::FeedbackCreated(request, id)); }
+                        Ok(None) => {
+                            let cancelled = matches!(request.action, NativeFeedbackAction::Rating { cancel_only: true, .. });
+                            if let NativeFeedbackAction::Details { feedback_id, .. } = &request.action { request.bind_receipt(&http, *feedback_id); }
+                            let _ = tx.send(BackendMsg::FeedbackUpdated(request, cancelled));
+                        }
+                        Err(error) => {
+                            let previous_id = match &request.action {
+                                NativeFeedbackAction::Details { feedback_id, .. } => Some(*feedback_id),
+                                NativeFeedbackAction::Rating { previous_id, .. } if !previous_cancelled => *previous_id,
+                                _ => None,
+                            };
+                            if let Some(id) = previous_id { request.bind_receipt(&http, id); }
+                            let _ = tx.send(BackendMsg::FeedbackFailed(request, previous_cancelled, error));
                         }
                     }
-                    Err(e) => {
-                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "回合反馈失败: {e}", &[("e", (e).to_string())])));
-                    }
-                }
+                });
             }
             UiCmd::SetAgentConfig(id, agent_config) => {
                 match http.request(
@@ -2396,8 +2947,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     Some(body),
                 ) {
                     Ok(_) => {
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                     }
                     Err(e) => {
@@ -2425,8 +2976,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 ) {
                     Ok(_) => {
                         let _ = tx.send(BackendMsg::Status("技能已激活".into()));
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                     }
                     Err((code, msg, details)) => {
@@ -2466,8 +3017,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                         if let Ok(rows) = fetch_operation_rows(&http, &id) {
                             let _ = tx.send(BackendMsg::Operations(rows));
                         }
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                     }
                     Err(e) => {
@@ -2995,71 +3546,20 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     }
                 }
             }
-            UiCmd::FetchWorkspaceTrust(root) => {
+            UiCmd::FetchWorkspaceTrust(request) => {
                 let http_t = http.clone();
                 let tx_t = tx.clone();
                 std::thread::spawn(move || {
-                    let result = (|| -> Result<bool, String> {
-                        let id = resolve_workspace_id(&http_t, &root)
-                            .ok_or_else(|| "找不到对应的工作区".to_string())?;
-                        let data = http_t.request(
-                            "GET",
-                            &format!(
-                                "/api/v1/workspaces/{}/trust",
-                                url_escape_segment(&id)
-                            ),
-                            None,
-                        )?;
-                        data.get("trusted")
-                            .and_then(Value::as_bool)
-                            .ok_or_else(|| "信任状态响应缺少 trusted 字段".to_string())
-                    })();
-                    match result {
-                        Ok(trusted) => {
-                            let _ =
-                                tx_t.send(BackendMsg::WorkspaceTrust(root, Some(trusted), None));
-                        }
-                        Err(e) => {
-                            let _ = tx_t.send(BackendMsg::WorkspaceTrust(root, None, Some(e)));
-                        }
-                    }
+                    let reply = execute_workspace_trust(&http_t, request, None);
+                    let _ = tx_t.send(BackendMsg::WorkspaceTrust(reply));
                 });
             }
-            UiCmd::SetWorkspaceTrust(root, workspace_id, trusted) => {
+            UiCmd::SetWorkspaceTrust(request, trusted) => {
                 let http_t = http.clone();
                 let tx_t = tx.clone();
                 std::thread::spawn(move || {
-                    let result = (|| -> Result<bool, String> {
-                        let id = workspace_id
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| resolve_workspace_id(&http_t, &root))
-                            .ok_or_else(|| "找不到对应的工作区".to_string())?;
-                        let path = if trusted {
-                            format!(
-                                "/api/v1/workspaces/{}/trust",
-                                url_escape_segment(&id)
-                            )
-                        } else {
-                            format!(
-                                "/api/v1/workspaces/{}/untrust",
-                                url_escape_segment(&id)
-                            )
-                        };
-                        let data = http_t.request("POST", &path, Some(json!({})))?;
-                        Ok(data
-                            .get("trusted")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(trusted))
-                    })();
-                    match result {
-                        Ok(value) => {
-                            let _ =
-                                tx_t.send(BackendMsg::WorkspaceTrust(root, Some(value), None));
-                        }
-                        Err(e) => {
-                            let _ = tx_t.send(BackendMsg::WorkspaceTrust(root, None, Some(e)));
-                        }
-                    }
+                    let reply = execute_workspace_trust(&http_t, request, Some(trusted));
+                    let _ = tx_t.send(BackendMsg::WorkspaceTrust(reply));
                 });
             }
             UiCmd::RemoteSetEnabled(enabled) => {
@@ -3291,6 +3791,10 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 });
             }
             UiCmd::SettingsFetch(section) => {
+                if section == "sessionAdmin" {
+                    let _ = tx.raw().send(BackendMsg::SettingsData(section, json!({})));
+                    continue;
+                }
                 // Fetch on a side thread: some upstream-backed sections
                 // (oauth userinfo/usage) can take tens of seconds and must
                 // not block the backend command loop.
@@ -3349,7 +3853,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     }
                 }
             }
-            UiCmd::RefreshContext(id, agent_id, roles, offset, count, append) => {
+            UiCmd::RefreshContextRequest(_, id, agent_id, roles, offset, count, append) => {
                 match fetch_context_data(&http, &id, &agent_id, &roles, offset, count) {
                     Ok((summary, tools, rows, total, has_more)) => {
                         let _ = tx.send(BackendMsg::ContextData(summary, tools, rows, total, has_more, append));
@@ -3370,8 +3874,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 match http.request_detailed_retry("POST", &path, Some(body)) {
                     Ok(_) => {
                         let _ = tx.send(BackendMsg::Status("压缩已提交…".into()));
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                     }
                     Err((code, msg, details)) => {
@@ -3403,8 +3907,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 match http.request_detailed_retry("POST", &path, Some(body)) {
                     Ok(_) => {
                         let _ = tx.send(BackendMsg::Status("压缩已提交…".into()));
-                        if let Ok(page) = fetch_turns_page(&http, &id) {
-                            let _ = tx.send(BackendMsg::ReconcilePage(page));
+                        if let Ok(page) = fetch_reconcile_message(&http, &id, "main") {
+                            let _ = tx.send(page);
                         }
                     }
                     Err((code, msg, details)) => {
@@ -3597,13 +4101,9 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 }
             }
             UiCmd::ArchiveSession(id) => {
-                match http.request(
-                    "POST",
-                    "/api/v1/sessions/:archive",
-                    Some(json!({ "ids": [id] })),
-                ) {
-                    Ok(data) => {
-                        let _ = tx.send(BackendMsg::Status(batch_result_status(&data, "归档")));
+                match archive_session(&http, &id) {
+                    Ok(_) => {
+                        let _ = tx.send(BackendMsg::Status(batch_result_status(&json!({ "succeeded": 1, "failed": 0 }), "归档")));
                         send_sessions(&http, &tx);
                     }
                     Err(e) => {
@@ -3612,13 +4112,9 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 }
             }
             UiCmd::RestoreSession(id) => {
-                match http.request(
-                    "POST",
-                    "/api/v1/sessions/:restore",
-                    Some(json!({ "ids": [id] })),
-                ) {
-                    Ok(data) => {
-                        let _ = tx.send(BackendMsg::Status(batch_result_status(&data, "恢复")));
+                match restore_session(&http, &id) {
+                    Ok(_) => {
+                        let _ = tx.send(BackendMsg::Status(batch_result_status(&json!({ "succeeded": 1, "failed": 0 }), "恢复")));
                         send_sessions(&http, &tx);
                     }
                     Err(e) => {
@@ -3632,9 +4128,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                         if let Some(new_id) =
                             data.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| s.to_string())
                         {
-                            current = Some(new_id.clone());
-                            spawn_ws_for(&http, &ws_generation, &new_id, &tx);
-                            let _ = tx.send(BackendMsg::Created(new_id));
+                            navigate_created_session(&http, &mut current, &ws_generation, &tx, navigation.as_ref(), &new_id);
+                            let tx = SessionBackendSender::session(&tx.raw(), &new_id, "main");
                             let _ = tx.send(BackendMsg::Status("已分叉".into()));
                         } else {
                             let _ = tx.send(BackendMsg::Failed(
@@ -3659,9 +4154,8 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                         if let Some(new_id) =
                             data.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|x| x.to_string())
                         {
-                            current = Some(new_id.clone());
-                            spawn_ws_for(&http, &ws_generation, &new_id, &tx);
-                            let _ = tx.send(BackendMsg::Created(new_id));
+                            navigate_created_session(&http, &mut current, &ws_generation, &tx, navigation.as_ref(), &new_id);
+                            let tx = SessionBackendSender::session(&tx.raw(), &new_id, "main");
                             let _ = tx.send(BackendMsg::Status("已分叉".into()));
                         } else {
                             let _ = tx.send(BackendMsg::Failed(
@@ -3693,79 +4187,15 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 }
             }
             UiCmd::Approve(iid, approved) => {
-                if let Some(id) = current.clone() {
-                    let is_fixture = cfg!(debug_assertions) && iid.starts_with("fixture-");
-                    let submitted = if is_fixture {
-                        true
-                    } else {
-                        let body = json!({
-                            "kind": "approval",
-                            "decision": if approved { "approved" } else { "rejected" }
-                        });
-                        match http.request(
-                            "POST",
-                            &format!("/api/v1/sessions/{id}/interactions/{iid}"),
-                            Some(body),
-                        ) {
-                            Ok(_) => true,
-                            Err(e) => {
-                                if is_already_resolved_error(&e) {
-                                    true
-                                } else {
-                                    let _ = tx.send(BackendMsg::Failed(format!(
-                                        "审批提交失败（服务端未收到裁决）: {e}"
-                                    )));
-                                    false
-                                }
-                            }
-                        }
-                    };
-                    if submitted {
-                        let _ = tx.send(BackendMsg::Approval(None));
-                        if !is_fixture {
-                            spawn_poll_until_settled(&http, &id, &tx);
-                        }
-                    }
-                }
+                submit_owned_interaction(&http, &tx, iid, json!({
+                    "kind": "approval",
+                    "decision": if approved { "approved" } else { "rejected" }
+                }), "审批提交失败（服务端未收到裁决）");
             }
             UiCmd::ApproveFeedback(iid, feedback) => {
-                if let Some(id) = current.clone() {
-                    let is_fixture = cfg!(debug_assertions) && iid.starts_with("fixture-");
-                    let submitted = if is_fixture {
-                        true
-                    } else {
-                        let mut body = json!({
-                            "kind": "approval",
-                            "decision": "rejected"
-                        });
-                        if !feedback.trim().is_empty() {
-                            body["feedback"] = json!(feedback);
-                        }
-                        match http.request(
-                            "POST",
-                            &format!("/api/v1/sessions/{id}/interactions/{iid}"),
-                            Some(body),
-                        ) {
-                            Ok(_) => true,
-                            Err(e) => {
-                                if is_already_resolved_error(&e) {
-                                    true
-                                } else {
-                                    let _ = tx.send(BackendMsg::Failed(format!(
-                                        "反馈提交失败（服务端未收到）: {e}"
-                                    )));
-                                    false
-                                }
-                            }
-                        }
-                    };
-                    if submitted {
-                        let _ = tx.send(BackendMsg::Approval(None));
-                        if !is_fixture {
-                            spawn_poll_until_settled(&http, &id, &tx);
-                        }
-                    }
-                }
+                let mut body = json!({ "kind": "approval", "decision": "rejected" });
+                if !feedback.trim().is_empty() { body["feedback"] = json!(feedback); }
+                submit_owned_interaction(&http, &tx, iid, body, "反馈提交失败（服务端未收到）");
             }
             UiCmd::CancelSession(id) => {
                 match http.request(
@@ -3817,170 +4247,26 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 }
             }
             UiCmd::ApproveSession(iid) => {
-                if let Some(id) = current.clone() {
-                    // Display-only fixture approvals carry a "fixture-" id and
-                    // must never reach the backend.
-                    let is_fixture = cfg!(debug_assertions) && iid.starts_with("fixture-");
-                    let submitted = if is_fixture {
-                        true
-                    } else {
-                        let body = json!({
-                            "kind": "approval",
-                            "decision": "approved",
-                            "scope": "session"
-                        });
-                        match http.request(
-                            "POST",
-                            &format!("/api/v1/sessions/{id}/interactions/{iid}"),
-                            Some(body),
-                        ) {
-                            Ok(_) => true,
-                            Err(e) => {
-                                if is_already_resolved_error(&e) {
-                                    true
-                                } else {
-                                    let _ = tx.send(BackendMsg::Failed(format!(
-                                        "会话级审批提交失败（服务端未收到裁决）: {e}"
-                                    )));
-                                    false
-                                }
-                            }
-                        }
-                    };
-                    if submitted {
-                        let _ = tx.send(BackendMsg::Approval(None));
-                        if !is_fixture {
-                            spawn_poll_until_settled(&http, &id, &tx);
-                        }
-                    }
-                }
+                submit_owned_interaction(&http, &tx, iid, json!({ "kind": "approval", "decision": "approved", "scope": "session" }), "会话级审批提交失败（服务端未收到裁决）");
             }
             UiCmd::ApproveExt(iid, approved, feedback, label) => {
-                if let Some(id) = current.clone() {
-                    let is_fixture = cfg!(debug_assertions) && iid.starts_with("fixture-");
-                    let submitted = if is_fixture {
-                        true
-                    } else {
-                        let mut body = json!({
-                            "kind": "approval",
-                            "decision": if approved { "approved" } else { "rejected" }
-                        });
-                        if let Some(fb) = feedback {
-                            let fb = fb.trim().to_string();
-                            if !fb.is_empty() {
-                                body["feedback"] = json!(fb);
-                            }
-                        }
-                        if let Some(selected) = label {
-                            if !selected.is_empty() {
-                                body["selected_label"] = json!(selected);
-                            }
-                        }
-                        match http.request(
-                            "POST",
-                            &format!("/api/v1/sessions/{id}/interactions/{iid}"),
-                            Some(body),
-                        ) {
-                            Ok(_) => true,
-                            Err(e) => {
-                                if is_already_resolved_error(&e) {
-                                    true
-                                } else {
-                                    let _ = tx.send(BackendMsg::Failed(format!(
-                                        "审批提交失败（服务端未收到裁决）: {e}"
-                                    )));
-                                    false
-                                }
-                            }
-                        }
-                    };
-                    if submitted {
-                        let _ = tx.send(BackendMsg::Approval(None));
-                        if !is_fixture {
-                            spawn_poll_until_settled(&http, &id, &tx);
-                        }
-                    }
+                let mut body = json!({ "kind": "approval", "decision": if approved { "approved" } else { "rejected" } });
+                if let Some(feedback) = feedback.map(|feedback| feedback.trim().to_string()).filter(|feedback| !feedback.is_empty()) {
+                    body["feedback"] = json!(feedback);
                 }
+                if let Some(label) = label.filter(|label| !label.is_empty()) { body["selected_label"] = json!(label); }
+                submit_owned_interaction(&http, &tx, iid, body, "审批提交失败（服务端未收到裁决）");
             }
             UiCmd::QuestionAnswer(iid, answers, method) => {
-                if let Some(id) = current.clone() {
-                    let is_fixture = cfg!(debug_assertions) && iid.starts_with("fixture-");
-                    let submitted = if is_fixture {
-                        true
-                    } else {
-                        let body = json!({
-                            "kind": "question",
-                            "answers": answers,
-                            "method": method
-                        });
-                        match http.request(
-                            "POST",
-                            &format!("/api/v1/sessions/{id}/interactions/{iid}"),
-                            Some(body),
-                        ) {
-                            Ok(_) => true,
-                            Err(e) => {
-                                if is_already_resolved_error(&e) {
-                                    true
-                                } else {
-                                    let _ = tx.send(BackendMsg::Failed(format!(
-                                        "问答提交失败（服务端未收到答案）: {e}"
-                                    )));
-                                    let _ = tx.send(BackendMsg::QuestionFailed);
-                                    false
-                                }
-                            }
-                        }
-                    };
-                    if submitted {
-                        let _ = tx.send(BackendMsg::Approval(None));
-                        if !is_fixture {
-                            spawn_poll_until_settled(&http, &id, &tx);
-                        }
-                    }
-                }
+                submit_owned_interaction(&http, &tx, iid, json!({ "kind": "question", "answers": answers, "method": method }), "问答提交失败（服务端未收到答案）");
             }
             UiCmd::QuestionDismiss(iid) => {
-                if let Some(id) = current.clone() {
-                    let is_fixture = cfg!(debug_assertions) && iid.starts_with("fixture-");
-                    let submitted = if is_fixture {
-                        true
-                    } else {
-                        let body = json!({
-                            "kind": "question",
-                            "dismissed": true
-                        });
-                        match http.request(
-                            "POST",
-                            &format!("/api/v1/sessions/{id}/interactions/{iid}"),
-                            Some(body),
-                        ) {
-                            Ok(_) => true,
-                            Err(e) => {
-                                if is_already_resolved_error(&e) {
-                                    true
-                                } else {
-                                    let _ = tx.send(BackendMsg::Failed(format!(
-                                        "问答放弃失败（服务端未收到）: {e}"
-                                    )));
-                                    let _ = tx.send(BackendMsg::QuestionFailed);
-                                    false
-                                }
-                            }
-                        }
-                    };
-                    if submitted {
-                        let _ = tx.send(BackendMsg::Approval(None));
-                        if !is_fixture {
-                            spawn_poll_until_settled(&http, &id, &tx);
-                        }
-                    }
-                }
+                submit_owned_interaction(&http, &tx, iid, json!({ "kind": "question", "dismissed": true }), "问答放弃失败（服务端未收到）");
             }
             UiCmd::TaskStop(session_id, agent_id, task_id) => {
                 spawn_task_command(
                     http.clone(),
-                    tx.clone(),
+                    tx.raw(),
                     session_id,
                     agent_id,
                     task_id,
@@ -3990,7 +4276,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
             UiCmd::TaskBackground(session_id, agent_id, task_id) => {
                 spawn_task_command(
                     http.clone(),
-                    tx.clone(),
+                    tx.raw(),
                     session_id,
                     agent_id,
                     task_id,
@@ -4004,7 +4290,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     task_watches.insert(key, flag.clone());
                     spawn_task_watch(
                         http.clone(),
-                        tx.clone(),
+                        tx.raw(),
                         session_id,
                         agent_id,
                         task_id,
@@ -4019,43 +4305,159 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                 }
             }
             UiCmd::UpdateCheckManual => {
-                let tx_check = tx.clone();
+                let tx_check = tx.raw();
                 std::thread::spawn(move || update_check_worker(tx_check, true));
             }
             UiCmd::UpdateDownload => {
-                update_start_download(tx.clone());
+                update_start_download(tx.raw());
             }
             UiCmd::UpdateSetAutoDownload(enabled) => {
                 update_write_ui_state_key("updateAutoDownload", Value::Bool(enabled));
             }
         }
     }
-    if let Some(child) = child.as_mut() {
-        let _ = child.kill();
+    control.shutdown_deadline();
+    control.stopping.store(true, Ordering::SeqCst);
+    control.requests.cancel();
+    control.begin_owned_shutdown();
+    prompt_optimizer.cancel();
+    ws_generation.fetch_add(1, Ordering::SeqCst);
+    super_generation.fetch_add(1, Ordering::SeqCst);
+    for generation in side_generations.values() { generation.fetch_add(1, Ordering::SeqCst); }
+    for cancel in task_watches.values() { cancel.store(true, Ordering::SeqCst); }
+    drop(prompt_optimizer);
+    drop(_control_ws);
+    control.finish_owned_shutdown();
+}
+
+pub fn resolve_desktop_backend_executable() -> Result<BackendExecutable, String> {
+    let runtime = crate::apps::desktop::src::main::release::pr_preview_runtime::is_pr_preview_active();
+    let preview = crate::apps::desktop::src::main::release::pr_preview_runtime::resolve_pr_preview_backend_executable();
+    if runtime {
+        return resolve_backend_executable_with(true, preview.as_deref(), !cfg!(debug_assertions), cfg!(windows), "", "", None, Path::exists);
+    }
+    if let Some(command) = std::env::var("KIMI_DESKTOP_BACKEND_EXE").ok().filter(|value| !value.trim().is_empty()) {
+        let path = std::fs::canonicalize(&command).map_err(|error| format!("backend override {command}: {error}"))?;
+        if !path.is_file() { return Err(format!("backend override is not a file: {}", path.display())); }
+        return Ok(BackendExecutable { command: path.to_string_lossy().to_string(), args: Vec::new(), cwd: path.parent().unwrap_or(Path::new(".")).to_string_lossy().to_string() });
+    }
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let directory = executable.parent().ok_or("desktop executable directory is missing")?;
+    let resources = if cfg!(target_os = "macos") && directory.join("../Resources").is_dir() { directory.join("../Resources") } else { directory.to_path_buf() };
+    let current = std::env::current_dir().map_err(|error| error.to_string())?;
+    let app = executable.ancestors().chain(current.ancestors()).find_map(|ancestor| {
+        [ancestor.to_path_buf(), ancestor.join("apps/desktop")].into_iter().find(|candidate| candidate.join("src/backend/entry.ts").is_file())
+    }).unwrap_or(current);
+    let bun = std::env::var("KIMI_BUN_BINARY").ok();
+    resolve_backend_executable_with(false, None, !cfg!(debug_assertions), cfg!(windows), &resources.to_string_lossy(), &app.to_string_lossy(), bun.as_deref(), Path::exists)
+}
+
+fn wait_backend_exit(child: &mut Child, timeout: Duration) -> Result<bool, String> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if child.try_wait().map_err(|error| format!("backend wait: {error}"))?.is_some() {
+            child.wait().map_err(|error| format!("backend reap: {error}"))?;
+            return Ok(true);
+        }
+        if std::time::Instant::now() >= deadline { return Ok(false); }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
-pub fn spawn_backend() -> Result<(Http, Child), String> {
-    let exe = backend_exe();
-    if !exe.exists() {
-        return Err(format!("backend exe not found: {}", exe.display()));
+fn run_owned_picker(mut command: Command, control: &BackendRunControl) -> Result<std::process::Output, String> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|error| format!("file picker spawn: {error}"))?;
+    let stdout = child.stdout.take().ok_or("file picker stdout missing")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = stdout.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes);
+        let _ = tx.send(result.map(|_| bytes));
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Err(error) => break Err(format!("file picker wait: {error}")),
+            Ok(None) => {}
+        }
+        if control.stopping.load(Ordering::SeqCst) {
+            break Err("file picker cancelled during shutdown".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let status = match status {
+        Ok(status) => status,
+        Err(error) => {
+            let deadline = if control.stopping.load(Ordering::SeqCst) { control.shutdown_deadline() }
+                else { std::time::Instant::now() + Duration::from_millis(EXIT_TIMEOUT_MS + TASKKILL_TIMEOUT_MS) };
+            if !kill_process_tree_until(child.id(), deadline.min(std::time::Instant::now() + Duration::from_millis(TASKKILL_TIMEOUT_MS))) { let _ = child.kill(); }
+            let cleanup = wait_backend_exit(&mut child, deadline.saturating_duration_since(std::time::Instant::now()));
+            control.track_reader(reader);
+            if !matches!(cleanup, Ok(true)) {
+                let failure = match cleanup { Err(failure) => failure, _ => "file picker did not exit during shutdown".into() };
+                *control.failure.lock().unwrap_or_else(|error| error.into_inner()) = Some(failure.clone());
+                return Err(format!("{error}; {failure}"));
+            }
+            return Err(error);
+        }
+    };
+    let stdout = rx.recv_timeout(Duration::from_millis(EXIT_TIMEOUT_MS)).map_err(|error| error.to_string()).and_then(|bytes| bytes.map_err(|error| error.to_string()));
+    if reader.is_finished() { let _ = reader.join(); }
+    else { control.track_reader(reader); }
+    let stdout = stdout?;
+    if stdout.len() > 4 * 1024 * 1024 { return Err("file picker output exceeds 4 MiB".into()); }
+    child.wait().map_err(|error| error.to_string())?;
+    Ok(std::process::Output { status, stdout, stderr: Vec::new() })
+}
+
+pub fn stop_backend_child(child: &mut Child) -> Result<(), String> {
+    stop_backend_child_until(child, std::time::Instant::now() + Duration::from_millis(ENGINE_STOP_TIMEOUT_MS + EXIT_TIMEOUT_MS + TASKKILL_TIMEOUT_MS))
+}
+
+fn stop_backend_child_until(child: &mut Child, deadline: std::time::Instant) -> Result<(), String> {
+    if wait_backend_exit(child, Duration::ZERO)? { return Ok(()); }
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(ENGINE_STOP_COMMAND.as_bytes()).and_then(|_| stdin.flush());
     }
+    let grace = Duration::from_millis(ENGINE_STOP_TIMEOUT_MS).min(deadline.saturating_duration_since(std::time::Instant::now()));
+    if wait_backend_exit(child, grace)? { return Ok(()); }
+    let cleanup_deadline = deadline.min(std::time::Instant::now() + Duration::from_millis(TASKKILL_TIMEOUT_MS));
+    if !kill_process_tree_until(child.id(), cleanup_deadline) {
+        if wait_backend_exit(child, Duration::ZERO)? { return Ok(()); }
+        child.kill().map_err(|error| format!("backend force-stop: {error}"))?;
+    }
+    if wait_backend_exit(child, deadline.saturating_duration_since(std::time::Instant::now()))? { Ok(()) } else { Err("backend did not exit after process-tree cleanup".into()) }
+}
+
+pub fn spawn_backend() -> Result<(Http, Child), String> {
+    spawn_backend_controlled(None)
+}
+
+fn backend_launch_command(executable: &BackendExecutable) -> Command {
+    let mut command = Command::new(&executable.command);
+    command.args(&executable.args).current_dir(&executable.cwd);
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    if let Some(assets) = backend_web_assets_dir(Path::new(&executable.cwd)) {
+        command.env("KIMI_DESKTOP_WEB_ASSETS", assets);
+    }
+    command
+}
+
+fn spawn_backend_controlled(control: Option<&BackendRunControl>) -> Result<(Http, Child), String> {
+    let executable = resolve_desktop_backend_executable()?;
     let token = desktop_server_secret();
-    let mut cmd = Command::new(&exe);
+    let mut cmd = backend_launch_command(&executable);
     cmd.env("KIMI_DESKTOP_TOKEN", &token);
-    cmd.env("KIMI_DESKTOP_VERSION", env!("CARGO_PKG_VERSION"));
+    cmd.env("KIMI_DESKTOP_VERSION", crate::app::identity::native_desktop_version());
     cmd.env(
         "KIMI_DESKTOP_DEBUG_ENDPOINTS",
         if cfg!(debug_assertions) { "1" } else { "0" },
     );
-    if let Some(assets) = backend_web_assets_dir(&exe) {
-        cmd.env("KIMI_DESKTOP_WEB_ASSETS", assets);
-    }
     if let Some((bridge_url, bridge_token)) = BRIDGE_URL_TOKEN.get() {
         cmd.env("KIMI_DESKTOP_BROWSER_HOST_URL", bridge_url);
         cmd.env("KIMI_DESKTOP_BROWSER_HOST_TOKEN", bridge_token);
     }
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped());
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
     let log_path = kimi_home().join("desktop-backend-stderr.log");
     rotate_backend_stderr_log(&log_path);
     match std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
@@ -4073,33 +4475,39 @@ pub fn spawn_backend() -> Result<(Http, Child), String> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn().map_err(|e| format!("spawn backend: {e}"))?;
-    match spawn_backend_finish(&mut child, token) {
+    match spawn_backend_finish_controlled(&mut child, token, control) {
         Ok(http) => Ok((http, child)),
-        Err(e) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err(e)
-        }
+        Err(error) => match stop_backend_child_until(&mut child, control.map(BackendRunControl::shutdown_deadline).unwrap_or_else(|| std::time::Instant::now() + Duration::from_millis(ENGINE_STOP_TIMEOUT_MS + EXIT_TIMEOUT_MS + TASKKILL_TIMEOUT_MS))) {
+            Ok(()) => Err(error),
+            Err(cleanup) => Err(format!("{error}; {cleanup}")),
+        },
     }
 }
 
 pub fn spawn_backend_finish(child: &mut Child, token: String) -> Result<Http, String> {
+    spawn_backend_finish_controlled(child, token, None)
+}
+
+fn spawn_backend_finish_controlled(child: &mut Child, token: String, control: Option<&BackendRunControl>) -> Result<Http, String> {
     let stdout = child.stdout.take().ok_or("backend stdout missing")?;
-    let (line_tx, line_rx) = std::sync::mpsc::channel::<Result<String, String>>();
-    std::thread::spawn(move || {
+    let (line_tx, line_rx) = std::sync::mpsc::sync_channel::<Result<String, String>>(16);
+    let reader_task = std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
+        let mut line = Vec::new();
+        let mut oversized = false;
         loop {
             line.clear();
-            match reader.read_line(&mut line) {
+            match std::io::Read::by_ref(&mut reader).take(64 * 1024 + 1).read_until(b'\n', &mut line) {
                 Ok(0) => {
                     let _ = line_tx.send(Err("backend exited before ready".to_string()));
                     break;
                 }
                 Ok(_) => {
-                    if line_tx.send(Ok(line.clone())).is_err() {
-                        break;
+                    let complete = line.last() == Some(&b'\n');
+                    if !oversized && line.len() <= 64 * 1024 {
+                        let _ = line_tx.send(Ok(String::from_utf8_lossy(&line).into_owned()));
                     }
+                    oversized = !complete;
                 }
                 Err(e) => {
                     let _ = line_tx.send(Err(format!("read ready line: {e}")));
@@ -4108,15 +4516,21 @@ pub fn spawn_backend_finish(child: &mut Child, token: String) -> Result<Http, St
             }
         }
     });
+    if let Some(control) = control {
+        control.track_reader(reader_task);
+    }
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     let origin = loop {
+        if control.is_some_and(|control| control.stopping.load(Ordering::SeqCst)) { return Err("backend startup cancelled".into()); }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
             return Err("backend did not report ready within 60000ms".to_string());
         }
-        let line = line_rx
-            .recv_timeout(remaining)
-            .map_err(|_| "backend did not report ready within 60000ms".to_string())??;
+        let line = match line_rx.recv_timeout(remaining.min(Duration::from_millis(100))) {
+            Ok(line) => line?,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(error) => return Err(format!("backend ready channel: {error}")),
+        };
         if line.len() > 64 * 1024 {
             continue;
         }
@@ -4200,4 +4614,2079 @@ pub fn run_command_capped(
         String::from_utf8_lossy(&out).into_owned(),
         String::from_utf8_lossy(&err_out).into_owned(),
     ))
+}
+
+// ---------------------------------------------------------------------------
+// Exact port of `apps/desktop/src/main/server/backend-process.ts` (430 lines).
+// ---------------------------------------------------------------------------
+
+pub const BACKEND_PROCESS_TS_SOURCE: &str = "apps/desktop/src/main/server/backend-process.ts";
+pub const BACKEND_PROCESS_TS_LINES: usize = 430;
+
+pub const READY_TIMEOUT_MS: u64 = 60_000;
+pub const EXIT_TIMEOUT_MS: u64 = 5_000;
+pub const ENGINE_STOP_TIMEOUT_MS: u64 = 2_000;
+pub const TASKKILL_TIMEOUT_MS: u64 = 5_000;
+pub const ENGINE_STOP_COMMAND: &str = "{\"type\":\"engine.stop\"}\n";
+pub const HOSTS_RECOVER_COMMAND: &str = "{\"type\":\"hosts.recover\"}\n";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendTelemetryTarget {
+    pub url: String,
+    pub token: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowserTestEndpointTarget {
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadyMessage {
+    pub origin: String,
+    pub port: u16,
+    pub telemetry: Option<BackendTelemetryTarget>,
+    pub browser_test_endpoint: Option<BrowserTestEndpointTarget>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProxyResolveMessage {
+    pub id: i64,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendExecutable {
+    pub command: String,
+    pub args: Vec<String>,
+    pub cwd: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BackendTelemetryEnv {
+    pub device_id: String,
+    pub theme: String,
+    pub launch_id: String,
+    pub release_channel: String,
+    pub locale: Option<String>,
+    pub first_launch: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DesktopBackendProcessEnvOptions {
+    pub token: String,
+    pub version: String,
+    pub web_assets_dir: Option<String>,
+    pub extra_cors_origins: Vec<String>,
+    pub debug_endpoints: bool,
+    pub browser_host_url: Option<String>,
+    pub browser_host_token: Option<String>,
+    pub has_feedback_proxy: bool,
+    pub telemetry: Option<BackendTelemetryEnv>,
+}
+
+pub fn parse_proxy_resolve_message(line: &str) -> Option<ProxyResolveMessage> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    let fields = value.as_object()?;
+    if fields.get("type").and_then(Value::as_str) != Some("proxy.resolve") {
+        return None;
+    }
+    let id_val = fields.get("id")?.as_f64()?;
+    if !id_val.is_finite() || id_val.fract() != 0.0 || id_val <= 0.0 || id_val > (i64::MAX as f64) {
+        return None;
+    }
+    let url = fields.get("url")?.as_str()?;
+    if url.is_empty() {
+        return None;
+    }
+    Some(ProxyResolveMessage {
+        id: id_val as i64,
+        url: url.to_string(),
+    })
+}
+
+pub fn proxy_resolution_error(name: Option<&str>, message: &str, code: Option<&str>) -> Value {
+    let mut obj = serde_json::Map::new();
+    if let Some(n) = name {
+        obj.insert("name".into(), Value::String(n.to_string()));
+    }
+    obj.insert("message".into(), Value::String(message.to_string()));
+    if let Some(c) = code {
+        obj.insert("code".into(), Value::String(c.to_string()));
+    }
+    Value::Object(obj)
+}
+
+pub fn build_proxy_resolve_result(id: i64, pac_or_error: Result<&str, Value>) -> Value {
+    match pac_or_error {
+        Ok(pac) => json!({ "type": "proxy.resolve.result", "id": id, "pac": pac }),
+        Err(error) => json!({ "type": "proxy.resolve.result", "id": id, "error": error }),
+    }
+}
+
+pub fn parse_backend_ready(line: &str) -> Option<ReadyMessage> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    let fields = value.as_object()?;
+    if fields.get("type").and_then(Value::as_str) != Some("ready") {
+        return None;
+    }
+    let origin = fields.get("origin")?.as_str()?.to_string();
+    let port_f64 = fields.get("port")?.as_f64()?;
+    if !port_f64.is_finite() || port_f64.fract() != 0.0 || port_f64 <= 0.0 || port_f64 > (u16::MAX as f64) {
+        return None;
+    }
+    let browser_test_endpoint = fields
+        .get("browserTestEndpoint")
+        .and_then(Value::as_object)
+        .and_then(|obj| obj.get("url").and_then(Value::as_str))
+        .map(|url| BrowserTestEndpointTarget {
+            url: url.to_string(),
+        });
+    let telemetry = fields
+        .get("telemetry")
+        .and_then(Value::as_object)
+        .and_then(|obj| {
+            let url = obj.get("url").and_then(Value::as_str)?;
+            let token = obj.get("token").and_then(Value::as_str)?;
+            Some(BackendTelemetryTarget {
+                url: url.to_string(),
+                token: token.to_string(),
+            })
+        });
+    Some(ReadyMessage {
+        origin,
+        port: port_f64 as u16,
+        telemetry,
+        browser_test_endpoint,
+    })
+}
+
+pub fn resolve_backend_executable_with<F>(
+    pr_preview_active: bool,
+    pr_preview_executable: Option<&str>,
+    is_packaged: bool,
+    is_windows: bool,
+    resources_path: &str,
+    app_path: &str,
+    bun_binary_override: Option<&str>,
+    exists: F,
+) -> Result<BackendExecutable, String>
+where
+    F: Fn(&Path) -> bool,
+{
+    if pr_preview_active {
+        let Some(command) = pr_preview_executable else {
+            return Err("PR preview backend executable is missing; refusing to fall back to the host backend".into());
+        };
+        let cwd = Path::new(command)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        return Ok(BackendExecutable {
+            command: command.to_string(),
+            args: Vec::new(),
+            cwd,
+        });
+    }
+    if is_packaged {
+        let name = if is_windows {
+            "kimi-desktop-backend.exe"
+        } else {
+            "kimi-desktop-backend"
+        };
+        let command = Path::new(resources_path).join("backend").join(name);
+        if !exists(&command) {
+            return Err(format!("Bun backend executable missing at {}", command.display()));
+        }
+        return Ok(BackendExecutable {
+            command: command.to_string_lossy().to_string(),
+            args: Vec::new(),
+            cwd: resources_path.to_string(),
+        });
+    }
+    let entry = Path::new(app_path).join("src").join("backend").join("entry.ts");
+    if !exists(&entry) {
+        return Err(format!("Bun backend entry missing at {}", entry.display()));
+    }
+    Ok(BackendExecutable {
+        command: bun_binary_override.unwrap_or("bun").to_string(),
+        args: vec![entry.to_string_lossy().to_string()],
+        cwd: app_path.to_string(),
+    })
+}
+
+pub fn build_backend_process_env(options: &DesktopBackendProcessEnvOptions) -> Vec<(String, String)> {
+    let mut env = vec![
+        ("KIMI_DESKTOP_TOKEN".to_string(), options.token.clone()),
+        ("KIMI_DESKTOP_VERSION".to_string(), options.version.clone()),
+        (
+            "KIMI_DESKTOP_DEBUG_ENDPOINTS".to_string(),
+            if options.debug_endpoints { "1" } else { "0" }.to_string(),
+        ),
+    ];
+    if let Some(dir) = &options.web_assets_dir {
+        env.push(("KIMI_DESKTOP_WEB_ASSETS".to_string(), dir.clone()));
+    }
+    if !options.extra_cors_origins.is_empty() {
+        env.push((
+            "KIMI_DESKTOP_CORS_ORIGINS".to_string(),
+            options.extra_cors_origins.join(","),
+        ));
+    }
+    if let (Some(url), Some(token)) = (&options.browser_host_url, &options.browser_host_token) {
+        env.push(("KIMI_DESKTOP_BROWSER_HOST_URL".to_string(), url.clone()));
+        env.push(("KIMI_DESKTOP_BROWSER_HOST_TOKEN".to_string(), token.clone()));
+    }
+    if options.has_feedback_proxy {
+        env.push(("KIMI_DESKTOP_FEEDBACK_PROXY".to_string(), "1".to_string()));
+    }
+    if let Some(t) = &options.telemetry {
+        env.push(("KIMI_DESKTOP_DEVICE_ID".to_string(), t.device_id.clone()));
+        env.push(("KIMI_DESKTOP_THEME".to_string(), t.theme.clone()));
+        env.push(("KIMI_DESKTOP_LAUNCH_ID".to_string(), t.launch_id.clone()));
+        env.push(("KIMI_DESKTOP_RELEASE_CHANNEL".to_string(), t.release_channel.clone()));
+        if let Some(locale) = &t.locale {
+            env.push(("KIMI_DESKTOP_LOCALE".to_string(), locale.clone()));
+        }
+        env.push((
+            "KIMI_DESKTOP_FIRST_LAUNCH".to_string(),
+            if t.first_launch { "1" } else { "0" }.to_string(),
+        ));
+    }
+    env
+}
+
+pub fn kill_process_tree_sync_windows(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod backend_process_ts_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn parses_ready_and_proxy_resolve_messages() {
+        let ready = parse_backend_ready(
+            r#"{"type":"ready","origin":"http://127.0.0.1:4321","port":4321,"telemetry":{"url":"http://127.0.0.1:9999","token":"tok"},"browserTestEndpoint":{"url":"http://127.0.0.1:8888"}}"#,
+        )
+        .unwrap();
+        assert_eq!(ready.origin, "http://127.0.0.1:4321");
+        assert_eq!(ready.port, 4321);
+        assert_eq!(ready.telemetry.unwrap().token, "tok");
+        assert_eq!(ready.browser_test_endpoint.unwrap().url, "http://127.0.0.1:8888");
+        assert!(parse_backend_ready(r#"{"type":"ready","origin":"x","port":0}"#).is_none());
+        assert!(parse_backend_ready(r#"{"type":"ready","origin":"x","port":1.5}"#).is_none());
+        assert!(parse_backend_ready("not json").is_none());
+
+        let proxy = parse_proxy_resolve_message(r#"{"type":"proxy.resolve","id":7,"url":"https://a.com"}"#).unwrap();
+        assert_eq!(proxy.id, 7);
+        assert_eq!(proxy.url, "https://a.com");
+        assert!(parse_proxy_resolve_message(r#"{"type":"proxy.resolve","id":0,"url":"https://a.com"}"#).is_none());
+        assert!(parse_proxy_resolve_message(r#"{"type":"proxy.resolve","id":1,"url":""}"#).is_none());
+
+        let ok = build_proxy_resolve_result(7, Ok("DIRECT"));
+        assert_eq!(ok["pac"], "DIRECT");
+        let err = build_proxy_resolve_result(7, Err(proxy_resolution_error(Some("Error"), "boom", Some("EFAIL"))));
+        assert_eq!(err["error"]["code"], "EFAIL");
+    }
+
+    #[core::prelude::v1::test]
+    fn resolves_backend_executable_and_env() {
+        let preview = resolve_backend_executable_with(
+            true,
+            Some("C:\\preview\\kimi-desktop-backend.exe"),
+            false,
+            true,
+            "C:\\res",
+            "C:\\app",
+            None,
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(preview.command, "C:\\preview\\kimi-desktop-backend.exe");
+        assert!(preview.args.is_empty());
+        assert!(resolve_backend_executable_with(true, None, true, true, "C:\\res", "C:\\app", None, |_| true).is_err());
+
+        let packaged = resolve_backend_executable_with(false, None, true, true, "C:\\res", "C:\\app", None, |_| true).unwrap();
+        assert!(packaged.command.ends_with("kimi-desktop-backend.exe"));
+        assert!(resolve_backend_executable_with(false, None, true, true, "C:\\res", "C:\\app", None, |_| false).is_err());
+
+        let dev = resolve_backend_executable_with(false, None, false, false, "/res", "/app", Some("/usr/bin/bun"), |_| true).unwrap();
+        assert_eq!(dev.command, "/usr/bin/bun");
+        assert_eq!(dev.args.len(), 1);
+        assert!(dev.args[0].ends_with("entry.ts"));
+
+        let env = build_backend_process_env(&DesktopBackendProcessEnvOptions {
+            token: "sec".into(),
+            version: "2.11.0".into(),
+            debug_endpoints: true,
+            extra_cors_origins: vec!["http://localhost:3000".into()],
+            has_feedback_proxy: true,
+            telemetry: Some(BackendTelemetryEnv {
+                device_id: "d1".into(),
+                theme: "dark".into(),
+                launch_id: "l1".into(),
+                release_channel: "dev".into(),
+                locale: Some("zh".into()),
+                first_launch: true,
+            }),
+            ..Default::default()
+        });
+        assert!(env.iter().any(|(k, v)| k == "KIMI_DESKTOP_TOKEN" && v == "sec"));
+        assert!(env.iter().any(|(k, v)| k == "KIMI_DESKTOP_DEBUG_ENDPOINTS" && v == "1"));
+        assert!(env.iter().any(|(k, v)| k == "KIMI_DESKTOP_FEEDBACK_PROXY" && v == "1"));
+        assert!(env.iter().any(|(k, v)| k == "KIMI_DESKTOP_FIRST_LAUNCH" && v == "1"));
+        assert!(env.iter().any(|(k, v)| k == "KIMI_DESKTOP_LOCALE" && v == "zh"));
+    }
+}
+
+#[cfg(test)]
+mod prompt_optimizer_tests {
+    use super::*;
+    use crate::packages::app_components::src::composer::prompt_optimize_dialog::PromptOptimizeState;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    fn loopback() -> (TcpListener, Http) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let http = Http {
+            addr: listener.local_addr().unwrap().to_string(),
+            token: Arc::new(std::sync::Mutex::new("test-token".to_string())),
+            token_from_file: false,
+            host_router: hostRouting::HostRouter::default(),
+            session_hosts: Default::default(),
+            ws_hosts: Default::default(),
+        };
+        (listener, http)
+    }
+
+    fn request(listener: &TcpListener) -> (TcpStream, String, Value) {
+        let (stream, headers, body) = raw_request(listener);
+        let body = if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).unwrap() };
+        (stream, headers, body)
+    }
+
+    fn raw_request(listener: &TcpListener) -> (TcpStream, String, Vec<u8>) {
+        let start = std::time::Instant::now();
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(start.elapsed() < WAIT, "request did not reach the loopback server");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(error) => panic!("accept: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        stream.set_write_timeout(Some(WAIT)).unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut headers = String::new();
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            if line == "\r\n" { break; }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse::<usize>().unwrap();
+            }
+            headers.push_str(&line);
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        drop(reader);
+        if headers.starts_with("GET /api/v1/ws HTTP/1.1\r\n") {
+            stream.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n\x88\x02\x03\xf0").unwrap();
+            return raw_request(listener);
+        }
+        if headers.starts_with("GET /api/v1/hosts HTTP/1.1\r\n") {
+            respond(stream, json!({ "code": 0, "data": { "items": [
+                { "id": "host", "status": "ready" },
+                { "id": "host/1", "status": "ready" },
+                { "id": "host/2", "status": "ready" }
+            ] } }));
+            return raw_request(listener);
+        }
+        (stream, headers, body)
+    }
+
+    fn respond(mut stream: TcpStream, envelope: Value) {
+        let body = envelope.to_string();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    }
+
+    fn config(listener: &TcpListener) {
+        let (stream, headers, _) = request(listener);
+        assert!(headers.starts_with("GET /api/v1/config HTTP/1.1\r\n"));
+        respond(stream, json!({ "code": 0, "data": { "prompt_optimizer": { "timeout_ms": 9000, "effort": "high" } } }));
+    }
+
+    fn assert_closed(stream: &mut TcpStream) {
+        let mut byte = [0];
+        match stream.read(&mut byte) {
+            Ok(0) => {}
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted) => {}
+            other => panic!("cancel did not shut down the connection: {other:?}"),
+        }
+    }
+
+    fn wait<T>(worker: &mut PromptOptimizeWorker, http: &Http, tx: &Sender<BackendMsg>, rx: &Receiver<T>) -> T {
+        let started = std::time::Instant::now();
+        loop {
+            worker.reap(http, tx);
+            match rx.recv_timeout(Duration::from_millis(1)) {
+                Ok(value) => return value,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    assert!(started.elapsed() < WAIT, "optimizer did not complete");
+                }
+                Err(error) => panic!("optimizer disconnected: {error}"),
+            }
+        }
+    }
+
+    fn apply(state: &mut PromptOptimizeState, message: BackendMsg) -> (u64, String) {
+        match message {
+            BackendMsg::OptimizedPrompt(seq, session_id, text) => {
+                assert!(state.receive(Some(&session_id), seq, &session_id, Ok(text)));
+                (seq, session_id)
+            }
+            BackendMsg::OptimizeFailed(seq, session_id, error) => {
+                assert!(state.receive(Some(&session_id), seq, &session_id, Err(error.clone())));
+                (seq, error)
+            }
+            _ => panic!("unexpected backend message"),
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn prompt_optimizer_production_dispatcher_handles_commands_and_cancellation_while_running() {
+        let (listener, http) = loopback();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, headers, _) = request(&listener);
+                assert!(headers.starts_with("GET /api/v1/sessions?"));
+                respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+            }
+            for endpoint in ["meta", "models"] {
+                let (stream, headers, _) = request(&listener);
+                assert!(headers.starts_with(&format!("GET /api/v1/{endpoint} HTTP/1.1\r\n")));
+                respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+            }
+            config(&listener);
+            let (mut optimize, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/sessions/s1:optimize HTTP/1.1\r\n"));
+            assert_eq!(body["timeout_ms"], 9000);
+            started_tx.send(()).unwrap();
+            let (probe, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/config HTTP/1.1\r\n"));
+            respond(probe, json!({ "code": 0, "data": { "dispatcher_live": true } }));
+            assert_closed(&mut optimize);
+        });
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(cmd_rx, tx, http, None));
+        let mut state = PromptOptimizeState::default();
+        cmd_tx.send(state.start("s1".into(), "draft".into(), "draft".into(), vec![], None)).unwrap();
+        started_rx.recv_timeout(WAIT).unwrap();
+        cmd_tx.send(UiCmd::ConfigModelsFetch).unwrap();
+        loop {
+            match rx.recv_timeout(WAIT).unwrap() {
+                BackendMsg::ConfigModels(data) => {
+                    assert_eq!(data["dispatcher_live"], true);
+                    break;
+                }
+                BackendMsg::OptimizedPrompt(..) | BackendMsg::OptimizeFailed(..) => panic!("optimizer ended before cancellation"),
+                _ => {}
+            }
+        }
+        cmd_tx.send(state.invalidate().unwrap()).unwrap();
+        server.join().unwrap();
+        drop(cmd_tx);
+        dispatcher.join().unwrap();
+        assert!(rx.try_iter().all(|message| !matches!(message, BackendMsg::OptimizedPrompt(..) | BackendMsg::OptimizeFailed(..))));
+    }
+
+    #[core::prelude::v1::test]
+    fn prompt_optimizer_retains_only_latest_pending_retry_without_blocking_dispatch() {
+        let (listener, http) = loopback();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || release_rx.recv_timeout(WAIT).unwrap());
+        let mut worker = PromptOptimizeWorker {
+            active: Some(PromptOptimizeJob {
+                session_id: "previous".into(),
+                seq: 0,
+                cancellation: Default::default(),
+                thread: Some(thread),
+            }),
+            pending: None,
+            last_seq: 0,
+        };
+        let server = std::thread::spawn(move || {
+            config(&listener);
+            let (stream, _, body) = request(&listener);
+            assert_eq!(body["text"], "latest");
+            respond(stream, json!({ "code": 0, "data": { "prompt": "latest result" } }));
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut state = PromptOptimizeState::default();
+        let first = state.start("s1".into(), "first".into(), "first".into(), vec![], None);
+        let UiCmd::OptimizePrompt { cancellation: first_cancel, .. } = &first else { panic!("expected optimization"); };
+        let first_cancel = first_cancel.clone();
+        worker.handle_command(first, &http, &tx);
+        worker.handle_command(state.start("s1".into(), "latest".into(), "latest".into(), vec![], None), &http, &tx);
+        assert!(first_cancel.is_cancelled());
+        assert!(worker.active.as_ref().unwrap().cancellation.is_cancelled());
+        assert!(matches!(worker.pending.as_ref(), Some(UiCmd::OptimizePrompt { text, .. }) if text == "latest"));
+        release_tx.send(()).unwrap();
+        apply(&mut state, wait(&mut worker, &http, &tx, &rx));
+        assert_eq!(state.accept(Some("s1"), "latest", None, false).as_deref(), Some("latest result"));
+        drop(worker);
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn prompt_optimizer_keeps_dispatcher_live_and_uses_saved_config_routing_and_auth() {
+        let (listener, http) = loopback();
+        http.host_router.setSessionHost("s/1", "remote/1");
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            config(&listener);
+            let (stream, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/hosts/remote%2F1/proxy/api/v1/sessions/s%2F1:optimize HTTP/1.1\r\n"));
+            assert!(headers.contains("Authorization: Bearer test-token\r\n"));
+            assert!(headers.contains("X-Kimi-Client-Name: kimi-code-desktop\r\n"));
+            assert_eq!(body, json!({ "text": "draft", "recent_turns": ["before"], "timeout_ms": 9000, "thinking": "high" }));
+            started_tx.send(()).unwrap();
+            let (probe, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /probe HTTP/1.1\r\n"));
+            respond(probe, json!({ "code": 0, "data": { "alive": true } }));
+            release_rx.recv_timeout(WAIT).unwrap();
+            respond(stream, json!({ "code": 0, "data": { "prompt": "  optimized  " } }));
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut worker = PromptOptimizeWorker::default();
+        let mut state = PromptOptimizeState::default();
+        worker.handle_command(state.start("s/1".into(), "draft".into(), "draft".into(), vec!["before".into()], None), &http, &tx);
+        wait(&mut worker, &http, &tx, &started_rx);
+        assert_eq!(http.request_timeout("GET", "/probe", None, 2).unwrap()["alive"], true);
+        release_tx.send(()).unwrap();
+        let (_, session_id) = apply(&mut state, wait(&mut worker, &http, &tx, &rx));
+        assert_eq!(session_id, "s/1");
+        assert_eq!(state.accept(Some("s/1"), "draft", None, false).as_deref(), Some("optimized"));
+        drop(worker);
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn prompt_optimizer_cancel_closes_connection_and_rejects_late_success_and_failure() {
+        let (listener, http) = loopback();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            config(&listener);
+            let (mut stream, _, _) = request(&listener);
+            started_tx.send(()).unwrap();
+            assert_closed(&mut stream);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"code\":0,\"data\":{\"prompt\":\"late\"}}");
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut worker = PromptOptimizeWorker::default();
+        let mut state = PromptOptimizeState::default();
+        worker.handle_command(state.start("s1".into(), "draft".into(), "draft".into(), vec![], None), &http, &tx);
+        wait(&mut worker, &http, &tx, &started_rx);
+        let command = state.invalidate().unwrap();
+        let UiCmd::CancelOptimizePrompt(_, seq) = &command else { panic!("expected cancellation"); };
+        let seq = *seq;
+        worker.handle_command(command, &http, &tx);
+        server.join().unwrap();
+        assert!(rx.try_recv().is_err());
+        assert!(!state.receive(Some("s1"), seq, "s1", Ok("late".into())));
+        assert!(!state.receive(Some("s1"), seq, "s1", Err("late error".into())));
+        assert!(!state.open);
+        assert!(state.accept(Some("s1"), "draft", None, false).is_none());
+    }
+
+    #[core::prelude::v1::test]
+    fn prompt_optimizer_cancel_during_config_prevents_optimize_request() {
+        let (listener, http) = loopback();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/config HTTP/1.1\r\n"));
+            started_tx.send(()).unwrap();
+            assert_closed(&mut stream);
+            assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut worker = PromptOptimizeWorker::default();
+        let mut state = PromptOptimizeState::default();
+        worker.handle_command(state.start("s1".into(), "draft".into(), "draft".into(), vec![], None), &http, &tx);
+        wait(&mut worker, &http, &tx, &started_rx);
+        worker.handle_command(state.invalidate().unwrap(), &http, &tx);
+        server.join().unwrap();
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[core::prelude::v1::test]
+    fn prompt_optimizer_retry_uses_new_sequence_and_five_minute_timeout() {
+        let (listener, http) = loopback();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            config(&listener);
+            let (stream, _, _) = request(&listener);
+            respond(stream, json!({ "code": 40948, "msg": "deadline exceeded" }));
+            config(&listener);
+            let (stream, _, body) = request(&listener);
+            assert_eq!(body["timeout_ms"], 300_000);
+            assert_eq!(body["thinking"], "high");
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(WAIT).unwrap();
+            respond(stream, json!({ "code": 0, "data": { "prompt": "retry result" } }));
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut worker = PromptOptimizeWorker::default();
+        let mut state = PromptOptimizeState::default();
+        worker.handle_command(state.start("s1".into(), "draft".into(), "draft".into(), vec![], None), &http, &tx);
+        let (old_seq, _) = apply(&mut state, wait(&mut worker, &http, &tx, &rx));
+        assert_eq!(state.phase, "timeout");
+        worker.handle_command(state.start("s1".into(), "draft".into(), "draft".into(), vec![], Some(300_000)), &http, &tx);
+        wait(&mut worker, &http, &tx, &started_rx);
+        worker.handle_command(UiCmd::CancelOptimizePrompt("s1".into(), old_seq), &http, &tx);
+        assert!(!state.receive(Some("s1"), old_seq, "s1", Ok("old result".into())));
+        assert!(!state.receive(Some("s1"), old_seq, "s1", Err("old failure".into())));
+        assert_eq!(state.phase, "running");
+        release_tx.send(()).unwrap();
+        let (new_seq, _) = apply(&mut state, wait(&mut worker, &http, &tx, &rx));
+        assert!(new_seq > old_seq);
+        assert_eq!(state.accept(Some("s1"), "draft", None, false).as_deref(), Some("retry result"));
+        drop(worker);
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn prompt_optimizer_empty_and_invalid_success_payloads_report_failure() {
+        let (listener, http) = loopback();
+        let invalid = vec![Value::Null, json!({}), json!({ "prompt": null }), json!({ "prompt": 3 }), json!({ "prompt": "" }), json!({ "prompt": " \n\t " })];
+        let count = invalid.len();
+        let server = std::thread::spawn(move || {
+            for data in invalid {
+                config(&listener);
+                let (stream, _, _) = request(&listener);
+                respond(stream, json!({ "code": 0, "data": data }));
+            }
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut worker = PromptOptimizeWorker::default();
+        let mut state = PromptOptimizeState::default();
+        for _ in 0..count {
+            worker.handle_command(state.start("s1".into(), "draft".into(), "draft".into(), vec![], None), &http, &tx);
+            let message = wait(&mut worker, &http, &tx, &rx);
+            assert!(matches!(&message, BackendMsg::OptimizeFailed(_, session_id, error) if session_id == "s1" && error.contains("invalid prompt optimizer response")));
+            apply(&mut state, message);
+            assert!(!state.open);
+        }
+        drop(worker);
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn prompt_optimizer_session_transitions_and_worker_drop_cancel_connections() {
+        let commands = vec![
+            Some(UiCmd::OpenSession("s2".into())),
+            Some(UiCmd::NewSession(false, false, None)),
+            Some(UiCmd::NewSessionIn("workspace".into(), false, false, None)),
+            Some(UiCmd::NewSessionWithText("text".into(), vec![], vec![], false, false, None)),
+            Some(UiCmd::NewSessionWithSkill("skill".into(), "path".into(), None, false, false, None)),
+            Some(UiCmd::DeleteSession("s1".into(), false, false)),
+            Some(UiCmd::ArchiveSession("s1".into())),
+            Some(UiCmd::ArchiveSessions(vec!["s1".into()])),
+            None,
+        ];
+        for (command_index, command) in commands.into_iter().enumerate() {
+            let (listener, http) = loopback();
+            let (started_tx, started_rx) = std::sync::mpsc::sync_channel(0);
+            let server = std::thread::spawn(move || {
+                config(&listener);
+                let (mut stream, _, _) = request(&listener);
+                started_tx.send(()).unwrap();
+                assert_closed(&mut stream);
+            });
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut worker = PromptOptimizeWorker::default();
+            let mut state = PromptOptimizeState::default();
+            worker.handle_command(state.start("s1".into(), "draft".into(), "draft".into(), vec![], None), &http, &tx);
+            wait(&mut worker, &http, &tx, &started_rx);
+            if let Some(command) = command {
+                worker.invalidate_for_command(&command);
+                assert!(state.invalid_for_session(Some("s1")), "command {command_index} did not cancel the owned optimizer");
+            } else {
+                drop(worker);
+                server.join().unwrap();
+                assert!(state.invalid_for_session(Some("s1")));
+                assert!(rx.try_recv().is_err());
+                continue;
+            }
+            server.join().unwrap_or_else(|error| panic!("optimizer connection remained open for command {command_index}: {error:?}"));
+            drop(worker);
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn prompt_optimizer_ui_drop_shuts_down_live_connection() {
+        let (listener, http) = loopback();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            config(&listener);
+            let (mut stream, _, _) = request(&listener);
+            started_tx.send(()).unwrap();
+            assert_closed(&mut stream);
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut worker = PromptOptimizeWorker::default();
+        let mut state = PromptOptimizeState::default();
+        worker.handle_command(state.start("s1".into(), "draft".into(), "draft".into(), vec![], None), &http, &tx);
+        wait(&mut worker, &http, &tx, &started_rx);
+        drop(state);
+        server.join().unwrap();
+        drop(worker);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[core::prelude::v1::test]
+    fn production_context_dispatcher_owns_data_details_and_errors_and_rejects_superseded_requests() {
+        let (listener, http) = loopback();
+        let (started_tx, started_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/sessions/context-dispatch/context/items?agent_id=main&offset=0&limit=1 HTTP/1.1\r\n"));
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(WAIT).unwrap();
+            respond(stream, json!({ "code": 0, "data": { "summary": { "version": "old" }, "items": [{ "id": "old-row" }] } }));
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/sessions/context-dispatch/context/items?agent_id=main&role=user&offset=0&limit=1 HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "summary": { "version": "new" }, "items": [{ "id": "new-row", "role": "user" }], "total": 1, "has_more": false } }));
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/sessions/context-dispatch/context/items/old%2Fitem?agent_id=main HTTP/1.1\r\n"));
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(WAIT).unwrap();
+            respond(stream, json!({ "code": 40401, "msg": "superseded item unavailable" }));
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/sessions/context-dispatch/context/items/new%2Fitem?agent_id=main HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "id": "new/item", "content": "current detail" } }));
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/sessions/context-other/context/items?agent_id=worker&offset=0&limit=1 HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 40401, "msg": "other context unavailable" }));
+        });
+        let (cmd_tx, cmd_rx) = channel();
+        let (tx, rx) = channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(cmd_rx, tx, http, None));
+        cmd_tx.send(UiCmd::RefreshContext("context-dispatch".into(), "main".into(), vec![], 0, 1, false)).unwrap();
+        started_rx.recv_timeout(WAIT).unwrap();
+        cmd_tx.send(UiCmd::RefreshContext("context-dispatch".into(), "main".into(), vec!["user".into()], 0, 1, false)).unwrap();
+        release_tx.send(()).unwrap();
+        let mut store = SessionEventStore::default();
+        let mut rejected_data = false;
+        loop {
+            if let BackendMsg::Session(owner, message) = rx.recv_timeout(WAIT).unwrap() {
+                assert_eq!(owner.session_id, "context-dispatch");
+                assert_eq!(owner.agent_id, "main");
+                let BackendMsg::ContextData(summary, _, rows, total, has_more, append) = message.as_ref() else { panic!("unexpected context message"); };
+                let accepted = store.accept(&owner, &message, Some("context-dispatch"), "main");
+                if summary["version"] == "old" {
+                    assert!(!accepted);
+                    rejected_data = true;
+                } else {
+                    assert!(accepted);
+                    assert!(rejected_data);
+                    assert_eq!(rows[0].id, "new-row");
+                    assert_eq!(*total, 1);
+                    assert!(!*has_more && !*append);
+                    break;
+                }
+            }
+        }
+        cmd_tx.send(UiCmd::FetchContextItem("context-dispatch".into(), "main".into(), "old/item".into())).unwrap();
+        started_rx.recv_timeout(WAIT).unwrap();
+        cmd_tx.send(UiCmd::FetchContextItem("context-dispatch".into(), "main".into(), "new/item".into())).unwrap();
+        release_tx.send(()).unwrap();
+        let mut rejected_detail_error = false;
+        loop {
+            if let BackendMsg::Session(owner, message) = rx.recv_timeout(WAIT).unwrap() {
+                assert_eq!(owner.session_id, "context-dispatch");
+                assert_eq!(owner.agent_id, "main");
+                match message.as_ref() {
+                    BackendMsg::Status(error) => {
+                        assert!(error.contains("superseded item unavailable"));
+                        assert!(!store.accept(&owner, &message, Some("context-dispatch"), "main"));
+                        rejected_detail_error = true;
+                    }
+                    BackendMsg::ContextItemDetail(detail) => {
+                        assert!(rejected_detail_error);
+                        assert_eq!(detail["id"], "new/item");
+                        assert!(!store.accept(&owner, &message, Some("context-dispatch"), "worker"));
+                        assert!(!store.accept(&owner, &message, Some("context-other"), "main"));
+                        assert!(store.accept(&owner, &message, Some("context-dispatch"), "main"));
+                        break;
+                    }
+                    _ => panic!("unexpected detail message"),
+                }
+            }
+        }
+        cmd_tx.send(UiCmd::RefreshContext("context-other".into(), "worker".into(), vec![], 0, 1, false)).unwrap();
+        loop {
+            if let BackendMsg::Session(owner, message) = rx.recv_timeout(WAIT).unwrap() {
+                assert_eq!(owner.session_id, "context-other");
+                assert_eq!(owner.agent_id, "worker");
+                assert!(matches!(message.as_ref(), BackendMsg::ContextFailed(error) if error.contains("other context unavailable")));
+                assert!(!store.accept(&owner, &message, Some("context-dispatch"), "main"));
+                assert!(store.accept(&owner, &message, Some("context-other"), "worker"));
+                break;
+            }
+        }
+        drop(cmd_tx);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn production_new_skill_session_rebinds_activation_success_and_failure_to_created_owner() {
+        for success in [true, false] {
+            let session_id = if success { "created-skill-success" } else { "created-skill-failure" };
+            let (listener, http) = loopback();
+            let server = std::thread::spawn(move || {
+                initialize_dispatcher(&listener);
+                let (stream, headers, _) = request(&listener);
+                assert!(headers.starts_with("GET /api/v1/workspaces?hosts=include HTTP/1.1\r\n"));
+                respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+                let (stream, headers, _) = request(&listener);
+                assert!(headers.starts_with("POST /api/v1/sessions HTTP/1.1\r\n"));
+                respond(stream, json!({ "code": 0, "data": { "id": session_id } }));
+                for _ in 0..2 {
+                    let (stream, headers, _) = request(&listener);
+                    assert!(headers.starts_with("GET /api/v1/sessions?"));
+                    respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+                }
+                let (stream, headers, body) = request(&listener);
+                assert!(headers.starts_with(&format!("POST /api/v1/sessions/{session_id}/skills/owned%2Fskill:activate HTTP/1.1\r\n")));
+                assert_eq!(body["path"], "/skills/owned");
+                respond(stream, if success { json!({ "code": 0, "data": {} }) } else { json!({ "code": 40401, "msg": "skill unavailable" }) });
+                if success {
+                    let (stream, headers, _) = request(&listener);
+                    assert!(headers.starts_with(&format!("GET /api/v1/sessions/{session_id}/agents/main/turns?page_size=10 HTTP/1.1\r\n")));
+                    respond(stream, json!({ "code": 0, "data": { "turns": [], "has_more": false } }));
+                }
+                for _ in 0..2 {
+                    let (stream, headers, _) = request(&listener);
+                    assert!(headers.starts_with("GET /api/v1/sessions?"));
+                    respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+                }
+            });
+            let (cmd_tx, cmd_rx) = channel();
+            let (tx, rx) = channel();
+            let dispatcher = std::thread::spawn(move || backend_thread_connected(cmd_rx, tx, http, None));
+            cmd_tx.send(UiCmd::NewSessionWithSkill("owned/skill".into(), "/skills/owned".into(), None, false, false, None)).unwrap();
+            let mut created = false;
+            let mut activation = false;
+            let mut page = false;
+            let mut store = SessionEventStore::default();
+            while !activation || success && !page {
+                match rx.recv_timeout(WAIT).unwrap() {
+                    BackendMsg::Created(id) => {
+                        assert_eq!(id, session_id);
+                        created = true;
+                    }
+                    BackendMsg::Session(owner, message) => {
+                        assert_eq!(owner.session_id, session_id);
+                        assert_eq!(owner.agent_id, "main");
+                        match message.as_ref() {
+                            BackendMsg::Status(text) if text == "技能已激活" => { assert!(created && success); activation = true; }
+                            BackendMsg::Failed(error) => { assert!(created && !success); assert!(error.contains("skill unavailable")); activation = true; }
+                            BackendMsg::AgentPage(agent, _) => { assert!(created && success); assert_eq!(agent, "main"); page = true; }
+                            BackendMsg::Status(_) => {}
+                            _ => panic!("unexpected created-session message"),
+                        }
+                        assert!(!store.accept(&owner, &message, Some("another-selected-session"), "main"));
+                    }
+                    BackendMsg::Status(text) if text.contains("技能") => panic!("unowned activation status"),
+                    BackendMsg::Failed(error) => panic!("unowned activation failure: {error}"),
+                    _ => {}
+                }
+            }
+            drop(cmd_tx);
+            dispatcher.join().unwrap();
+            server.join().unwrap();
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn production_side_agent_pages_and_errors_keep_their_owner_and_reject_stale_snapshots() {
+        let (listener, http) = loopback();
+        let (started_tx, started_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/sessions/side-owner/agents/side-worker/turns?page_size=10 HTTP/1.1\r\n"));
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(WAIT).unwrap();
+            respond(stream, json!({ "code": 0, "data": { "turns": [], "has_more": false } }));
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/sessions/side-owner/agents/side-worker/turns?page_size=10 HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "turns": [], "has_more": false } }));
+            let (stream, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/sessions/side-owner:cancel HTTP/1.1\r\n"));
+            assert_eq!(body["agent_id"], "side-worker");
+            respond(stream, json!({ "code": 40901, "msg": "side cancel unavailable" }));
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/sessions/side-owner/agents/side-worker/turns?page_size=10 HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 40401, "msg": "side page unavailable" }));
+        });
+        let (cmd_tx, cmd_rx) = channel();
+        let (tx, rx) = channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(cmd_rx, tx, http, None));
+        cmd_tx.send(UiCmd::SideChatRefresh("side-owner".into(), "side-worker".into())).unwrap();
+        started_rx.recv_timeout(WAIT).unwrap();
+        fanout_pending_apply(&json!({ "type": "turn.started", "session_id": "side-owner", "agent_id": "side-worker" }), "side-owner");
+        release_tx.send(()).unwrap();
+        let mut store = SessionEventStore::default();
+        loop {
+            if let BackendMsg::Session(owner, message) = rx.recv_timeout(WAIT).unwrap() {
+                assert_eq!(owner.session_id, "side-owner");
+                assert_eq!(owner.agent_id, "side-worker");
+                assert!(matches!(message.as_ref(), BackendMsg::SidePage(_)));
+                assert!(!owner.is_live());
+                assert!(!store.accept(&owner, &message, Some("side-owner"), "main"));
+                break;
+            }
+        }
+        cmd_tx.send(UiCmd::SideChatRefresh("side-owner".into(), "side-worker".into())).unwrap();
+        loop {
+            if let BackendMsg::Session(owner, message) = rx.recv_timeout(WAIT).unwrap() {
+                assert!(owner.is_live());
+                assert!(matches!(message.as_ref(), BackendMsg::SidePage(_)));
+                assert!(!store.accept(&owner, &message, Some("other-selected"), "main"));
+                assert!(store.sessions["side-owner"].views.contains_key("side-worker"));
+                assert!(!store.sessions["side-owner"].views.contains_key("main"));
+                break;
+            }
+        }
+        for (command, expected) in [
+            (UiCmd::SideChatCancel("side-owner".into(), "side-worker".into()), "side cancel unavailable"),
+            (UiCmd::SideChatRefresh("side-owner".into(), "side-worker".into()), "side page unavailable"),
+        ] {
+            cmd_tx.send(command).unwrap();
+            loop {
+                if let BackendMsg::Session(owner, message) = rx.recv_timeout(WAIT).unwrap() {
+                    assert_eq!(owner.session_id, "side-owner");
+                    assert_eq!(owner.agent_id, "side-worker");
+                    assert!(matches!(message.as_ref(), BackendMsg::SideStatus(error) if error.contains(expected)));
+                    assert!(!store.accept(&owner, &message, Some("other-selected"), "main"));
+                    assert!(store.accept(&owner, &message, Some("side-owner"), "main"));
+                    break;
+                }
+            }
+        }
+        drop(cmd_tx);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn superseded_creation_commit_preserves_dispatcher_current_and_ws_generation() {
+        let (_listener, http) = loopback();
+        for command in [
+            UiCmd::NewSession(false, false, None), UiCmd::NewSessionIn("/workspace".into(), false, false, None),
+            UiCmd::NewSessionWithText("draft".into(), vec![], vec![], false, false, None),
+            UiCmd::NewSessionWithSkill("skill".into(), "/skill".into(), Some("args".into()), false, false, None),
+            UiCmd::ForkSession("source".into()), UiCmd::ForkSessionFrom("source".into(), 2), UiCmd::WorktreeOpenSession("/tree".into()),
+        ] {
+            let (commands, requests) = channel();
+            let commands = DesktopCommandSender::new(commands);
+            commands.send(command).unwrap();
+            let (navigation, _, _) = requests.recv().unwrap().into_owned_command();
+            commands.send(UiCmd::OpenSession("latest-b".into())).unwrap();
+            let (messages, received) = channel();
+            let tx = SessionBackendSender::new(messages, None);
+            let generation = Arc::new(AtomicU64::new(7));
+            let mut current = Some("latest-b".to_string());
+            assert!(!navigate_created_session(&http, &mut current, &generation, &tx, navigation.as_ref(), "late-created"));
+            assert_eq!(current.as_deref(), Some("latest-b"));
+            assert_eq!(generation.load(Ordering::SeqCst), 7);
+            assert!(received.try_recv().is_err());
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn created_result_carries_navigation_generation_until_ui_consumes_it() {
+        let (_listener, http) = loopback();
+        http.host_router.setSessionHost("fresh-created", "not-ready");
+        let (commands, requests) = channel();
+        let commands = DesktopCommandSender::new(commands);
+        commands.send(UiCmd::NewSession(false, false, None)).unwrap();
+        let (navigation, _, _) = requests.recv().unwrap().into_owned_command();
+        let (messages, received) = channel();
+        let tx = SessionBackendSender::new(messages, None);
+        let generation = Arc::new(AtomicU64::new(0));
+        let mut current = Some("source".to_string());
+        assert!(navigate_created_session(&http, &mut current, &generation, &tx, navigation.as_ref(), "fresh-created"));
+        let BackendMsg::Session(owner, message) = received.recv_timeout(WAIT).unwrap() else { panic!("created result lost navigation owner"); };
+        assert!(matches!(message.as_ref(), BackendMsg::Created(id) if id == "fresh-created"));
+        assert_eq!(current.as_deref(), Some("fresh-created"));
+        assert!(owner.is_live());
+        commands.send(UiCmd::OpenSession("latest-b".into())).unwrap();
+        generation.fetch_add(1, Ordering::SeqCst);
+        assert!(!owner.is_live());
+    }
+
+    #[core::prelude::v1::test]
+    fn production_delayed_created_commands_preserve_newer_navigation_and_text_skill_effects() {
+        for mode in ["new", "workspace", "text", "skill", "worktree", "fork", "fork-from"] {
+            let command = match mode {
+                "new" => UiCmd::NewSession(false, false, None),
+                "workspace" => UiCmd::NewSessionIn("/workspace".into(), false, false, None),
+                "text" => UiCmd::NewSessionWithText("keep draft text".into(), vec![], vec![("owned".into(), "/skills/owned".into(), "keep args".into())], false, false, None),
+                "skill" => UiCmd::NewSessionWithSkill("owned".into(), "/skills/owned".into(), Some("keep args".into()), false, false, None),
+                "worktree" => UiCmd::WorktreeOpenSession("/tree".into()),
+                "fork" => UiCmd::ForkSession("source".into()),
+                _ => UiCmd::ForkSessionFrom("source".into(), 17),
+            };
+            let (listener, http) = loopback();
+            let (started_tx, started_rx) = channel();
+            let (release_tx, release_rx) = channel();
+            let server = std::thread::spawn(move || {
+                initialize_dispatcher(&listener);
+                if matches!(mode, "new" | "workspace" | "text" | "skill") {
+                    let (stream, headers, _) = request(&listener);
+                    assert!(headers.starts_with("GET /api/v1/workspaces?hosts=include HTTP/1.1\r\n"));
+                    respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+                }
+                let (stream, headers, body) = request(&listener);
+                if mode.starts_with("fork") {
+                    assert!(headers.starts_with("POST /api/v1/sessions/source:fork HTTP/1.1\r\n"));
+                    if mode == "fork-from" { assert_eq!(body["turn_index"], 17); }
+                } else { assert!(headers.starts_with("POST /api/v1/sessions HTTP/1.1\r\n")); }
+                started_tx.send(()).unwrap();
+                release_rx.recv_timeout(WAIT).unwrap();
+                respond(stream, json!({ "code": 0, "data": { "id": "late-created" } }));
+                let mut text_submitted = false;
+                let mut skill_activated = false;
+                loop {
+                    let (stream, headers, body) = request(&listener);
+                    let path = headers.split_whitespace().nth(1).unwrap();
+                    let data = if path.starts_with("/api/v1/sessions?") {
+                        json!({ "items": [] })
+                    } else if path == "/api/v1/sessions/late-created/skills/owned:activate" {
+                        assert_eq!(body["path"], "/skills/owned");
+                        assert_eq!(body["args"], "keep args");
+                        skill_activated = true;
+                        json!({})
+                    } else if path == "/api/v1/sessions/late-created/prompts" && headers.starts_with("POST ") {
+                        assert!(body["content"].as_array().unwrap().iter().any(|part| part["text"] == "keep draft text"));
+                        assert_eq!(body["skills"][0]["name"], "owned");
+                        text_submitted = true;
+                        json!({ "status": "accepted" })
+                    } else if path.ends_with("/prompts") {
+                        json!({ "queued": [] })
+                    } else if path.ends_with(":wait") {
+                        json!({ "session": { "activity": "idle" }, "pending_interactions": [] })
+                    } else if path.contains("/agents/main/turns?") {
+                        json!({ "turns": [], "has_more": false })
+                    } else if path == "/api/v1/sessions/latest-b" {
+                        json!({ "id": "latest-b", "agents": ["main"] })
+                    } else if path.ends_with("/title/generate") {
+                        json!({})
+                    } else if path == "/api/v1/sessions/navigation-barrier/profile" {
+                        respond(stream, json!({ "code": 50019, "msg": "navigation barrier" }));
+                        break;
+                    } else { panic!("unexpected navigation request: {headers}"); };
+                    respond(stream, json!({ "code": 0, "data": data }));
+                }
+                assert_eq!(text_submitted, mode == "text");
+                assert_eq!(skill_activated, mode == "skill");
+            });
+            let (commands, cmd_rx) = channel();
+            let commands = DesktopCommandSender::new(commands);
+            let (tx, rx) = channel();
+            let dispatcher = std::thread::spawn(move || backend_thread_connected(cmd_rx, tx, http, None));
+            commands.send(command).unwrap();
+            started_rx.recv_timeout(WAIT).unwrap();
+            commands.send(UiCmd::OpenSession("latest-b".into())).unwrap();
+            commands.send(UiCmd::SetModes("navigation-barrier".into(), Some(false), None)).unwrap();
+            release_tx.send(()).unwrap();
+            let mut latest_page = false;
+            loop {
+                match rx.recv_timeout(WAIT).unwrap() {
+                    BackendMsg::Created(_) => panic!("unowned late creation stole navigation"),
+                    BackendMsg::Session(owner, message) => match message.as_ref() {
+                        BackendMsg::Created(_) => panic!("superseded creation emitted a navigation result"),
+                        BackendMsg::AgentPage(_, _) if owner.session_id == "latest-b" => latest_page = true,
+                        BackendMsg::Failed(error) if owner.session_id == "navigation-barrier" => {
+                            assert!(error.contains("navigation barrier"));
+                            break;
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            assert!(latest_page);
+            drop(commands);
+            dispatcher.join().unwrap();
+            server.join().unwrap();
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn production_interaction_failures_settle_the_captured_owner_and_allow_feedback_retry() {
+        let commands_and_bodies = [
+            (UiCmd::Approve("owned-0".into(), true), json!({ "kind": "approval", "decision": "approved" })),
+            (UiCmd::ApproveFeedback("owned-1".into(), "keep feedback".into()), json!({ "kind": "approval", "decision": "rejected", "feedback": "keep feedback" })),
+            (UiCmd::ApproveSession("owned-2".into()), json!({ "kind": "approval", "decision": "approved", "scope": "session" })),
+            (UiCmd::ApproveExt("owned-3".into(), false, Some("keep plan feedback".into()), Some("Revise".into())), json!({ "kind": "approval", "decision": "rejected", "feedback": "keep plan feedback", "selected_label": "Revise" })),
+            (UiCmd::QuestionAnswer("owned-4".into(), json!({ "q": { "kind": "other", "text": "keep answer" } }), "manual".into()), json!({ "kind": "question", "answers": { "q": { "kind": "other", "text": "keep answer" } }, "method": "manual" })),
+            (UiCmd::QuestionDismiss("owned-5".into()), json!({ "kind": "question", "dismissed": true })),
+        ];
+        let expected: Vec<_> = commands_and_bodies.iter().map(|(_, body)| body.clone()).collect();
+        let (listener, http) = loopback();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            for (index, expected) in expected.iter().enumerate() {
+                let (stream, headers, body) = request(&listener);
+                assert!(headers.starts_with(&format!("POST /api/v1/sessions/interaction-owned-retry/interactions/owned-{index} HTTP/1.1\r\n")));
+                assert_eq!(&body, expected);
+                respond(stream, json!({ "code": 50019, "msg": "retry this interaction" }));
+            }
+            let (stream, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/sessions/interaction-owned-retry/interactions/owned-1 HTTP/1.1\r\n"));
+            assert_eq!(body["feedback"], "keep feedback");
+            respond(stream, json!({ "code": 0, "data": {} }));
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/sessions/interaction-owned-retry:wait HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "pending_interactions": [{ "interaction_id": "remaining", "kind": "approval", "agent_id": "worker", "request": {} }] } }));
+        });
+        let (commands, cmd_rx) = channel();
+        let commands = DesktopCommandSender::new(commands).session("interaction-owned-retry");
+        let (tx, rx) = channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(cmd_rx, tx, http, None));
+        for (index, (command, body)) in commands_and_bodies.into_iter().enumerate() {
+            commands.send(command).unwrap();
+            loop {
+                if let BackendMsg::Session(owner, message) = rx.recv_timeout(WAIT).unwrap() {
+                    let BackendMsg::InteractionSettled(reply) = message.as_ref() else { continue; };
+                    assert_eq!(owner.session_id, "interaction-owned-retry");
+                    assert!(owner.agent_id.is_empty());
+                    assert_eq!(reply.interaction_id, format!("owned-{index}"));
+                    assert!(reply.result.as_ref().unwrap_err().contains("retry this interaction"));
+                    assert_eq!(reply.feedback.as_deref(), body.get("feedback").and_then(Value::as_str));
+                    let pending = ApprovalInfo { iid: reply.interaction_id.clone(), kind: body["kind"].as_str().unwrap().into(), summary: String::new(), agent_id: "worker".into(), request: json!({}) };
+                    let mut store = SessionEventStore::default();
+                    store.record(&owner, &BackendMsg::Approval(Some(pending.clone())));
+                    assert!(!store.accept(&owner, &message, Some("another-selected-session"), "main"));
+                    assert!(store.accept(&owner, &message, Some("interaction-owned-retry"), "worker"));
+                    let mut busy = true;
+                    let mut action = "feedback".to_string();
+                    let mut question_busy = "answer".to_string();
+                    assert!(reply.settle_pending(Some(&pending), &mut busy, &mut action, &mut question_busy));
+                    assert!(!busy && action.is_empty() && question_busy.is_empty());
+                    assert_eq!(store.sessions["interaction-owned-retry"].interactions.len(), 1);
+                    break;
+                }
+            }
+        }
+        commands.send(UiCmd::ApproveFeedback("owned-1".into(), "keep feedback".into())).unwrap();
+        let mut settled = false;
+        loop {
+            if let BackendMsg::Session(owner, message) = rx.recv_timeout(WAIT).unwrap() {
+                assert_eq!(owner.session_id, "interaction-owned-retry");
+                match message.as_ref() {
+                    BackendMsg::InteractionSettled(reply) => { assert!(reply.result.is_ok()); settled = true; }
+                    BackendMsg::PendingInteractions(infos) if infos.iter().any(|info| info.iid == "remaining") => break,
+                    _ => {}
+                }
+            }
+        }
+        assert!(settled);
+        drop(commands);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    fn workspace_trust_reply(rx: &Receiver<BackendMsg>) -> WorkspaceTrustReply {
+        loop {
+            if let BackendMsg::WorkspaceTrust(reply) = rx.recv_timeout(WAIT).unwrap() { return reply; }
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn workspace_trust_production_dispatcher_registers_only_after_explicit_grant() {
+        let (listener, http) = loopback();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            for _ in 0..3 {
+                let (stream, headers, body) = request(&listener);
+                assert!(headers.starts_with("GET /api/v1/workspaces HTTP/1.1\r\n"));
+                assert!(body.is_null());
+                respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+            }
+            let (stream, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/workspaces HTTP/1.1\r\n"));
+            assert_eq!(body["root"], "/first-project");
+            assert!(body["idempotency_key"].as_str().unwrap().starts_with("desktop-trust-"));
+            assert!(body["idempotency_key"].as_str().unwrap().len() <= 200);
+            respond(stream, json!({ "code": 0, "data": { "id": "first/id", "root": "/first-project", "kind": "managed" } }));
+            let (stream, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/workspaces/first%2Fid/trust HTTP/1.1\r\n"));
+            assert_eq!(body, json!({}));
+            respond(stream, json!({ "code": 0, "data": { "trusted": true } }));
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/workspaces/first%2Fid/untrust HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "trusted": false } }));
+        });
+        let (commands, command_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(command_rx, tx, http, None));
+        let target = WorkspaceTrustTarget::new("/first-project".into(), None, None);
+        let mut cache = WorkspaceTrustState::default();
+        for trusted in [None, Some(false), Some(true)] {
+            let request = cache.begin(target.clone()).unwrap();
+            let command = match trusted {
+                Some(value) => UiCmd::SetWorkspaceTrust(request.clone(), value),
+                None => UiCmd::FetchWorkspaceTrust(request.clone()),
+            };
+            commands.send(command).unwrap();
+            let reply = workspace_trust_reply(&rx);
+            assert_eq!(reply.request, request);
+            assert_eq!(reply.result, Ok(trusted == Some(true)));
+            assert_eq!(reply.workspace_id.as_deref(), (trusted == Some(true)).then_some("first/id"));
+            assert!(cache.settle(&reply));
+            assert!(cache.pending.is_empty());
+        }
+        assert_eq!(cache.trusted.get(&cache.key(&target)), Some(&true));
+        let registered = WorkspaceTrustTarget::new(target.root.clone(), Some("first/id".into()), None);
+        assert_eq!(cache.key(&registered), cache.key(&target));
+        commands.send(UiCmd::SetWorkspaceTrust(cache.begin(registered).unwrap(), false)).unwrap();
+        assert!(cache.settle(&workspace_trust_reply(&rx)));
+        assert_eq!(cache.trusted.get(&cache.key(&target)), Some(&false));
+        drop(commands);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn workspace_trust_production_dispatcher_preserves_read_and_registration_failures() {
+        let cases = vec![
+            (None, vec![None]),
+            (None, vec![Some(json!({ "code": 50001, "msg": "fixture read failure" }))]),
+            (None, vec![Some(json!({ "code": 0, "data": {} }))]),
+            (Some(true), vec![Some(json!({ "code": 0, "data": { "items": [] } })), Some(json!({ "code": 40407, "msg": "fixture directory missing" }))]),
+            (Some(true), vec![Some(json!({ "code": 0, "data": { "items": [] } })), Some(json!({ "code": 0, "data": { "id": "unexpected", "root": "/other" } }))]),
+            (Some(true), vec![Some(json!({ "code": 0, "data": { "items": [] } })), Some(json!({ "code": 0, "data": { "root": "/failed-project" } }))]),
+        ];
+        for (trusted, responses) in cases {
+            let (listener, http) = loopback();
+            let server = std::thread::spawn(move || {
+                initialize_dispatcher(&listener);
+                for (index, response) in responses.into_iter().enumerate() {
+                    let (stream, headers, _) = request(&listener);
+                    let method = if index == 0 { "GET" } else { "POST" };
+                    assert!(headers.starts_with(&format!("{method} /api/v1/workspaces HTTP/1.1\r\n")));
+                    match response {
+                        Some(response) => respond(stream, response),
+                        None => drop(stream),
+                    }
+                }
+                let (stream, headers, _) = request(&listener);
+                assert!(headers.starts_with("GET /api/v1/config HTTP/1.1\r\n"));
+                respond(stream, json!({ "code": 0, "data": {} }));
+            });
+            let (commands, command_rx) = std::sync::mpsc::channel();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let dispatcher = std::thread::spawn(move || backend_thread_connected(command_rx, tx, http, None));
+            let target = WorkspaceTrustTarget::new("/failed-project".into(), None, None);
+            let mut cache = WorkspaceTrustState::default();
+            let request = cache.begin(target.clone()).unwrap();
+            commands.send(match trusted {
+                Some(value) => UiCmd::SetWorkspaceTrust(request, value),
+                None => UiCmd::FetchWorkspaceTrust(request),
+            }).unwrap();
+            let reply = workspace_trust_reply(&rx);
+            assert!(!reply.result.as_ref().unwrap_err().is_empty());
+            assert!(cache.settle(&reply));
+            assert!(cache.trusted.get(&target.key()).is_none());
+            assert!(cache.errors.contains_key(&target.key()));
+            assert!(cache.pending.is_empty());
+            assert!(cache.begin(target).is_some());
+            commands.send(UiCmd::ConfigModelsFetch).unwrap();
+            loop { if matches!(rx.recv_timeout(WAIT).unwrap(), BackendMsg::ConfigModels(_)) { break; } }
+            drop(commands);
+            dispatcher.join().unwrap();
+            server.join().unwrap();
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn workspace_trust_production_dispatcher_requires_boolean_responses_and_retries() {
+        let outcomes = vec![
+            (None, json!({ "code": 40408, "msg": "fixture workspace missing" }), None),
+            (None, json!({ "code": 0, "data": {} }), None),
+            (Some(true), json!({ "code": 0, "data": {} }), None),
+            (Some(true), json!({ "code": 0, "data": { "trusted": "true" } }), None),
+            (Some(true), json!({ "code": 0, "data": { "trusted": false } }), Some(false)),
+            (Some(true), json!({ "code": 0, "data": { "trusted": true } }), Some(true)),
+            (Some(false), json!({ "code": 0, "data": {} }), None),
+            (None, json!({ "code": 0, "data": { "trusted": false } }), Some(false)),
+        ];
+        let (listener, http) = loopback();
+        let responses = outcomes.clone();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            for (trusted, response, _) in responses {
+                let (stream, headers, body) = request(&listener);
+                let method = if trusted.is_some() { "POST" } else { "GET" };
+                let suffix = if trusted == Some(false) { "untrust" } else { "trust" };
+                assert!(headers.starts_with(&format!("{method} /api/v1/workspaces/explicit%2Fid/{suffix} HTTP/1.1\r\n")));
+                assert_eq!(body, if trusted.is_some() { json!({}) } else { Value::Null });
+                respond(stream, response);
+            }
+        });
+        let (commands, command_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(command_rx, tx, http, None));
+        let target = WorkspaceTrustTarget::new("/explicit-project".into(), Some("explicit/id".into()), None);
+        let mut cache = WorkspaceTrustState::default();
+        for (trusted, _, expected) in outcomes {
+            let request = cache.begin(target.clone()).unwrap();
+            commands.send(match trusted {
+                Some(value) => UiCmd::SetWorkspaceTrust(request.clone(), value),
+                None => UiCmd::FetchWorkspaceTrust(request.clone()),
+            }).unwrap();
+            let reply = workspace_trust_reply(&rx);
+            assert_eq!(reply.request, request);
+            assert!(cache.settle(&reply));
+            assert!(cache.pending.is_empty());
+            match expected {
+                Some(value) => {
+                    assert_eq!(reply.result, Ok(value));
+                    assert_eq!(cache.trusted.get(&target.key()), Some(&value));
+                    assert!(!cache.errors.contains_key(&target.key()));
+                }
+                None => {
+                    assert!(reply.result.is_err());
+                    assert!(!cache.trusted.contains_key(&target.key()));
+                    assert!(cache.errors.contains_key(&target.key()));
+                }
+            }
+        }
+        drop(commands);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn workspace_trust_production_dispatcher_isolates_same_root_hosts_and_late_replies() {
+        let (listener, http) = loopback();
+        http.host_router.setWorkspaceHost("shared/id", "host/1");
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            let (local, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/workspaces/shared%2Fid/trust HTTP/1.1\r\n"));
+            started_tx.send(()).unwrap();
+            let (remote, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/hosts/host%2F1/proxy/api/v1/workspaces/shared%2Fid/trust HTTP/1.1\r\n"));
+            respond(remote, json!({ "code": 0, "data": { "trusted": false } }));
+            release_rx.recv_timeout(WAIT).unwrap();
+            respond(local, json!({ "code": 0, "data": { "trusted": true } }));
+            let (remote, headers, _) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/hosts/host%2F1/proxy/api/v1/workspaces/shared%2Fid/trust HTTP/1.1\r\n"));
+            respond(remote, json!({ "code": 0, "data": { "trusted": true } }));
+            let (local, headers, _) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/workspaces/shared%2Fid/untrust HTTP/1.1\r\n"));
+            respond(local, json!({ "code": 0, "data": { "trusted": false } }));
+        });
+        let (commands, command_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(command_rx, tx, http, None));
+        let local = WorkspaceTrustTarget::new("/same-root".into(), Some("shared/id".into()), None);
+        let remote = WorkspaceTrustTarget::new("/same-root".into(), Some("shared/id".into()), Some("host/1".into()));
+        let mut cache = WorkspaceTrustState::default();
+        commands.send(UiCmd::FetchWorkspaceTrust(cache.begin(local.clone()).unwrap())).unwrap();
+        started_rx.recv_timeout(WAIT).unwrap();
+        commands.send(UiCmd::FetchWorkspaceTrust(cache.begin(remote.clone()).unwrap())).unwrap();
+        let remote_reply = workspace_trust_reply(&rx);
+        assert_eq!(remote_reply.request.target, remote);
+        assert!(cache.settle(&remote_reply));
+        assert_eq!(cache.trusted.get(&remote.key()), Some(&false));
+        assert!(cache.pending.contains_key(&local.key()));
+        release_tx.send(()).unwrap();
+        let late_local = workspace_trust_reply(&rx);
+        assert_eq!(late_local.request.target, local);
+        assert!(cache.settle(&late_local));
+        assert_eq!(cache.trusted.get(&local.key()), Some(&true));
+        assert_eq!(cache.trusted.get(&remote.key()), Some(&false));
+        commands.send(UiCmd::SetWorkspaceTrust(cache.begin(remote.clone()).unwrap(), true)).unwrap();
+        assert!(cache.settle(&workspace_trust_reply(&rx)));
+        let revoke = cache.begin(local.clone()).unwrap();
+        assert!(!cache.settle(&late_local));
+        assert_eq!(cache.pending.get(&local.key()), Some(&revoke.seq));
+        commands.send(UiCmd::SetWorkspaceTrust(revoke, false)).unwrap();
+        assert!(cache.settle(&workspace_trust_reply(&rx)));
+        assert_eq!(cache.trusted.get(&local.key()), Some(&false));
+        assert_eq!(cache.trusted.get(&remote.key()), Some(&true));
+        drop(commands);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn workspace_trust_production_dispatcher_registers_remote_roots_on_the_captured_host() {
+        let (listener, http) = loopback();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/hosts/host%2F2/proxy/api/v1/workspaces HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+            let (stream, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/hosts/host%2F2/proxy/api/v1/workspaces HTTP/1.1\r\n"));
+            assert_eq!(body["root"], "/same-root");
+            respond(stream, json!({ "code": 0, "data": { "id": "remote/id", "root": "/same-root" } }));
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/hosts/host%2F2/proxy/api/v1/workspaces/remote%2Fid/trust HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "trusted": true } }));
+        });
+        let (commands, command_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(command_rx, tx, http, None));
+        let target = WorkspaceTrustTarget::new("/same-root".into(), None, Some("host/2".into()));
+        let mut cache = WorkspaceTrustState::default();
+        commands.send(UiCmd::SetWorkspaceTrust(cache.begin(target.clone()).unwrap(), true)).unwrap();
+        let reply = workspace_trust_reply(&rx);
+        assert_eq!(reply.request.target, target);
+        assert_eq!(reply.workspace_id.as_deref(), Some("remote/id"));
+        assert_eq!(reply.result, Ok(true));
+        assert!(cache.settle(&reply));
+        assert_eq!(cache.trusted.get(&cache.key(&target)), Some(&true));
+        assert!(!cache.trusted.contains_key(&WorkspaceTrustTarget::new(target.root, None, None).key()));
+        drop(commands);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn feedback_dispatcher_keeps_delayed_turn_global_and_retry_results_owned() {
+        let (listener, http) = loopback();
+        let (first_started, first_ready) = channel();
+        let (release_first, wait_first) = channel();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            let authorize = |listener: &TcpListener| {
+                let (stream, headers, _) = request(listener);
+                assert!(headers.starts_with("GET /api/v1/oauth/userinfo HTTP/1.1\r\n"));
+                respond(stream, json!({ "code": 0, "data": { "kind": "ok", "userInfo": { "userId": "feedback-user" } } }));
+            };
+            authorize(&listener);
+            let (held, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/feedback HTTP/1.1\r\n"));
+            assert_eq!(body["session_id"], "feedback-a");
+            assert_eq!(body["turn_id"], "turn-a");
+            assert_eq!(body["reply_id"], "reply-a");
+            assert_eq!(body["rating"], "up");
+            first_started.send(()).unwrap();
+            authorize(&listener);
+            let (stream, _, body) = request(&listener);
+            assert_eq!(body["kind"], "global");
+            assert_eq!(body["content"], "global feedback");
+            respond(stream, json!({ "code": 0, "data": { "feedback_id": 200 } }));
+            authorize(&listener);
+            let (stream, _, body) = request(&listener);
+            assert_eq!(body["session_id"], "feedback-b");
+            respond(stream, json!({ "code": 0, "data": { "feedback_id": 300 } }));
+            wait_first.recv_timeout(WAIT).unwrap();
+            respond(held, json!({ "code": 0, "data": { "feedback_id": 100 } }));
+            authorize(&listener);
+            let (stream, _, body) = request(&listener);
+            assert_eq!(body["session_id"], "feedback-failed");
+            respond(stream, json!({ "code": 40999, "msg": "retry feedback creation" }));
+            authorize(&listener);
+            let (stream, _, body) = request(&listener);
+            assert_eq!(body["session_id"], "feedback-failed");
+            respond(stream, json!({ "code": 0, "data": { "feedback_id": 400 } }));
+        });
+        let (commands, requests) = channel();
+        let (messages, replies) = channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(requests, messages, http, None));
+        let next_feedback = |replies: &Receiver<BackendMsg>| loop {
+            let message = replies.recv_timeout(WAIT).unwrap();
+            if matches!(&message, BackendMsg::FeedbackCreated(..) | BackendMsg::FeedbackUpdated(..) | BackendMsg::FeedbackFailed(..)) { break message; }
+        };
+        let mut state = NativeFeedbackState::default();
+        let target_a = NativeFeedbackTarget::Turn { session_id: "feedback-a".into(), turn_id: "turn-a".into(), reply_id: "reply-a".into() };
+        let target_b = NativeFeedbackTarget::Turn { session_id: "feedback-b".into(), turn_id: "turn-b".into(), reply_id: "reply-b".into() };
+        let a = state.begin_turn(target_a.clone(), "up", None).unwrap();
+        commands.send(UiCmd::TurnFeedback(a.clone())).unwrap();
+        first_ready.recv_timeout(WAIT).unwrap();
+        let global = state.begin_global(None, None).unwrap();
+        commands.send(UiCmd::SubmitFeedback(global.clone(), "global feedback".into(), false, "other".into())).unwrap();
+        let BackendMsg::FeedbackCreated(reply, id) = next_feedback(&replies) else { panic!("global feedback lost its result"); };
+        assert_eq!(reply.target, global.target);
+        assert_eq!(reply.generation, global.generation);
+        assert_eq!(id, 200);
+        assert!(state.created(&reply, id, std::time::Instant::now()));
+        let b = state.begin_turn(target_b.clone(), "down", None).unwrap();
+        commands.send(UiCmd::TurnFeedback(b.clone())).unwrap();
+        let BackendMsg::FeedbackCreated(reply, id) = next_feedback(&replies) else { panic!("turn-b feedback lost its result"); };
+        assert_eq!(reply.target, target_b);
+        assert_eq!(id, 300);
+        assert!(state.created(&reply, id, std::time::Instant::now()));
+        release_first.send(()).unwrap();
+        let BackendMsg::FeedbackCreated(reply, id) = next_feedback(&replies) else { panic!("delayed turn-a feedback lost its result"); };
+        assert_eq!(reply.target, target_a);
+        assert_eq!(reply.generation, a.generation);
+        assert_eq!(id, 100);
+        assert!(state.created(&reply, id, std::time::Instant::now()));
+        assert_eq!(state.entry(&target_a).unwrap().feedback_id, Some(100));
+        assert_eq!(state.entry(&target_b).unwrap().feedback_id, Some(300));
+        assert_eq!(state.global.as_ref().unwrap().feedback_id, Some(200));
+        let target_failed = NativeFeedbackTarget::Turn { session_id: "feedback-failed".into(), turn_id: "turn-failed".into(), reply_id: "reply-failed".into() };
+        let failed = state.begin_turn(target_failed.clone(), "down", None).unwrap();
+        commands.send(UiCmd::TurnFeedback(failed.clone())).unwrap();
+        let BackendMsg::FeedbackFailed(reply, prior_cancelled, error) = next_feedback(&replies) else { panic!("feedback failure lost its owner"); };
+        assert_eq!(reply.target, target_failed);
+        assert_eq!(reply.generation, failed.generation);
+        assert!(error.contains("retry feedback creation"));
+        assert!(state.failed(&reply, prior_cancelled, error));
+        let retry = state.begin_turn(target_failed.clone(), "down", None).unwrap();
+        commands.send(UiCmd::TurnFeedback(retry.clone())).unwrap();
+        let BackendMsg::FeedbackCreated(reply, id) = next_feedback(&replies) else { panic!("feedback retry lost its owner"); };
+        assert_eq!(reply.generation, retry.generation);
+        assert_eq!(id, 400);
+        assert!(state.created(&reply, id, std::time::Instant::now()));
+        drop(commands);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    fn initialize_dispatcher(listener: &TcpListener) {
+        for _ in 0..2 {
+            let (stream, headers, _) = request(listener);
+            assert!(headers.starts_with("GET /api/v1/sessions?"));
+            respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+        }
+        for endpoint in ["meta", "models"] {
+            let (stream, headers, _) = request(listener);
+            assert!(headers.starts_with(&format!("GET /api/v1/{endpoint} HTTP/1.1\r\n")));
+            respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+        }
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            let path = std::env::current_dir().unwrap().join(format!(".tmp-backend-{}-{}", std::process::id(), random_hex16()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    struct OwnedTestChild {
+        child: Option<Child>,
+        stdout: BufReader<std::process::ChildStdout>,
+    }
+
+    impl Drop for OwnedTestChild {
+        fn drop(&mut self) {
+            if let Some(child) = self.child.as_mut() {
+                if child.try_wait().ok().flatten().is_none() { let _ = child.kill(); }
+                let _ = child.wait();
+            }
+        }
+    }
+
+    fn owned_child_command(mode: &str, cwd: &Path) -> Command {
+        let executable = BackendExecutable {
+            command: std::env::current_exe().unwrap().to_string_lossy().to_string(),
+            args: vec!["backend_owned_child_fixture".into(), "--nocapture".into(), "--test-threads=1".into()],
+            cwd: cwd.to_string_lossy().to_string(),
+        };
+        let mut command = backend_launch_command(&executable);
+        command.env("KIMI_DESKTOP_OWNED_TEST", mode).stderr(Stdio::null());
+        command
+    }
+
+    fn owned_child(mode: &str, cwd: &Path) -> OwnedTestChild {
+        let mut child = owned_child_command(mode, cwd).spawn().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        loop {
+            let mut line = String::new();
+            assert!(stdout.read_line(&mut line).unwrap() > 0, "owned child exited before ready");
+            if line.starts_with("OWNED_READY:") {
+                assert_eq!(line.trim_end().strip_prefix("OWNED_READY:").unwrap(), cwd.to_string_lossy());
+                break;
+            }
+        }
+        OwnedTestChild { child: Some(child), stdout }
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_owned_child_fixture() {
+        let Ok(mode) = std::env::var("KIMI_DESKTOP_OWNED_TEST") else {
+            eprintln!("backend_owned_child_fixture runs only in an owned child subprocess");
+            return;
+        };
+        println!("\nOWNED_READY:{}", std::env::current_dir().unwrap().display());
+        std::io::stdout().flush().unwrap();
+        if mode == "ignore" {
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+        for line in std::io::stdin().lock().lines() {
+            let line = line.unwrap();
+            if line == ENGINE_STOP_COMMAND.trim_end() {
+                println!("OWNED_ENGINE_STOPPED");
+                std::io::stdout().flush().unwrap();
+                return;
+            }
+        }
+        panic!("owned child stdin closed before engine.stop");
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_launcher_resolves_dev_assets_before_switching_to_app_directory() {
+        let scratch = Scratch::new();
+        let app = scratch.0.join("apps").join("desktop");
+        let assets = app.join("desktop-dist");
+        std::fs::create_dir_all(app.join("src").join("backend")).unwrap();
+        std::fs::create_dir(&assets).unwrap();
+        std::fs::write(app.join("src").join("backend").join("entry.ts"), "export {};").unwrap();
+        std::fs::write(assets.join("index.html"), "<!doctype html>").unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let relative_app = app.strip_prefix(&cwd).unwrap();
+        let executable = resolve_backend_executable_with(false, None, false, cfg!(windows), "unused", &relative_app.to_string_lossy(), None, Path::exists).unwrap();
+        assert_eq!(executable.command, "bun");
+        let command = backend_launch_command(&executable);
+        let value = command.get_envs().find(|(key, _)| *key == "KIMI_DESKTOP_WEB_ASSETS").and_then(|(_, value)| value).unwrap();
+        let resolved = Path::new(value);
+        assert!(resolved.is_absolute());
+        assert_eq!(resolved, std::fs::canonicalize(&assets).unwrap());
+        assert!(resolved.join("index.html").is_file());
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_launcher_resolves_packaged_assets_from_resources_directory() {
+        let scratch = Scratch::new();
+        let resources = scratch.0.join("resources");
+        let assets = resources.join("desktop-dist");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::create_dir(resources.join("backend")).unwrap();
+        std::fs::write(assets.join("index.html"), "<!doctype html>").unwrap();
+        let executable = resolve_backend_executable_with(false, None, true, cfg!(windows), &resources.to_string_lossy(), "unused", None, |_| true).unwrap();
+        let command = backend_launch_command(&executable);
+        let value = command.get_envs().find(|(key, _)| *key == "KIMI_DESKTOP_WEB_ASSETS").and_then(|(_, value)| value).unwrap();
+        assert_eq!(Path::new(value), std::fs::canonicalize(&assets).unwrap());
+        assert_eq!(backend_web_assets_dir(&resources.join("backend")), Some(std::fs::canonicalize(&assets).unwrap()));
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_launcher_preserves_platform_args_cwd_and_piped_engine_stop() {
+        for windows in [false, true] {
+            let executable = resolve_backend_executable_with(false, None, true, windows, "/resources", "/app", None, |_| true).unwrap();
+            assert!(executable.command.ends_with(if windows { "kimi-desktop-backend.exe" } else { "kimi-desktop-backend" }));
+            assert_eq!(executable.cwd, "/resources");
+        }
+        let dev = resolve_backend_executable_with(false, None, false, false, "/resources", "/app", Some("custom-bun"), |_| true).unwrap();
+        assert_eq!(dev.command, "custom-bun");
+        assert_eq!(dev.args, vec![Path::new("/app").join("src").join("backend").join("entry.ts").to_string_lossy().to_string()]);
+        let scratch = Scratch::new();
+        let mut owned = owned_child("graceful", &scratch.0);
+        stop_backend_child(owned.child.as_mut().unwrap()).unwrap();
+        stop_backend_child(owned.child.as_mut().unwrap()).unwrap();
+        assert!(owned.child.as_mut().unwrap().try_wait().unwrap().is_some());
+        let mut output = String::new();
+        owned.stdout.read_to_string(&mut output).unwrap();
+        assert_eq!(output.matches("OWNED_ENGINE_STOPPED").count(), 1);
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_shutdown_force_reaps_only_its_owned_unresponsive_child() {
+        let scratch = Scratch::new();
+        let mut owned = owned_child("ignore", &scratch.0);
+        stop_backend_child(owned.child.as_mut().unwrap()).unwrap();
+        assert!(owned.child.as_mut().unwrap().try_wait().unwrap().is_some());
+        stop_backend_child(owned.child.as_mut().unwrap()).unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_shutdown_stops_engine_even_when_dispatcher_is_waiting_elsewhere() {
+        let scratch = Scratch::new();
+        let mut owned = owned_child("graceful", &scratch.0);
+        let child = Arc::new(std::sync::Mutex::new(owned.child.take().unwrap()));
+        let control = BackendRunControl::default();
+        *control.child.lock().unwrap() = Some(child.clone());
+        control.begin_owned_shutdown();
+        control.begin_owned_shutdown();
+        control.finish_owned_shutdown();
+        assert!(child.lock().unwrap().try_wait().unwrap().is_some());
+        assert!(control.failure.lock().unwrap().is_none());
+        let mut output = String::new();
+        owned.stdout.read_to_string(&mut output).unwrap();
+        assert_eq!(output.matches("OWNED_ENGINE_STOPPED").count(), 1);
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_shutdown_closes_inflight_http_and_joins_dispatcher_idempotently() {
+        let (listener, http) = loopback();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            let (mut stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/config HTTP/1.1\r\n"));
+            started_tx.send(()).unwrap();
+            assert_closed(&mut stream);
+        });
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let handle = backend_process_handle(move |control| backend_thread_connected_controlled(cmd_rx, tx, http, None, control));
+        cmd_tx.send(UiCmd::ConfigModelsFetch).unwrap();
+        started_rx.recv_timeout(WAIT).unwrap();
+        handle.close().unwrap();
+        handle.close().unwrap();
+        assert!(handle.thread.lock().unwrap().is_none());
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_archive_restore_production_dispatcher_uses_resource_and_remote_batch_paths() {
+        let (listener, http) = loopback();
+        http.host_router.setSessionHost("remote/1", "host/1");
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            let mut actions = 0;
+            loop {
+                let (stream, headers, body) = request(&listener);
+                let path = headers.split_whitespace().nth(1).unwrap();
+                if headers.starts_with("POST ") {
+                    assert!(path.starts_with("/api/v1/hosts/host%2F1/proxy/api/v1/sessions"));
+                    match actions {
+                        0 => { assert!(path.ends_with("/remote%2F1:archive")); assert_eq!(body, json!({})); }
+                        1 => { assert!(path.ends_with("/remote%2F1:restore")); assert_eq!(body, json!({})); }
+                        2 => { assert!(path.ends_with("/sessions:archive")); assert_eq!(body["ids"], json!(["remote/1"])); }
+                        3 => { assert!(path.ends_with("/sessions:restore")); assert_eq!(body["ids"], json!(["remote/1"])); }
+                        _ => panic!("unexpected archive request"),
+                    }
+                    actions += 1;
+                    respond(stream, json!({ "code": 0, "data": { "archived": true, "results": [{ "id": "remote/1", "ok": true }], "succeeded": 1, "failed": 0 } }));
+                } else if path == "/api/v1/config" {
+                    assert_eq!(actions, 4);
+                    respond(stream, json!({ "code": 0, "data": { "archive_done": true } }));
+                    break;
+                } else {
+                    respond(stream, json!({ "code": 0, "data": { "items": [] } }));
+                }
+            }
+        });
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(cmd_rx, tx, http, None));
+        for command in [UiCmd::ArchiveSession("remote/1".into()), UiCmd::RestoreSession("remote/1".into()), UiCmd::ArchiveSessions(vec!["remote/1".into()]), UiCmd::RestoreSessions(vec!["remote/1".into()]), UiCmd::ConfigModelsFetch] {
+            cmd_tx.send(command).unwrap();
+        }
+        loop {
+            if let BackendMsg::ConfigModels(data) = rx.recv_timeout(WAIT).unwrap() {
+                assert_eq!(data["archive_done"], true);
+                break;
+            }
+        }
+        drop(cmd_tx);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_batch_archive_preserves_all_host_results_and_totals() {
+        let (listener, http) = loopback();
+        http.host_router.setSessionHost("remote", "host/1");
+        let server = std::thread::spawn(move || {
+            for (path, ids, results) in [
+                ("/api/v1/sessions:archive", json!(["local"]), json!([{ "id": "local", "ok": true }])),
+                ("/api/v1/hosts/host%2F1/proxy/api/v1/sessions:archive", json!(["remote"]), json!([{ "id": "remote", "ok": false, "error": { "code": 40401, "message": "missing" } }])),
+            ] {
+                let (stream, headers, body) = request(&listener);
+                assert_eq!(headers.split_whitespace().nth(1), Some(path));
+                assert_eq!(body["ids"], ids);
+                respond(stream, json!({ "code": 0, "data": { "results": results, "succeeded": 999, "failed": 999 } }));
+            }
+        });
+        let data = archive_sessions(&http, &["local".into(), "remote".into()]).unwrap();
+        assert_eq!(data["succeeded"], 1);
+        assert_eq!(data["failed"], 1);
+        assert_eq!(data["results"].as_array().unwrap().len(), 2);
+        assert_eq!(data["results"][1]["error"]["code"], 40401);
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_attachment_upload_production_path_keeps_origin_host_and_rejects_late_draft() {
+        let scratch = Scratch::new();
+        let path = scratch.0.join("attachment.txt");
+        std::fs::write(&path, b"owned attachment bytes").unwrap();
+        let (listener, http) = loopback();
+        http.host_router.setSessionHost("origin", "host/1");
+        let origin = AttachmentOrigin { session_id: Some("origin".into()), workspace_root: "/project".into(), host_id: Some("host/1".into()), channel: "main".into(), generation: 7 };
+        let expected = origin.clone();
+        let server = std::thread::spawn(move || {
+            initialize_dispatcher(&listener);
+            let (stream, headers, bytes) = raw_request(&listener);
+            assert!(headers.starts_with("POST /api/v1/hosts/host%2F1/proxy/api/v1/files HTTP/1.1\r\n"));
+            assert!(headers.contains("Authorization: Bearer test-token\r\n"));
+            assert!(headers.to_lowercase().contains("content-type: multipart/form-data;"));
+            assert!(String::from_utf8_lossy(&bytes).contains("owned attachment bytes"));
+            respond(stream, json!({ "code": 0, "data": { "id": "file/1", "name": "attachment.txt", "media_type": "text/plain", "size": 22 } }));
+        });
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dispatcher = std::thread::spawn(move || backend_thread_connected(cmd_rx, tx, http, None));
+        cmd_tx.send(UiCmd::UploadFile(path.to_string_lossy().to_string(), origin)).unwrap();
+        loop {
+            if let BackendMsg::Uploaded(origin, file) = rx.recv_timeout(WAIT).unwrap() {
+                assert!(expected.accepts(&origin));
+                assert_eq!(file.origin.host_id.as_deref(), Some("host/1"));
+                let mut switched = expected.clone();
+                switched.session_id = Some("other".into());
+                assert!(!switched.accepts(&origin));
+                switched = expected.clone();
+                switched.generation += 1;
+                assert!(!switched.accepts(&origin));
+                break;
+            }
+        }
+        drop(cmd_tx);
+        dispatcher.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_attachment_submission_and_preview_require_the_same_owner() {
+        let (_listener, http) = loopback();
+        http.host_router.setSessionHost("origin", "host/1");
+        http.host_router.setSessionHost("other", "host/2");
+        let origin = AttachmentOrigin { session_id: Some("origin".into()), host_id: Some("host/1".into()), channel: "main".into(), ..Default::default() };
+        let file = UploadedFile { origin: origin.clone(), id: "file/1".into(), name: "file".into(), media_type: "image/png".into(), size: 1 };
+        assert!(validate_command_attachments(&http, &UiCmd::SendPrompt("origin".into(), "text".into(), vec![file.clone()], vec![], false, false)).is_ok());
+        assert!(validate_command_attachments(&http, &UiCmd::SideChatSend("other".into(), "side".into(), "text".into(), vec![file.clone()], vec![], String::new(), String::new(), String::new(), false, false)).is_err());
+        assert!(validate_command_attachments(&http, &UiCmd::FlushLocalQueued("q".into(), "other".into(), "text".into(), vec![file], vec![], false, false)).is_err());
+        assert_eq!(attachment_media_path(&http, &origin, "file/1").unwrap(), "/api/v1/hosts/host%2F1/proxy/api/v1/files/file%2F1");
+        assert_eq!(attachment_media_path(&http, &origin, "s:image/1").unwrap(), "/api/v1/hosts/host%2F1/proxy/api/v1/sessions/origin/media/image%2F1");
+        let mut different = origin.clone();
+        different.host_id = Some("host/2".into());
+        assert!(attachment_media_path(&http, &different, "file/1").is_err());
+        assert_ne!(origin.media_key("file/1"), different.media_key("file/1"));
+        http.host_router.setSessionHost("origin", "host/2");
+        assert!(attachment_media_path(&http, &origin, "file/1").is_err());
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_new_session_attachments_keep_the_captured_workspace_owner() {
+        let (listener, http) = loopback();
+        let server = std::thread::spawn(move || {
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/workspaces?hosts=include HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "items": [{ "id": "local", "root": "/project", "kind": "managed" }, { "id": "remote", "root": "/project", "kind": "managed", "host_id": "host/1" }] } }));
+            let (stream, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/hosts/host%2F1/proxy/api/v1/sessions HTTP/1.1\r\n"));
+            assert_eq!(body["workspace_id"], "remote");
+            respond(stream, json!({ "code": 0, "data": { "id": "created", "workspace_id": "remote" } }));
+        });
+        let file = UploadedFile { origin: AttachmentOrigin { workspace_root: "/project".into(), host_id: Some("host/1".into()), ..Default::default() }, id: "file".into(), name: "file".into(), media_type: "text/plain".into(), size: 1 };
+        let session = create_session_for_attachments(&http, &[file.clone()], false, None).unwrap();
+        assert_eq!(session, "created");
+        assert!(validate_attachment_owners(&http, &session, &[file]).is_ok());
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_attachment_local_origin_cannot_silently_become_remote() {
+        let (listener, http) = loopback();
+        http.host_router.setSessionHost("origin", "host/1");
+        let local = AttachmentOrigin { session_id: Some("origin".into()), channel: "main".into(), ..Default::default() };
+        let mut remote = local.clone();
+        remote.host_id = Some("host/1".into());
+        assert!(!local.accepts(&remote));
+        assert!(!remote.accepts(&local));
+        assert_ne!(local.scope_key(), remote.scope_key());
+        assert!(upload_file(&http, "missing-fixture", &local).unwrap_err().contains("owner changed"));
+        assert!(attachment_media_path(&http, &local, "file").is_err());
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        http.host_router.applyHostRecords(&[("host/1".into(), "disconnected".into())]);
+        assert!(resolve_attachment_origin(&http, &remote).unwrap_err().contains("not ready"));
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_attachment_draft_results_reject_every_origin_boundary() {
+        let origin = AttachmentOrigin { session_id: Some("session".into()), workspace_root: "/project".into(), host_id: Some("host".into()), channel: "main:main".into(), generation: 4 };
+        assert!(origin.accepts(&origin));
+        for changed in [
+            AttachmentOrigin { session_id: Some("next".into()), ..origin.clone() },
+            AttachmentOrigin { workspace_root: "/next".into(), ..origin.clone() },
+            AttachmentOrigin { host_id: None, ..origin.clone() },
+            AttachmentOrigin { channel: "side:main".into(), ..origin.clone() },
+            AttachmentOrigin { generation: 5, ..origin.clone() },
+        ] {
+            assert!(!changed.accepts(&origin));
+            assert!(!origin.accepts(&changed));
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_new_session_local_attachment_lookup_ignores_same_root_on_remote() {
+        let (listener, http) = loopback();
+        let server = std::thread::spawn(move || {
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("GET /api/v1/workspaces?hosts=include HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "items": [
+                { "id": "remote", "root": "/project", "kind": "managed", "host_id": "host" },
+                { "id": "local", "root": "/project", "kind": "managed" }
+            ] } }));
+            let (stream, headers, _) = raw_request(&listener);
+            assert!(headers.starts_with("POST /api/v1/files HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 0, "data": { "id": "local-file" } }));
+        });
+        let scratch = Scratch::new();
+        let path = scratch.0.join("local.txt");
+        std::fs::write(&path, b"local").unwrap();
+        let origin = AttachmentOrigin { workspace_root: "/project".into(), channel: "main:main".into(), generation: 2, ..Default::default() };
+        let uploaded = upload_file(&http, &path.to_string_lossy(), &origin).unwrap();
+        assert_eq!(uploaded.origin, origin);
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_new_session_attachment_lookup_failure_prevents_upload_and_creation() {
+        for create in [false, true] {
+            let (listener, http) = loopback();
+            let server = std::thread::spawn(move || {
+                let (stream, headers, _) = request(&listener);
+                assert!(headers.starts_with("GET /api/v1/workspaces?hosts=include HTTP/1.1\r\n"));
+                respond(stream, json!({ "code": 50001, "msg": "fixture workspace failure" }));
+            });
+            let origin = AttachmentOrigin { workspace_root: "/project".into(), ..Default::default() };
+            let error = if create {
+                let file = UploadedFile { origin, id: "file".into(), name: "file".into(), media_type: "text/plain".into(), size: 1 };
+                create_session_for_attachments(&http, &[file], false, None).unwrap_err()
+            } else {
+                upload_file(&http, "missing-fixture", &origin).unwrap_err()
+            };
+            assert!(error.contains("fixture workspace failure"));
+            server.join().unwrap();
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_batch_archive_keeps_other_hosts_after_a_host_failure() {
+        let (listener, http) = loopback();
+        http.host_router.setSessionHost("remote", "host");
+        let server = std::thread::spawn(move || {
+            let (stream, headers, _) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/sessions:archive HTTP/1.1\r\n"));
+            respond(stream, json!({ "code": 50001, "msg": "fixture archive failure" }));
+            let (stream, headers, body) = request(&listener);
+            assert!(headers.starts_with("POST /api/v1/hosts/host/proxy/api/v1/sessions:archive HTTP/1.1\r\n"));
+            assert_eq!(body["ids"], json!(["remote"]));
+            respond(stream, json!({ "code": 0, "data": { "results": [{ "id": "remote", "ok": true }] } }));
+        });
+        let data = archive_sessions(&http, &["local".into(), "remote".into()]).unwrap();
+        assert_eq!(data["succeeded"], 1);
+        assert_eq!(data["failed"], 1);
+        assert_eq!(data["results"][0]["id"], "local");
+        assert!(data["results"][0]["error"]["message"].as_str().unwrap().contains("fixture archive failure"));
+        assert_eq!(data["results"][1]["ok"], true);
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_shutdown_deadline_is_shared_across_repeated_cleanup() {
+        let control = BackendRunControl::default();
+        let deadline = control.shutdown_deadline();
+        control.begin_owned_shutdown();
+        control.finish_owned_shutdown();
+        assert_eq!(control.shutdown_deadline(), deadline);
+        assert!(!control.child_stop_started.load(Ordering::SeqCst));
+        assert!(control.readers.lock().unwrap().is_empty());
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_early_scope_exit_stops_its_registered_child() {
+        let scratch = Scratch::new();
+        let mut owned = owned_child("graceful", &scratch.0);
+        let child = Arc::new(std::sync::Mutex::new(owned.child.take().unwrap()));
+        let control = Arc::new(BackendRunControl::default());
+        *control.child.lock().unwrap() = Some(child.clone());
+        {
+            let _shutdown = BackendThreadGuard(control.clone());
+        }
+        assert!(child.lock().unwrap().try_wait().unwrap().is_some());
+        assert!(control.failure.lock().unwrap().is_none());
+        assert!(control.requests.is_cancelled());
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_picker_shutdown_cleans_its_owned_child_and_stdout_reader() {
+        let scratch = Scratch::new();
+        let control = BackendRunControl::default();
+        control.stopping.store(true, Ordering::SeqCst);
+        let error = run_owned_picker(owned_child_command("ignore", &scratch.0), &control).unwrap_err();
+        assert_eq!(error, "file picker cancelled during shutdown");
+        control.finish_owned_shutdown();
+        assert!(control.readers.lock().unwrap().is_empty());
+        assert!(control.failure.lock().unwrap().is_none());
+    }
+
+    #[core::prelude::v1::test]
+    fn backend_startup_cancellation_reaps_child_and_ready_reader() {
+        let scratch = Scratch::new();
+        let cwd = scratch.0.clone();
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+        let handle = backend_process_handle(move |control| {
+            let mut child = owned_child_command("graceful", &cwd).spawn().unwrap();
+            let result = spawn_backend_finish_controlled(&mut child, "fixture-token".into(), Some(&control));
+            let cleanup = stop_backend_child_until(&mut child, control.shutdown_deadline());
+            let reaped = child.try_wait().unwrap().is_some();
+            result_tx.send((result.err(), cleanup, reaped)).unwrap();
+        });
+        let started = std::time::Instant::now();
+        while handle.control.readers.lock().unwrap().is_empty() {
+            assert!(started.elapsed() < WAIT);
+            std::thread::yield_now();
+        }
+        handle.close().unwrap();
+        handle.close().unwrap();
+        let (error, cleanup, reaped) = result_rx.recv_timeout(WAIT).unwrap();
+        assert_eq!(error.as_deref(), Some("backend startup cancelled"));
+        assert!(cleanup.is_ok());
+        assert!(reaped);
+        assert!(handle.control.readers.lock().unwrap().is_empty());
+    }
 }

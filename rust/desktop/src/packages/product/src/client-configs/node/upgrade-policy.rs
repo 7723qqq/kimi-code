@@ -151,6 +151,10 @@ pub fn is_upgrade_required(current_version: &str, minimum_version: Option<&str>)
     compare_semver(&current, &minimum) == std::cmp::Ordering::Less
 }
 
+fn is_record(value: &serde_json::Value) -> bool {
+    value.is_object()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

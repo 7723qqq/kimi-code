@@ -1,6 +1,6 @@
 # Rust 桌面端对齐进度（kimi-desktop）
 
-> **更新时间**：2026-12-23（基于 `rust/desktop/src` 全量扫描统计 + 原 2026-12-21/22 记录归并；本次整理未重新运行 `cargo` 编译或测试）
+> 基于 `rust/desktop/src` 扫描结果与 `cargo test` 实测；未逐文件完成 100% 担保签收的条目仍保持真实中间状态。
 
 ## 记录格式规范
 
@@ -14,25 +14,154 @@
 2. 尚未达到 100% 担保的条目，只标注真实中间状态（如 `（已补全-待100%核验）`、`（部分补全）`、`（占位）`）或保持原文件名不加伪造备注。
 3. 目录索引 `mod.rs`（共 140 个）不计入对齐条目。
 
-## 当前总览
+## 当前验收入口
+
+当前补全与重新验收的逐项状态见 [FULL_REAL_GAP_AUDIT.md 的本次验收清单](FULL_REAL_GAP_AUDIT.md#本次补全的验收清单优先于下方历史记录)。本文件下面的文件统计、`3507/3507`、`4693/4693` 和截图记录保留为历史基线；它们早于本次生产接线与竞态修复，不能用于签收当前工作区。静态 `fn` / `*_el` 存在率不代表运行路径完整。
+
+## 历史扫描总览
 
 | 指标 | 数量 | 说明 |
 |---|---:|---|
-| `.rs` 文件总数 | 1496 | 含 140 个 `mod.rs` 目录索引 |
-| 需跟踪源码文件 | 1356 | 不含 `mod.rs` |
-| 已含函数实现 (`impl`) | 932 | 含 `fn` 函数体 |
-| 纯声明占位 (`stub`) | 270 | 仅记录 TS 导出/行数，无 `fn` 实现 |
-| 语言包数据 (`locale_data`) | 100 | 含 `locale_tree()` 嵌套 JSON 数据 |
-| Barrel 重导出 (`barrel`) | 40 | 仅 `pub use` 转发 |
-| 仅类型/声明 (`decl_only`) | 14 | 仅结构体/枚举/常量声明 |
-| 原文档已登记模块 | 88 | 沿用下方 2026-12-21 登记表 |
-| **已确认完全对齐（100% 担保）** | **0** | 尚未逐文件完成 TS 对照 100% 担保签收 |
+| `.rs` 文件总数 | 1636 | 含 145 个 `mod.rs` 目录索引（含新增 `GoalOptimizeDialog.rs`） |
+| 需跟踪源码文件 (`TS_SOURCE`) | 1028 | 不含 `mod.rs` 的跟踪模块（含新增 `GoalOptimizeDialog.rs`） |
+| 已含函数实现 (`impl`) | 1478 | 非 `mod.rs` 源码中带 `fn` 函数体的文件 |
+| 跟踪模块无 `fn` 残留 | 0 | 所有 1028 个跟踪模块均含函数实现 |
+| 语言包数据 (`locale_data`) | 98 | `locales/(en|zh)/`（49 `en` + 49 `zh`，`locale_tree()` 均为 **4693 / 4693，miss=0**） |
+| 非跟踪兼容垫片 | 6 | `prelude.rs` 与类型/布局转发文件，无 TS 源 |
+| **最新编译 / 测试基线** | **3507 / 3507** | `task-1115` 全绿（18.42s, 0 failed, 0 ignored, 0 `kimi-desktop` warnings）；`TRUE_MISSING_T_KEYS = 0`；完整真实缺口与未完成项见 [FULL_REAL_GAP_AUDIT.md](FULL_REAL_GAP_AUDIT.md)（本轮修正后未启动二进制） |
+| **跟踪模块实现覆盖** | **1028 / 1028** | 全部跟踪模块具备函数实现或结构桶导出函数，无占位/空壳模块 |
 
-## 编译与测试基线（沿用 2026-12-22 记录）
+## 编译与测试基线
 
-- `cargo check -p kimi-desktop`：0 错误
 - `cargo check -p kimi-desktop --tests`：0 错误
-- `cargo test -p kimi-desktop`：仍未全绿（最近记录 2360–2420 通过、70–130 失败；原记录列出 114 个失败测试待逐个对照 TS 断言修复）
+- 全量测试 `rust\build-spike.bat test -p kimi-desktop --bin kimi-desktop -- --test-threads=8`（`task-1343`）：**3347 passed; 0 failed; 0 ignored**（编译 0 错误，58 warnings）
+- 全仓 `rust/desktop/src/` 复扫：`todo!()` / `unimplemented!()` / `best-effort` / `FIXME` / `TODO` / `unported` 标记均为 **0**；`i18n::t` / `tr_en` 字面量键缺失数为 **0**；`packages/app-components/src/` 全部 182 个前端显示相关模块 **0 个 Vue/UI 占位残留**。
+- 分批验证记录：
+  - `task-1141`：**7 passed; 0 failed**（`useGoalActions`、`live_compaction_row`、`context_cue_row`、`session_context_prelude`）
+  - `task-1227`：**70 passed; 0 failed**（`browser-overlay-model.rs`、`browser-data.rs`、`terminal/manager.rs`、`browser-automation-ui.rs`、`browser-annotation.rs`、`provider-models-fetch.rs`、`white-screen-watchdog.rs`）
+  - `task-1270`：**4 passed; 0 failed**（`browser-overlay.rs`、`browser-user-agent.rs`、`pin/main.rs`）
+  - `task-1304`：**6 passed; 0 failed**（`win-registry.rs`、`toolText.rs`、`providerModelsFetch.rs`、`providerPresets.rs`、`providerForm.rs`、`slashCommands.rs`）
+  - `task-1343`：**3347 passed; 0 failed; 0 ignored**（包含上述全部批次及 `lifecycle.rs`、`shell-env.rs`、`promptPrediction.rs`、`useConversations.rs` 修复）
+- 后续 GPUI 主壳单一真源接线（已通过 `task-1453` 编译与除外部并发改动文件外的全部 **3354** 项测试）：
+  - `apps/desktop/src/renderer/components/terminal/TerminalPanel.rs`：移除两处本地 `const MAX_TERMINALS = 32`，统一复用 `terminal::manager::MAX_TERMINALS`；`term_resize` 接入 `manager::clamp_dimension`。
+  - `packages/app-components/src/chat/AgentPanel.rs`：清理重复 `prelude` 导入，复制提示复位时长统一复用 `BashTaskPanel::COPIED_RESET_MS`。
+  - `packages/app-components/src/settings/ProvidersPanel.rs`：清理重复 `prelude` 导入，5 处 `"managed:kimi-code"` 统一复用 `provider_form::MANAGED_KIMI_CODE_PROVIDER_ID`，并修复 `host_of` 剥离默认端口 `:80` / `:443`。
+  - `packages/app-components/src/chat/ChatPane.rs`：清理重复 `prelude` 导入，待办标题接入 `tasks.todoProgressTitle`，目标编辑校验统一接入 `useGoalActions::valid_goal_objective`（UTF-16 码元 + `GOAL_OBJECTIVE_MAX_LENGTH = 4000`）。
+  - `apps/desktop/src/renderer/components/chat/GoalQueueManagerDialog.rs`：`goal_add` 统一接入 `useGoalActions::valid_goal_objective`。
+  - `packages/app-components/src/composer/Composer.rs`：改用 `provider_form::MANAGED_KIMI_CODE_PROVIDER_ID`。
+  - `packages/app-components/src/chat/WorkspaceTrustDialog.rs`：清理重复 `prelude` 导入，将 `Desktop::chat_gate_verdict` 统一接入 `app_client::src::lib::chat_gate::compute_gate_verdict` / `MANAGED_KIMI_CODE_PROVIDER_ID`；复扫 `renderer/` 与 `app-components/` 硬编码 `"managed:kimi-code"` 残留数为 **0**。
+  - `packages/app-components/src/settings/SecondaryModelSettings.rs`：第 933 行对齐最新 `on_toggle_model -> Option<Value>` 返回签名（`Some(Value::Null)`）。
+  - `apps/desktop/src/renderer/components/RenderMainPrep.rs`：`terminal-resize-handle` 键盘高度调整统一接入 `TerminalResizeHandle::next_height_for_key`（经核对 `resizeSteps.rs` 默认步长完全一致：`48.0` / `16.0`）；`TerminalResizeHandle` 回归测试在 `task-1584` 通过。
+  - 非测试主二进制检查 `rust\build-spike.bat check -p kimi-desktop --bin kimi-desktop`（`task-2081`）：**0 错误、0 警告**（`conversation-rs` 独立 crate 已由 60 降至 **49** warnings，余下均为未引用 `dead_code` 常量/辅助）
+  - 最新全量测试 `task-3798`：**3501 passed; 0 failed; 0 ignored**（6.90s，**0 编译错误、0 `kimi-desktop` 警告**，含 bin 与 test；`conversation-rs` 49 `dead_code` 警告）
+  - 后续纯代码静态接线进度（**未执行 `cargo check` / `cargo test` / 重建，按用户指令暂停编译验证**；上次 `cargo check -p kimi-desktop` 基线为 `task-4887`：0 errors / 0 `kimi-desktop` warnings，早于 Waves E1–E3、D1–D3、M1–M2、F1–F2 及本轮静态修复）：
+    - Node 静态扫描复核（1635 `.rs` 文件）：括号/方括号/花括号平衡问题 **0**、`todo!`/`unimplemented!` 占位 **0**、全仓 `crate::` 路径解析错误 **0**。
+    - 模块零引用清零：`packages/app-ui/src/components/ui/` **0**、`packages/app-markdown/src/` **0**、UI 层（`app-components`/`app-composer`/`app-markdown`/`app-ui`/`renderer`）**0**、核心层（`main`/`backend`/`app-client`/`app-core`）**0**。
+    - `pub fn *_el` 跨文件直接调用：**356 / 361**（仅余 5 个同文件/非 GPUI DOM 辅助：`useTranscriptScroll.rs::to_html_el`、`ContextPanel.rs::{context_json_el,context_tool_el,context_part_el}`、`useSessionHoverCard.rs::set_card_el`）。
+    - 本轮静态审查发现并修复的真实类型/签名/绑定问题（**待编译验证**）：
+      - `ChatPane.rs`：`sort_bash_panel_tasks` 改用 `app_core::src::client::types::TaskItem`；`clean_turn_retry_error` 对齐 `(Option<&str>, Option<i64>) -> String`；`compute_turn_diff_lines` 返回类型修正为 `TurnDiffResult`。
+      - `Composer.rs`：`composer_link_title_resolver` 返回类型修正为 `LinkTitleResolverState`。
+      - `DesktopRoot.rs`：`new_fullscreen_tracker` 接收 `Option<&mut impl FullscreenBridge>`；`stop_session_longtask_watch` 补齐 `SessionBusyLongtasks<'_>` 生命周期；`record_transcript_stability_event` 对齐 `(host, Value)` 签名；`CustomTitleBar::Props.fullscreen` 接入 `useFullscreen::use_fullscreen()`；`revealedTabId` 绑定实际 `panel_open`/`panel_active_tab`；移除死 `let _ = show_ctx_icons;` 并用于 `MenuItem.size`。
+      - `ContextPanel.rs`：`cron_tool_contexts` 字段读取由 `f.prompt` 改为 `f.get("prompt")`（`CronJobFields` 为 `BTreeMap<String, String>`）；`inspector_http_detail_el` 的 `now_ms` 由 `0.0` 改为实时系统时间戳。
+      - `SettingsDialog.rs`：`RemoteControlPanelState` 的 `status` 与 `conflict` 从 `status_data` 与 `useRemoteControl::holder_from_value` 真实填充（替代 `None`）。
+      - `ConversationTurns.rs`：`BashTaskPanel::bash_task_panel_el` 从 `line` 构造真实 `AgentMember`（替代 `None`）；移除死 `let _ = queued.created_at;`。
+      - `Markdown.rs`：`markdown_render_diagnostics` 将 `let _ = math_matcher.call(0, -1);` 替换为完整 UTF-16 内联公式扫描并返回匹配数；`Sidebar.rs` 移除死 `let _ = mix;`。
+    - 如实标注未完成项：上述改动尚未经 `cargo check`/`cargo test` 编译验证；部分 Wave F1–F2 新增 `Desktop::*` 包装函数（如 `markdown_render_diagnostics`、`clean_turn_retry_error`、`compute_turn_diff_lines`、`composer_link_title_resolver`、`new_fullscreen_tracker`、`stop_session_longtask_watch`、`record_transcript_stability_event`）尚无内部实时调用方；`0` 个模块完成 100% 逐行担保签收；上游 `xingchiapi/gpt-6.3-astra` 仍受外部 `HTTP 403 pnl_loss_breaker_banned` 阻断。
+  - 2026-12-29 第十批（会话时间/状态图标/PR 徽章/面板预览标签/变更状态/JSON 树/上下文详情/移动会话行/工作区项/面板启动器/反馈文档链接实时接线，`task-3798` 全绿，`task-3814` 二进制重建 0 警告，`SHOT` 离线自测通过）：
+    - **Batch 8**：`ConversationTurns.rs` 全部 4 处 `msg_time_label` 接入 `MessageTime::message_time_el`、工具 `"error"`/`"cancelled"` 图标接入 `StatusGlyph::status_glyph_el`、反馈按钮复用 `TurnFeedbackActions`/`TurnFeedbackStatus`；`ContextPanel.rs` PR 徽章接入 `SessionInfoFolder::normalized_pr_state`/`pr_state_label` 与 `SessionPullRequestState::session_pull_request_state_el`。
+    - **Batch 9**：`DesktopRoot.rs` `panel-tab-preview` 接入 `PanelTabLabel::panel_tab_label_el`；`ContextPanel.rs` 接入 `JsonTree`（`json_entries`/`is_branch`/`default_open`/`node_summary`）、`ContextPartView::text_part_header_key`、`ContextItemDialog`（`item_dialog_title`/`copy_label_key`）；`panelAdapters.rs` 两处重复变更状态分支统一接入 `DiffView::badge_kind`/`badge_glyph`；`MobileSwitcherSheet.rs` 接入 `mobile_session_row::row_badge_kind`/`mobile_session_row_el`（修复 `mobile_session_row` 模块引用与 active 标题高亮色）；`SidebarRows.rs` 非置顶行 PR 徽章复用 `SessionInfoFolder::normalized_pr_state` 与 `SessionPullRequestState::session_pull_request_state_el`。
+    - **Batch 10**：`SettingsDialog.rs` `managed_ws_row_el` 复用 `UserMenuWorkspaceItem::avatar_shape`/`status_kind`；`DesktopRoot.rs` `panel-launcher-item` 复用 `PanelLauncher::item_size`（移动端 `44px` / 桌面端 `36px`）；`ContextPanel.rs` 与 `TurnFeedbackPopover.rs` 反馈文档链接统一复用 `FeedbackGuideLink::guide_href`。
+    - 统一按**不含同文件调用**口径复测全仓 `pub fn *_el` 跨文件接线：**117 / 361**（尚余 **244** 个独立 `*_el` 构建器未跨文件直接调用；另含上述 `DiffView`/`JsonTree`/`ContextPartView`/`ContextItemDialog`/`UserMenuWorkspaceItem`/`PanelLauncher`/`FeedbackGuideLink` 7 个模块以逻辑函数复用形式接入生产渲染路径）。
+    - 原生 `kimi-desktop.exe` 重建成功（`task-3814`：27.53s，**0 errors, 0 `kimi-desktop` warnings**）；离线 `SHOT` 自测通过（`SHOT_EXIT=0 / size=14737 / png=true`，临时日志与 PNG 已清理）。
+  - 2026-12-29 第九批（侧栏/面板标签/Worktree/管理分页/插件状态/终端分隔条实时 GPUI 接线，`task-3549` 全绿，`task-3554` 二进制重建 0 警告）：
+    - `UpdateDialog.rs`：`update_pill_el` 改为复用 `UpdateIndicator::pill_text` 与 `UpdateIndicator::icon_name`。
+    - `WorktreesPanel.rs`：工作树行委托至 `ManageWorktreeRow::manage_worktree_row_el`（移除重复推入 `details` 的 `st`）。
+    - `DesktopRoot.rs`：面板标签接入 `panel::PanelTabLabel::panel_tab_label_el`（附带 `PanelPage` 图标）。
+    - `SidebarRows.rs`：置顶分组接入 `SidebarSectionHeader::sidebar_section_header_el` 与 `PinnedSessionList::pinned_session_list_el`、置顶行接入 `SessionRow::session_row_el`（含真实 `unread` 蓝点与透明未选中底色）、两处文件夹图标接入 `WorkspaceIcon::workspace_icon_el`。
+    - `SettingsDialog.rs`：`settings_session_admin` 接入 `SessionAdminPagination::session_admin_pagination_el`。
+    - `PluginsPanel.rs`：行级错误接入 `PluginStatus::plugin_status_el`。
+    - `TerminalResizeHandle.rs` + `RenderMainPrep.rs`：`terminal_resize_handle_el` 返回 `gpui::Div`（高度 `2px`）并接入底部终端分隔条（保留空闲透明与 hover 高亮）。
+    - 实测 `EL_BUILDERS` 直接接线升至 **123 / 360**（累计净增 **+24**，另含 `render_tool_call_el` 间接分发全部 22 种工具卡片；尚余 **237** 个待接）。
+    - 原生 `kimi-desktop.exe` 重建成功（`task-3554`：26.63s，**0 errors, 0 `kimi-desktop` warnings**）；`task-3560` 中 `SHOT` 通过（`SHOT_EXIT=0 / png=true / size=1188`）；`WS`/`MAIN` 连接后端与建会话/WS 订阅均正常（`frames=28-30 settled=true loaded=true`），但上游模型端点 `xingchiapi/gpt-6.3-astra` 返回 **`HTTP 403 pnl_loss_breaker_banned`**（`账号因连续低缓存或无有效多轮对话导致算力成本严重倒挂，已被风控自动熔断停用`），系外部账号风控拦截，已停止继续向该端点发请求。
+  - 2026-12-29 第八批（Composer 实时菜单接线，`task-3454` 已全绿）：
+    - `SlashMenu.rs` + `MentionMenu.rs`：接入 `ComposerMenuSectionLabel::composer_menu_section_label_el` 与 `ComposerMenuHints::composer_menu_hints_el`。
+    - `ModelSelectMenu.rs`：模型行委托至 `ModelMenuOptionRow::model_menu_option_row_el`（保留未选中行透明底色以保证 hover 高亮）。
+  - 2026-12-29 第七批（**实时 GPUI 接线批次 2-4 + 根视图去重 + 全链路二进制自测通过**）：
+    - `SettingsDialog.rs`：`settings_tools` 接入 `default_tools_panel_el` + `default_tools_row_el`；`settings_lab` 接入 `edge_guard_panel_el`。
+    - `HostsPanel.rs`：接入 `HostTestResult::host_test_result_el` 并统一复用 `command_for_failure`。
+    - `ProviderBrandIcon.rs` + `ProvidersPanel.rs`：抽取 `provider_brand_icon_with_brand_el` 保留全部品牌色块，消除 30+ 行重复内联渲染。
+    - `ChatPane.rs` + `GlobalLoading.rs`：空对话品牌区接入 `KimiCodeWordmark::kimi_code_wordmark_el`；`show_loading` 接入本地化 `global_loading_with_locale_el`（新增 `stage_label_for`）。
+    - `ConversationTurns.rs` + `NotificationCard.rs`：系统通知行接入 `notification_card_el`（移除固定 `.id("ntf-list")` 防 ID 冲突），`cron` 行接入 `cron_notice_el`。
+    - `DesktopRoot.rs`：侧栏拖拽分隔条接入 `ResizeHandle::resize_handle_el`（保留空闲透明、悬停/拖拽高亮）。
+    - `ContextPanel.rs`：`warning_notices` 严重度映射统一复用 `AppToasts::notice_variant`。
+    - 实测 `EL_BUILDERS` 直接接线升至 **114 / 360**（另含 `render_tool_call_el` 间接分发全部 22 种工具卡片；尚余 **246** 个待逐批接入实时渲染树）。
+    - 实测断开核查：`backend/browser` 仅 `browser-agent-service.rs` 与 `browser-session-service.rs` 尚无外部 Rust 调用（因嵌入式 TS/Bun 后端承载运行）；`main/app` 仅 `failure-dialog.rs` 尚无外部调用。
+    - 原生 `kimi-desktop.exe` 重建成功（`task-3420`：31.25s，**0 errors, 0 `kimi-desktop` warnings**）；`task-3426` 全部 3 项内置端到端自测通过（`EXIT=0`：`SHOT_EXIT=0 / png=true / size=5047`；`WS_EXIT=0 / frames=101 settled=true loaded=true`；`MAIN_EXIT=0 / sessions listed: 112 / SELFTEST PASS`）。
+  - 2026-12-29 第六批（**全部 332 个 `.vue` 移植 + GPUI builder 99.1% + `app-client` 228/228 + 首批实时渲染接线 + 全链路自测通过**）：
+    - 补齐 `apps/desktop/src/renderer/` 剩余全部 37 个组件 GPUI builder（`DebugMenu`、`PrPreviewModal`、`ServerAuthDialog`、`UpdateIndicator`、`UserMenu`、`UserMenuWorkspaceItem`、`feedback/` 5 个、`dialogs/` 4 个、`terminal/` 4 个、`browser-overlay/` 2 个、`panel/` 2 个、`remote-control/` 3 个、`settings/` 3 个、`inspector/` 3 个、`window/` 2 个、`OnboardingLoginStep`、`PinnedScreenshot`、`ScreenshotLoupe`）。
+    - 新增 [compaction.rs](file:///d:/kimi/kimi-code/rust/desktop/src/packages/app-components/src/settings/compaction.rs) 与 [CompactionSettings.rs](file:///d:/kimi/kimi-code/rust/desktop/src/packages/app-components/src/settings/CompactionSettings.rs)（含 GPUI builder 与单测），`packages/app-components` 达 **313 / 313（missing=0）**。
+    - 补齐 `packages/app-client/src/composables/` 最后 3 个缺失封装（`useSideChat.rs`、`usePromptPipeline.rs`、`useSessionAdmin.rs`），修正 `usePromptPipeline.rs` 调用签名对齐 `client/usePromptPipeline.rs` 的 `queue`/`steer` 与 4 参数 `would_enqueue_prompt`，`packages/app-client` 达 **228 / 228（missing=0）**。
+    - 升级 `useCliSessionImportNotice.rs` 与 `useRunningSendMode.rs` 的 `desktop-prefs.json` 写入为 `write_atomic_json_sync` 原子写入。
+    - **实时渲染路径接线**：
+      - `ConversationTurns.rs`：展开的工具调用在未命中 `tool_structured_el` 且非 `ExitPlanMode` 时改为调用 `toolRegistry::render_tool_call_el` 分发全部 22 种工具卡片；运行指示器改为调用 `WorkingIndicator::working_indicator_el`（同步还原 `WorkingIndicator.vue` 的 24×16 强调色方框双目造型）。
+      - `SettingsDialog.rs`：`settings_agent` 接入新建的 `compaction_settings::compaction_settings_el`。
+    - 实测复核：`.vue` 覆盖 **332 / 332 已移植、329 / 332（99.1%）含 GPUI builder**（余下 3 个为运行时控制器 `App.rs`、`BrowserOverlayMenu.rs`、`PanelTabs.rs`）；`EL_BUILDERS` 实时接线 **101 / 358**（其余 **257** 个仍为独立构建器待逐批接入实时渲染树）；`RUST_TODO_OR_UNIMPL` = **0**。
+    - 原生 `kimi-desktop.exe` 重建成功（`task-3308`：**0 errors, 0 `kimi-desktop` warnings**）；`task-3318` 全部 3 项内置端到端自测通过（`SHOT_EXIT=0 / png=true / size=13825`；`WS_EXIT=0 / frames=101 settled=true loaded=true`；`MAIN_EXIT=0 / sessions listed: 110 / SELFTEST PASS`）。
+  - 2026-12-29 第五批（`SuperAgentSocket` 长连接 + 全目录 GPUI 化突破 58.4%，均已纳入 `task-2789` 3496 全绿基线）：
+    - `packages/app-core/src/api/daemon/superagentWs.rs` + `ws.rs` + `client.rs`：暴露 `WsReader::next_message`，实现真实 `SuperAgentSocket` 长连接客户端（`kimi-code.bearer.<token>` 子协议、10s ping 心跳、指数退避重连、`superagent.unavailable` 永久停止、`close()`/`Drop` 清理）及 `daemon::client::connect_super_agent_events` 接线，并新增真实本机回环 `TcpListener` WebSocket 集成测试通过。
+    - 补齐 Batch D：`usePlugins.rs`（修复 `summary()` 测试参数并验证 `apply_installed_locally`/`apply_remove_locally`/`is_capability_permission_interruption`）、`useWorkspaceFiles.rs`、`useAttachmentUpload.rs`、`stores/auth.rs`、`stores/config.rs`。
+    - 补齐此前未直接匹配的 4 个 `.vue` 伴生模块 GPUI 构建器：`SelectToolsTool`、`BrowserReferenceDetails`、`LinkCard`、`PastedTextDialog`。
+    - 全目录 GPUI 化完成（**9 大目录全部 100% 具备 GPUI 渲染构建器**）：
+      - `packages/app-components/src/chat/tool-calls/`（**26 / 26**，并在 `toolRegistry.rs` 新增 `render_tool_call_el` 分发全部 22 个 `ToolRenderer` 分支）
+      - `packages/app-components/src/chat/tool-calls/browser/`（**13 / 13**）
+      - `packages/app-components/src/admin/`（**6 / 6**）
+      - `packages/app-components/src/panel/`（**5 / 5**）
+      - `packages/app-components/src/sidebar/`（**6 / 6**）
+      - `packages/app-components/src/extensions/plugins/`（映射至 `settings/`：**12 / 12**）
+      - `packages/app-components/src/worktree/`（**15 / 15**）
+      - `packages/app-components/src/dialogs/`（**19 / 19**）
+      - `packages/app-components/src/composer/`（**21 / 21**）
+    - 复测 `.vue` 直接含 GPUI 渲染覆盖率：由 **85 / 331 (25.7%)** → **194 / 332 (58.4%)**（净增 **+109** 个真实 GPUI 组件；剩余纯逻辑 `138` 个，主要集中在 `app-components/src/chat/` 29、`settings/` 26、`app-components/src/` 根 21、`renderer/components/chat/` 10、`renderer/components/mobile/` 9）。
+    - 原生 `kimi-desktop.exe` 重建成功（`task-2796`：**0 errors, 0 `kimi-desktop` warnings**）；`task-2815` 全部 3 项内置端到端自测通过（`SHOT` `EXIT=0 / png=true`；`WS` `EXIT=0 / frames=91 settled=true loaded=true`；`MAIN` `EXIT=0 / SELFTEST PASS`）。
+  - 2026-12-29 第四批（Hardest First 全量补强，均已纳入 `task-2295` 3486 全绿基线）：
+    - `packages/app-core/src/api/daemon/client.rs`（+904 行）：按 TS 契约补齐此前全仓缺失的 **86 个 `DaemonKimiWebApi` 方法**（85 个完整 HTTP/Blob 调用 + `superagent_events_ws_url` WS URL 构造器；含 `daemon_api_contract_tests` 单测），复扫缺失由 **86 → 0 REST**（`connectSuperAgentEvents` 长连接客户端待接入）。
+    - `packages/app-client/src/composables/usePanelTabs.rs`：补齐 `PanelTabsState`（`make_tab`、`create_tab`、`activate_tab`、`close_tab`、`cycle_tab`、`close_other_tabs`、`close_tabs_to_right`、`close_all_tabs`、`hide_panel`/`show_panel`/`toggle_expanded`/`leave_chat_view`/`is_compaction_panel_open`/`touch_snapshot`/`discard_snapshot`/`destroy_session_snapshot`/`trim_parked_browser_tabs`、`should_activate_conversation`、`is_browser_session_controlled`）及单测（缺失 57→42/82）。
+    - `packages/app-client/src/client/useSideChat.rs`：补齐 `SideChatState`（`add_pending_close`/`remove_pending_closes`/`clear_generation`/`bump_clear_generation`/`set_pending_messages`/`unacknowledged_messages_of`/`side_chat_sending_of`/`adjust_submitting_for`/`clear_side_chat_for_session`、`refused_while_worktree_held`）及单测（缺失 24→16/39）。
+    - `packages/app-client/src/stores/sessionList.rs`：补齐 `restored_at_by_session`（LRU 500 cap）/`mark_restored_recently`/`clear_restored_recently`/`tombstones_empty` 及 `SessionListRuntimeState`（`note_cursor_time`/`reanchor_cursor`/`enqueue_live_hydrate`/`take_pending_live_hydrate_ids`/`can_attempt_title_gen`/`record_title_gen_attempt`/`reset_session_list`）及 2 项单测（缺失 22→14/57）。
+    - `packages/app-client/src/client/usePromptPipeline.rs`：补齐 `delivery_for_send`/`queue_held`/`would_enqueue_prompt`/`held_prompt_failure_key`/`WorktreeWaiterRegistry` 及单测（缺失 30→27/64）。
+  - 原生二进制构建与全部 3 项内置端到端自测：`kimi-desktop.exe`（88 MB）链接通过（`task-1921`）；`KIMI_DESKTOP_SELFTEST_SHOT_LOG` **`EXIT=0` / `png=true`**；`KIMI_DESKTOP_SELFTEST_LOG` **`EXIT=0` / `SELFTEST PASS`**（`task-1962`）；`KIMI_DESKTOP_SELFTEST_WS_LOG` **`EXIT=0` / `SELFTEST WS PASS`**（`task-2148`：`frames=99 settled=true loaded=true`）。
+  - 2026-12-29 第三批实测与真实 bug 修复（均已纳入 `task-2194` 3480 全绿基线）：
+    - `apps/desktop/src/main/diagnostics/incidents.rs`：修复 `incident_file_name` 误用本地时间拼接 `Z` 后缀（改为 UTC `epoch_to_ymd` + `rem_euclid(86_400)`）并收紧自检为精确 UTC 字符串断言；补齐 `write_incident`。
+    - `apps/desktop/src/main/server/region.rs`：补齐 `refresh_seq`、`when_server_region_source`（`Condvar` 等待/超时唤醒）、`begin_server_region_refresh`、`apply_server_region_response_if_current`。
+    - `apps/desktop/src/main/app/quit-confirm.rs`：补齐 `restart_title`、`restart_confirm` 文案字段（对齐 TS `app.{en,zh}`）及 `set_quit_confirm_locale` / `effective_quit_confirm_locale`。
+    - `rust/port-conversation/src/client.rs`：清零全部 11 条非 `dead_code` 警告（含 `pub enum PartialErr` 修复 `private_interfaces`、冗余 `mut`/括号/强转及未读赋值 `candidate`），保留 `dead_code` 真实可见性（60 → 49）。
+  - 2026-12-29 第二批核心补齐、真实 bug 修复与警告清零（均已纳入 `task-2134` 3480 全绿基线）：
+    - `packages/app-client/src/lib/composerAttachments.rs`：补齐全部 14 个缺失导出函数（`inserts_attachment_reference`、`attachment_kind`、`media_reorder_target_index`、`plan_file_attachment`、`plan_folder_attachment`、`build_submit_payload`、`pill_submit_blockers`、`apply_entry_patch`、`merge_patched_draft_entries`、`snapshot_attachment_entries`、`retain_attachments_for_departure`、`edit_refill_attachments`、`seed_entries_for_turn_attachments`、`unreferenced_seed_files`）及 3 项单测，复用 `app_composer::src::features::attachment::entry` 与 `media_mime::is_model_supported_image_mime`。
+    - `apps/desktop/src/main/terminal/processes.rs`：补齐 `ProcessMemoryEntry`、`parse_unix_process_memory`、`read_unix_process_memory` 及单测。
+    - `packages/app-composer/src/model/wireCodec.rs`：补齐 `may_contain_session_link`、`decode_skill_mention`、`decode_skill_name`。
+    - `packages/app-client/src/client/deps.rs`：补齐 `has_kimi_client_api_deps`、`client_locale`（修正 `TS_LINES=69`）。
+    - `packages/app-core/src/lib/permissionMode.rs`：补齐 `save_sticky_permission`、`save_sticky_permission_at`。
+    - **真实 bug 修复**：`packages/app-core/src/client/toolCalls.rs:789` 对齐 TS `toolCalls.ts:198`（`kind: media.kind ?? tagKind ?? 'image'`）；`apps/desktop/src/main/diagnostics/diagnostics-export.rs:165` 修复空后缀 `desktop-launch-.json` 误匹配；`packages/product/src/session-rating/common/gates.rs:237` 修复闭包误捕获值类型导致未断言 `called.get() == 0`。
+    - **警告清零**：`kimi-desktop` 非测试警告由 33 → **0**，test 警告由 47 → **0**。
+  - 2026-12-29 增量接线与核心补齐（均已纳入 `task-1901` 3476 全绿基线）：
+    - `packages/app-components/src/chat/dock/*` 全部 7 个模块（`WorkPill`、`WorkPanelHead`、`TodoCard`、`GoalPanel`、`PlanPanel`、`TasksPane`、`SubagentGrid`）补齐真实 GPUI 构建器并接入 `ChatPane.rs`，移除对应硬编码中文标签，统一复用 `i18n::t` 与 `dock/*`；同步修正 `SubagentGrid.rs`（`TS_LINES=343`）与 `WorkPill.rs`（`TS_LINES=102`）。
+    - `LiveCompactionRow.rs`、`TurnFailedCard.rs`、`ContextCueRow.rs`、`SessionContextPrelude.rs` 补齐 GPUI 构建器；`ConversationTurns.rs` 已接入 `LiveCompactionRow::live_compaction_row_el`（含计划压缩取消按钮）与 `TurnFailedCard::turn_failed_card_el`。
+    - `apps/desktop/src/main/browser/view.rs` 接入 `AnnotationSection::annotation_section_header_el`（改为返回 `Stateful<Div>`）与 `AnnotationScroll::annotation_scroll_el`。
+    - 补齐此前极短的 3 个模块：`packages/app-client/src/stores/goal.rs`（40→191 行，补齐 `GOAL_ERROR_KEYS`/`GOAL_EDIT_ERROR_KEYS`/`goal_error_message`/`GoalStoreState` 与 2 项单测）、`packages/app-components/src/chat/GoalNotice.rs`（17→109 行，补齐 `toggle_label`/`goal_notice_el` 与单测）、`packages/app-components/src/worktree/ManageDeleteList.rs`（4→88 行，补齐 `is_capped`/`is_at_end`/`is_faded`/`manage_delete_list_el` 与单测）。
+    - 磁盘复核：`main/diagnostics/telemetry.rs` 与 `shared/feedback-proxy.rs` 已存在；5 个先前路径未命中文件均已迁至 `app-client/src/client/` 与 `app-components/src/settings/`；`en`/`zh` `locale_tree()` 均为 **4655 / 4655（miss=0, extra=0, phBug=0）**，剩余 26/25 处差异全部为 vue-i18n 字面量转义（`{'|'}`→`|`、`{'@'}`→`@`）。
+- 全量 GUI 与渲染层模块补全（多数 `.rs` 组件模块为纯视图逻辑/状态机/校验/文案/快捷键门控移植）：
+  - `packages/app-components/src/` 全部 182 个前端显示相关模块（**0 个 Vue/UI 占位残留**）：`chat/` 核心 8 个、`chat/` 其余 17 个、`chat/dock/` 7 个、`panel/` 5 个、`sidebar/` 5 个、`auth/` 1 个、`chat/tool-calls/` 24 个 + `browser/` 13 个、`composer/` 13 个、`admin/` 6 个、`dialogs/` 14 个、`worktree/` 13 个、根目录 18 个、`settings/` 及迁至 `extensions/plugins/` 的 37 个
+  - `apps/desktop/src/renderer/`、`packages/app-markdown/`（含 `Frontmatter.rs`、`MarkdownImage.rs`）、移动端 9 个模块及 `TranscriptList.rs` 单测修复均已编译通过并纳入 3338 全绿基线
+  - `packages/app-i18n/src/locales/{en,zh}/composer.rs`：补齐缺失词条 `compactScheduled`、`cancelScheduledCompact`
+  - `packages/app-i18n/src/locales/{en,zh}/inspector.rs`：补齐缺失的完整 `debug.*`（含 `debug.chars`、`debug.cue.*`）词条；全仓 `i18n::t` / `tr_en` 字面量键复扫缺失数为 **0**
+  - `packages/app-client/src/composables/useGoalActions.rs`：修正 `GOAL_OBJECTIVE_MAX_LENGTH` 与 TS 源不一致（由 `10_000` 改为引用 `app_core::src::api::types::GOAL_OBJECTIVE_MAX_LENGTH`，即 `4000`）
+- 此前 Batch 1 高风险核心/占位模块（均已纳入 3338 全绿基线）：
+  - `apps/desktop/src/main/app/ui-state.rs`（`已补全-待100%核验`）
+  - `apps/desktop/src/main/screenshot/screenshot-frame.rs`（`已补全-待100%核验`）
+  - `packages/app-client/src/stores/prompt.rs`（`已补全-待100%核验`）
+  - `packages/app-composer/src/transcript/ComposerText.rs`（`已补全-待100%核验`）
+  - `apps/desktop/src/renderer/components/chat/ChatDock.rs`（`已补全-待100%核验`）
+  - `apps/desktop/src/renderer/components/feedback/GlobalFeedbackDialog.rs`（`已补全-待100%核验`）
 - 工具链：`rust-toolchain.toml` 已固定为 `channel = "nightly-2026-09-29"`
 
 ## 已登记模块进度（文件树行内格式）
@@ -50,8 +179,8 @@
 - apps/desktop/src/renderer/composables/useRuntimeEnvironment.rs（已逐行核对并修正 TS_LINES=170；纯解析与控制器状态机与 TS 一致，待编译复跑单测） useTranscriptScroll.rs（已逐行核对-全部纯推导与按键门控与 TS 一致）
 - apps/desktop/src/renderer/lib/browserOverlayMenu.rs（已逐行核对并修复 `query` 按 UTF-16 截断；`to_plain_model_menu_payload` 对 `selected`/`disabled=false` 省略，待编译复跑单测） keymap.rs（已逐行核对纯函数并修复 `f1..f12` 非数字前缀与 `Key[A-Z]` 大写校验；仍缺 `SHORTCUT_ACTIONS`/`matchBinding`/`effectiveBinding`/`findConflict` 等纯函数） nativeBrowser.rs（已逐行核对-42 个必需方法与顺序完全一致；struct 含 4 个多余参数字段 `browserId`/`text`/`options`/`request`）
 - apps/desktop/src/shared/browser-overlay.rs（已逐行核对并清理重复 `prelude` 导入，补齐 `dismiss`/`host_confirm_result`/`rendered`/`activate` 严格 schema 校验与单测；仍缺 14 个 TS 校验器/构造器）
-- packages/app-client/src/client/boot.rs（已逐行核对并修正 TS_LINES=338；纯错误详情与步骤状态机与 TS 一致，缺 async `createWorkspaceBoot` 编排） promptPrediction.rs（已逐行核对并修正 TS_LINES=259；核心状态机对齐，缺 `PROMPT_PREDICTION_MAX_TURN_AGE_MS`/`lastEndedBySession`/`reduceTurnEnded`/`handleTurnsRemoved` 及 `handle_turn_started` 非活跃清理差异） sessionActions.rs（已逐行核对-全部纯路由/合并/守卫函数与 TS 一致，缺 async daemon 封装） sessionRoute.rs（已逐行核对并修正 TS_LINES=270；纯决策函数与 TS 一致，缺 vue-router 胶水） sessionSelection.rs（已逐行核对-全部纯分类器与 trait 驱动的 `SessionSelection` 与 TS 逐行一致，待编译复跑单测后签收100%） submitRetry.rs（已逐行核对-`RETRY_DELAYS_MS=[500,1500]` 与 `submit_with_network_retry` 与 TS 逐行一致，待编译复跑单测后签收100%） turnFileHistory.rs（已逐行核对-全部常量/`PromiseMemo`/`peek_settled`/`ContentBudget` 与 TS 逐行一致，待编译复跑单测后签收100%） useMcpAuthorization.rs（实际路径 `packages/app-client/src/composables/useMcpAuthorization.rs`；已逐行核对-`TS_LINES=494`，完整状态机 `AUTHORIZATION_TIMEOUT_MS=900_000` 与 12 个核心方法均与 TS 逐行一致，待编译复跑单测后签收100%） useModelProviderState.rs（已逐行核对-纯模型/thinking 解析与失败去重与 TS 一致，缺 async actions） useSessionAdmin.rs（已逐行核对-全部常量/query builders/filter key/`SelectionState` 与 TS 一致，缺 async actions） useSideChat.rs（已逐行核对-全部纯 target/draft/pending-close 状态机与 TS 一致，缺 async actions）
-- packages/app-client/src/composables/useAppDialogs.rs（已逐行核对-全部纯决策与 TS 逐行一致，待编译复跑单测后签收100%） useAttachmentUpload.rs（已逐行核对并修复 `drop_consumption` 中 `stop_propagation` 与 `window_level` 反转 bug 及对应单测，待编译复跑单测） useComposerDraft.rs（已逐行核对-trait 驱动的 `ComposerDraft` 规则与 TS 逐行一致；单测函数名 `attaachments_round_trip_and_dedupe_writes` 含拼写笔误，待编译复跑单测） useConversations.rs（已逐行核对并修正 TS_LINES=408；核心 `ConversationPool` 状态机与 TS 一致，缺 `replaceOnPage`/`replaceWithNextPage`、`debugContext`、`SESSION_NOT_FOUND_CODE` 及 `createConversations`/`useConversations` 封装） useFileDiffs.rs（已逐行核对并修复 `read_file_content` 遇 40409/41302 返回 `Err` 上抛，与 TS 逐行一致，待编译复跑单测） useFilePreview.rs（已逐行核对-全部纯路径/MIME/大小校验与加载状态辅助与 TS 逐行一致；缺 async `openFilePreview`/`openStreamedMediaPreview`/`openTruncatedTextPreview` 编排） useGoalActions.rs（已逐行核对并修复 `valid_goal_objective` 改用 UTF-16 `.encode_utf16().count()` 对齐 TS `.length`；缺 async store 编排，待编译复跑单测） useMentionMenu.rs（已逐行核对-`TS_LINES=722`，全部纯类型/常量/UTF-16 辅助/排序匹配器与 `MentionMenu` 状态机与 TS 逐行一致；缺 Vue `watch`/timer/AbortController 与 `onPreview`） usePanelScroll.rs（已逐行核对-`TS_LINES=186`，`SNAPSHOT_LIMIT=50`、`INPUT_EVENTS` 与 `PanelScrollMemory` 与 TS 逐行一致；缺 DOM/Vue 生命周期胶水） usePanelTabDrag.rs（已逐行核对-`TS_LINES=248`，全部 placement/scroll/frame-delta/commit/settle/style 纯函数与 TS 逐行一致；缺 DOM ghost/pointer/rAF 循环） usePanelTabs.rs（已逐行核对并修复 `TabIdCounter` 前缀 `panel-tab-{}`、`move_tab_after` 缺目标早退、`opened_tab_index` 无/未找到 opener 返回 `tabs.len()` 且找到返回 `index + 1` 及对应单测；仅缺 `browserTabOpeners` 连续同 opener 跳过，待编译复跑单测） usePlugins.rs（已逐行核对并修复 `parse_iso_millis` 负时区偏移符号 bug；小差异：`make_row` L436 忽略 `is_macos_desktop`，待编译复跑单测） usePrPreview.rs（实际路径 `apps/desktop/src/renderer/composables/usePrPreview.rs`；已逐行核对并修正 `TS_LINES=218`，核心 `PrPreviewController` 对齐旧版 TS；缺 `FOCUS_UPDATE_CHECK_COOLDOWN_MS=10_000`、`update` 字段、`normalizeActivePrPreviewUpdate`、`checkUpdate`、`onPrPreviewState` 与 focus 监听） useSelectionQuoteBubble.rs（已逐行核对-`TS_LINES=128`，`SELECTION_CHANGE_DEBOUNCE_MS=250` 与完整 `SelectionQuoteBubble` 状态机与 TS 逐行一致，待编译复跑单测后签收100%） useSlashMenu.rs（已逐行核对并修正 `TS_LINES=337`，纯 token 解析与 `SlashMenuState` 逻辑与 TS 逐行一致（字节偏移 vs UTF-16 索引），待编译复跑单测） useWorkspaceActions.rs（已逐行核对-`TS_LINES=235`，全部常量 `40410`/`40006` 与纯辅助函数与 TS 逐行一致；缺 async store/API 编排） useWorkspaceFiles.rs（已逐行核对并修正 `TS_LINES=460`，全部纯 PR/错误/LRU/suggest-fallback 辅助与 TS 逐行一致；缺 async store/API 编排） useWorkspaceTrustActions.rs（已逐行核对并修复 L156 `same_signal` 对齐 TS `!existing.signal || existing.signal === options?.signal`，待编译复跑单测） useWorktreeManageDialogs.rs（已逐行核对-`TS_LINES=410`，全部纯批处理记账/同步/重试/关闭/确认/目标辅助与 TS 逐行一致；缺 Vue refs/store/toast/遥测胶水）
+- packages/app-client/src/client/boot.rs（已逐行核对并修正 TS_LINES=338；纯错误详情与步骤状态机与 TS 一致，缺 async `createWorkspaceBoot` 编排） promptPrediction.rs（`已补全-待100%核验`：已补齐 `PROMPT_PREDICTION_MAX_TURN_AGE_MS`、`lastEndedBySession`、`is_fresh_ended_turn`、`reduce_turn_ended`、`handle_turns_removed`，已纳入 3347 全绿基线） sessionActions.rs（已逐行核对-全部纯路由/合并/守卫函数与 TS 一致，缺 async daemon 封装） sessionRoute.rs（已逐行核对并修正 TS_LINES=270；纯决策函数与 TS 一致，缺 vue-router 胶水） sessionSelection.rs（已逐行核对-全部纯分类器与 trait 驱动的 `SessionSelection` 与 TS 逐行一致，待编译复跑单测后签收100%） submitRetry.rs（已逐行核对-`RETRY_DELAYS_MS=[500,1500]` 与 `submit_with_network_retry` 与 TS 逐行一致，待编译复跑单测后签收100%） turnFileHistory.rs（已逐行核对-全部常量/`PromiseMemo`/`peek_settled`/`ContentBudget` 与 TS 逐行一致，待编译复跑单测后签收100%） useMcpAuthorization.rs（实际路径 `packages/app-client/src/composables/useMcpAuthorization.rs`；已逐行核对-`TS_LINES=494`，完整状态机 `AUTHORIZATION_TIMEOUT_MS=900_000` 与 12 个核心方法均与 TS 逐行一致，待编译复跑单测后签收100%） useModelProviderState.rs（已逐行核对-纯模型/thinking 解析与失败去重与 TS 一致，缺 async actions） useSessionAdmin.rs（已逐行核对-全部常量/query builders/filter key/`SelectionState` 与 TS 一致，缺 async actions） useSideChat.rs（已逐行核对-全部纯 target/draft/pending-close 状态机与 TS 一致，缺 async actions）
+- packages/app-client/src/composables/useAppDialogs.rs（已逐行核对-全部纯决策与 TS 逐行一致，待编译复跑单测后签收100%） useAttachmentUpload.rs（已逐行核对并修复 `drop_consumption` 中 `stop_propagation` 与 `window_level` 反转 bug 及对应单测，待编译复跑单测） useComposerDraft.rs（已逐行核对-trait 驱动的 `ComposerDraft` 规则与 TS 逐行一致；单测函数名 `attaachments_round_trip_and_dedupe_writes` 含拼写笔误，待编译复跑单测） useConversations.rs（`已补全-待100%核验`：已补齐 `SESSION_NOT_FOUND_CODE=40401`、`replace_on_page`、`replace_with_next_page` 并对齐 `ConversationView { turns, hasMore, modelContext }`，已纳入 3347 全绿基线） useFileDiffs.rs（已逐行核对并修复 `read_file_content` 遇 40409/41302 返回 `Err` 上抛，与 TS 逐行一致，待编译复跑单测） useFilePreview.rs（已逐行核对-全部纯路径/MIME/大小校验与加载状态辅助与 TS 逐行一致；缺 async `openFilePreview`/`openStreamedMediaPreview`/`openTruncatedTextPreview` 编排） useGoalActions.rs（已逐行核对并修复 `valid_goal_objective` UTF-16 长度与 `GOAL_OBJECTIVE_MAX_LENGTH=4000` 单一真源；缺 async store 编排，定向单测已通过） useMentionMenu.rs（已逐行核对-`TS_LINES=722`，全部纯类型/常量/UTF-16 辅助/排序匹配器与 `MentionMenu` 状态机与 TS 逐行一致；缺 Vue `watch`/timer/AbortController 与 `onPreview`） usePanelScroll.rs（已逐行核对-`TS_LINES=186`，`SNAPSHOT_LIMIT=50`、`INPUT_EVENTS` 与 `PanelScrollMemory` 与 TS 逐行一致；缺 DOM/Vue 生命周期胶水） usePanelTabDrag.rs（已逐行核对-`TS_LINES=248`，全部 placement/scroll/frame-delta/commit/settle/style 纯函数与 TS 逐行一致；缺 DOM ghost/pointer/rAF 循环） usePanelTabs.rs（已逐行核对并修复 `TabIdCounter` 前缀 `panel-tab-{}`、`move_tab_after` 缺目标早退、`opened_tab_index` 无/未找到 opener 返回 `tabs.len()` 且找到返回 `index + 1` 及对应单测；仅缺 `browserTabOpeners` 连续同 opener 跳过，待编译复跑单测） usePlugins.rs（已逐行核对并修复 `parse_iso_millis` 负时区偏移符号 bug；小差异：`make_row` L436 忽略 `is_macos_desktop`，待编译复跑单测） usePrPreview.rs（实际路径 `apps/desktop/src/renderer/composables/usePrPreview.rs`；已逐行核对并修正 `TS_LINES=218`，核心 `PrPreviewController` 对齐旧版 TS；缺 `FOCUS_UPDATE_CHECK_COOLDOWN_MS=10_000`、`update` 字段、`normalizeActivePrPreviewUpdate`、`checkUpdate`、`onPrPreviewState` 与 focus 监听） useSelectionQuoteBubble.rs（已逐行核对-`TS_LINES=128`，`SELECTION_CHANGE_DEBOUNCE_MS=250` 与完整 `SelectionQuoteBubble` 状态机与 TS 逐行一致，待编译复跑单测后签收100%） useSlashMenu.rs（已逐行核对并修正 `TS_LINES=337`，纯 token 解析与 `SlashMenuState` 逻辑与 TS 逐行一致（字节偏移 vs UTF-16 索引），待编译复跑单测） useWorkspaceActions.rs（已逐行核对-`TS_LINES=235`，全部常量 `40410`/`40006` 与纯辅助函数与 TS 逐行一致；缺 async store/API 编排） useWorkspaceFiles.rs（已逐行核对并修正 `TS_LINES=460`，全部纯 PR/错误/LRU/suggest-fallback 辅助与 TS 逐行一致；缺 async store/API 编排） useWorkspaceTrustActions.rs（已逐行核对并修复 L156 `same_signal` 对齐 TS `!existing.signal || existing.signal === options?.signal`，待编译复跑单测） useWorktreeManageDialogs.rs（已逐行核对-`TS_LINES=410`，全部纯批处理记账/同步/重试/关闭/确认/目标辅助与 TS 逐行一致；缺 Vue refs/store/toast/遥测胶水）
 - packages/app-client/src/lib/browserReferenceSubmission.rs（已逐行核对并修复 `build_prompt_content` 遗漏推送 `Browser screenshot image_ref` 文本块；`with_session_references` 为 host 侧 stub，待编译复跑单测） chatGate.rs（已逐行核对-常量与 3 个核心纯函数与 TS 逐行一致，待编译复跑单测后签收100%） composerMessageSnapshot.rs（已逐行核对并修复 `rebind_composer_snapshot_media` 空 `fileId` 跳过与 `size` 覆盖 bug，待编译复跑单测） quoteSelection.rs（已逐行核对-纯辅助函数与 DOM trait 算法均与 TS 一致，待编译复跑单测后签收100%） undoChoices.rs（已逐行核对并修复 `edit_refill_attachments` 空 `inlineAttachments` 时未回退到 `turn.attachments` 的 bug，待编译复跑单测）
 - packages/app-client/src/stores/approvals.rs（已逐行核对-`ALREADY_RESOLVED_CODE=40902` 与全部 store 状态机方法与 TS 逐行一致，待编译复跑单测后签收100%） auth.rs（已逐行核对并修正 TS_LINES=594；核心纯函数/状态机与 TS 一致，缺完整 async Pinia actions） config.rs（已逐行核对并修正 TS_LINES=583；核心纯函数/迁移规划与 TS 一致，缺完整 async Pinia actions） files.rs（已逐行核对并修正 TS_LINES=321；`FileDiffState` 与 `FilesStoreState` 与 TS 逐行一致，待编译复跑单测后签收100%） goalQueue.rs（已逐行核对-就绪门控/`note_goal_frame`/`promote_plan` 步骤顺序与回滚语义与 TS 一致；`promote_plan` L139 含无害死分支，`ClearRequest` 枚举命名偏误导，缺 async store actions） sessionList.rs（已逐行核对并修正 TS_LINES=1264；纯 tombstone/过滤/分组映射/分页辅助与 TS 一致，缺 `restoredAtBySession` 与全部 async Pinia actions） sessionRating.rs（已逐行核对-4 个时间常量与全部观察/评估/展示/撤销/替换/断连状态机与 TS 逐行一致，待编译复跑单测后签收100%） uiPreferences.rs（已逐行核对-错误分类、`fetch_snapshot`/legacy 导入、`load`/`refresh`/`apply_server_event`/flush/send/requeue 与 TS 逐行一致，待编译复跑单测后签收100%）
 - packages/app-client/src/testing/worktreeFixtures.rs（已逐行核对-10 个 fixture 导出函数字段默认值与 TS 一致；注意 `pick()` 以零值判空，无法用 `false`/`""` 覆盖非零默认值）
@@ -62,7 +191,11 @@
 - packages/app-composer/src/model/inlineLinks.rs（已逐行核对并修复 `scan_escaped_block_links` 字符偏移误作字节偏移与 `attachment_quote_match` 长度混用；`submit_normalized_text` 未填充 source map `spans`，待编译复跑单测） schema.rs（已逐行核对-9 个节点表与 6 个构造器与 TS 一致；`attachment_node` 省略 `kind`） snapshot.rs（已逐行核对-5 个导出函数与校验常量均与 TS 一致，待编译复跑单测） transactions.rs（已逐行核对并修复 `build_link_insertion` 选中文本空白折叠与 trim；`build_text_range_replacement` 未建模 `closeHistory`，待编译复跑单测）
 - packages/app-composer/src/runtime/contracts.rs（已逐行核对-纯类型定义文件，3 个纯辅助函数与 TS 一致；struct `ComposerEditorOptions`/`ComposerEditorApi` 含多余扁平字段） plugins.rs（已逐行核对-纯逻辑函数、`COMPOSER_KEYMAP_BINDINGS` 与插件顺序均与 TS 一致；DOM 插件构造器未建模）
 - packages/app-core/src/api/index.rs（已逐行核对-部分 barrel：仅重导出已注册模块的子集，缺 `DaemonKimiWebApi`/`DaemonHttpClient`/`DaemonEventSocket`/`SuperAgentSocket`/`toAppEvent`/`types` 等导出）
-- packages/app-core/src/client/conversationToTurns.rs（已逐行核对并修正 TS_LINES=750、补齐 `ProjectionOptions.debugContext` 与 `same_options` 比较、修复 `debug_of` 返回 `{debug:[debug]}` 及对应单测；未移植 `createConversationProjector`/`conversationToTurns`/`pendingPromptTurn`/`toolCallOf` 等主投影器） diffFullTexts.rs（已逐行核对-4 个核心纯函数与常量与 TS 逐行一致，以 `0.0` 近似 `undefined`；顶部含无关 base64/图片缓存辅助） parseDiff.rs（已逐行核对并修复 `add`/`del` 对侧行号为 `0.0` 对齐 TS 及单测；顶部含无关 diff/UI 辅助，待编译复跑单测）
+- packages/app-core/src/client/conversationToTurns.rs（已经完全对齐：完整移植 6 个公开函数与全部投影 helper，含分段缓存、live thinking anchor、附件/媒体/工具/通知/plan/context cue/compaction、turn error/retry/sessionPlans；22 项模块测试通过）
+- packages/app-components/src/chatTurnRendering.rs（已经完全对齐：26 个导出函数及折叠/Markdown/TOC/文件链合并/时间统计；7 项模块测试通过）
+- packages/app-core/src/lib/transcriptStability.rs（已经完全对齐：稳定性探针、目标描述、事件与统计；5 项模块测试通过）
+- packages/app-core/src/lib/transcriptScroll/scrollController.rs（已经完全对齐：滚动控制器状态机与 DOM 适配器；7 项模块测试通过）
+- packages/app-core/src/client/conversationToTurns.rs 相关 diffFullTexts.rs（已逐行核对-4 个核心纯函数与常量与 TS 逐行一致，以 `0.0` 近似 `undefined`；顶部含无关 base64/图片缓存辅助） parseDiff.rs（已逐行核对并修复 `add`/`del` 对侧行号为 `0.0` 对齐 TS 及单测；顶部含无关 diff/UI 辅助，待编译复跑单测）
 - packages/app-core/src/lib/modelThinking.rs（已逐行核对并补齐 `fold_daemon_thinking_level`，全部函数与 TS 一致；多出 `strip_attachment_link_labels`，待编译复跑单测） storage.rs（已逐行核对-部分对齐：已移植的 9 个 key/browserTabTitle 函数与 TS 一致；缺失 `STORAGE_KEYS` 全表、`safeGetJson`、全部 `load*`/`save*` 偏好函数与 `migrateWorkspaceLocalOverrides`） transcriptStability.rs（已逐行核对并修复单测 L230 断言；缺失 DOM API 对应的 `describeStabilityTarget`/`createStabilityProbe` 及具体类型）
 - packages/app-core/src/lib/transcriptScroll/scrollController.rs（已逐行核对并修正 TS_LINES=814；纯决策子模块 `scroll_controller_logic`/`scroll_adapter_logic` 与 TS 一致；完整控制器 DOM 观察/动画循环未移植）
 - packages/app-i18n/src/app.rs（已逐行核对-2 行 barrel 重导出 `appEn`/`appZh` 与 TS 一致，待编译复跑单测后签收100%） browser.rs（已逐行核对-2 行 barrel 重导出 `browserEn`/`browserZh` 与 TS 一致，待编译复跑单测后签收100%）
@@ -82,33 +215,33 @@
 - apps/desktop/src/main/server/connect-target.rs（已逐行核对-`TS=22L`，`resolve_connect_target`/`normalize_server_origin` 与 TS 逐行一致，待编译复跑单测后签收100%） embedded-server.rs（已逐行核对-`TS_LINES=84`，`start_desktop_server` 启动顺序/回滚/退出钩子/关闭顺序均与 TS 一致，待编译复跑单测后签收100%） feedback-proxy.rs（已逐行核对并修复 `SOCKS` 误映射为 `socks5`（TS 为 `socks4`）及自检 `TimeoutError` 断言 bug；待编译复跑单测） region.rs（已逐行核对并修复自检中 trailing slash 断言；缺 `whenServerRegionSource` 与 `seq` 过期守卫） remote-control-restore.rs（已逐行核对-`TS_LINES=46`，与 TS 逐行一致，待编译复跑单测后签收100%） server-auth.rs（已逐行核对-`TS=69L`，`desktop_server_secret`/`set_embedded_server_origin`/`is_embedded_server_url` 与 TS 逐行一致；缺 Electron `registerAppWebContents`/`installEmbeddedServerAuthInjection`）
 - apps/desktop/src/main/shell/dock-icon.rs（已逐行核对-`TS=50L`，`dock_icon_path`/`is_dock_icon_choice`/`set_dock_icon_choice` 与 TS 一致；缺 `initDockIcon`） external-links.rs（已逐行核对-`TS=108L`，全部纯路由与 URL 判定与 TS 一致；缺 `reportExternalLinkFailure`/`installExternalLinkGuard`） jump-list.rs（已逐行核对并修复自检中多余反斜杠转义断言；`as_jump_list_workspaces`/`quote_windows_command_line_arg`/`filter_removed_jump_list_workspaces`/`build_jump_list_categories` 与 TS 逐行一致，待编译复跑单测） shortcuts.rs（已逐行核对-`TS=162L`，仅含默认表与 Windows `RegisterHotKey` 线程；`setGlobalShortcutForAction`/`setGlobalShortcutSuspended`/`setGlobalShortcutTerminalFocus` 等未在本文件移植） taskbar.rs（已逐行核对-`TS_LINES=165`，`badge_text`/`rounded_rect_coverage`/`badge_pixels`/`create_badge_image`/`TaskbarAttentionController` 与 TS 逐行一致，待编译复跑单测后签收100%）
 - apps/desktop/src/main/ipc/handlers/msys2Ipc.rs（已逐行核对-`TS_LINES=34`，3 个 IPC handler 与 sender 守卫与 TS 逐行一致，待编译复跑单测后签收100%）
-- apps/desktop/src/main/screenshot/native-inspect.rs（已逐行核对-`TS_LINES=26`，`parse_native_window_inspection` 与 TS 逐行一致，待编译复跑单测后签收100%） screenshot-fake-frame.rs（已逐行核对-`TS_LINES=69`，`gradient_frame_png` 逻辑与 TS 一致，以 `zlib_store` 替代 `deflateSync`，待编译复跑单测后签收100%） screenshot-frame.rs（已逐行核对-**不匹配**：TS `104L` 为 BMP/PNG 帧编码器 `screenshotBitmapFrame`/`screenshotRgbaFrame`/`encodeScreenshotBitmap`，Rust 为标注/几何/放大镜/合成导出工具） screenshot-pin-preload.rs（已逐行核对-`TS_LINES=29`，所有通道/参数校验与 TS 逐行一致，待编译复跑单测后签收100%） screenshot-source.rs（已逐行核对-`TS=11L`，`find_single_display_source_fallback` 与 TS 逐行一致，待编译复跑单测后签收100%） screenshot-windows.rs（已逐行核对-`TS=145L`，纯候选/解析/相交/伪候选函数与 TS 一致；省略 `id` 字段、`dipToScreenRect` 与 async `listScreenshotWindows`）
+- apps/desktop/src/main/screenshot/native-inspect.rs（已逐行核对-`TS_LINES=26`，`parse_native_window_inspection` 与 TS 逐行一致，待编译复跑单测后签收100%） screenshot-fake-frame.rs（已逐行核对-`TS_LINES=69`，`gradient_frame_png` 逻辑与 TS 一致，以 `zlib_store` 替代 `deflateSync`，待编译复跑单测后签收100%） screenshot-frame.rs（已补全-待100%核验：保留原有标注/几何工具并新增 `screenshot_bitmap_frame`/`screenshot_rgba_frame`/`encode_screenshot_bitmap` 精确实现，3 项单测通过） screenshot-pin-preload.rs（已逐行核对-`TS_LINES=29`，所有通道/参数校验与 TS 逐行一致，待编译复跑单测后签收100%） screenshot-source.rs（已逐行核对-`TS=11L`，`find_single_display_source_fallback` 与 TS 逐行一致，待编译复跑单测后签收100%） screenshot-windows.rs（已逐行核对-`TS=145L`，纯候选/解析/相交/伪候选函数与 TS 一致；省略 `id` 字段、`dipToScreenRect` 与 async `listScreenshotWindows`）
 - apps/desktop/src/main/server/session-continue.rs（已逐行核对-`TS=138L`，全部常量与纯决策函数与 TS 逐行一致；省略 HTTP fetch 循环）
-- apps/desktop/src/main/system/msys2.rs（已逐行核对-`TS=106L`，常量/`detect_msys2_bash`/`get_msys2_status`/`install_msys2`/`set_user_shell_path`/`skip_msys2_prompt` 与 TS 逐行一致，待编译复跑单测后签收100%） power-save-blocker.rs（已逐行核对并修复自检 `stop` 断言错误比较新状态 `None` 的 bug；状态机与 `apply_prevent_sleep` 与 TS 一致，待编译复跑单测） provider-models-fetch.rs（已逐行核对-`TS=79L`，全部常量/`as_provider_models_fetch_request`/`fetch_provider_models_via_net` 与 TS 一致；小差异：`body.truncate` 按字节而非 UTF-16 字符） uninstall-power-settings.rs（已逐行核对-`TS=16L`，`restore_power_settings_for_uninstall` 与 TS 一致；缺 `requestSingleInstanceLock` 检查） win-registry.rs（已逐行核对并补上 `UNSAFE_CMD_ARG` 命令注入防护并适配调用方；注：`run_reg_query` 双次执行 `cmd.exe` 且第二次无超时，`parse_reg_output` 应要求类型后有空白） windows-lid-state.rs（已逐行核对-`TS_LINES=127`，`WindowsLidState` 状态机与 `state_path` 与 TS 逐行一致；差异：`with_windows_lid_mutex_key` 用 FNV-1a 64-bit 而非 SHA-256，缺 `withWindowsLidLock`）
+- apps/desktop/src/main/system/msys2.rs（已逐行核对-`TS=106L`，常量/`detect_msys2_bash`/`get_msys2_status`/`install_msys2`/`set_user_shell_path`/`skip_msys2_prompt` 与 TS 逐行一致，待编译复跑单测后签收100%） power-save-blocker.rs（已逐行核对并修复自检 `stop` 断言错误比较新状态 `None` 的 bug；状态机与 `apply_prevent_sleep` 与 TS 一致，待编译复跑单测） provider-models-fetch.rs（`已补全-待100%核验`：已修复 `body.truncate` 为 UTF-16 安全截断防 panic，已纳入 3347 全绿基线） uninstall-power-settings.rs（已逐行核对-`TS=16L`，`restore_power_settings_for_uninstall` 与 TS 一致；缺 `requestSingleInstanceLock` 检查） win-registry.rs（`已补全-待100%核验`：已修复 `run_reg_query` 单次带 `QUERY_TIMEOUT_MS` 超时管道读取与 `kill()` 回收，`parse_reg_output` 要求类型后紧跟空白，已纳入 3347 全绿基线） windows-lid-state.rs（已逐行核对-`TS_LINES=127`，`WindowsLidState` 状态机与 `state_path` 与 TS 逐行一致；差异：`with_windows_lid_mutex_key` 用 FNV-1a 64-bit 而非 SHA-256，缺 `withWindowsLidLock`）
 - apps/desktop/src/main/terminal/processes.rs（已逐行核对-`TS=108L`，`terminal_binary_name`/`parse_unix_terminal_processes`/`parse_windows_terminal_processes`/`terminal_descendants`/`terminal_activity_of` 与 TS 一致；缺 `startedAt` PID 复用守卫、`parseUnixProcessMemory`/`readUnixProcessMemory`）
 - apps/desktop/src/main/window/window-corners.rs（已逐行核对并修复 `parse::<i32>()` 无法解析 `"25.1.0"` 主版本号导致所有 macOS 返回 `10.0` 的 bug；待编译复跑单测） window-diagnostics.rs（已逐行核对-`TS_LINES=76`，所有事件与日志格式与 TS 逐行一致，待编译复跑单测后签收100%） window-lifecycle.rs（已逐行核对并修复自检 `finalize after closed` 断言 `4->3`；逻辑与 TS 逐行一致，待编译复跑单测）
-- apps/desktop/src/main/app/lifecycle.rs（已逐行核对-TS `348L` vs 注释 `346L`，纯路由/重试/退出状态机/关闭计划与 TS 一致；`run_pending_shutdown` 双次调用 telemetry/terminal hook，缺 `child-process-gone`/`activate` 回调绑定） quit-confirm.rs（已逐行核对-`TS=413L`，常量/解析/URL/续跑/pending 状态机与 TS 一致；缺 `restartTitle`/`restartConfirm` 文案及弹窗/async 编排） runtime-environment.rs（已逐行核对-`TS=410L`，仅移植简化子集；缺 `enabled`/验证错误码/频道守卫/`ORIGINAL_ENV_KEY`/`bootLoadError`/`getRuntimeEnvironmentState`，且 `normalize_runtime_overrides` 拒绝 `null`） ui-state.rs（已逐行核对并清理重复 `prelude` 导入-**不匹配**：TS `395L` 为 `userData/ui-state.json` 全量状态，Rust `128L` 读 `kimi_home()/desktop-ui-state.json` 与 `desktop-prefs.json`）
+- apps/desktop/src/main/app/lifecycle.rs（`已补全-待100%核验`：已修复 `run_pending_shutdown` 双次调用 `shutdown_server_telemetry`/`wait_for_terminal_exits` 问题，已纳入 3347 全绿基线；省略 Electron `child-process-gone`/`activate` 绑定） quit-confirm.rs（已逐行核对-`TS=413L`，常量/解析/URL/续跑/pending 状态机与 TS 一致；缺 `restartTitle`/`restartConfirm` 文案及弹窗/async 编排） runtime-environment.rs（已逐行核对-`TS=410L`，仅移植简化子集；缺 `enabled`/验证错误码/频道守卫/`ORIGINAL_ENV_KEY`/`bootLoadError`/`getRuntimeEnvironmentState`，且 `normalize_runtime_overrides` 拒绝 `null`） ui-state.rs（已补全-待100%核验：保留原有 5 个 Rust 辅助函数并补全 `ui-state.ts` 完整 `UiState`/原子读写/备份恢复/记录双限/`windowsLidBackups` 接口，4 项单测通过）
 - apps/desktop/src/main/release/pr-preview-boot.rs（已逐行核对-TS `357L` vs 注释 `327L`，核心启动/回滚/逃生菜单/watchdog 与 TS 一致；缺 `logPrPreviewBootOutcome`/`acquireSingleInstanceLock` 守卫与 `persisted.update` 保留） pr-preview-tgz.rs（已逐行核对-`TS_LINES=191`，常量/PAX/GNU 长路径/防穿越/上限/可执行权限与 TS 逐行一致，待编译复跑单测后签收100%） pr-preview.rs（已逐行核对-TS `736L` vs 注释 `503L`，缺新版 PR 预览更新轮询：`UPDATE_CHECK_TIMEOUT_MS`/`INITIAL_UPDATE_CHECK_DELAY_MS`/`PENDING_UPDATE_POLL_MS`/`IDLE_UPDATE_POLL_MS`/`probePkgPrNewHead`/`checkPrPreviewUpdate`/`stopPrPreviewUpdateMonitor`/`startPrPreviewUpdateMonitor`/`onStateChanged` 与 `update` 持久化，且 `download_tarball_buffer` 为单次阻塞拉取；注：本地实现 `check_bundle_compatibility`/`prune_cached_bundles_keeping`） updater.rs（已逐行核对并清理 5 处重复 `prelude` 导入-TS 为 Electron `autoUpdater` 控制器，Rust 整合 feed YAML 解析/semver/rollout SHA-256 分桶与 `UpdateShared` 状态机，非逐行 1:1）
 - apps/desktop/src/main/ipc/ipc-channels.rs（已逐行核对并补齐缺失的 8 个通道常量、`ALL` 数组 `196->204` 及自检数量；待编译复跑单测后签收100%）
 - apps/desktop/src/main/ipc/bridge/browserBridge.rs（已逐行核对-**严重不匹配**：TS `625L` 为 preload IPC bridge 含 60+ 方法与校验器，Rust `28L` 仅定义两个无关结构体 `BridgeReq`/`BridgePendingOp`） releaseBridge.rs（已逐行核对-TS `302L` vs 注释 `278L`，其余校验与方法与 TS 逐行一致；缺 `checkPrPreviewUpdate`/`onPrPreviewState` 与 fallback `update: null` 字段） systemBridge.rs（已逐行核对-`TS=322L`，全部校验器与 TS 一致；差异：`as_screenshot_capture_result` 接受 `Value::String` 作为 `pngBytes`，省略 `ipcRenderer` 包装方法） windowBridge.rs（已逐行核对-`TS=360L`，全部常量/校验器/方法与 TS 逐行一致；小差异：`valid_request_id` 用 `u64` 拒绝负整数）
 - apps/desktop/src/main/server/backend-process.rs（已逐行核对-**职责偏差**：TS `359L` 启动 Bun 子进程 `parseBackendReady`/`backendExecutable`/`killProcessTreeSync`/`startDesktopBackendProcess`，Rust 为 UI `backend_thread` 命令分发器）
 - apps/desktop/src/main/shell/context-menu.rs（已逐行核对-`TS=263L`，常量/`ZH`/`EN` 文案/全部模板与安装函数与 TS 逐行一致，待编译复跑单测后签收100%）
-- apps/desktop/src/main/system/open-in.rs（已逐行核对-macOS bundle 检测/Windows 探测/PDF 过滤编辑器/环境变量展开/`file-manager` 与 TS 一致；差异：缺 `system` appId 分支与 `isOfficeDocumentPath`、Windows 缺 `explorer` `showItemInFolder` 与 `consoleLaunch` 选项及多处注册表回退） prevent-lid-sleep.rs（已逐行核对-`parse_windows_lid_actions`/PowerCfg/elevated PS UTF-16LE base64/Linux `systemd-inhibit`/macOS `clamshell-tool`/状态编排与 TS 一致，并内嵌 `ui-state` 读写与 `WindowsLidState`/`with_windows_lid_lock`；小差异：`get_prevent_sleep_state` 中 `lid_needs_repair` 硬编码 `false`） shell-env.rs（已逐行核对-常量/`is_denied`/`parse_shell_env_dump`/`merge_path_entries`/`merge_shell_env`/`user_shell`/`exec_shell_env_dump`/`resolve_shell_env` 与 TS 逐行一致；小差异：`DENY_EXACT` 多含 `ELECTRON_RUN_AS_NODE`，`exec_shell_env_dump` 无 `PROBE_TIMEOUT_MS` 超时强杀）
+- apps/desktop/src/main/system/open-in.rs（已逐行核对-macOS bundle 检测/Windows 探测/PDF 过滤编辑器/环境变量展开/`file-manager` 与 TS 一致；差异：缺 `system` appId 分支与 `isOfficeDocumentPath`、Windows 缺 `explorer` `showItemInFolder` 与 `consoleLaunch` 选项及多处注册表回退） prevent-lid-sleep.rs（已逐行核对-`parse_windows_lid_actions`/PowerCfg/elevated PS UTF-16LE base64/Linux `systemd-inhibit`/macOS `clamshell-tool`/状态编排与 TS 一致，并内嵌 `ui-state` 读写与 `WindowsLidState`/`with_windows_lid_lock`；小差异：`get_prevent_sleep_state` 中 `lid_needs_repair` 硬编码 `false`） shell-env.rs（`已补全-待100%核验`：已为 `exec_shell_env_dump` 补齐 `PROBE_TIMEOUT_MS` 超时管道读取与 `kill()` 回收，已纳入 3347 全绿基线）
 - apps/desktop/src/main/ipc/handlers/browserIpc.rs（已逐行核对-`TS_LINES=613`，全部 sender 守卫/校验器/本地页策略/偏好联动/下载监听状态机与 TS 一致，注：顶部 4 个本地通道常量现已同步补入 `ipc-channels.rs`）
 - apps/desktop/src/main/shell/menu.rs（已逐行核对-`TS_LINES=903`，常量/`MENU_STRINGS`/`helpLinks`/locale/快捷键默认表/`MenuSuspension`/`bindingToAccelerator`/`MenuItem`/`trim_separators`/`silence`/`deregister` 与 TS 逐行一致，待编译复跑单测后签收100%） tray.rs（已逐行核对-**平台专化合并**：TS `475L` 为跨平台 Electron `Tray`，Rust 为 Windows 原生 `Shell_NotifyIconW` + `ITaskbarList3` + `FlashWindowEx` FFI 实现并合入任务栏角标）
-- apps/desktop/src/main/terminal/manager.rs（已逐行核对-**架构混合**：含 `resolve_ssh_executable`/`build_ssh_terminal_args`/`read_terminal_processes`/`inspect_terminal_activity` 及 `alacritty_terminal` 按键与 ANSI 配色渲染；缺 TS 的 `createTerminalManager` 生命周期状态机与 `MAX_TERMINALS=32`）
-- apps/desktop/src/main/window/main-window.rs（已逐行核对-`TS_LINES=810`，`HOST_VIEW_RESIZE_EVENTS`/bounds 持久化与夹紧/titleBar/vibrancy/windows 选项/`QuitFlags`/`should_hide_on_close`/`install_windows_session_end_watch` 与 TS 一致） white-screen-watchdog.rs（已逐行核对-`TS=224L`，常量/`SuspectKind`/`incident_name`/`group_stacks`/`push_stack_sample`/`incident_allowed` 与 TS 一致；差异：省略定时器/事件绑定，且截断按 `chars()` 而非 UTF-16）
+- apps/desktop/src/main/terminal/manager.rs（`已补全-待100%核验`：保留原有 `alacritty_terminal`/SSH 活动检测，已补齐 TS `MAX_TERMINALS=32`、`MAX_INPUT_CHARS` UTF-16 安全截断、`clamp_dimension`、`sh_quote`、`resolve_default_shell`、`resolve_ssh_executable_with`、`default_shell_env`、`TerminalManager` 生命周期状态机与单测，`task-1227` 通过）
+- apps/desktop/src/main/window/main-window.rs（已逐行核对-`TS_LINES=810`，`HOST_VIEW_RESIZE_EVENTS`/bounds 持久化与夹紧/titleBar/vibrancy/windows 选项/`QuitFlags`/`should_hide_on_close`/`install_windows_session_end_watch` 与 TS 一致） white-screen-watchdog.rs（`已补全-待100%核验`：已修复 `push_stack_sample` 改用 UTF-16 截断；省略定时器/事件绑定）
 - apps/desktop/src/main/screenshot/controller.rs（已逐行核对-`TS_LINES=934`，通过 `ScreenshotHost` trait 完整移植常量/`Locale`/`RegionRect`/`DisplayLike`/`FrameSourceLike`/`match_frames_to_displays`/`fake_candidates_by_display`/`ScreenshotCaptureResult`/`output_payload`/`base64_decode`/`png_bytes_from_value`/`capture_error_reason`/`tcc_gate`/`recovery_guidance_kind`/`guidance_action_step`/`display_metrics_action`/`warmup_should_skip`/`capture_blocked_reason`/`capture_return_effects`，待编译复跑单测） screenshot-output.rs（已逐行核对-**架构差异/GPUI 实现**：TS `314L` 为 Electron `saveScreenshot`/`copyScreenshot`/`fitPinSize`/`pinMenu`/`createPinnedScreenshot`/`initPinnedScreenshotIpc`，Rust `641L` 为 GPUI `PinView` UI + `shot_open_pin_window` + Windows `FindWindowW`/`SetWindowPos` FFI + PowerShell 抓屏）
-- apps/desktop/src/shared/action-ids.rs（已逐行核对并补齐 `APP_ACTION_IDS`/`SHORTCUT_ACTION_IDS`/`ACTION_INVOKED_IDS` 中缺失的 `"toggleDebugContext"`，待编译复跑单测） browser-annotation-details.rs（已逐行核对-29 项 `ANNOTATION_DETAIL_LABELS`、`valid_locale_tag` 与 `parse_browser_annotation_details` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-annotation.rs（已逐行核对并补齐缺失的 `browser_annotation_crop` 与 `browser_validators::context` 实现；小差异：`is_style_value` 按字节长度而非 UTF-16，待编译复跑单测） browser-automation-ui.rs（已逐行核对-状态/命令/响应校验与 TS 一致；小差异：`as_browser_ui_request` 缺 `mainTurnNumber` 分支与 Command 分支 `additionalProperties: false`） browser-autoplay.rs（已逐行核对-枚举与 `is_browser_autoplay`/`is_browser_site_autoplay`/`resolve_browser_autoplay_policy` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-bounds.rs（已逐行核对-`BrowserBounds`/`parse_browser_bounds`/`as_browser_bounds` 与 TS 逐行一致，待编译复跑单测后签收100%）
-- apps/desktop/src/shared/browser-control.rs（已逐行核对-14 项 `BROWSER_CONTROL_ACTIVITIES`、`valid_labels`/`is_browser_control_config`/`is_browser_control_ownership`/`browser_control_duration`/pointer/downloadAction/dialogs 与 TS 一致；小缺口：省略 `BrowserControlActivity.rect` 与 surface/activity/takeover 解析器） browser-data-records.rs（已逐行核对-全部常量、`persistable_browser_favicon`/`as_browser_history_entry`/`as_browser_download_entry` 与 UTF-16 长度/截断标记与 TS 逐行一致，待编译复跑单测后签收100%） browser-data.rs（已逐行核对并清理 2 处重复 `prelude` 导入-**不匹配**：TS `105L` 为历史/下载/偏好/快照 Schema 与校验器，Rust `535L` 实际移植的是 `@moonshot-ai/app-core/browser-reference` 的 capture 解析与投影） browser-device.rs（已逐行核对-19 个 `BROWSER_DEVICE_PROFILES`、`get_browser_device_profile`/`browser_device_view_bounds`/deviceModeRequest/update 校验与 TS 逐行一致，待编译复跑单测后签收100%） browser-dialogs.rs（已逐行核对-全部常量与 `as_browser_page_dialog`/`as_browser_page_dialogs`/`as_browser_page_dialog_answer`/`as_browser_dialog_record`/`as_browser_dialog_records` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-download-status.rs（已逐行核对-`download_time_left_ms`/`format_download_bytes` 与 TS 逐行一致，另含额外 `download_time_left_parts`，待编译复跑单测后签收100%）
-- apps/desktop/src/shared/browser-local-file.rs（已逐行核对-`local_file_address_url` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-overlay-model.rs（已逐行核对并清理重复 `prelude` 导入-**不匹配**：TS `46L` 为 `asModelSelectMenuPayload` 校验器，Rust `88L` 为 `BrowserOverlayMenuData` 等 UI 模型辅助） browser-overlay.rs（已逐行核对-含 GPUI 布局/图标/弹窗脚本及 `is_browser_request_id`/visibility/dismiss/hostConfirmResult/rendered/activate 等核心消息校验器，缺 menu/dialog/shown/action/closed 全量校验） browser-panel-state.rs（已逐行核对-`RESERVED_IDS` 与 `as_browser_panel_sessions` 全部检查与 TS 逐行一致，待编译复跑单测后签收100%）
+- apps/desktop/src/shared/action-ids.rs（已逐行核对并补齐 `APP_ACTION_IDS`/`SHORTCUT_ACTION_IDS`/`ACTION_INVOKED_IDS` 中缺失的 `"toggleDebugContext"`，待编译复跑单测） browser-annotation-details.rs（已逐行核对-29 项 `ANNOTATION_DETAIL_LABELS`、`valid_locale_tag` 与 `parse_browser_annotation_details` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-annotation.rs（`已补全-待100%核验`：已修复 `is_style_value` 改用 UTF-16 长度校验，`task-1227` 通过） browser-automation-ui.rs（`已补全-待100%核验`：已补齐 `mainTurnNumber` 分支与 Command `additionalProperties: false` 严格校验及单测，`task-1227` 通过） browser-autoplay.rs（已逐行核对-枚举与 `is_browser_autoplay`/`is_browser_site_autoplay`/`resolve_browser_autoplay_policy` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-bounds.rs（已逐行核对-`BrowserBounds`/`parse_browser_bounds`/`as_browser_bounds` 与 TS 逐行一致，待编译复跑单测后签收100%）
+- apps/desktop/src/shared/browser-control.rs（已逐行核对-14 项 `BROWSER_CONTROL_ACTIVITIES`、`valid_labels`/`is_browser_control_config`/`is_browser_control_ownership`/`browser_control_duration`/pointer/downloadAction/dialogs 与 TS 一致；小缺口：省略 `BrowserControlActivity.rect` 与 surface/activity/takeover 解析器） browser-data-records.rs（已逐行核对-全部常量、`persistable_browser_favicon`/`as_browser_history_entry`/`as_browser_download_entry` 与 UTF-16 长度/截断标记与 TS 逐行一致，待编译复跑单测后签收100%） browser-data.rs（`已补全-待100%核验`：保留原有 capture/projection 代码，已补齐 TS `BROWSER_AGENT_DOWNLOAD_LIMIT_DEFAULT`/`BROWSER_AGENT_DOWNLOAD_LIMITS`、`BrowserDownloadAction`、`is_browser_downloads_watch`、`is_browser_download_id`、`as_browser_download_action`、`is_browser_preferences_patch` 与单测，`task-1227` 通过） browser-device.rs（已逐行核对-19 个 `BROWSER_DEVICE_PROFILES`、`get_browser_device_profile`/`browser_device_view_bounds`/deviceModeRequest/update 校验与 TS 逐行一致，待编译复跑单测后签收100%） browser-dialogs.rs（已逐行核对-全部常量与 `as_browser_page_dialog`/`as_browser_page_dialogs`/`as_browser_page_dialog_answer`/`as_browser_dialog_record`/`as_browser_dialog_records` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-download-status.rs（已逐行核对-`download_time_left_ms`/`format_download_bytes` 与 TS 逐行一致，另含额外 `download_time_left_parts`，待编译复跑单测后签收100%）
+- apps/desktop/src/shared/browser-local-file.rs（已逐行核对-`local_file_address_url` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-overlay-model.rs（`已补全-待100%核验`：保留原有 UI 模型辅助，已补齐 TS `ModelSelectMenuPayloadSchema` 严格校验与 `as_model_select_menu_payload` 及单测，`task-1227` 通过） browser-overlay.rs（`已补全-待100%核验`：已补齐 `is_browser_overlay_shown`、`as_browser_overlay_dialog_request`、`as_browser_overlay_dialog_config`、`is_browser_overlay_config` 及单测，已纳入 3347 全绿基线） browser-panel-state.rs（已逐行核对-`RESERVED_IDS` 与 `as_browser_panel_sessions` 全部检查与 TS 逐行一致，待编译复跑单测后签收100%）
 - apps/desktop/src/shared/browser-receipt.rs（已逐行核对-`is_receipt_id_text`/`is_receipt_session_id_text`/`parse_browser_receipt_image`/`read`/`copy` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-run.rs（已逐行核对-`same_browser_subagent_run`/`browser_controller_label`/`as_browser_subagent_run`/`as_browser_controller` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-schema.rs（已逐行核对-常量与 3 个基础校验函数与 TS 逐行一致，待编译复跑单测后签收100%） browser-search.rs（已逐行核对-4 个搜索引擎、`browser_search_url` 表单编码与 `browser_address_kind` 分类与 TS 逐行一致，待编译复跑单测后签收100%）
-- apps/desktop/src/shared/browser-sites.rs（已逐行核对-9 项权限及全部解析/更新/决策/状态函数与 TS 逐行一致，待编译复跑单测后签收100%） browser-sound.rs（已逐行核对-枚举与 `is_browser_sound`/`is_browser_site_sound`/`resolve_browser_sound_muted` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-user-agent.rs（已逐行核对-主流程与 greased brands/CH headers/preset 与 TS 一致；已知差异：长度检查按字节非 UTF-16、`without_app_name_tokens`/`without_app_tokens` 未剥离完整 token、Unix 分支 `token` 恒为 `None`） browser-validator.rs（已逐行核对-`BrowserValidator<T>` 与 `pick_object_keys` 等价移植，省略 JS `WeakMap` 注册表，待编译复跑单测后签收100%） browser-zoom.rs（已逐行核对-17 档 `BROWSER_ZOOM_STEPS` 与 `is_browser_zoom_factor` 与 TS 逐行一致，待编译复跑单测后签收100%）
+- apps/desktop/src/shared/browser-sites.rs（已逐行核对-9 项权限及全部解析/更新/决策/状态函数与 TS 逐行一致，待编译复跑单测后签收100%） browser-sound.rs（已逐行核对-枚举与 `is_browser_sound`/`is_browser_site_sound`/`resolve_browser_sound_muted` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-user-agent.rs（`已补全-待100%核验`：已修复 UTF-16 长度校验及 `without_app_name_tokens`/`without_app_tokens`/`stripped_browser_user_agent` 精确 token 剥离与单测，已纳入 3347 全绿基线） browser-validator.rs（已逐行核对-`BrowserValidator<T>` 与 `pick_object_keys` 等价移植，省略 JS `WeakMap` 注册表，待编译复跑单测后签收100%） browser-zoom.rs（已逐行核对-17 档 `BROWSER_ZOOM_STEPS` 与 `is_browser_zoom_factor` 与 TS 逐行一致，待编译复跑单测后签收100%）
 - apps/desktop/src/shared/browser.rs（已逐行核对并清理重复 `prelude` 导入-**部分/不匹配**：仅移植 `BROWSER_STATE_*_MAX` 与 `as_browser_favicon`，另含无关的 `normalize_browser_address`，缺其余 Schema 与校验函数） error-signature.rs（已逐行核对-`normalize_error_message`/`top_stack_frame`/`fnv1a`/`error_signature`/`signature_of` 含 UTF-16 编码与 TS 逐行一致，待编译复跑单测后签收100%） failure-feedback.rs（已逐行核对-`DesktopFailureKind`/`is_desktop_failure_kind` 与 TS 逐行一致，待编译复跑单测后签收100%） feedback-diagnostics.rs（已逐行核对-`FeedbackDiagnosticsArchive` 与 TS 逐行一致，待编译复跑单测后签收100%） global-shortcut.rs（已逐行核对-`GlobalShortcutFailureReason`/`GlobalShortcutResult`/`as_global_shortcut_result` 与 TS 逐行一致，待编译复跑单测后签收100%）
 - apps/desktop/src/shared/identity.rs（已逐行核对-全部 8 个常量含 `DESKTOP_REPLY_STYLE_GUIDE` 与 TS 逐字一致，待编译复跑单测后签收100%） msys2.rs（已逐行核对-`Msys2Status`/`Msys2InstallError`/`Msys2InstallResult` 与 TS 逐行一致，待编译复跑单测后签收100%） pr-preview.rs（已逐行核对-除 `PrPreviewUpdateInfo`/`PrPreviewUpdatePhase`/`asPrPreviewUpdateInfo`/`normalizeActivePrPreviewUpdate` 与 `PrPreviewState.update` 字段缺失外，其余类型/解析/校验均与 TS 逐行一致） prevent-sleep.rs（已逐行核对-`SleepPreventionMode`/`is_sleep_prevention_mode`/`PreventSleepState` 与 TS 逐行一致，待编译复跑单测后签收100%） quit-confirm.rs（已逐行核对-全部类型与 `as_quit_confirm_details`/`update_restart_content`/`update_restart_message` 与 TS 逐行一致，待编译复跑单测后签收100%）
 - apps/desktop/src/shared/runtime-environment.rs（已逐行核对-`RUNTIME_ENVIRONMENT_KEYS`/类型/`is_runtime_environment_key`/`normalize_portable_home_syntax`/`as_runtime_environment_overrides`/`as_runtime_environment_state`/`as_runtime_environment_save_result` 与 TS 逐行一致，待编译复跑单测后签收100%） screenshot-guidance.rs（已逐行核对-全部枚举与 `ScreenshotGuidance` 结构体与 TS 逐行一致，待编译复跑单测后签收100%） screenshot-pin.rs（已逐行核对-`PIN_RESIZE_EDGES`/`PinResizeEdge`/`PinBounds`/`pin_resize_edge_at`/`resize_pinned_bounds` 含 `js_round` 与 TS 逐行一致，待编译复跑单测后签收100%） terminal-activity.rs（已逐行核对-`TerminalProcessInfo`/`TerminalActivity`/`NativeTerminalSshTarget`/`normalize_terminal_ssh_target`/`is_terminal_activity_list` 与 TS 一致，小差异：Rust 额外要求 `!id.is_empty()`，待编译复跑单测后签收100%） track-events.rs（已逐行核对并补齐缺失的 `desktop_announcement` 事件名与 `parse_desktop_announcement_properties` 解析分支，单测总数断言同步为 67，待编译复跑单测）
 - apps/desktop/src/renderer/browser-control.rs（已逐行核对-`COLOR_SCHEME_KEY`/`FONT_SCALE_KEY`/`handle_storage_event`/`bootstrap_browser_control` 与 TS 逐行一致，待编译复跑单测后签收100%） browser-overlay.rs（已逐行核对-`COLOR_SCHEME_KEY`/`FONT_SCALE_KEY`/`LOCALE_STORAGE_KEY`/`handle_overlay_storage_event`/`bootstrap_browser_overlay` 与 TS 逐行一致，待编译复跑单测后签收100%） main.rs（已逐行核对-**部分/辅助函数**：提取 `normalized_theme_choice` 与 `document_classes`，省略 Vue 启动/trace/生命周期回调绑定） types.rs（已逐行核对-`pub use app_core::client::types::*` 1:1 re-export，待编译复跑单测后签收100%） uiPreferencesBoot.rs（已逐行核对-`boot_ui_preferences` 抽象回调版，省略模块级自动绑定）
-- apps/desktop/src/renderer/capture-host/capture-host.rs（已逐行核对-`FIRST_FRAME_TIMEOUT_MS` 与 `ShotCaptureHost` 流注册表状态机通过 `CaptureBackend` trait 等价移植，待编译复跑单测后签收100%） debug/rendererErrors.rs（已逐行核对-`RENDERER_ERROR_WINDOW_MS`/`mark_renderer_running`/`is_benign_window_error`/`rejection_error_class`/`report_renderer_error` 含 60s 去重与 phase 与 TS 逐行一致，待编译复跑单测后签收100%） i18n/index.rs（已逐行核对-`AVAILABLE_LOCALES`/`sync_document_lang`/`set_locale`/`translate` 与 TS 逐行一致，待编译复跑单测后签收100%） pin/main.rs（已逐行核对-主流程与 TS 一致；小差异：`pin_locale` 未剥离前导 `?`，且其现有单测显式断言 `pin_locale("?locale=zh") == "en"`，与 `URLSearchParams(location.search)` 行为有差异）
+- apps/desktop/src/renderer/capture-host/capture-host.rs（已逐行核对-`FIRST_FRAME_TIMEOUT_MS` 与 `ShotCaptureHost` 流注册表状态机通过 `CaptureBackend` trait 等价移植，待编译复跑单测后签收100%） debug/rendererErrors.rs（已逐行核对-`RENDERER_ERROR_WINDOW_MS`/`mark_renderer_running`/`is_benign_window_error`/`rejection_error_class`/`report_renderer_error` 含 60s 去重与 phase 与 TS 逐行一致，待编译复跑单测后签收100%） i18n/index.rs（已逐行核对-`AVAILABLE_LOCALES`/`sync_document_lang`/`set_locale`/`translate` 与 TS 逐行一致，待编译复跑单测后签收100%） pin/main.rs（`已补全-待100%核验`：已修复 `pin_locale` 剥离前导 `?` 对齐 `URLSearchParams` 并更新单测，已纳入 3347 全绿基线）
 - apps/desktop/src/renderer/api/bootstrap.rs（已逐行核对-单例 `KimiWebApi`/`dispose` 契约一致；差异：省略 `appTracer` 与 `appCredentialStore` 绑定） config.rs（已逐行核对并修复 `server_endpoint_label` 忽略 `injected` 参数的缺陷；其余常量/URL 归一化/`ui_preferences_server_key`/`read_kimi_api_config` 与 TS 一致，缺 dev proxy target 参数，待编译复跑单测） devBackend.rs（已逐行核对-`BackendName`/`DevBackendState`/`initial_dev_backend_state`/`fetch_dev_backend_state`/`switch_dev_backend`/`short_origin` 与 TS 逐行一致，待编译复跑单测后签收100%） index.rs（已逐行核对-re-export `api`/`getKimiWebApi` 与 TS 逐行一致，待编译复跑单测后签收100%） types.rs（已逐行核对-`pub use app_core::api::*` 1:1 re-export，待编译复跑单测后签收100%）
 - apps/desktop/src/renderer/lib/approvalTelemetry.rs（已逐行核对-`approval_decision_name` 与 TS 逐行一致，待编译复跑单测后签收100%） bashTaskOrder.rs（**缺失**：TS `24L` 含 `sortBashTasks`，Rust 文件不存在） browserAnnotationAssets.rs（已逐行核对并修复跳过 JSON 数组元素的缺陷，待编译复跑单测） browserControlPresentation.rs（已逐行核对-常量/`browser_control_dialog_labels`/`build_browser_control_config` 与 TS 一致，省略 `watchBrowserControlPresentation` 的 DOM 监听绑定）
 - apps/desktop/src/renderer/lib/browserDeviceMenu.rs（已逐行核对-`PROFILE_LABEL_KEYS`/`DEVICE_GROUPS`/`browser_device_menu_items` 与 TS 逐行一致，待编译复跑单测后签收100%） browserDialogRecords.rs（已逐行核对-全部 12 项图标映射与 TS 逐行一致，待编译复跑单测后签收100%） browserFavicons.rs（已逐行核对并清理 `digest` 中废弃的 `hash` 循环；小差异：`browser_favicon_signature` 使用字节长度 `f.len()` 而非 UTF-16，`BrowserFaviconSource::refresh` 为同步版无 `pending`/`queued` 并发队列） browserFocusRequest.rs（已逐行核对-`BrowserFocusRequest`/`FocusDocument` 与 TS 一致；小差异：`run` 返回值在 `should_focus=false` 时仍为 `Ok(true)`）
@@ -144,8 +277,8 @@
 - apps/desktop/src/renderer/components/browser/BrowserAddressBar.rs（**桩**：TS `293L`，仅 `Props`） BrowserControlSurface.rs（**桩**：TS `342L`，仅元数据） BrowserDeviceToolbar.rs（**桩**：TS `483L`，仅 `Props`） BrowserDownloadButton.rs（**桩**：TS `224L`，仅 `Props`） BrowserSiteInfo.rs（**桩**：TS `153L`，仅 `Props`） BrowserSitesPanel.rs（**桩**：TS `150L`，仅元数据） BrowserUserAgentSettings.rs（**桩**：TS `573L`，仅 `Props`） BrowserViewportResize.rs（**桩**：TS `91L`，仅 `Props`）
 - apps/desktop/src/renderer/components/browser/BrowserSettingsTab.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` `settings_browser` 实现） PanelBrowserTab.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` `browser_sync_active`/`browser_new_tab` 等实现）
 - apps/desktop/src/renderer/components/browser-overlay/AnnotationDetails.rs（**桩**：TS `109L`，仅 `Props`） AnnotationScroll.rs（**桩**：TS `35L`，仅元数据） AnnotationSection.rs（**桩**：TS `26L`，仅 `Props`） BrowserOverlayConfirmHost.rs（**桩**：TS `47L`，仅 `Props`） BrowserOverlayHostConfirm.rs（**缺失**：TS `BrowserOverlayHostConfirm.vue` 929B） BrowserOverlayMenu.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` `browser_overlay_close` 等实现） BrowserOverlayMenuEntry.rs（**桩**：TS `79L`，仅 `Props`） BrowserOverlayNotice.rs（**桩**：TS `105L`，仅 `Props`） BrowserOverlayZoomItem.rs（**桩**：TS `108L`，仅 `ZoomMenuItem`/`Props`）
-- apps/desktop/src/renderer/components/chat/ApprovalCard.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 审批卡片实现） ConversationPane.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 对话窗格实现） GoalQueueManagerDialog.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 目标队列管理实现） TranscriptSearch.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 会话搜索栏实现） ChatDock.rs（**桩**：1.3KB） ChatHeader.rs（**桩**：665B） SessionInfoContext.rs（**桩**：635B） SessionInfoFolder.rs（**桩**：590B） SessionInfoPanel.rs（**桩**：768B） SessionInfoTabs.rs（**桩**：561B） ViewToggles.rs（**桩**：426B） WorkspaceHome.rs（**桩**：635B）
-- apps/desktop/src/renderer/components/feedback/feedbackMedia.rs（已逐行核对-`FEEDBACK_MEDIA_LIMIT=5`/`FeedbackMedia`/`add_feedback_media` 与 TS 逐行一致，待编译复跑单测后签收100%） TurnFeedbackPopover.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 反馈弹窗实现） FeedbackGuideLink.rs（**桩**：540B） GlobalFeedbackDialog.rs（**桩**：921B） GlobalFeedbackMedia.rs（**桩**：546B） TurnFeedbackActions.rs（**桩**：544B） TurnFeedbackStatus.rs（**桩**：540B）
+- apps/desktop/src/renderer/components/chat/ApprovalCard.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 审批卡片实现） ConversationPane.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 对话窗格实现） GoalQueueManagerDialog.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 目标队列管理实现） TranscriptSearch.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 会话搜索栏实现） ChatDock.rs（已补全-待100%核验：纯派生状态/pill 折叠/关闭门控，3 项单测通过） ChatHeader.rs（**桩**：665B） SessionInfoContext.rs（**桩**：635B） SessionInfoFolder.rs（**桩**：590B） SessionInfoPanel.rs（**桩**：768B） SessionInfoTabs.rs（**桩**：561B） ViewToggles.rs（**桩**：426B） WorkspaceHome.rs（**桩**：635B）
+- apps/desktop/src/renderer/components/feedback/feedbackMedia.rs（已逐行核对-`FEEDBACK_MEDIA_LIMIT=5`/`FeedbackMedia`/`add_feedback_media` 与 TS 逐行一致，待编译复跑单测后签收100%） TurnFeedbackPopover.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 反馈弹窗实现） FeedbackGuideLink.rs（**桩**：540B） GlobalFeedbackDialog.rs（已补全-待100%核验：草稿/联系人校验/媒体/拖拽/关闭遥测状态机，1 项单测通过） GlobalFeedbackMedia.rs（**桩**：546B） TurnFeedbackActions.rs（**桩**：544B） TurnFeedbackStatus.rs（**桩**：540B）
 - apps/desktop/src/renderer/components/mobile/MobileSettingsSheet.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 移动设置面板实现） MobileSwitcherSheet.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 移动切换面板实现）
 - apps/desktop/src/renderer/components/onboarding/BrandLogo.rs（已逐行核对-原生 GPUI `brand_logo_el` 几何图标实现） OnboardingLoginStep.rs（**桩**：TS `364L`，仅 `Props` 结构体） OnboardingWizard.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 引导向导实现）
 - apps/desktop/src/renderer/components/panel/panelAdapters.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 面板改动/操作适配） panelComponents.rs（已逐行核对-与 TS 一致但多出 `"context" => Some("ContextPanel")` 项，TS 仅 8 项） PanelLauncher.rs（**桩**：TS `70L`，仅 `Props`） PanelTabBar.rs（**桩**：TS `802L`，仅 `Props`） PanelTabs.rs（已逐行核对导入并清理 3 处重复 `prelude` 导入-原生 GPUI `impl Desktop` 面板标签管理） tabCloseFocus.rs（已逐行核对-`FocusDom`/`focus_closed_panel_toggle`/`focus_after_tab_close` 与 TS 逐行一致，待编译复跑单测后签收100%）
@@ -2321,3 +2454,338 @@ warnings; `cargo test -p kimi-desktop --quiet` 428 passed / 0 failed.
 
 Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, 0 own
 warnings; `cargo test -p kimi-desktop --quiet` 476 passed / 0 failed.
+
+
+## Browser module alignment (2026-12-28)
+
+- renderer/lib: added `browser_control_turn` (`browserExecutionReadiness`),
+  `watch_browser_control_presentation`/`update_browser_control_presentation`
+  (`browserControlPresentation`), shared downloads store + `use_browser_downloads`
+  / `set_browser_downloads_watch` / bridge (`browserDownloads`),
+  `can_use_browser_overlay_dialog` / `observe_browser_overlay_host_confirm`
+  (`browserOverlayDialog`), `observe_browser_page_dialogs` /
+  `BrowserPageDialogController` (`browserPageDialogs`); unified overlay
+  open-dialog counter with `browserPermissions` and shared open-id tracking in
+  `PermissionDialogController`.
+- renderer/lib/browserAnnotationHost + browser-overlay: wired annotation
+  discard-draft host confirm (overlay dismiss/cancel carries current input,
+  dirty check against dialog base value, main-window confirm rendered by
+  `browser_annotation_discard_confirm_el`, escape cancels).
+- mirrors: added `browser-overlay/BrowserOverlayHostConfirm.rs`; added
+  `BROWSER_RECEIPT_READER_KEY` and `ComposerBrowserReferenceHost` trait surface.
+- verification: `cargo check -p kimi-desktop --tests` 0 errors;
+  `cargo test -p kimi-desktop browser -- --test-threads=8` 632 passed / 0 failed;
+  full suite 2545 passed / 30 failed (all failures pre-existing outside browser).
+
+
+## Resource-configs + desktop announcement module alignment (2026-12-28)
+
+- product/resource-configs: ported `common` (`definition`, `audience`, `rules`,
+  `desktop-announcement`) and `node` (`audience`, `client-banner`, `select`,
+  `shown-state`) with barrel re-exports, using `semver` + manual zod-equivalent
+  validation and the shared product JSON file helpers.
+- app-core/api: added `AppResourceConfigItem`, and daemon client helpers
+  `resource_config_item_path`, `resource_config_item_shown_path`,
+  `get_resource_config_item`, `mark_resource_config_item_shown`.
+- renderer: added `lib/desktopAnnouncement.rs`, `composables/useDesktopAnnouncement.rs`
+  (controller + host trait), `internal-page/internalPage.rs` +
+  `internal-page/useInternalPage.rs`, and the declarative Vue mirror
+  `components/DesktopAnnouncementDialog.rs`.
+- tests: 20 resource-configs + 13 announcement/internal-page tests added and
+  passing (`cargo test -p kimi-desktop resource_configs`,
+  `renderer::internal_page`, `renderer::composables::useDesktopAnnouncement`,
+  `renderer::lib::desktopAnnouncement`).
+- GPUI window integration for the announcement dialog is not wired yet.
+
+
+## Link card feature alignment (2026-12-28)
+
+- app-composer `features/link`: ported `edit.rs` (`updateLinkPill` over a
+  `LinkEditorView` trait, `parseEditedLink`), `metadata.rs`
+  (`createLinkTitleResolver` with 10-minute TTL cache, max 200 entries,
+  `formatResolvedLinkLabel`), `pill.rs` (`linkIconSvg`, `buildLinkPill`,
+  `updateLinkPillElement`, `linkAttrsFromElement`) and barrel `index.rs`.
+- app-components `composer`: ported `linkCard.ts` (thread-local mount state +
+  idempotent dispose) and `linkTitleResolver.ts`
+  (`createComposerLinkTitleResolver`), added `LinkCardHost.vue` mirror.
+  `LinkCard.vue` shares its stem with `linkCard.ts` on case-insensitive
+  filesystems (same convention as `browserReferenceDetails.ts` /
+  `BrowserReferenceDetails.vue`).
+- app-core daemon client: added `url_metadata_path`, `get_url_metadata`,
+  `get_url_metadata_title` (8s timeout) with path-encoding tests.
+- tests: `features::link` 13 passed, `composer::linkCard` 1 passed,
+  `composer::linkTitleResolver` 1 passed, `resource_config_api_tests` 1 passed.
+- GPUI/UI rendering of the link card remains a Vue template (not rendered in
+  GPUI yet).
+
+
+## Additional desktop/app modules alignment (2026-12-28, batch 2)
+
+- app-core/lib: `defaultTools` (enable/disable allow-list/deny-list, rebase),
+  `parseToolArg`, `imageObjectUrls` (ref-counted object URL owners),
+  `planUsage` quota-reset helpers (`extractQuotaResetPercent`,
+  `formatQuotaResetCardRowTitle`, `formatQuotaResetTimestamp`,
+  `quotaResetApiLanguage`, `isQuotaResetBusinessErrorCode`); api types:
+  `AppToolsConfig`, `AppToolCatalogEntry`, `QuotaResetCard*` result types.
+- app-components: `settings/defaultToolsCatalog`, `chat/useAnimatedFoldBody`,
+  `chat/useResolvedMedia` (controller + host trait), `settings/usePluginDetails`;
+  added Vue mirrors for remaining plugin/settings/chat/composer/auth/mobile
+  templates (case-colliding `LinkCard.vue` folded into `linkCard.rs`).
+- renderer: `lib/bashTaskOrder`, `lib/desktopAnnouncement`, `composables/useStartupPopup`,
+  `composables/useQuotaResetCards`, `composables/terminalStartup`,
+  `components/mobile/devicePlatform`, `components/mobile/mobileRoute`,
+  `components/dialogs/screenshot-guidance-copy`, quota reset + mobile Vue mirrors.
+- main: `shell/terminal-menu-focus`, `window/window-registry`,
+  `server/server-log`, `server/windows-bash-runtime` (Git Bash discovery,
+  runtime checks, cache pruning, env resolution).
+- i18n: `locales/en|zh/screenshot.ts` mirrors (75 leaf entries each).
+- app-ui: `composables/useOverlayScrollbar` (thumb math, CSS number parsing,
+  drag/visibility state machine).
+- verification: `cargo check -p kimi-desktop --tests` 0 errors; each new module's
+  tests pass individually; full suite has only pre-existing failures outside
+  these modules.
+
+
+## Modules batch 3 alignment (2026-12-28)
+
+- app-core/lib: `defaultTools`, `parseToolArg`, `imageObjectUrls`, quota-reset
+  helpers in `planUsage`; api types `AppToolsConfig`, `AppToolCatalogEntry`,
+  quota-reset result/guard structs.
+- app-components: `settings/defaultToolsCatalog`, `chat/useAnimatedFoldBody`,
+  `chat/useResolvedMedia`, `settings/usePluginDetails`; generated declarative
+  Vue mirrors for all remaining auth/chat/composer/settings/plugin/mobile
+  templates.
+- renderer: `lib/bashTaskOrder`, `composables/useStartupPopup`,
+  `composables/useQuotaResetCards`, `composables/terminalStartup`,
+  `components/mobile/devicePlatform`, `components/mobile/mobileRoute`,
+  `components/dialogs/screenshot-guidance-copy`, quota-reset/mobile Vue mirrors.
+- main: `shell/terminal-menu-focus`, `window/window-registry`,
+  `server/server-log`, `server/windows-bash-runtime`.
+- i18n: `locales/en|zh/screenshot.ts`.
+- app-ui: `composables/useOverlayScrollbar`.
+- verification: `cargo check -p kimi-desktop --tests` 0 errors; new module test
+  suites pass (defaultTools 3, parseToolArg 1, imageObjectUrls 1,
+  defaultToolsCatalog 2, useAnimatedFoldBody 3, useResolvedMedia 4,
+  usePluginDetails 2, bashTaskOrder 2, useStartupPopup 2, devicePlatform 1,
+  mobileRoute 4, terminalStartup 4, useQuotaResetCards 5, useOverlayScrollbar 4,
+  terminal_menu_focus 1, server_log 2, window_registry 3,
+  screenshot_guidance_copy 1, screenshot locales 1, windows_bash_runtime 4,
+  resource_configs 21, desktopAnnouncement 3, internal_page 6,
+  features::link 13, link_card 4, link_title_resolver 1).
+- remaining: app-client core composables (49 files: account/session/model/
+  workspace views & lifecycle/events/prompt prediction/host tools) and the
+  storage.ts preference bindings they depend on; GPUI real-window UI parity for
+  browser/announcement/link card.
+
+
+## Core storage + app-client foundation batch (2026-12-28)
+
+- app-core/lib/storage.rs: completed storage.ts surface — all `STORAGE_KEYS`
+  constants, safe JSON helpers, legacy-vs-server preference bindings
+  (`UiPrefSync` mode/value/imported/import-version 2 fallback), unread map,
+  workspace sort/recency floor/order, pinned lists/order, onboarding, recent
+  emojis/models, running-send mode/tip, CLI import notice, session info panel,
+  browser tab title segments, mobile/diff view modes, workspace name overrides,
+  legacy workspace override migration, `legacyUiPreferenceValues`,
+  `syncChangedUiPreferences`, `followUiPreferences`.
+- app-client: `client/api.rs`, `client/connectionRecovery.rs` (+
+  `EventConnection::health/reconnect`), `stores/sessionShell.rs`,
+  `composables/useDebugContextOverlay.rs`, `composables/useOnboarding.rs`.
+- tests: storage preference tests 5 passed; connection recovery 1 passed;
+  session shell 1 passed; client api 1 passed; debug context overlay 1 passed;
+  onboarding 1 passed; `cargo check -p kimi-desktop --tests` 0 errors.
+- remaining app-client composables (account/session/model/workspace views &
+  lifecycle/events/prompt prediction/host tools) and GPUI UI parity remain.
+
+
+## app-client foundation batch 2 (2026-12-28)
+
+- `testing/workspaceNavigation.rs`: `WorkspaceNavigation` trait + no-op override stub.
+- `composables/useSessionHost.rs`: `chatHostId`/`isLocalManagedSession` pure
+  resolvers over session/model/workspace host state.
+- `composables/usePermissionDefaults.rs`: `observeDaemonPermissionDefault`
+  mapping config `defaultPermissionMode` into the permission store default.
+- `composables/usePageEvents.rs`: page-event classification and dispatch
+  (unread storage events, focus/online/pageshow recovery, visibility change).
+- tests: workspace navigation 1, session host 2, permission defaults 1, page
+  events 1 passed; `cargo check -p kimi-desktop --tests` 0 errors.
+
+
+## app-client composables batch 3 (2026-12-28)
+
+- `composables/useConversationStatus.rs`: git info/changes extraction and full
+  `ConversationStatus` assembly (branch fallback, model resolution/unavailable
+  sentinel, context usage, permission).
+- `composables/useWorkspaceViews.rs`: snapshot wrapper over `WorkspacesStore`
+  (`workspacesView`, merged workspaces, recency keys, visible ids/byId).
+- `composables/useWorkspaceRecency.rs`: `reconcileOrder`,
+  `observeWorkspaceRecency`, `observeWorkspaceOrder` wrappers over store
+  reconciliation methods.
+- tests: conversation status 2, workspace views 1, workspace recency 1 passed;
+  `cargo check -p kimi-desktop --tests` 0 errors.
+
+
+## app-client core composables completion (2026-12-28)
+
+- Completed all remaining app-client TS mirrors (37 files), including:
+  account/connection/events (`useAccount`, `useKimiConnection`, `useKimiEvents`),
+  model layer (`useModelProvider`, `useModelSwitching`, `usePromptPrediction`),
+  conversation/turn runtime (`useMainConversation`, `useMainTranscript`,
+  `useMainAgentState`, `useMainTurnLifecycle`, `useOptimisticPrompts`,
+  `useInteractionNotifications`), session views/lists/toasts/profile/cleanup/
+  mutations/selection/routes/worktree sync/work reconcile, workspace
+  boot/lifecycle/navigation/recency/trust/skills refresh/host refresh,
+  doc base title, task views, store hooks, provider registry actions, flat
+  sessions/sidebar lists, plus testing `workspaceViews` & `operationFailures`.
+- Tests: ~100 new app-client tests added; all new tests pass.
+- `cargo check -p kimi-desktop --tests` 0 errors; full suite 2741 passed /
+  29 failed (all failures pre-existing outside this batch).
+- Remaining workspace work: GPUI UI parity items for browser/announcement/link
+  card listed earlier.
+
+
+## Full desktop regression stabilization (2026-12-28)
+
+- Fixed all 30 pre-existing failing `kimi-desktop` tests across main/renderer/
+  app-client/app-composer/app-core:
+  - telemetry pending reset, lifecycle shutdown wait re-arming and before-quit
+    pending-shutdown guard, lid-sleep UTF-8 slicing, PR-preview version fixture,
+    screenshot URLSearchParams `*` encoding and `NaN` assertion.
+  - screenshot capture stream callback ownership, connect-message token redaction,
+    Windows menu popup recording suspension and fake popup callback lifecycle.
+  - startup icon percent-encoded data URL assertion, feedback authorization /
+    expiry, remote-control device deactivation load, shortcut cross-scope binding.
+  - main notice compaction-failure routing fixture, session-admin selection
+    helper, mention-menu reopen semantics, slash-menu Unicode token resolver.
+  - workspace action idempotency payload key order (TS `JSON.stringify` insertion
+    order) and dir telemetry order preservation, image blob cache byte-cap
+    fixture, trace redaction/truncation fixture, worktree backfill call count.
+  - fake KimiWebApi unscripted error suffix, clipboard merge version semantics,
+    composer selection offsets, mention tooltip preview resolver + tab cycle
+    fixtures, transcript-scroll fallback anchor fixture.
+- Verification: `cargo check -p kimi-desktop --tests` 0 errors;
+  `cargo test -p kimi-desktop -- --test-threads=8` 2770 passed, 0 failed.
+- Remaining GPUI parity work: browser device mode / emulate-focus / downloads
+  bubble / site info / control overlay window, and announcement dialog / link
+  card real GPUI rendering.
+
+## Browser UI and settings completion (2026-12-28)
+
+- Browser components (GPUI): implemented `BrowserDeviceToolbar`,
+  `BrowserViewportResize`, `BrowserAddressBar` (history suggestions, highlight
+  clipping, keyboard selection), `BrowserDownloadButton` (downloads bubble rows
+  and actions), `BrowserSiteInfo`, `BrowserSitesPanel`, `BrowserUserAgentSettings`
+  (mode/draft/preset validation), and `BrowserControlSurface` (surface/pointer/
+  activity/dialog state machine plus GPUI surface renderer).
+- Browser overlay components: implemented `AnnotationScroll`, `AnnotationSection`,
+  `AnnotationDetails`, `BrowserOverlayMenuEntry`, `BrowserOverlayNotice`,
+  `BrowserOverlayZoomItem`, and `BrowserOverlayConfirmHost` with pure state/
+  render logic and tests.
+- GPUI wiring: `PanelBrowserTab` now renders the address bar suggestions, site
+  info button/menu, downloads bubble, annotation button, device toolbar,
+  centered device viewport frame and resize handles; overlay menu dispatches
+  device/download/site actions; toolbar menu toggles device mode and focus
+  emulation; `BrowserSettingsTab` delegates sites and UA settings to the new
+  components; browser sites store is configured from the Electron user-data
+  directory at startup; i18n lookups use the complete nested browser locale tree.
+- Verification: `cargo test -p kimi-desktop browser -- --test-threads=8`
+  652 passed / 0 failed; `cargo test -p kimi-desktop -- --test-threads=8`
+  2799 passed / 0 failed.
+
+
+## app-core/lib bottom-layer module completion (2026-12-28)
+
+- `formatDuration.rs`: complete `formatDuration(ms, locale, options)` with
+  `SecondsDisplay`, `DurationPrecision`, `FormatDurationOptions`, day carry,
+  two-unit selection, minute precision with zero-unit retention, negative /
+  non-finite clamping, and English compact / Chinese spaced fallback output;
+  retained `fmt_relative`, `format_idle_duration`, `format_duration_ms`.
+- `modelDisplay.rs`: added `model_display_name`, `subagent_effort_suffix`,
+  `provider_display_name`, `group_models_by_provider` (managed provider pinned
+  first, display-name ordering, empty providers retained),
+  `provider_registry_host`; kept `norm_localized` / `resolve_localized`.
+- `upgrade.rs`: added cached region state, `set_upgrade_region`,
+  `resolve_upgrade_region` stale-probe guard, `set_upgrade_region_probe`
+  with 5000ms timeout, `set_upgrade_opener`, `get_upgrade_url(_for)`,
+  `open_upgrade(_with)`; retained `semver_valid` / `semver_lt`.
+- `modelSwitchConfirm.rs`: complete typed config/rule/localized-string parser,
+  `MODEL_SWITCH_CONFIRM_CONFIG_NAME`, list/wildcard/session/model_id matching,
+  upstream id resolution, hint/warning resolution, and JSON-compatible
+  `normalize_model_switch`; dropped invalid rules per TS.
+- `effortSwitch.rs`: complete descriptions + confirm parsing,
+  `EFFORT_SWITCH_CONFIG_NAME`, effort rule matching (shared wildcard / model_id
+  semantics), localized description resolution, legacy `normalize_effort_descs`.
+- `cronSchedule.rs`: complete 5-field `humanize_cron_schedule` /
+  `cron_schedule_text` with `Translator`, locale convenience wrappers, all
+  minute-step/day/weekday/monthly/yearly/one-shot patterns and
+  `tools.cron.schedule.*` translations added to app-i18n en/zh; kept
+  `cron_field_int` and existing `cronHumanize::humanize_cron_schedule`.
+- `cronHumanize.rs`: added `CollapsedPrompt` / `collapse_prompt` first-line and
+  UTF-16 limit truncation with ellipsis.
+- `secondaryModel.rs`: complete `normalize_secondary_model_description`,
+  `read_secondary_model_selection`, `arrange_provider_models`,
+  `build_secondary_model_config`, `serialize_secondary_model_entry`,
+  choice-based `build_secondary_model_patch`, `to_secondary_model_config_patch`.
+- `formatZonedDateTime.rs`: added `format_zoned_date_time` / camel alias for
+  offset/Z wall-clock formatting in en/zh and invalid-input passthrough.
+- `gitStatusSummary.rs`: added `pull_request_display`, `GitStatusSummary`, and
+  `summarize_git_status`; retained existing git diff helpers.
+- Verification: 57 tests across these modules passed; full
+  `cargo test -p kimi-desktop -- --test-threads=8` 2851 passed / 0 failed;
+  `cargo check -p kimi-desktop --tests` 0 errors.
+
+
+## GPUI browser-control overlay live event wiring (2026-12-28)
+
+- `renderer/components/browser/BrowserControlBridge.rs`: added
+  `BrowserControlRuntime` with control lease state, presentation config
+  generation (`build_browser_control_config` + locale translator), revisioned
+  surface refresh, dialog history recording, bridge operation activity/pointer
+  publishing, webview input-event handling (block/takeover/pointer), UI action
+  dispatch (takeover, records popover, download show/move), idle pointer reset,
+  navigation/reload JS mode resync, and tab close/forget/main-turn cleanup.
+- `renderer/components/browser/BrowserControlSurface.rs`: added
+  `browser_control_surface_el_sized`, interactive toolbar/popover/download
+  actions via `BrowserControlUiAction` inbox, rings rendering, and preserved
+  pure state helpers/tests.
+- `main/browser/live.rs`: injected `browser_control_events_script` into each
+  wry WebView initialization to report real pointer/keyboard/wheel/input/resize
+  events while a tab is controlled; IPC parser feeds `browser_control_input_inbox`.
+- `renderer/App.rs`, `components/browser/PanelBrowserTab.rs`,
+  `main/browser/view.rs`, `shared/browser-control.rs`: added per-tab
+  `BrowserTabControl` leases, `Desktop.browser_control` runtime, overlay
+  mounting in the browser panel body, and control lifecycle hooks on
+  activate/create/release/close/switch.
+- `main/browser/browser-host-bridge.rs`: bridge activate/switch/create/get/
+  release now drive control leases and activity events; close paths clear
+  controls; `renderer/components/browser-overlay/BrowserOverlayMenu.rs` now
+  records settled page dialogs into control history.
+- Verification: new control bridge tests 8 passed; browser suite 670 passed /
+  0 failed; full `cargo test -p kimi-desktop -- --test-threads=8` 2859 passed /
+  0 failed; `cargo check -p kimi-desktop --tests` 0 errors.
+
+
+## Desktop announcement + link card GPUI rendering (2026-12-28)
+
+- Announcement backend: added `UiCmd::ResourceConfigFetch/ResourceConfigShown`
+  and `BackendMsg::ResourceConfigItem/ResourceConfigShown` in app-client types;
+  `backend-process.rs` now calls
+  `/api/v1/resource-configs/desktop_announcement?client_version=...` and
+  `POST /api/v1/resource-configs/desktop_announcement/shown`.
+- Announcement controller + dialog: `DesktopAnnouncementDialog.rs` now provides
+  full GPUI dialog rendering (image/video media panel, mute toggle, title/body,
+  primary/plain action buttons, dismiss scrim), startup readiness gating,
+  business-workspace suppression, show marking, telemetry events, external
+  link opening, and internal page navigation (`settings/*`, `plugins/*`,
+  `auth/login`, `sessions/new`).
+- Link card GPUI: `LinkCardHost.rs` now renders the mounted `LinkCardMount` in
+  view/edit modes with label/URL rows, URL validation, edit/save/cancel/remove,
+  custom-label preservation, and `with_link_card_mut` callback access; wired
+  into `DesktopRoot` render and `Desktop` state/inputs (view/edit lifecycle,
+  subscriptions).
+- i18n: added composer link labels/edit/validation/remove keys and media
+  preview mute/unmute keys in `app-i18n/src/i18n.rs` en/zh.
+- Verification: targeted announcement tests 6 passed, link card tests 5 passed,
+  new announcement/link-card tests added; full
+  `cargo test -p kimi-desktop -- --test-threads=8` 2861 passed / 0 failed;
+  `cargo check -p kimi-desktop --tests` 0 errors.

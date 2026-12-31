@@ -140,3 +140,24 @@ mod tests {
         assert_eq!(parseSessionIdOrLink("bad id"), None);
     }
 }
+
+
+pub const MAIN_VIEW_SESSION_ADMIN: &str = "sessionAdmin";
+
+pub fn main_view_from_location(pathname: &str) -> String {
+    if pathname == SESSION_ADMIN_PATH {
+        MAIN_VIEW_SESSION_ADMIN.to_string()
+    } else {
+        "chat".to_string()
+    }
+}
+
+pub fn main_view_path(view: &str) -> Option<String> {
+    if view == "chat" {
+        None
+    } else if view == MAIN_VIEW_SESSION_ADMIN {
+        Some(SESSION_ADMIN_PATH.to_string())
+    } else {
+        None
+    }
+}

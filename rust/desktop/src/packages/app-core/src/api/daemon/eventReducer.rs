@@ -431,6 +431,10 @@ pub fn reduce_app_event(
     next
 }
 
+fn clone_state(s: &KimiClientState) -> KimiClientState {
+    s.clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

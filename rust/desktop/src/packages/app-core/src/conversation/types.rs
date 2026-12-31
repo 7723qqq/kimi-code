@@ -5,7 +5,7 @@ use crate::prelude::*;
 use std::collections::HashMap;
 
 pub const TS_SOURCE: &str = "packages/app-core/src/conversation/types.ts";
-pub const TS_LINES: usize = 310;
+pub const TS_LINES: usize = 336;
 
 pub const TS_FUNCTIONS: &[&str] = &[];
 
@@ -29,6 +29,10 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("NotificationItem", "interface"),
     ("CompactionItem", "interface"),
     ("ForkBoundaryItem", "interface"),
+    ("ModelContextSource", "type"),
+    ("ModelContextTool", "interface"),
+    ("ModelContextItem", "interface"),
+    ("ModelContextSnapshot", "interface"),
     ("ConversationTurnHeader", "interface"),
     ("ConversationTurn", "interface"),
     ("ConversationTurnsPage", "interface"),
@@ -59,6 +63,13 @@ pub const CONVERSATION_END_REASON_VALUES: &[&str] = &[
 ];
 pub const CONVERSATION_CONTINUATION_VALUES: &[&str] = &["turn", "background", "none"];
 pub const ITEM_DELTA_FIELD_VALUES: &[&str] = &["text", "input_text", "output"];
+pub const MODEL_CONTEXT_SOURCE_VALUES: &[&str] = &[
+    "reminder",
+    "skill",
+    "hook",
+    "trigger",
+    "tool_schema",
+];
 pub const CONVERSATION_FRAME_TYPES: &[&str] = &[
     "turns",
     "turns.removed",
@@ -71,6 +82,7 @@ pub const CONVERSATION_FRAME_TYPES: &[&str] = &[
     "item.ended",
     "item.delta",
     "item.removed",
+    "model_context.snapshot",
     "notice",
 ];
 
@@ -83,6 +95,7 @@ pub type ConversationOutcome = String;
 pub type ConversationEndReason = String;
 pub type ConversationContinuation = String;
 pub type ItemDeltaField = String;
+pub type ModelContextSource = String;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConversationError {
@@ -420,6 +433,35 @@ pub enum SystemItem {
     ForkBoundary(ForkBoundaryItem),
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelContextTool {
+    pub name: String,
+    pub description: String,
+    pub parameters: HashMap<String, Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelContextItem {
+    pub item_id: String,
+    pub step_index: Option<f64>,
+    pub debug: Option<ConversationRequestDebug>,
+    pub status: ConversationItemStatus,
+    pub outcome: Option<ConversationOutcome>,
+    pub created_at: String,
+    pub r#type: String,
+    pub source: ModelContextSource,
+    pub name: Option<String>,
+    pub path: Option<String>,
+    pub text: String,
+    pub tools: Option<Vec<ModelContextTool>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelContextSnapshot {
+    pub system_prompt: Option<String>,
+    pub tools: Option<Vec<ModelContextTool>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConversationItem {
     UserMessage(UserMessageItem),
@@ -428,6 +470,7 @@ pub enum ConversationItem {
     ToolCall(ToolCallItem),
     Notification(NotificationItem),
     System(SystemItem),
+    ModelContext(ModelContextItem),
 }
 
 impl ConversationItem {
@@ -439,6 +482,7 @@ impl ConversationItem {
             Self::ToolCall(_) => "tool_call",
             Self::Notification(_) => "notification",
             Self::System(_) => "system",
+            Self::ModelContext(_) => "model_context",
         }
     }
 
@@ -451,6 +495,7 @@ impl ConversationItem {
             Self::Notification(item) => &item.item_id,
             Self::System(SystemItem::Compaction(item)) => &item.item_id,
             Self::System(SystemItem::ForkBoundary(item)) => &item.item_id,
+            Self::ModelContext(item) => &item.item_id,
         }
     }
 }
@@ -467,6 +512,7 @@ pub struct ConversationTurnHeader {
     pub error: Option<ConversationError>,
     pub retry: Option<ConversationRetry>,
     pub turn_number: Option<f64>,
+    pub prompt_ids: Option<Vec<String>>,
     pub started_at: String,
     pub ended_at: Option<String>,
     pub duration_ms: Option<f64>,
@@ -486,6 +532,7 @@ pub struct ConversationTurn {
     pub error: Option<ConversationError>,
     pub retry: Option<ConversationRetry>,
     pub turn_number: Option<f64>,
+    pub prompt_ids: Option<Vec<String>>,
     pub started_at: String,
     pub ended_at: Option<String>,
     pub duration_ms: Option<f64>,
@@ -507,6 +554,7 @@ impl ConversationTurn {
             error: self.error.clone(),
             retry: self.retry.clone(),
             turn_number: self.turn_number,
+            prompt_ids: self.prompt_ids.clone(),
             started_at: self.started_at.clone(),
             ended_at: self.ended_at.clone(),
             duration_ms: self.duration_ms,
@@ -588,6 +636,10 @@ pub enum ConversationEventFrame {
     TurnsRemoved {
         turn_ids: Vec<String>,
     },
+    ModelContextSnapshot {
+        system_prompt: Option<String>,
+        tools: Option<Vec<ModelContextTool>>,
+    },
 }
 
 impl ConversationEventFrame {
@@ -602,6 +654,7 @@ impl ConversationEventFrame {
             Self::ItemEnded { .. } => "item.ended",
             Self::ItemRemoved { .. } => "item.removed",
             Self::TurnsRemoved { .. } => "turns.removed",
+            Self::ModelContextSnapshot { .. } => "model_context.snapshot",
         }
     }
 }
@@ -645,7 +698,7 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn frame_type_set_matches_all_variants() {
-        assert_eq!(CONVERSATION_FRAME_TYPES.len(), 12);
+        assert_eq!(CONVERSATION_FRAME_TYPES.len(), 13);
         for value in [
             "turns",
             "turns.removed",
@@ -658,11 +711,36 @@ mod tests {
             "item.ended",
             "item.delta",
             "item.removed",
+            "model_context.snapshot",
             "notice",
         ] {
             assert!(is_conversation_frame_type(value));
         }
         assert!(!is_conversation_frame_type("turn.unknown"));
+    }
+
+    #[core::prelude::v1::test]
+    fn model_context_item_and_snapshot_match_ts() {
+        let tool = ModelContextTool {
+            name: "read".into(),
+            description: "Read a file".into(),
+            parameters: HashMap::new(),
+        };
+        let item = ConversationItem::ModelContext(ModelContextItem {
+            item_id: "mc1".into(),
+            r#type: "model_context".into(),
+            source: "tool_schema".into(),
+            text: "added tool".into(),
+            tools: Some(vec![tool.clone()]),
+            ..Default::default()
+        });
+        assert_eq!(item.item_type(), "model_context");
+        assert_eq!(item.item_id(), "mc1");
+        let frame = ConversationEventFrame::ModelContextSnapshot {
+            system_prompt: Some("You are Kimi".into()),
+            tools: Some(vec![tool]),
+        };
+        assert_eq!(frame.frame_type(), "model_context.snapshot");
     }
 
     #[core::prelude::v1::test]
@@ -673,6 +751,7 @@ mod tests {
             kind: "agent".into(),
             status: "running".into(),
             outcome: Some("completed".into()),
+            prompt_ids: Some(vec!["p1".into()]),
             steps: vec![ConversationStep {
                 index: 0.0,
                 outcome: "completed".into(),
@@ -693,6 +772,7 @@ mod tests {
             kind: header.kind.clone(),
             status: header.status.clone(),
             outcome: header.outcome.clone(),
+            prompt_ids: header.prompt_ids.clone(),
             steps: header.steps.clone(),
             items: vec![ConversationItem::AssistantMessage(AssistantMessageItem {
                 item_id: "i1".into(),

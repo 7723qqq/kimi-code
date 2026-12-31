@@ -28,6 +28,7 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
 ];
 
 pub const OLDER_PAGE_SIZE: usize = 20;
+pub const SESSION_NOT_FOUND_CODE: i64 = 40401;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConversationLoadError {
@@ -48,6 +49,7 @@ pub struct ConversationEntry {
     pub load_older_error: bool,
     pub holders: usize,
     pub last_touched: u64,
+    pub replace_on_page: bool,
 }
 
 impl ConversationEntry {
@@ -64,6 +66,7 @@ impl ConversationEntry {
             load_older_error: false,
             holders: 0,
             last_touched: 0,
+            replace_on_page: false,
         }
     }
 }
@@ -89,8 +92,100 @@ pub trait ConversationApi {
     fn get_agent_turns(&mut self, session_id: &str, agent_id: &str, before_ordinal: Option<f64>, page_size: usize) -> Result<Value, ConversationLoadError>;
 }
 
+#[derive(Default)]
+pub struct DesktopConversationApi;
+
+impl ConversationApi for DesktopConversationApi {
+    fn get_agent_turns(&mut self, session_id: &str, agent_id: &str, before_ordinal: Option<f64>, page_size: usize) -> Result<Value, ConversationLoadError> {
+        crate::packages::app_client::src::client::deps::get_kimi_web_api().and_then(|api| api.call("getAgentTurns", &serde_json::json!([session_id, agent_id,
+            { "beforeOrdinal": before_ordinal, "pageSize": page_size }]))).map_err(|msg| {
+            let code = msg.strip_prefix("api code ").and_then(|rest| rest.split_once(':')).and_then(|(code, _)| code.parse().ok());
+            ConversationLoadError { code, msg }
+        })
+    }
+}
+
 pub fn entry_key(session_id: &str, agent_id: &str) -> String {
     format!("{session_id}\u{0}{agent_id}")
+}
+
+pub fn key_of(session_id: &str, agent_id: &str) -> String {
+    entry_key(session_id, agent_id)
+}
+
+pub struct ConversationHooks {
+    pub connection: Box<dyn Fn() -> Option<Rc<RefCell<dyn ConversationConnection>>>>,
+    pub main: Option<Rc<RefCell<dyn ConversationPoolListener>>>,
+    pub auxiliary: Option<Rc<RefCell<dyn ConversationPoolListener>>>,
+}
+
+thread_local! {
+    static CONVERSATION_HOOKS: RefCell<Option<ConversationHooks>> = const { RefCell::new(None) };
+}
+
+pub fn set_conversation_hooks(next: Option<ConversationHooks>) {
+    CONVERSATION_HOOKS.with(|slot| {
+        *slot.borrow_mut() = next;
+    });
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PendingLocalWorkInput {
+    pub in_flight: bool,
+    pub queued_count: usize,
+    pub optimistic_count: usize,
+    pub has_held_first_prompt: bool,
+}
+
+pub fn has_pending_local_work(input: &PendingLocalWorkInput) -> bool {
+    input.in_flight || input.queued_count > 0 || input.optimistic_count > 0 || input.has_held_first_prompt
+}
+
+pub fn report_conversation_load_failure(
+    entry: &ConversationEntry,
+    error: &ConversationLoadError,
+    mut push_operation_failure: impl FnMut(&str, Option<i64>, &str, &str),
+) {
+    push_operation_failure("loadConversation", error.code, &error.msg, &entry.session_id);
+}
+
+pub fn fail_conversations(
+    main_pool: &ConversationPool,
+    auxiliary_pool: &ConversationPool,
+    session_id: &str,
+    code: i64,
+    msg: &str,
+    mut on_session_deleted: impl FnMut(&str),
+) {
+    if code == SESSION_NOT_FOUND_CODE {
+        on_session_deleted(session_id);
+        return;
+    }
+    let error = ConversationLoadError { code: Some(code), msg: msg.to_string() };
+    main_pool.fail_session(session_id, &error);
+    auxiliary_pool.fail_session(session_id, &error);
+}
+
+pub struct ConversationsBundle {
+    pub main_conversations: ConversationPool,
+    pub auxiliary_conversations: ConversationPool,
+}
+
+pub fn create_conversations(
+    api: Rc<RefCell<dyn ConversationApi>>,
+    connection: Rc<RefCell<dyn ConversationConnection>>,
+    main_listener: Rc<RefCell<dyn ConversationPoolListener>>,
+    auxiliary_listener: Rc<RefCell<dyn ConversationPoolListener>>,
+    retain_main: Rc<dyn Fn(&ConversationEntry) -> bool>,
+    on_main_evicted: Option<Rc<dyn Fn(&ConversationEntry)>>,
+) -> ConversationsBundle {
+    let auxiliary_conversations = ConversationPool::new(api.clone(), connection.clone(), 6, auxiliary_listener);
+    let main_conversations =
+        ConversationPool::new(api, connection, 3, main_listener).with_retain(retain_main, on_main_evicted);
+    ConversationsBundle {
+        main_conversations,
+        auxiliary_conversations,
+    }
 }
 
 #[derive(Default)]
@@ -220,6 +315,10 @@ impl ConversationPool {
         self.state.borrow().flush_scheduled
     }
 
+    pub fn clear_scheduled_flush(&self) {
+        self.state.borrow_mut().flush_scheduled = false;
+    }
+
     pub fn drop_entry(&self, entry: &ConversationEntry) {
         let key = entry_key(&entry.session_id, &entry.agent_id);
         self.state.borrow_mut().entries.retain(|(k, _)| *k != key);
@@ -230,6 +329,10 @@ impl ConversationPool {
             }
         }
         self.connection.borrow_mut().unsubscribe_conversation(&entry.session_id, &[entry.agent_id.clone()]);
+    }
+
+    pub fn drop(&self, entry: &ConversationEntry) {
+        self.drop_entry(entry);
     }
 
     /// Evicts the least recently touched parked entries beyond `maxParked`.
@@ -262,13 +365,37 @@ impl ConversationPool {
         }
     }
 
+    pub fn replace_with_next_page(&self, session_id: &str, agent_id: &str) {
+        let key = entry_key(session_id, agent_id);
+        self.update(&key, |entry| entry.replace_on_page = true);
+    }
+
     fn receive_page(&self, entry: &ConversationEntry, page: &Value) {
         let key = entry_key(&entry.session_id, &entry.agent_id);
         let previous = entry.view.turns.clone();
         let initial = !entry.loaded;
         let mut merged = None;
         self.update(&key, |current| {
-            current.view = merge_latest_page(&current.view, page);
+            if current.replace_on_page {
+                let turns = page
+                    .get("turns")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let has_more = page
+                    .get("has_more")
+                    .or_else(|| page.get("hasMore"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                current.view = ConversationView {
+                    turns,
+                    hasMore: has_more,
+                    modelContext: current.view.modelContext.clone(),
+                };
+                current.replace_on_page = false;
+            } else {
+                current.view = merge_latest_page(&current.view, page);
+            }
             current.latest_pages += 1;
             current.loaded = true;
             current.load_error = None;
@@ -480,4 +607,57 @@ impl ConversationPool {
             .map(Vec::len)
             .unwrap_or(0)
     }
+}
+
+pub fn create_conversation_pool(
+    api: Rc<RefCell<dyn ConversationApi>>,
+    connection: Rc<RefCell<dyn ConversationConnection>>,
+    max_parked: usize,
+    listener: Rc<RefCell<dyn ConversationPoolListener>>,
+) -> ConversationPool {
+    ConversationPool::new(api, connection, max_parked, listener)
+}
+
+pub fn connection() -> Option<Rc<RefCell<dyn ConversationConnection>>> {
+    CONVERSATION_HOOKS.with(|slot| slot.borrow().as_ref().and_then(|hooks| (hooks.connection)()))
+}
+
+pub fn forward_listener(
+    pick: impl Fn() -> Option<Rc<RefCell<dyn ConversationPoolListener>>> + 'static,
+) -> Box<dyn Fn(&ConversationEntry)> {
+    Box::new(move |entry| {
+        if let Some(listener) = pick() {
+            listener.borrow_mut().on_change(entry);
+        }
+    })
+}
+
+pub fn use_conversations(
+    api: Rc<RefCell<dyn ConversationApi>>,
+    connection: Rc<RefCell<dyn ConversationConnection>>,
+    main_listener: Rc<RefCell<dyn ConversationPoolListener>>,
+    auxiliary_listener: Rc<RefCell<dyn ConversationPoolListener>>,
+    retain_main: Rc<dyn Fn(&ConversationEntry) -> bool>,
+    on_main_evicted: Option<Rc<dyn Fn(&ConversationEntry)>>,
+) -> ConversationsBundle {
+    create_conversations(
+        api,
+        connection,
+        main_listener,
+        auxiliary_listener,
+        retain_main,
+        on_main_evicted,
+    )
+}
+
+pub fn resume_boot_observation_reads(
+    active_session_id: Option<&str>,
+    active_workspace_id: Option<&str>,
+    host: &mut dyn crate::packages::app_client::src::composables::useWorkspaceBoot::WorkspaceBootHost,
+) {
+    crate::packages::app_client::src::composables::useWorkspaceBoot::resume_observation_reads(
+        active_session_id,
+        active_workspace_id,
+        host,
+    );
 }

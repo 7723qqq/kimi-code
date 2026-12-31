@@ -1245,7 +1245,7 @@ fn handle_openai_chat(state: &mut ServerState, stream: &mut TcpStream, body: &[u
         .or_else(|| parsed.get("max_tokens"))
         .and_then(|v| v.as_u64())
         .unwrap_or(10240)
-        .clamp(16, 16384) as usize;
+        .clamp(1, 16384) as usize;
     let temperature = parsed
         .get("temperature")
         .and_then(|v| v.as_f64())
@@ -1283,6 +1283,12 @@ fn handle_openai_chat(state: &mut ServerState, stream: &mut TcpStream, body: &[u
     let enable_thinking = parsed
         .get("enable_thinking")
         .and_then(|v| v.as_bool())
+        .or_else(|| {
+            parsed
+                .get("chat_template_kwargs")
+                .and_then(|k| k.get("enable_thinking"))
+                .and_then(|v| v.as_bool())
+        })
         .unwrap_or_else(|| reasoning_effort != "none");
     let tools = parsed.get("tools").and_then(|v| v.as_array());
     let prompt_str = format_spark_chat_prompt(messages, tools, enable_thinking, reasoning_effort);
@@ -1839,6 +1845,135 @@ fn handle_openai_chat(state: &mut ServerState, stream: &mut TcpStream, body: &[u
     }
 }
 
+fn handle_completion(state: &mut ServerState, stream: &mut TcpStream, body: &[u8]) {
+    let parsed: Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(e) => {
+            let err = json!({ "error": { "message": format!("invalid json: {e}"), "type": "invalid_request_error" } });
+            send_response(stream, "400 Bad Request", "application/json; charset=utf-8", err.to_string().as_bytes());
+            return;
+        }
+    };
+    let Some(prompt_str) = parsed.get("prompt").and_then(|v| v.as_str()) else {
+        let err = json!({ "error": { "message": "missing prompt string", "type": "invalid_request_error" } });
+        send_response(stream, "400 Bad Request", "application/json; charset=utf-8", err.to_string().as_bytes());
+        return;
+    };
+    let n_probs = parsed
+        .get("n_probs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(64)
+        .clamp(1, 256) as usize;
+    let prompt_ids: Vec<i32> = match state.tok.encode(prompt_str, false) {
+        Ok(e) => e.get_ids().iter().map(|&x| x as i32).collect(),
+        Err(e) => {
+            let err = json!({ "error": { "message": format!("encode: {e}"), "type": "server_error" } });
+            send_response(stream, "500 Internal Server Error", "application/json; charset=utf-8", err.to_string().as_bytes());
+            return;
+        }
+    };
+    if prompt_ids.is_empty() || prompt_ids.len() + 2 >= state.tgt.max_ctx {
+        let err = json!({ "error": { "message": "prompt empty or exceeds context limit", "type": "invalid_request_error" } });
+        send_response(stream, "400 Bad Request", "application/json; charset=utf-8", err.to_string().as_bytes());
+        return;
+    }
+
+    let t0 = Instant::now();
+    let _ = state.tgt.clear_kv();
+    let _ = state.dft.clear_kv(&state.tgt);
+    state.pos = 0;
+    state.first_turn = true;
+    state.cached_ids.clear();
+    state.snap_pos = 0;
+
+    let mut last_m = 1usize;
+    let chunks: Vec<&[i32]> = prompt_ids.chunks(MAX_PREFILL_M).collect();
+    for (ci, chunk) in chunks.iter().enumerate() {
+        let is_last = ci + 1 == chunks.len();
+        last_m = chunk.len();
+        if let Err(e) = state
+            .tgt
+            .forward_prefill_with_loras(chunk, state.pos, false, is_last, &[])
+        {
+            let err = json!({ "error": { "message": e, "type": "server_error" } });
+            send_response(stream, "500 Internal Server Error", "application/json; charset=utf-8", err.to_string().as_bytes());
+            return;
+        }
+        state.pos += last_m as i32;
+    }
+    let vocab = spark_cuda::model::VOCAB;
+    let mut row_b = vec![0u8; vocab * 4];
+    if let Err(e) = state.tgt.ctx.dtoh_sync(&mut row_b, state.tgt.d_logits) {
+        let err = json!({ "error": { "message": e, "type": "server_error" } });
+        send_response(stream, "500 Internal Server Error", "application/json; charset=utf-8", err.to_string().as_bytes());
+        return;
+    }
+    let logits: Vec<f32> = row_b
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let mut max_l = f64::NEG_INFINITY;
+    for &v in &logits {
+        let vf = v as f64;
+        if vf.is_finite() && vf > max_l {
+            max_l = vf;
+        }
+    }
+    let mut sum_exp = 0.0f64;
+    for &v in &logits {
+        let vf = v as f64;
+        if vf.is_finite() {
+            sum_exp += (vf - max_l).exp();
+        }
+    }
+    let log_z = max_l + sum_exp.max(1e-30).ln();
+
+    let mut top_idx: Vec<usize> = (0..logits.len()).collect();
+    let k = n_probs.min(top_idx.len());
+    top_idx.select_nth_unstable_by(k.saturating_sub(1), |&a, &b| {
+        logits[b].partial_cmp(&logits[a]).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    top_idx.truncate(k);
+    top_idx.sort_by(|&a, &b| {
+        logits[b].partial_cmp(&logits[a]).unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let mut top_logprobs = Vec::with_capacity(k);
+    let mut top1_tok = String::new();
+    for (rank, &id) in top_idx.iter().enumerate() {
+        let tok_str = state.tok.decode(&[id as u32], false).unwrap_or_default();
+        if rank == 0 {
+            top1_tok = tok_str.clone();
+        }
+        let lp = (logits[id] as f64) - log_z;
+        top_logprobs.push(json!({
+            "id": id,
+            "token": tok_str,
+            "logprob": lp,
+        }));
+    }
+    state.requests += 1;
+    state.last_prefill_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    state.last_prompt_tokens = prompt_ids.len();
+    state.last_completion_tokens = 1;
+    let resp = json!({
+        "content": top1_tok,
+        "model": state.model_id,
+        "tokens_evaluated": prompt_ids.len(),
+        "tokens_predicted": 1,
+        "completion_probabilities": [{
+            "content": top1_tok,
+            "top_logprobs": top_logprobs,
+        }],
+        "timings": {
+            "prompt_ms": state.last_prefill_ms,
+            "prompt_n": prompt_ids.len(),
+            "predicted_n": 1,
+        },
+    });
+    send_response(stream, "200 OK", "application/json; charset=utf-8", resp.to_string().as_bytes());
+}
+
 fn prompt_ids_len_seed(seed: Option<&Value>) -> u64 {
     seed.and_then(|v| v.as_u64()).unwrap_or(0x5A17_9C3B_1F4E_8D29)
 }
@@ -2092,6 +2227,9 @@ fn main() -> Result<(), String> {
             }
             ("POST", "/api/chat") => {
                 handle_chat(&mut state, &mut stream, &body);
+            }
+            ("POST", "/completion") => {
+                handle_completion(&mut state, &mut stream, &body);
             }
             ("POST", "/v1/chat/completions") => {
                 handle_openai_chat(&mut state, &mut stream, &body);

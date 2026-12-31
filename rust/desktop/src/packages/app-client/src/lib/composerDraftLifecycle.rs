@@ -43,6 +43,10 @@ pub fn reset_composer_after_dispatch(
     effects.collapse();
 }
 
+pub fn persist_composer_draft_snapshot(deleted_tombstone: bool, value: &str) -> String {
+    if deleted_tombstone { String::new() } else { value.to_string() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

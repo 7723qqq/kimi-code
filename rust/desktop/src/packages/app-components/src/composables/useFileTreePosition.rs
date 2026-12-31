@@ -10,6 +10,8 @@ pub const TS_LINES: usize = 22;
 pub const TS_FUNCTIONS: &[&str] = &["useFileTreePosition"];
 pub const TREE_POSITION_KEY: &str = "kimi-web.file-tree-position";
 
+pub type FileTreePosition = String;
+
 static POSITION: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn initial_position(stored: Option<&str>) -> &'static str {
@@ -32,6 +34,14 @@ pub fn set_file_tree_position(next: &str, persist: &mut dyn FnMut(&str, &str)) -
 
 pub fn init_file_tree_position(stored: Option<&str>) {
     *POSITION.lock().unwrap() = Some(initial_position(stored).to_string());
+}
+
+pub fn set_position(next: &str, persist: &mut dyn FnMut(&str, &str)) -> Result<(), String> {
+    set_file_tree_position(next, persist)
+}
+
+pub fn use_file_tree_position() -> String {
+    current_file_tree_position()
 }
 
 #[cfg(test)]

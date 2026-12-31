@@ -33,6 +33,24 @@ pub trait ComposerNativeMenuHost {
     fn refresh(&mut self, menu_id: &str);
 }
 
+#[derive(Default)]
+pub struct DesktopComposerNativeMenuHost {
+    pub open_menus: std::collections::BTreeSet<String>,
+}
+
+impl ComposerNativeMenuHost for DesktopComposerNativeMenuHost {
+    fn register(&mut self, _options: MenuRegistration) -> ComposerNativeMenu {
+        ComposerNativeMenu { available: true, open: false }
+    }
+    fn toggle(&mut self, menu_id: &str, _trigger: &str, _initial_focus_first_item: bool) {
+        if !self.open_menus.remove(menu_id) {
+            self.open_menus.insert(menu_id.to_string());
+        }
+    }
+    fn close(&mut self, menu_id: &str) { self.open_menus.remove(menu_id); }
+    fn refresh(&mut self, _menu_id: &str) {}
+}
+
 pub fn validate_registration(options: &MenuRegistration) -> Result<(), &'static str> {
     if options.id.is_empty() {
         return Err("composer-native-menu-id-required");

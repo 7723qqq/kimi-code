@@ -69,3 +69,6 @@ pub mod collector;
 #[path = "crash-reporter.rs"]
 pub mod crash_reporter;
 pub mod log;
+pub mod telemetry;
+#[path = "native-diagnostics.rs"]
+pub mod native_diagnostics;

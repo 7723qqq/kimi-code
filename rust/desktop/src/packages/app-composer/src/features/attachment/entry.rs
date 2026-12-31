@@ -64,6 +64,59 @@ pub struct AttachmentEntry {
     pub remote_source: Option<AttachmentRemoteSource>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum AttachmentPatchField<T> {
+    Keep,
+    Set(T),
+}
+
+impl<T> Default for AttachmentPatchField<T> {
+    fn default() -> Self { Self::Keep }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AttachmentEntryPatch {
+    pub kind: AttachmentPatchField<AttachmentKind>,
+    pub name: AttachmentPatchField<String>,
+    pub media_ordinal: AttachmentPatchField<Option<i64>>,
+    pub size: AttachmentPatchField<Option<f64>>,
+    pub media_type: AttachmentPatchField<Option<String>>,
+    pub last_modified: AttachmentPatchField<Option<f64>>,
+    pub path: AttachmentPatchField<Option<String>>,
+    pub uploading: AttachmentPatchField<bool>,
+    pub upload_progress: AttachmentPatchField<Option<f64>>,
+    pub file_id: AttachmentPatchField<Option<String>>,
+    pub session_id: AttachmentPatchField<Option<String>>,
+    pub error: AttachmentPatchField<Option<String>>,
+    pub preview_url: AttachmentPatchField<Option<String>>,
+    pub thumbnail_url: AttachmentPatchField<Option<String>>,
+    pub purpose: AttachmentPatchField<Option<String>>,
+    pub browser_asset_id: AttachmentPatchField<Option<String>>,
+    pub remote_source: AttachmentPatchField<Option<AttachmentRemoteSource>>,
+}
+
+impl AttachmentEntryPatch {
+    pub fn apply_to(&self, entry: &mut AttachmentEntry) {
+        if let AttachmentPatchField::Set(value) = &self.kind { entry.kind = *value; }
+        if let AttachmentPatchField::Set(value) = &self.name { entry.name = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.media_ordinal { entry.media_ordinal = *value; }
+        if let AttachmentPatchField::Set(value) = &self.size { entry.size = *value; }
+        if let AttachmentPatchField::Set(value) = &self.media_type { entry.media_type = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.last_modified { entry.last_modified = *value; }
+        if let AttachmentPatchField::Set(value) = &self.path { entry.path = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.uploading { entry.uploading = *value; }
+        if let AttachmentPatchField::Set(value) = &self.upload_progress { entry.upload_progress = *value; }
+        if let AttachmentPatchField::Set(value) = &self.file_id { entry.file_id = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.session_id { entry.session_id = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.error { entry.error = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.preview_url { entry.preview_url = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.thumbnail_url { entry.thumbnail_url = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.purpose { entry.purpose = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.browser_asset_id { entry.browser_asset_id = value.clone(); }
+        if let AttachmentPatchField::Set(value) = &self.remote_source { entry.remote_source = value.clone(); }
+    }
+}
+
 impl AttachmentEntry {
     pub fn new(att_id: &str, key: &str, kind: AttachmentKind, name: &str) -> Self {
         Self {
@@ -523,6 +576,10 @@ pub fn kind_source_for(
     let by_att_id: HashMap<&str, AttachmentKind> =
         entries.iter().map(|entry| (entry.att_id.as_str(), entry.kind)).collect();
     Some(move |att_id: &str| by_att_id.get(att_id).copied())
+}
+
+fn is_media_kind(kind: AttachmentKind) -> bool {
+    kind.is_media()
 }
 
 #[cfg(test)]

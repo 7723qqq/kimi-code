@@ -101,6 +101,22 @@ fn valid_number(value: Option<&Value>, min: f64, max: f64) -> bool {
     value.and_then(Value::as_f64).is_some_and(|n| n.is_finite() && n >= min && n <= max)
 }
 
+fn record(value: &Value) -> Option<&Map<String, Value>> {
+    is_record(value)
+}
+
+fn text(value: Option<&Value>, max: usize) -> bool {
+    valid_text(value, max)
+}
+
+fn number(value: Option<&Value>, min: f64, max: f64) -> bool {
+    valid_number(value, min, max)
+}
+
+fn optional_text(entry: &Map<String, Value>, key: &str, max: usize) -> bool {
+    valid_optional_text(entry, key, max)
+}
+
 fn parse_rect(value: &Value) -> Option<BrowserCaptureRect> {
     let record = is_record(value)?;
     if !valid_number(record.get("x"), -1_000_000.0, 1_000_000.0) || !valid_number(record.get("y"), -1_000_000.0, 1_000_000.0)

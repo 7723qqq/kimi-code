@@ -419,13 +419,129 @@ struct ExpertCacheBuffers {
     down_s: CuDevicePtr,
 }
 
+const EXPERT_BYTES: usize = 1_769_472;
+const LRU_NONE: usize = usize::MAX;
+
+#[repr(C)]
+struct MemoryStatusEx {
+    dw_length: u32,
+    dw_memory_load: u32,
+    ull_total_phys: u64,
+    ull_avail_phys: u64,
+    ull_total_page_file: u64,
+    ull_avail_page_file: u64,
+    ull_total_virtual: u64,
+    ull_avail_virtual: u64,
+    ull_avail_extended_virtual: u64,
+}
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+}
+
+fn available_system_ram_bytes() -> u64 {
+    #[cfg(windows)]
+    unsafe {
+        let mut st: MemoryStatusEx = std::mem::zeroed();
+        st.dw_length = std::mem::size_of::<MemoryStatusEx>() as u32;
+        if GlobalMemoryStatusEx(&mut st) != 0 {
+            return st.ull_avail_phys;
+        }
+    }
+    0
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Qwen4Stats {
+    pub vram_slots: usize,
+    pub ram_slots_used: usize,
+    pub ram_slots_cap: usize,
+    pub vram_hits: u64,
+    pub vram_misses: u64,
+    pub ram_hits: u64,
+    pub disk_reads: u64,
+    pub ram_copy_ms: f64,
+    pub io_ms: f64,
+    pub htod_ms: f64,
+    pub miss_events: u64,
+}
+
+struct RamExpertCache {
+    entries: Vec<Option<Box<[u8]>>>,
+    used: usize,
+    cap: usize,
+    hits: u64,
+    disk_reads: u64,
+    copy_ns: u64,
+    io_ns: u64,
+    htod_ns: u64,
+    miss_events: u64,
+}
+
+impl RamExpertCache {
+    fn new(n_layers: usize, n_experts: usize) -> Self {
+        let total_possible = n_layers * n_experts;
+        let cap = match std::env::var("QWEN4_RAM_CACHE_GB") {
+            Ok(v) => {
+                let gb = v.trim().parse::<f64>().unwrap_or(0.0).max(0.0);
+                let bytes = (gb * 1024.0 * 1024.0 * 1024.0) as usize;
+                (bytes / EXPERT_BYTES).min(total_possible)
+            }
+            Err(_) => {
+                let avail = available_system_ram_bytes();
+                let reserve = 5u64 * 1024 * 1024 * 1024;
+                let usable = avail.saturating_sub(reserve) as usize;
+                (usable / EXPERT_BYTES).min(total_possible)
+            }
+        };
+        Self {
+            entries: (0..total_possible).map(|_| None).collect(),
+            used: 0,
+            cap,
+            hits: 0,
+            disk_reads: 0,
+            copy_ns: 0,
+            io_ns: 0,
+            htod_ns: 0,
+            miss_events: 0,
+        }
+    }
+
+    #[inline]
+    fn get(&self, layer: usize, expert: usize) -> Option<&[u8]> {
+        self.entries
+            .get(layer * 256 + expert)
+            .and_then(|x| x.as_deref())
+    }
+
+    fn insert(&mut self, layer: usize, expert: usize, src: &[u8]) {
+        if self.cap == 0 || src.len() != EXPERT_BYTES {
+            return;
+        }
+        let idx = layer * 256 + expert;
+        if idx >= self.entries.len() || self.entries[idx].is_some() {
+            return;
+        }
+        if self.used >= self.cap {
+            return;
+        }
+        let mut buf = vec![0u8; EXPERT_BYTES].into_boxed_slice();
+        buf.copy_from_slice(src);
+        self.entries[idx] = Some(buf);
+        self.used += 1;
+    }
+}
+
 struct ExpertCacheState {
     n_slots: usize,
     next_free: usize,
     slots: Vec<Option<(u8, u16)>>,
     map: HashMap<(u8, u16), usize>,
-    stamp: Vec<u64>,
-    tick: u64,
+    prev: Vec<usize>,
+    next: Vec<usize>,
+    head: usize,
+    tail: usize,
     hits: u64,
     misses: u64,
 }
@@ -436,12 +552,53 @@ impl ExpertCacheState {
             n_slots,
             next_free: 0,
             slots: vec![None; n_slots],
-            map: HashMap::new(),
-            stamp: vec![0; n_slots],
-            tick: 0,
+            map: HashMap::with_capacity(n_slots),
+            prev: vec![LRU_NONE; n_slots],
+            next: vec![LRU_NONE; n_slots],
+            head: LRU_NONE,
+            tail: LRU_NONE,
             hits: 0,
             misses: 0,
         }
+    }
+
+    #[inline]
+    fn unlink(&mut self, slot: usize) {
+        let p = self.prev[slot];
+        let n = self.next[slot];
+        if p != LRU_NONE {
+            self.next[p] = n;
+        } else if self.head == slot {
+            self.head = n;
+        }
+        if n != LRU_NONE {
+            self.prev[n] = p;
+        } else if self.tail == slot {
+            self.tail = p;
+        }
+        self.prev[slot] = LRU_NONE;
+        self.next[slot] = LRU_NONE;
+    }
+
+    #[inline]
+    fn push_tail(&mut self, slot: usize) {
+        self.prev[slot] = self.tail;
+        self.next[slot] = LRU_NONE;
+        if self.tail != LRU_NONE {
+            self.next[self.tail] = slot;
+        } else {
+            self.head = slot;
+        }
+        self.tail = slot;
+    }
+
+    #[inline]
+    fn move_to_tail(&mut self, slot: usize) {
+        if self.tail == slot {
+            return;
+        }
+        self.unlink(slot);
+        self.push_tail(slot);
     }
 
     fn acquire(&mut self, layer: u8, expert: u16) -> (usize, bool) {
@@ -451,10 +608,9 @@ impl ExpertCacheState {
 
     fn acquire_full(&mut self, layer: u8, expert: u16) -> (usize, bool, Option<(u8, u16)>) {
         let key = (layer, expert);
-        self.tick += 1;
         if let Some(&slot) = self.map.get(&key) {
             self.hits += 1;
-            self.stamp[slot] = self.tick;
+            self.move_to_tail(slot);
             return (slot, false, None);
         }
         self.misses += 1;
@@ -462,40 +618,32 @@ impl ExpertCacheState {
         let slot = if self.next_free < self.n_slots {
             let s = self.next_free;
             self.next_free += 1;
+            self.push_tail(s);
             s
         } else {
-            let mut best = 0usize;
-            let mut best_stamp = u64::MAX;
-            for i in 0..self.n_slots {
-                if self.stamp[i] < best_stamp {
-                    best_stamp = self.stamp[i];
-                    best = i;
-                }
-            }
-            if let Some(old) = self.slots[best].take() {
+            let victim = self.head;
+            if let Some(old) = self.slots[victim].take() {
                 self.map.remove(&old);
                 evicted = Some(old);
             }
-            best
+            self.move_to_tail(victim);
+            victim
         };
         self.slots[slot] = Some(key);
         self.map.insert(key, slot);
-        self.stamp[slot] = self.tick;
         (slot, true, evicted)
     }
 
     fn touch(&mut self, layer: u8, expert: u16) {
-        self.tick += 1;
         if let Some(&slot) = self.map.get(&(layer, expert)) {
             self.hits += 1;
-            self.stamp[slot] = self.tick;
+            self.move_to_tail(slot);
         }
     }
 
     fn refresh(&mut self, layer: u8, expert: u16) {
-        self.tick += 1;
         if let Some(&slot) = self.map.get(&(layer, expert)) {
-            self.stamp[slot] = self.tick;
+            self.move_to_tail(slot);
         }
     }
 }
@@ -520,6 +668,7 @@ pub struct Qwen4Engine {
     ple_states: Vec<Option<CuDevicePtr>>,
     cache_buf: ExpertCacheBuffers,
     cache_state: RefCell<ExpertCacheState>,
+    ram_cache: RefCell<RamExpertCache>,
     hc_attn_graphs: Vec<Option<CuGraphExec>>,
     hc_mlp_graphs: Vec<Option<CuGraphExec>>,
     linear_graphs: Vec<Option<CuGraphExec>>,
@@ -1130,6 +1279,7 @@ impl Qwen4Engine {
             down_s: alloc_buf(&ctx, &mut allocs, n_slots * 65536)?,
         };
         let cache_state = ExpertCacheState::new(n_slots);
+        let ram_cache = RamExpertCache::new(cfg.num_hidden_layers, cfg.num_experts);
         let n_layers_u = cfg.num_hidden_layers;
         let slot_map_bytes = vec![0xFFu8; n_layers_u * 256 * 4];
         let slot_map_dev = alloc_buf(&ctx, &mut allocs, slot_map_bytes.len())?;
@@ -1185,6 +1335,7 @@ impl Qwen4Engine {
             ple_states,
             cache_buf,
             cache_state: RefCell::new(cache_state),
+            ram_cache: RefCell::new(ram_cache),
             hc_attn_graphs: (0..n_layers).map(|_| None).collect(),
             hc_mlp_graphs: (0..n_layers).map(|_| None).collect(),
             linear_graphs: (0..n_layers).map(|_| None).collect(),
@@ -1809,58 +1960,157 @@ impl Qwen4Engine {
         Ok(())
     }
 
+    fn push_expert_jobs(jobs: &mut Vec<IoJob>, remaining: &mut [u8], mi: usize, base: usize, spec: &ExpertSpec) {
+        let mut push = |file_idx: u16, off: u64, dst: usize, len: usize| {
+            jobs.push(IoJob { file_idx: file_idx as usize, off, dst, len, tag: mi });
+            remaining[mi] += 1;
+        };
+        let same_file = spec.down.w_file == spec.gate.w_file
+            && spec.gate.w_file == spec.up.w_file
+            && spec.down.s_file == spec.gate.s_file
+            && spec.gate.s_file == spec.up.s_file;
+        let contiguous = same_file
+            && spec.gate.w_off == spec.down.w_off + 524288
+            && spec.up.w_off == spec.gate.w_off + 524288
+            && spec.gate.s_off == spec.down.s_off + 65536
+            && spec.up.s_off == spec.gate.s_off + 65536;
+        if contiguous {
+            for i in 0..4usize {
+                push(spec.down.w_file, spec.down.w_off + (i * 393216) as u64, base + i * 393216, 393216);
+            }
+            for i in 0..2usize {
+                push(spec.down.s_file, spec.down.s_off + (i * 98304) as u64, base + 1572864 + i * 98304, 98304);
+            }
+        } else {
+            push(spec.down.w_file, spec.down.w_off, base, 524288);
+            push(spec.gate.w_file, spec.gate.w_off, base + 524288, 524288);
+            push(spec.up.w_file, spec.up.w_off, base + 1048576, 524288);
+            push(spec.down.s_file, spec.down.s_off, base + 1572864, 65536);
+            push(spec.gate.s_file, spec.gate.s_off, base + 1638400, 65536);
+            push(spec.up.s_file, spec.up.s_off, base + 1703936, 65536);
+        }
+    }
+
+    fn upload_staged_expert(&self, cache: &ExpertCacheBuffers, slot: usize, base: *const u8) -> Result<(), String> {
+        unsafe {
+            let off = (slot * 524288) as u64;
+            let soff = (slot * 65536) as u64;
+            self.ctx.htod_async_raw(cache.down_w + off, base, 524288)?;
+            self.ctx.htod_async_raw(cache.gate_w + off, base.add(524288), 524288)?;
+            self.ctx.htod_async_raw(cache.up_w + off, base.add(1048576), 524288)?;
+            self.ctx.htod_async_raw(cache.down_s + soff, base.add(1572864), 65536)?;
+            self.ctx.htod_async_raw(cache.gate_s + soff, base.add(1638400), 65536)?;
+            self.ctx.htod_async_raw(cache.up_s + soff, base.add(1703936), 65536)?;
+        }
+        Ok(())
+    }
+
+    fn patch_slot_map_entries(&self, dirty: &[usize]) -> Result<(), String> {
+        if dirty.is_empty() {
+            return Ok(());
+        }
+        if dirty.len() > 64 {
+            unsafe {
+                return self.ctx.htod_async_raw(
+                    self.slot_map_dev,
+                    self.h_slot_map,
+                    self.cfg.num_hidden_layers * 256 * 4,
+                );
+            }
+        }
+        for &idx in dirty {
+            unsafe {
+                self.ctx.htod_async_raw(
+                    self.slot_map_dev + (idx * 4) as u64,
+                    self.h_slot_map.add(idx * 4),
+                    4,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn load_expert_batch_cached(
+        &self,
+        cache: &ExpertCacheBuffers,
+        misses: &[(usize, usize, usize, ExpertSpec)],
+    ) -> Result<(), String> {
+        if misses.is_empty() {
+            return Ok(());
+        }
+        let mut jobs = Vec::with_capacity(misses.len() * 6);
+        let mut remaining = vec![0u8; misses.len()];
+        let mut disk_indices = Vec::new();
+        let mut copy_ns = 0u64;
+        let mut htod_ns = 0u64;
+        let mut ram_hits = 0u64;
+        let mut disk_reads = 0u64;
+        {
+            let rc = self.ram_cache.borrow();
+            for (mi, &(slot, layer_idx, expert_id, ref spec)) in misses.iter().enumerate() {
+                let base = self.h_exp_stage.wrapping_add(mi * EXPERT_BYTES);
+                if let Some(bytes) = rc.get(layer_idx, expert_id) {
+                    let tc = std::time::Instant::now();
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), base, EXPERT_BYTES);
+                    }
+                    copy_ns += tc.elapsed().as_nanos() as u64;
+                    let th = std::time::Instant::now();
+                    self.upload_staged_expert(cache, slot, base)?;
+                    htod_ns += th.elapsed().as_nanos() as u64;
+                    ram_hits += 1;
+                } else {
+                    Self::push_expert_jobs(&mut jobs, &mut remaining, mi, base as usize, spec);
+                    disk_indices.push(mi);
+                    disk_reads += 1;
+                }
+            }
+        }
+        let mut io_ns = 0u64;
+        if !jobs.is_empty() {
+            let tio = std::time::Instant::now();
+            self.io_pool.read_batch_with(&jobs, |mi| {
+                remaining[mi] -= 1;
+                if remaining[mi] == 0 {
+                    let (slot, layer_idx, expert_id, _spec) = misses[mi];
+                    let base = self.h_exp_stage.wrapping_add(mi * EXPERT_BYTES);
+                    let th = std::time::Instant::now();
+                    self.upload_staged_expert(cache, slot, base)?;
+                    htod_ns += th.elapsed().as_nanos() as u64;
+                    let slice = unsafe { std::slice::from_raw_parts(base, EXPERT_BYTES) };
+                    self.ram_cache.borrow_mut().insert(layer_idx, expert_id, slice);
+                }
+                Ok(())
+            })?;
+            io_ns = tio.elapsed().as_nanos() as u64;
+        }
+        let _ = disk_indices;
+        let mut rc = self.ram_cache.borrow_mut();
+        rc.hits += ram_hits;
+        rc.disk_reads += disk_reads;
+        rc.copy_ns += copy_ns;
+        rc.io_ns += io_ns;
+        rc.htod_ns += htod_ns;
+        rc.miss_events += 1;
+        Ok(())
+    }
+
     fn load_expert_batch_into(&self, cache: &ExpertCacheBuffers, misses: &[(usize, ExpertSpec)]) -> Result<(), String> {
         if misses.is_empty() {
             return Ok(());
         }
-        let mut jobs = Vec::with_capacity(misses.len() * 2);
+        let mut jobs = Vec::with_capacity(misses.len() * 6);
         let mut remaining = vec![0u8; misses.len()];
         for (mi, (_slot, spec)) in misses.iter().enumerate() {
-            let base = self.h_exp_stage.wrapping_add(mi * 1769472) as usize;
-            let mut push = |file_idx: u16, off: u64, dst: usize, len: usize| {
-                jobs.push(IoJob { file_idx: file_idx as usize, off, dst, len, tag: mi });
-                remaining[mi] += 1;
-            };
-            let same_file = spec.down.w_file == spec.gate.w_file
-                && spec.gate.w_file == spec.up.w_file
-                && spec.down.s_file == spec.gate.s_file
-                && spec.gate.s_file == spec.up.s_file;
-            let contiguous = same_file
-                && spec.gate.w_off == spec.down.w_off + 524288
-                && spec.up.w_off == spec.gate.w_off + 524288
-                && spec.gate.s_off == spec.down.s_off + 65536
-                && spec.up.s_off == spec.gate.s_off + 65536;
-            if contiguous {
-                for i in 0..4usize {
-                    push(spec.down.w_file, spec.down.w_off + (i * 393216) as u64, base + i * 393216, 393216);
-                }
-                for i in 0..2usize {
-                    push(spec.down.s_file, spec.down.s_off + (i * 98304) as u64, base + 1572864 + i * 98304, 98304);
-                }
-            } else {
-                push(spec.down.w_file, spec.down.w_off, base, 524288);
-                push(spec.gate.w_file, spec.gate.w_off, base + 524288, 524288);
-                push(spec.up.w_file, spec.up.w_off, base + 1048576, 524288);
-                push(spec.down.s_file, spec.down.s_off, base + 1572864, 65536);
-                push(spec.gate.s_file, spec.gate.s_off, base + 1638400, 65536);
-                push(spec.up.s_file, spec.up.s_off, base + 1703936, 65536);
-            }
+            let base = self.h_exp_stage.wrapping_add(mi * EXPERT_BYTES) as usize;
+            Self::push_expert_jobs(&mut jobs, &mut remaining, mi, base, spec);
         }
         self.io_pool.read_batch_with(&jobs, |mi| {
             remaining[mi] -= 1;
             if remaining[mi] == 0 {
                 let (slot, _spec) = misses[mi];
-                let base = self.h_exp_stage.wrapping_add(mi * 1769472);
-                unsafe {
-                    let off = (slot * 524288) as u64;
-                    let soff = (slot * 65536) as u64;
-                    self.ctx.htod_async_raw(cache.down_w + off, base, 524288)?;
-                    self.ctx.htod_async_raw(cache.gate_w + off, base.add(524288), 524288)?;
-                    self.ctx.htod_async_raw(cache.up_w + off, base.add(1048576), 524288)?;
-                    self.ctx.htod_async_raw(cache.down_s + soff, base.add(1572864), 65536)?;
-                    self.ctx.htod_async_raw(cache.gate_s + soff, base.add(1638400), 65536)?;
-                    self.ctx.htod_async_raw(cache.up_s + soff, base.add(1703936), 65536)?;
-                }
+                let base = self.h_exp_stage.wrapping_add(mi * EXPERT_BYTES);
+                self.upload_staged_expert(cache, slot, base)?;
             }
             Ok(())
         })
@@ -1987,89 +2237,149 @@ impl Qwen4Engine {
         Ok(())
     }
 
-    fn moe_forward_graph(&self, layer_idx: usize, layer: &LayerWeights, _hyper_in: CuDevicePtr, _hidden_out: CuDevicePtr) -> Result<(), String> {
+    fn moe_forward_graph(&self, layer_idx: usize, layer: &LayerWeights, hyper_in: CuDevicePtr, hidden_out: CuDevicePtr) -> Result<(), String> {
         let topk = self.cfg.num_experts_per_tok;
         let graph = self.moe_graphs[layer_idx].ok_or_else(|| "missing moe graph".to_string())?;
         let status = self.moe_status_host as *mut i32;
-        let mut attempts = 0usize;
-        let mut miss_ids = [usize::MAX; 8];
-        let mut miss_count = 0usize;
-        loop {
-            attempts += 1;
-            if attempts > 8 {
-                return Err("moe graph retry limit exceeded".to_string());
+        unsafe { std::ptr::write_volatile(status, 0) };
+        self.ctx.launch_graph(graph)?;
+        let started = std::time::Instant::now();
+        let mut spins = 0u32;
+        let st = loop {
+            let v = unsafe { std::ptr::read_volatile(status) };
+            if v != 0 {
+                break v;
             }
-            unsafe { std::ptr::write_volatile(status, 0) };
-            self.ctx.launch_graph(graph)?;
-            let started = std::time::Instant::now();
-            let mut spins = 0u32;
-            let st = loop {
-                let v = unsafe { std::ptr::read_volatile(status) };
-                if v != 0 {
-                    break v;
-                }
-                spins = spins.wrapping_add(1);
-                if (spins & 0xFFFF) == 0 && started.elapsed().as_millis() > 10000 {
-                    return Err("moe router status timeout".to_string());
-                }
-                std::hint::spin_loop();
-            };
-            let miss_mask = unsafe { std::ptr::read_volatile(status.add(1)) } as u32;
-            let mut ids = [0usize; 8];
-            for s in 0..topk {
-                ids[s] = unsafe { std::ptr::read_volatile(status.add(2 + s)) } as usize;
+            spins = spins.wrapping_add(1);
+            if (spins & 0xFFFF) == 0 && started.elapsed().as_millis() > 30000 {
+                let sync_err = self.ctx.sync().err();
+                return Err(format!(
+                    "moe router status timeout at layer={layer_idx} pos={} sync_err={sync_err:?}",
+                    self.pos.get()
+                ));
             }
-            if st == 1 && miss_mask == 0 {
-                let mut state = self.cache_state.borrow_mut();
-                for s in 0..topk {
-                    let id = ids[s];
-                    if id < self.cfg.num_experts {
-                        if miss_ids[..miss_count].contains(&id) {
-                            state.refresh(layer_idx as u8, id as u16);
-                        } else {
-                            state.touch(layer_idx as u8, id as u16);
-                        }
-                    }
-                }
-                return Ok(());
-            }
-            let mut misses: Vec<(usize, ExpertSpec)> = Vec::new();
-            {
-                let mut state = self.cache_state.borrow_mut();
-                let map = self.h_slot_map as *mut i32;
-                for s in 0..topk {
-                    let id = ids[s];
-                    if id >= self.cfg.num_experts {
-                        continue;
-                    }
-                    if (miss_mask & (1u32 << s)) == 0 {
-                        state.refresh(layer_idx as u8, id as u16);
-                        continue;
-                    }
-                    let already = miss_ids[..miss_count].contains(&id);
-                    let (slot, is_miss, evicted) = state.acquire_full(layer_idx as u8, id as u16);
-                    if is_miss && !already && miss_count < miss_ids.len() {
-                        miss_ids[miss_count] = id;
-                        miss_count += 1;
-                    }
-                    unsafe {
-                        if let Some((ol, oe)) = evicted {
-                            std::ptr::write_volatile(map.add(ol as usize * 256 + oe as usize), -1);
-                        }
-                        std::ptr::write_volatile(map.add(layer_idx * 256 + id), slot as i32);
-                    }
-                    misses.push((slot, layer.experts[id]));
-                }
-            }
-            unsafe {
-                self.ctx.htod_async_raw(
-                    self.slot_map_dev,
-                    self.h_slot_map,
-                    self.cfg.num_hidden_layers * 256 * 4,
-                )?;
-            }
-            self.load_expert_batch_into(&self.cache_buf, &misses)?;
+            std::hint::spin_loop();
+        };
+        let miss_mask = unsafe { std::ptr::read_volatile(status.add(1)) } as u32;
+        let mut ids = [0usize; 8];
+        for s in 0..topk {
+            ids[s] = unsafe { std::ptr::read_volatile(status.add(2 + s)) } as usize;
         }
+        if st == 1 && miss_mask == 0 {
+            let mut state = self.cache_state.borrow_mut();
+            for s in 0..topk {
+                let id = ids[s];
+                if id < self.cfg.num_experts {
+                    state.touch(layer_idx as u8, id as u16);
+                }
+            }
+            return Ok(());
+        }
+        let mut resolved_slots = [0i32; 8];
+        let mut misses: Vec<(usize, usize, usize, ExpertSpec)> = Vec::new();
+        let mut dirty: Vec<usize> = Vec::with_capacity(16);
+        {
+            let mut state = self.cache_state.borrow_mut();
+            let map = self.h_slot_map as *mut i32;
+            for s in 0..topk {
+                let id = ids[s];
+                if id >= self.cfg.num_experts {
+                    continue;
+                }
+                if (miss_mask & (1u32 << s)) == 0 {
+                    state.touch(layer_idx as u8, id as u16);
+                    resolved_slots[s] = unsafe { std::ptr::read_volatile(map.add(layer_idx * 256 + id)) };
+                }
+            }
+            for s in 0..topk {
+                let id = ids[s];
+                if id >= self.cfg.num_experts || (miss_mask & (1u32 << s)) == 0 {
+                    continue;
+                }
+                let (slot, is_miss, evicted) = state.acquire_full(layer_idx as u8, id as u16);
+                resolved_slots[s] = slot as i32;
+                if let Some((ol, oe)) = evicted {
+                    let eidx = ol as usize * 256 + oe as usize;
+                    unsafe { std::ptr::write_volatile(map.add(eidx), -1) };
+                    dirty.push(eidx);
+                }
+                if is_miss {
+                    let nidx = layer_idx * 256 + id;
+                    unsafe { std::ptr::write_volatile(map.add(nidx), slot as i32) };
+                    dirty.push(nidx);
+                    misses.push((slot, layer_idx, id, layer.experts[id]));
+                }
+            }
+        }
+        self.patch_slot_map_entries(&dirty)?;
+        self.load_expert_batch_cached(&self.cache_buf, &misses)?;
+        unsafe {
+            let slot_dst = self.h_meta as *mut i32;
+            for s in 0..topk {
+                std::ptr::write_volatile(slot_dst.add(s), resolved_slots[s]);
+            }
+            self.ctx.htod_async_raw(self.sc.moe_meta, self.h_meta, topk * 4)?;
+        }
+        let x = self.sc.mixed;
+        let hidden = self.cfg.hidden_size;
+        let meta = self.sc.moe_meta;
+        let slot_ptr = meta;
+        let gate_scale = meta + 32;
+        let up_scale = meta + 64;
+        let down_scale = meta + 96;
+        let topk_ptr = meta + 128;
+        let mut w_stride = 524288i32;
+        let mut s_stride = 65536i32;
+        let mut n512 = 512i32;
+        let mut k2048 = 2048i32;
+        let mut ys512 = 512i32;
+        let mut xs0 = 0i32;
+        let mut n_slots = topk as i32;
+        let mut gu = [
+            (&self.cache_buf.gate_w as *const u64) as *mut c_void,
+            (&self.cache_buf.gate_s as *const u64) as *mut c_void,
+            (&gate_scale as *const u64) as *mut c_void,
+            (&slot_ptr as *const u64) as *mut c_void,
+            (&self.cache_buf.up_w as *const u64) as *mut c_void,
+            (&self.cache_buf.up_s as *const u64) as *mut c_void,
+            (&up_scale as *const u64) as *mut c_void,
+            (&x as *const u64) as *mut c_void,
+            (&self.sc.exp_act as *const u64) as *mut c_void,
+            (&mut n512 as *mut i32) as *mut c_void,
+            (&mut k2048 as *mut i32) as *mut c_void,
+            (&mut w_stride as *mut i32) as *mut c_void,
+            (&mut s_stride as *mut i32) as *mut c_void,
+            (&mut ys512 as *mut i32) as *mut c_void,
+            (&mut xs0 as *mut i32) as *mut c_void,
+            (&mut n_slots as *mut i32) as *mut c_void,
+        ];
+        self.launch(self.k.gu_act_slots, (64, topk as u32, 1), (256, 1, 1), 0, &mut gu)?;
+        let mut nh_i = hidden as i32;
+        let mut hc_i = self.cfg.hc_count as i32;
+        let mut k512 = 512i32;
+        let mut xs512 = 512i32;
+        let mut da_args = [
+            (&self.cache_buf.down_w as *const u64) as *mut c_void,
+            (&self.cache_buf.down_s as *const u64) as *mut c_void,
+            (&down_scale as *const u64) as *mut c_void,
+            (&slot_ptr as *const u64) as *mut c_void,
+            (&topk_ptr as *const u64) as *mut c_void,
+            (&self.sc.exp_act as *const u64) as *mut c_void,
+            (&self.sc.shared_down as *const u64) as *mut c_void,
+            (&self.sc.shared_gate_logit as *const u64) as *mut c_void,
+            (&hidden_out as *const u64) as *mut c_void,
+            (&hyper_in as *const u64) as *mut c_void,
+            (&self.sc.inj_w as *const u64) as *mut c_void,
+            (&mut hc_i as *mut i32) as *mut c_void,
+            (&mut nh_i as *mut i32) as *mut c_void,
+            (&mut k512 as *mut i32) as *mut c_void,
+            (&mut w_stride as *mut i32) as *mut c_void,
+            (&mut s_stride as *mut i32) as *mut c_void,
+            (&mut xs512 as *mut i32) as *mut c_void,
+            (&mut n_slots as *mut i32) as *mut c_void,
+        ];
+        self.launch(self.k.moe_down_accum, (((hidden as u32) + 7) / 8, 1, 1), (256, 1, 1), 0, &mut da_args)?;
+        Ok(())
     }
 
     fn moe_forward(&self, layer_idx: usize, layer: &LayerWeights, hyper_in: CuDevicePtr, hidden_out: CuDevicePtr) -> Result<(), String> {
@@ -2551,6 +2861,93 @@ impl Qwen4Engine {
 
     pub fn pos(&self) -> usize {
         self.pos.get()
+    }
+
+    pub fn stats(&self) -> Qwen4Stats {
+        let cs = self.cache_state.borrow();
+        let rc = self.ram_cache.borrow();
+        Qwen4Stats {
+            vram_slots: cs.n_slots,
+            ram_slots_used: rc.used,
+            ram_slots_cap: rc.cap,
+            vram_hits: cs.hits,
+            vram_misses: cs.misses,
+            ram_hits: rc.hits,
+            disk_reads: rc.disk_reads,
+            ram_copy_ms: rc.copy_ns as f64 / 1e6,
+            io_ms: rc.io_ns as f64 / 1e6,
+            htod_ms: rc.htod_ns as f64 / 1e6,
+            miss_events: rc.miss_events,
+        }
+    }
+
+    pub fn prewarm_ram_experts(&self) -> Result<(usize, f32), String> {
+        let cap = self.ram_cache.borrow().cap;
+        if cap == 0 {
+            return Ok((0, 0.0));
+        }
+        let t0 = std::time::Instant::now();
+        let mut loaded = 0usize;
+        let mut pending: Vec<(usize, usize, ExpertSpec)> = Vec::with_capacity(48);
+        let flush = |pending: &mut Vec<(usize, usize, ExpertSpec)>, loaded: &mut usize| -> Result<(), String> {
+            if pending.is_empty() {
+                return Ok(());
+            }
+            let mut jobs = Vec::with_capacity(pending.len() * 6);
+            let mut remaining = vec![0u8; pending.len()];
+            for (mi, (_li, _ei, spec)) in pending.iter().enumerate() {
+                let base = self.h_exp_stage.wrapping_add(mi * EXPERT_BYTES) as usize;
+                Self::push_expert_jobs(&mut jobs, &mut remaining, mi, base, spec);
+            }
+            self.io_pool.read_batch_with(&jobs, |mi| {
+                remaining[mi] -= 1;
+                if remaining[mi] == 0 {
+                    let (li, ei, _spec) = pending[mi];
+                    let base = self.h_exp_stage.wrapping_add(mi * EXPERT_BYTES);
+                    let slice = unsafe { std::slice::from_raw_parts(base, EXPERT_BYTES) };
+                    self.ram_cache.borrow_mut().insert(li, ei, slice);
+                    *loaded += 1;
+                }
+                Ok(())
+            })?;
+            pending.clear();
+            Ok(())
+        };
+        for (li, layer) in self.layers.iter().enumerate() {
+            for (ei, spec) in layer.experts.iter().enumerate() {
+                if self.ram_cache.borrow().used >= cap {
+                    break;
+                }
+                if self.ram_cache.borrow().get(li, ei).is_some() {
+                    continue;
+                }
+                pending.push((li, ei, *spec));
+                if pending.len() == 48 {
+                    flush(&mut pending, &mut loaded)?;
+                }
+            }
+        }
+        flush(&mut pending, &mut loaded)?;
+        Ok((loaded, t0.elapsed().as_secs_f32()))
+    }
+
+    pub fn prefill_tokens(&self, ids: &[i32]) -> Result<(), String> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let batch_max = batch::MAX_BATCH;
+        let bulk_end = ids.len().saturating_sub(1);
+        let mut i = 0usize;
+        while i < bulk_end {
+            let end = (i + batch_max).min(bulk_end);
+            let chunk = &ids[i..end];
+            let pos0 = self.pos.get();
+            let _ = self.target_verify_batch(chunk, pos0)?;
+            self.target_commit(pos0, chunk.len(), chunk)?;
+            i = end;
+        }
+        self.forward_step_opts(ids[ids.len() - 1], true)?;
+        Ok(())
     }
 }
 

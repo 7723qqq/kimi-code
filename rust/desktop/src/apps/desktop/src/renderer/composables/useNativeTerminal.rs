@@ -1874,8 +1874,8 @@ mod tests {
         let seen_b = Rc::new(RefCell::new(Vec::new()));
         let a = seen_a.clone();
         let b = seen_b.clone();
-        store.on_output(&first.id, move |data, _| a.borrow_mut().push(data.to_string()));
-        store.on_output(&second.id, move |data, _| b.borrow_mut().push(data.to_string()));
+        let _ = store.on_output(&first.id, move |data, _| a.borrow_mut().push(data.to_string()));
+        let _ = store.on_output(&second.id, move |data, _| b.borrow_mut().push(data.to_string()));
         bridge.emit_output(&first.id, "one");
         bridge.emit_output(&second.id, "two");
         assert_eq!(*seen_a.borrow(), vec!["one"]);
@@ -1883,7 +1883,7 @@ mod tests {
 
         let exits = Rc::new(RefCell::new(Vec::new()));
         let e = exits.clone();
-        store.on_exit(&first.id, move |code| e.borrow_mut().push(code));
+        let _ = store.on_exit(&first.id, move |code| e.borrow_mut().push(code));
         bridge.emit_exit(&first.id, Some(1));
         assert_eq!(*exits.borrow(), vec![Some(1)]);
         assert_eq!(store.find_tab(&first.id).unwrap().status, NativeTerminalTabStatus::Exited);
@@ -1900,7 +1900,7 @@ mod tests {
         bridge.emit_output(&tab.id, "more");
         let seen = Rc::new(RefCell::new(Vec::new()));
         let s = seen.clone();
-        store.on_output(&tab.id, move |data, _| s.borrow_mut().push(data.to_string()));
+        let _ = store.on_output(&tab.id, move |data, _| s.borrow_mut().push(data.to_string()));
         assert_eq!(*seen.borrow(), vec!["prompt$ ", "more"]);
         bridge.emit_output(&tab.id, "next");
         assert_eq!(*seen.borrow(), vec!["prompt$ ", "more", "next"]);
@@ -1921,7 +1921,7 @@ mod tests {
         let truncated = Rc::new(RefCell::new(Vec::new()));
         let s = seen.clone();
         let t = truncated.clone();
-        store.on_output(&tab.id, move |data, cut| {
+        let _ = store.on_output(&tab.id, move |data, cut| {
             s.borrow_mut().push(data.to_string());
             if cut {
                 t.borrow_mut().push(cut);
@@ -1942,7 +1942,7 @@ mod tests {
         bridge.emit_output(&tab.id, &format!("{}last", "x".repeat(1024 * 1024)));
         let seen = Rc::new(RefCell::new(Vec::new()));
         let s = seen.clone();
-        store.on_output(&tab.id, move |data, _| s.borrow_mut().push(data.to_string()));
+        let _ = store.on_output(&tab.id, move |data, _| s.borrow_mut().push(data.to_string()));
         let joined = seen.borrow().join("");
         assert!(js_string_length(&joined) <= MAX_PENDING_SIZE);
         assert!(joined.ends_with("last"));
@@ -2106,8 +2106,8 @@ mod tests {
         let seen_a = Rc::new(RefCell::new(Vec::new()));
         let d = seen_draft.clone();
         let s = seen_a.clone();
-        store.on_output(&draft.id, move |data, _| d.borrow_mut().push(data.to_string()));
-        store.on_output(&a.id, move |data, _| s.borrow_mut().push(data.to_string()));
+        let _ = store.on_output(&draft.id, move |data, _| d.borrow_mut().push(data.to_string()));
+        let _ = store.on_output(&a.id, move |data, _| s.borrow_mut().push(data.to_string()));
         bridge.emit_output(&draft.id, "bg");
         bridge.emit_output(&a.id, "fg");
         assert_eq!(*seen_draft.borrow(), vec!["bg"]);
@@ -2569,4 +2569,119 @@ mod tests {
         assert!(Rc::ptr_eq(&first.state, &second.state), "later calls return the singleton");
         assert!(second.available());
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NativeTerminalBucket {
+    pub key: String,
+    pub tabs: Vec<NativeTerminalTab>,
+    pub panel_tabs: Vec<NativeTerminalTab>,
+    pub active_tab_id: Option<String>,
+    pub open: bool,
+    pub pending: usize,
+    pub last_used: u64,
+    pub inflight: bool,
+    pub panel_inflight: bool,
+    pub merged_into: Option<String>,
+}
+
+pub fn make_bucket(key: &str) -> NativeTerminalBucket {
+    NativeTerminalBucket {
+        key: key.to_string(),
+        ..Default::default()
+    }
+}
+
+pub fn is_empty_bucket(bucket: &NativeTerminalBucket) -> bool {
+    bucket.tabs.is_empty()
+        && bucket.panel_tabs.is_empty()
+        && !bucket.inflight
+        && !bucket.panel_inflight
+        && bucket.pending == 0
+}
+
+pub fn peek_bucket<'a>(
+    buckets: &'a std::collections::HashMap<String, NativeTerminalBucket>,
+    key: &str,
+) -> Option<&'a NativeTerminalBucket> {
+    buckets.get(key)
+}
+
+pub fn resolve_home(
+    buckets: &std::collections::HashMap<String, NativeTerminalBucket>,
+    start_key: &str,
+) -> Option<String> {
+    let mut current = start_key.to_string();
+    let mut hops = 0usize;
+    while hops < 32 {
+        let bucket = buckets.get(&current)?;
+        match bucket.merged_into.as_deref() {
+            Some(next) if next != current => {
+                current = next.to_string();
+                hops += 1;
+            }
+            _ => return Some(current),
+        }
+    }
+    None
+}
+
+pub fn to_running_tab(
+    id: &str,
+    shell: &str,
+    cwd: &str,
+    ssh: Option<NativeTerminalSshTarget>,
+    pending_exit: Option<Option<i64>>,
+) -> NativeTerminalTab {
+    NativeTerminalTab {
+        id: id.to_string(),
+        shell: shell.to_string(),
+        binary: None,
+        cwd: cwd.to_string(),
+        ssh,
+        status: if pending_exit.is_some() {
+            NativeTerminalTabStatus::Exited
+        } else {
+            NativeTerminalTabStatus::Running
+        },
+        exitCode: pending_exit.flatten(),
+    }
+}
+
+pub fn spawn(
+    bridge_available: bool,
+    cols: Option<u16>,
+    rows: Option<u16>,
+) -> Option<(u16, u16)> {
+    if !bridge_available {
+        return None;
+    }
+    Some((cols.unwrap_or(80), rows.unwrap_or(24)))
+}
+
+pub fn new_tab_into(
+    bucket: &mut NativeTerminalBucket,
+    tab: NativeTerminalTab,
+    is_panel: bool,
+) {
+    let id = tab.id.clone();
+    if is_panel {
+        bucket.panel_tabs.push(tab);
+    } else {
+        bucket.tabs.push(tab);
+        bucket.active_tab_id = Some(id);
+    }
+}
+
+pub fn new_panel_tab(
+    bucket: &mut NativeTerminalBucket,
+    tab: NativeTerminalTab,
+    still_valid: bool,
+) -> Result<NativeTerminalTab, &'static str> {
+    if !still_valid {
+        return Err("stale-panel-tab");
+    }
+    let out = tab.clone();
+    new_tab_into(bucket, tab, true);
+    Ok(out)
 }

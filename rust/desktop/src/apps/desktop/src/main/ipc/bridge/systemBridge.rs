@@ -141,6 +141,17 @@ pub fn as_terminal_activity_list(value: &Value) -> Option<Value> {
     if is_terminal_activity_list(value) { Some(value.clone()) } else { None }
 }
 
+fn as_native_terminal_info(value: &Value) -> Option<(String, String, String)> {
+    let obj = value.as_object()?;
+    let id = obj.get("id").and_then(Value::as_str)?;
+    if id.is_empty() {
+        return None;
+    }
+    let shell = obj.get("shell").and_then(Value::as_str)?;
+    let cwd = obj.get("cwd").and_then(Value::as_str)?;
+    Some((id.to_string(), shell.to_string(), cwd.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -82,6 +82,72 @@ pub trait McpAuthorizationApi {
     fn get_plugin_mcp_servers(&mut self, plugin_id: &str) -> Result<Vec<McpServerInfo>, String>;
 }
 
+#[derive(Default)]
+pub struct DesktopMcpAuthorizationApi;
+
+fn mcp_api_call(method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    crate::packages::app_client::src::client::deps::get_kimi_web_api()?.call(method, &params)
+}
+
+fn mcp_statuses(value: &serde_json::Value) -> Result<Vec<McpAuthStatus>, String> {
+    value.as_array().ok_or("MCP auth statuses must be an array")?.iter().map(|status| Ok(McpAuthStatus {
+        name: status.get("name").and_then(serde_json::Value::as_str).ok_or("MCP status requires name")?.into(),
+        authStatus: status.get("authStatus").and_then(serde_json::Value::as_str).ok_or("MCP status requires authStatus")?.into(),
+    })).collect()
+}
+
+impl McpAuthorizationApi for DesktopMcpAuthorizationApi {
+    fn begin_mcp_auth(&mut self, plugin_id: &str, server_name: &str) -> Result<BeginAuthResult, String> {
+        let data = mcp_api_call("beginMcpAuth", serde_json::json!([{ "source": "plugin", "pluginId": plugin_id, "serverName": server_name }]))?;
+        Ok(BeginAuthResult { status: data.get("status").and_then(serde_json::Value::as_str).ok_or("beginMcpAuth: missing status")?.into(),
+            flowId: data.get("flowId").and_then(serde_json::Value::as_str).unwrap_or("").into(),
+            authorizationUrl: data.get("authorizationUrl").and_then(serde_json::Value::as_str).unwrap_or("").into() })
+    }
+    fn complete_mcp_auth(&mut self, flow_id: &str, timeout_ms: u64) -> Result<(), String> {
+        mcp_api_call("completeMcpAuth", serde_json::json!([{ "flowId": flow_id, "timeoutMs": timeout_ms }])).map(|_| ())
+    }
+    fn cancel_mcp_auth(&mut self, flow_id: &str) -> Result<(), String> { mcp_api_call("cancelMcpAuth", serde_json::json!([flow_id])).map(|_| ()) }
+    fn reset_mcp_auth(&mut self, plugin_id: &str, server_name: &str) -> Result<(), String> {
+        mcp_api_call("resetMcpAuth", serde_json::json!([{ "source": "plugin", "pluginId": plugin_id, "serverName": server_name }])).map(|_| ())
+    }
+    fn get_mcp_auth_statuses(&mut self) -> Result<Vec<McpAuthStatus>, String> { mcp_statuses(&mcp_api_call("getMcpAuthStatuses", serde_json::json!([]))?) }
+    fn inspect_mcp_auth_statuses(&mut self, plugin_id: &str, servers: &[String]) -> Result<Vec<McpAuthStatus>, String> {
+        let targets: Vec<_> = servers.iter().map(|server| serde_json::json!({ "source": "plugin", "pluginId": plugin_id, "serverName": server })).collect();
+        mcp_statuses(&mcp_api_call("inspectMcpAuthStatuses", serde_json::json!([targets]))?)
+    }
+    fn get_plugin_mcp_servers(&mut self, plugin_id: &str) -> Result<Vec<McpServerInfo>, String> {
+        use serde_json::Value;
+        let data = mcp_api_call("getPluginInfo", serde_json::json!([plugin_id]))?;
+        data.get("mcpServers").and_then(Value::as_array).ok_or("getPluginInfo: missing mcpServers")?.iter().map(|server| Ok(McpServerInfo {
+            name: server.get("name").and_then(Value::as_str).ok_or("MCP server requires name")?.into(),
+            runtimeName: server.get("runtimeName").and_then(Value::as_str).ok_or("MCP server requires runtimeName")?.into(),
+            enabled: server.get("enabled").and_then(Value::as_bool).ok_or("MCP server requires enabled")?,
+            transport: server.get("transport").and_then(Value::as_str).ok_or("MCP server requires transport")?.into(),
+        })).collect()
+    }
+}
+
+fn error_message(error: &str) -> String {
+    error.to_string()
+}
+
+pub fn prepare_authorization_popup(
+    has_desktop_open_external: bool,
+    open_popup: impl FnOnce() -> Result<bool, ()>,
+) -> Option<bool> {
+    if has_desktop_open_external {
+        return None;
+    }
+    match open_popup() {
+        Ok(opened) => Some(opened),
+        Err(()) => Some(false),
+    }
+}
+
+pub fn use_mcp_authorization() -> McpAuthorization {
+    McpAuthorization::new()
+}
+
 /// The window surface used to open the authorization URL.
 pub trait AuthorizationPopup {
     /// `None` means the desktop bridge is used; `Some(Ok(()))` a popup; `Err` blocked.

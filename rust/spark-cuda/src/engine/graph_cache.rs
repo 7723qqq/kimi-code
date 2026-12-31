@@ -97,6 +97,19 @@ impl SparkEngine {
         if !path.as_ref().exists() {
             return Err(format!("LoRA adapter not found: {}", path.as_ref().display()));
         }
+        if self.tgt.nv.is_some() {
+            let norm = normalize_lora_path(path.as_ref());
+            if self.merged_lora_path.as_deref() == Some(norm.as_str()) {
+                if !self.merged_loras.iter().any(|n| n == name) {
+                    self.merged_loras.push(name.to_string());
+                }
+                return Ok(self.loaded_loras());
+            }
+            return Err(format!(
+                "Dynamic LoRA '{}' is not supported on the NVFP4 backend; only the statically merged LoRA is active",
+                name
+            ));
+        }
         self.destroy_lora_graphs();
         let adapter = LoraAdapter::load(&self.tgt.ctx, name, path)?;
         self.tgt.ensure_lora_tmp_capacity(adapter.max_rank)?;
@@ -109,6 +122,17 @@ impl SparkEngine {
     }
 
     pub fn set_loras(&mut self, active: &[(String, f32)]) -> Result<(), String> {
+        if self.tgt.nv.is_some() {
+            for (name, scale) in active {
+                if scale.abs() <= 1e-12 {
+                    continue;
+                }
+                if !self.merged_loras.iter().any(|n| n == name) {
+                    return Err(format!("LoRA adapter not loaded on NVFP4 backend: {name}"));
+                }
+            }
+            return Ok(());
+        }
         for (name, _) in active {
             if !self.loras.contains_key(name) {
                 return Err(format!("LoRA adapter not loaded: {name}"));

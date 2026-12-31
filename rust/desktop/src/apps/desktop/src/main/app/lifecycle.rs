@@ -250,6 +250,78 @@ pub fn handle_second_instance_argv(
     forward_launch_args(argv, send);
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativeLaunchEffect {
+    Action(LaunchActionRequest),
+    Auth,
+}
+
+pub fn native_launch_environment_for(version: &str, is_packaged: bool) -> AppEnvironment {
+    AppEnvironment {
+        version: version.to_string(),
+        is_packaged,
+        e2e_mode: e2e_window_mode(is_packaged, std::env::var("KIMI_DESKTOP_E2E").ok().as_deref()),
+        ..AppEnvironment::default()
+    }
+}
+
+pub fn native_launch_environment() -> AppEnvironment {
+    let (version, packaged) = crate::release::pr_preview_launcher::host_identity();
+    native_launch_environment_for(&version, packaged)
+}
+
+pub fn collect_native_launch(request: &super::single_instance::InstanceLaunch, env: &AppEnvironment) -> RoutedLaunch {
+    let argv = request.argv.iter().map(|arg| {
+        let Some(value) = arg.strip_prefix("--workspace=") else { return arg.clone(); };
+        let value = value.strip_prefix('"').and_then(|value| value.strip_suffix('"')).unwrap_or(value);
+        if value.is_empty() || Path::new(value).is_absolute() { return arg.clone(); }
+        format!("--workspace={}", request.cwd.join(value).to_string_lossy())
+    }).collect::<Vec<_>>();
+    handle_second_instance_collecting(&argv, env)
+}
+
+pub fn enqueue_native_open_urls(urls: Vec<String>) -> Result<(), String> {
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let mut inbox = super::single_instance::instance_inbox().lock().map_err(|_| "Native URL-open queue poisoned")?;
+    for url in urls {
+        let mut request = super::single_instance::InstanceLaunch::new(vec![url], cwd.clone()).map_err(|error| error.to_string())?;
+        request.focus = true;
+        inbox.push(request).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn enqueue_native_reopen() -> Result<(), String> {
+    let mut request = super::single_instance::InstanceLaunch::new(Vec::new(), std::env::current_dir().map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    request.focus = true;
+    super::single_instance::instance_inbox().lock().map_err(|_| "Native reopen queue poisoned")?.push(request).map_err(|error| error.to_string())
+}
+
+fn native_launch_effects() -> &'static Mutex<std::collections::VecDeque<NativeLaunchEffect>> {
+    static EFFECTS: OnceLock<Mutex<std::collections::VecDeque<NativeLaunchEffect>>> = OnceLock::new();
+    EFFECTS.get_or_init(|| Mutex::new(std::collections::VecDeque::new()))
+}
+
+pub fn next_native_launch_effect() -> Result<Option<NativeLaunchEffect>, String> {
+    let mut effects = native_launch_effects().lock().map_err(|_| "desktop launch routing queue poisoned".to_string())?;
+    if let Some(effect) = effects.pop_front() { return Ok(Some(effect)); }
+    let env = native_launch_environment();
+    loop {
+        let request = super::single_instance::instance_inbox().lock()
+            .map_err(|_| "desktop launch inbox poisoned".to_string())?.pop();
+        let Some(request) = request else { return Ok(None); };
+        let routed = collect_native_launch(&request, &env);
+        effects.extend(routed.actions.into_iter().map(NativeLaunchEffect::Action));
+        effects.extend(routed.channels.into_iter().filter(|channel| channel == IPC_DEEP_LINK_AUTH).map(|_| NativeLaunchEffect::Auth));
+        if let Some(effect) = effects.pop_front() { return Ok(Some(effect)); }
+    }
+}
+
+pub fn take_native_instance_focus() -> Result<bool, String> {
+    super::single_instance::instance_inbox().lock()
+        .map(|mut inbox| inbox.take_focus()).map_err(|_| "desktop launch focus queue poisoned".to_string())
+}
+
 // ------------------------------------------------------------------------
 // Retry-connection guard (module-level `retryingConnection`).
 // ------------------------------------------------------------------------
@@ -461,8 +533,8 @@ pub struct AppEnvironment {
 impl Default for AppEnvironment {
     fn default() -> Self {
         Self {
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            is_packaged: false,
+            version: crate::release::pr_preview_launcher::host_identity().0,
+            is_packaged: crate::release::pr_preview_launcher::host_identity().1,
             platform: std::env::consts::OS.to_string(),
             argv: std::env::args().collect(),
             e2e_mode: None,
@@ -616,6 +688,35 @@ pub trait LifecycleHost {
     fn export_diagnostics(&mut self, _locale: ScreenLocale) {}
     /// openLogsFolder.
     fn open_logs_folder(&mut self) {}
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopLifecycleHost {
+    pub app_user_model_id: Option<String>,
+    pub quitting: bool,
+    pub theme_source: Option<String>,
+}
+
+impl LifecycleHost for DesktopLifecycleHost {
+    fn set_app_user_model_id(&mut self, id: &str) {
+        self.app_user_model_id = Some(id.to_string());
+    }
+    fn mark_quitting(&mut self) {
+        self.quitting = true;
+    }
+    fn cancel_quitting(&mut self) {
+        self.quitting = false;
+    }
+    fn app_locale(&mut self) -> Option<String> {
+        Some(crate::apps::desktop::src::main::app::ui_state::initial_locale().as_str().to_string())
+    }
+    fn set_theme_source(&mut self, scheme: &str) {
+        self.theme_source = Some(scheme.to_string());
+    }
+    fn open_logs_folder(&mut self) {
+        let dir = crate::apps::desktop::src::main::diagnostics::log::logs_dir();
+        let _ = std::fs::create_dir_all(&dir);
+    }
 }
 
 /// `process.uptime() * 1000`, rounded (`Math.round`).
@@ -819,10 +920,14 @@ pub fn plan_shutdown(armed: &mut ShutdownArmed, telemetry_available: bool, termi
     if armed.telemetry_flush && telemetry_available {
         armed.telemetry_flush = false;
         plan.flush_telemetry = true;
+    } else if !telemetry_available {
+        armed.telemetry_flush = true;
     }
     if armed.terminal_exit_wait && terminal_manager_available {
         armed.terminal_exit_wait = false;
         plan.wait_terminal_exits = Some(TERMINAL_EXIT_WAIT_MS);
+    } else if !terminal_manager_available {
+        armed.terminal_exit_wait = true;
     }
     plan
 }
@@ -986,10 +1091,9 @@ pub fn run_shutdown_cleanups(host: &mut dyn LifecycleHost) {
 /// lifecycle.ts: the `pendingShutdown` block after the cleanups. Returns
 /// whether any wait was armed (which forces `preventDefault`).
 pub fn run_pending_shutdown(host: &mut dyn LifecycleHost, controller: &mut QuitController) -> bool {
-    let plan = controller.plan(
-        host.shutdown_server_telemetry().is_some(),
-        host.wait_for_terminal_exits(TERMINAL_EXIT_WAIT_MS).is_some(),
-    );
+    let telemetry = host.shutdown_server_telemetry();
+    let terminal_exits = host.wait_for_terminal_exits(TERMINAL_EXIT_WAIT_MS);
+    let plan = controller.plan(telemetry.is_some(), terminal_exits.is_some());
     if plan.is_empty() {
         return false;
     }
@@ -998,12 +1102,12 @@ pub fn run_pending_shutdown(host: &mut dyn LifecycleHost, controller: &mut QuitC
         close_server_before_quit(|| handle, || stopped);
     }
     if plan.flush_telemetry {
-        if let Some(flush) = host.shutdown_server_telemetry() {
+        if let Some(flush) = telemetry {
             block_on(flush);
         }
     }
     if plan.wait_terminal_exits.is_some() {
-        if let Some(exits) = host.wait_for_terminal_exits(TERMINAL_EXIT_WAIT_MS) {
+        if let Some(exits) = terminal_exits {
             let drained = block_on(exits);
             if let Some(message) = terminal_exit_warning(drained) {
                 log_warn(&message);
@@ -1109,7 +1213,7 @@ pub fn main(env: AppEnvironment, host: &mut dyn LifecycleHost) {
                 state.routing.push_second_instance(argv)
             };
             if let Some(argv) = pending {
-                let mut state = lock_shared(&shared);
+                let state = lock_shared(&shared);
                 let env = state.env.clone();
                 let mut show = || {};
                 let mut send = |_: LaunchActionRequest| {};
@@ -1136,7 +1240,7 @@ pub fn main(env: AppEnvironment, host: &mut dyn LifecycleHost) {
                 state.routing.push_open_url(url)
             };
             if let Some(url) = ready {
-                let mut state = lock_shared(&shared);
+                let state = lock_shared(&shared);
                 let env = state.env.clone();
                 let mut show = || {};
                 let mut send = |_: LaunchActionRequest| {};
@@ -1158,7 +1262,7 @@ pub fn main(env: AppEnvironment, host: &mut dyn LifecycleHost) {
 
     let ready_shared = Arc::clone(&shared);
     let started = Instant::now();
-    let mut ready_platform = env.platform.clone();
+    let ready_platform = env.platform.clone();
     let ready_argv = env.argv.clone();
     block_on(host.when_ready());
 
@@ -1621,14 +1725,18 @@ mod tests {
         assert_eq!(host.calls.last(), Some(&"quit".to_string()));
         assert_eq!(controller.state, QuitConfirmState::Confirmed);
 
-        // The confirmed state now falls through to the shutdown block; every
-        // wait has been consumed, so the event is no longer prevented.
+        // The confirmed state now falls through to the shutdown block; the
+        // first pass still arms the pending server-close wait.
         let third = before_quit(QuitEvent { controller: &mut controller, host: &mut host });
-        assert!(!third.prevent_default);
+        assert!(third.prevent_default);
         assert!(third.shutdown);
         for step in ["finalizeWindowLifecycle", "killAllTerminals", "destroyTray", "unregisterGlobalShortcuts"] {
             assert!(host.calls.contains(&step.to_string()), "missing {step}");
         }
+        // Once the armed work is unavailable, the next pass no longer prevents.
+        let fourth = before_quit(QuitEvent { controller: &mut controller, host: &mut host });
+        assert!(!fourth.prevent_default);
+        assert!(fourth.shutdown);
     }
 
     #[core::prelude::v1::test]
@@ -1714,6 +1822,63 @@ mod tests {
         assert_eq!(added[2].0, "app_launched");
         assert_eq!(added[2].1, json!({ "launch_intent": "jump_list" }));
         assert_eq!(added[3], ("startup_timing".to_string(), json!({ "phase": "main_ready", "duration_ms": 43 })));
+    }
+
+    fn native_request(argv: &[&str]) -> super::super::single_instance::InstanceLaunch {
+        super::super::single_instance::InstanceLaunch::new(
+            argv.iter().map(|arg| arg.to_string()).collect(), std::env::current_dir().unwrap(),
+        ).unwrap()
+    }
+
+    #[core::prelude::v1::test]
+    fn native_pr_preview_handoff_uses_original_host_version_and_packaging() {
+        for (version, packaged, scheme) in [("0.1.0", false, "kimi-code-canary"), ("2.11.0-canary.42", true, "kimi-code-canary")] {
+            let env = native_launch_environment_for(version, packaged);
+            assert_eq!(env.version, version);
+            assert_eq!(env.is_packaged, packaged);
+            let request = native_request(&["preview-release-executable", &format!("{scheme}://pr-preview/42")]);
+            assert_eq!(collect_native_launch(&request, &env).actions, vec![LaunchActionRequest::PrPreview { pr: 42 }]);
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn native_handoff_resolves_workspace_against_sender_cwd_and_preserves_order() {
+        let env = AppEnvironment { version: "1.0.0".into(), is_packaged: true, ..Default::default() };
+        let request = native_request(&["fixture", "--new-chat", "--workspace=\"项目 workspace\""]);
+        let routed = collect_native_launch(&request, &env);
+        assert_eq!(routed.shown, 1);
+        assert_eq!(routed.actions, vec![
+            LaunchActionRequest::NewChat,
+            LaunchActionRequest::OpenWorkspace { root: request.cwd.join("项目 workspace").to_string_lossy().into_owned(), newChat: None },
+        ]);
+        let absolute = std::env::current_dir().unwrap().join("absolute project").to_string_lossy().into_owned();
+        let request = native_request(&["fixture", &format!("--workspace={absolute}")]);
+        assert_eq!(collect_native_launch(&request, &env).actions,
+            vec![LaunchActionRequest::OpenWorkspace { root: absolute, newChat: None }]);
+    }
+
+    #[core::prelude::v1::test]
+    fn native_handoff_keeps_deep_link_precedence_auth_and_channel_guards() {
+        let env = AppEnvironment { version: "1.0.0".into(), is_packaged: true, ..Default::default() };
+        let no_args = collect_native_launch(&native_request(&["fixture"]), &env);
+        assert_eq!(no_args.shown, 1);
+        assert!(no_args.actions.is_empty());
+        let request = native_request(&["fixture", "--new-chat", "--workspace=ignored", "kimi-code://sessions/abc"]);
+        assert_eq!(collect_native_launch(&request, &env).actions,
+            vec![LaunchActionRequest::OpenSession { sessionId: "abc".into() }]);
+        let settings = native_request(&["fixture", "kimi-code://settings/agent"]);
+        assert_eq!(collect_native_launch(&settings, &env).actions,
+            vec![LaunchActionRequest::OpenSettings { tab: "agent".into() }]);
+        let auth = native_request(&["fixture", "kimi-code://auth/success"]);
+        assert_eq!(collect_native_launch(&auth, &env).channels, vec![IPC_DEEP_LINK_AUTH.to_string()]);
+        let preview = native_request(&["fixture", "kimi-code-canary://pr-preview/42", "--new-chat"]);
+        assert!(collect_native_launch(&preview, &env).actions.is_empty());
+        let canary = AppEnvironment { version: "1.0.0-canary.1".into(), ..env.clone() };
+        assert_eq!(collect_native_launch(&preview, &canary).actions, vec![LaunchActionRequest::PrPreview { pr: 42 }]);
+        assert!(collect_native_launch(&request, &canary).actions.is_empty());
+        let workspace = native_request(&["fixture", "kimi-code://open?root=C%3A%5Cwork"]);
+        assert_eq!(collect_native_launch(&workspace, &env).actions,
+            vec![LaunchActionRequest::OpenWorkspace { root: "C:\\work".into(), newChat: Some(true) }]);
     }
 
     #[core::prelude::v1::test]

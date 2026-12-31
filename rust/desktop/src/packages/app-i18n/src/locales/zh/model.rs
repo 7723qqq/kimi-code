@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/model.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "close": "关闭 (Esc)",
   "capabilityContext": "{size} 上下文",
   "capabilityImageInput": "图片理解",
@@ -27,7 +27,7 @@ pub fn locale_tree() -> Value {
   "switchConfirmCancel": "取消",
   "switchCompactAborted": "压缩未完成，模型未变更。",
   "switchModelUnavailable": "模型 {model} 不在当前模型列表中，模型未变更。"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

@@ -94,6 +94,56 @@ pub trait RemoteControlApi {
     fn delete_remote_control_device(&mut self, device_id: &str) -> Result<(), DaemonError>;
 }
 
+#[derive(Default)]
+pub struct DesktopRemoteControlApi;
+
+impl DesktopRemoteControlApi {
+    fn invalid_response() -> DaemonError {
+        DaemonError::Other { name: Some("InvalidResponse".to_string()), message: "Invalid remote control daemon response".to_string() }
+    }
+
+    fn request_status(method: &str, body: Option<Value>) -> Result<RemoteControlStatus, DaemonError> {
+        let value = crate::apps::desktop::src::renderer::lib::daemonConnection::request(method, "/api/v1/remote-control", body)?;
+        let enabled = value["enabled"].as_bool().ok_or_else(Self::invalid_response)?;
+        let state = value["state"].as_str().filter(|state| REMOTE_CONTROL_STATE_VALUES.contains(state)).ok_or_else(Self::invalid_response)?;
+        let text = |key| value.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        Ok(RemoteControlStatus {
+            enabled, state: state.to_string(), url: text("url"), device_id: text("device_id"), device_name: text("device_name"),
+            error: text("error"), conflict: value.get("conflict").cloned().unwrap_or(Value::Null),
+            pid: value["pid"].as_f64().unwrap_or_default(), local_origin: text("local_origin"), started_at: value["started_at"].as_f64().unwrap_or_default(),
+        })
+    }
+
+    fn mutate_device(method: &str, device_id: &str, suffix: &str, body: Option<Value>) -> Result<(), DaemonError> {
+        let path = format!("/api/v1/remote-control/devices/{}{suffix}", crate::pathEncoding::url_escape_segment(device_id));
+        let value = crate::apps::desktop::src::renderer::lib::daemonConnection::request(method, &path, body)?;
+        if value["ok"] == true { Ok(()) } else { Err(Self::invalid_response()) }
+    }
+}
+
+impl RemoteControlApi for DesktopRemoteControlApi {
+    fn get_remote_control_status(&mut self) -> Result<RemoteControlStatus, DaemonError> {
+        Self::request_status("GET", None)
+    }
+    fn set_remote_control_enabled(&mut self, enabled: bool) -> Result<RemoteControlStatus, DaemonError> {
+        Self::request_status("POST", Some(json!({ "enabled": enabled })))
+    }
+    fn list_remote_control_devices(&mut self) -> Result<RcDeviceList, DaemonError> {
+        let value = crate::apps::desktop::src::renderer::lib::daemonConnection::request("GET", "/api/v1/remote-control/devices", None)?;
+        if !value["devices"].is_array() { return Err(Self::invalid_response()); }
+        Ok(crate::packages::app_core::src::lib::rcDevicesApi::parse_rc_device_list(&value))
+    }
+    fn rename_remote_control_device(&mut self, device_id: &str, alias: &str) -> Result<(), DaemonError> {
+        Self::mutate_device("PATCH", device_id, "", Some(json!({ "alias": alias })))
+    }
+    fn deactivate_remote_control_device(&mut self, device_id: &str) -> Result<(), DaemonError> {
+        Self::mutate_device("POST", device_id, "/deactivate", Some(json!({})))
+    }
+    fn delete_remote_control_device(&mut self, device_id: &str) -> Result<(), DaemonError> {
+        Self::mutate_device("DELETE", device_id, "", None)
+    }
+}
+
 /// The `kimiDesktop` restore bridge; every member is optional in the TS.
 pub trait RemoteControlRestoreBridge {
     fn get_restore_state(&mut self) -> Option<Result<RemoteControlRestoreState, String>> {
@@ -106,6 +156,60 @@ pub trait RemoteControlRestoreBridge {
     fn on_restore_finished(&mut self, callback: Box<dyn FnMut()>) -> Option<Box<dyn FnOnce()>> {
         let _ = callback;
         None
+    }
+}
+
+pub struct DesktopRemoteControlRestoreBridge {
+    pub state_file: std::path::PathBuf,
+    listeners: std::rc::Rc<std::cell::RefCell<Vec<(u64, Box<dyn FnMut()>)>>>,
+    next_id: u64,
+}
+
+impl Default for DesktopRemoteControlRestoreBridge {
+    fn default() -> Self {
+        Self {
+            state_file: crate::apps::desktop::src::main::app::ui_state::default_ui_state_file(),
+            listeners: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+            next_id: 1,
+        }
+    }
+}
+
+impl DesktopRemoteControlRestoreBridge {
+    pub fn notify_restore_finished(&mut self) {
+        for (_, cb) in self.listeners.borrow_mut().iter_mut() {
+            cb();
+        }
+    }
+}
+
+impl RemoteControlRestoreBridge for DesktopRemoteControlRestoreBridge {
+    fn get_restore_state(&mut self) -> Option<Result<RemoteControlRestoreState, String>> {
+        let st = crate::apps::desktop::src::main::app::ui_state::get_remote_control_restore_state(&self.state_file);
+        Some(Ok(RemoteControlRestoreState {
+            restoreEnabled: st.restore_enabled,
+            previousEnabled: st.previous_enabled,
+        }))
+    }
+
+    fn set_restore_state(&mut self, patch: RemoteControlRestorePatch) -> Option<Result<(), String>> {
+        if let Some(enabled) = patch.restoreEnabled {
+            crate::apps::desktop::src::main::app::ui_state::set_remote_control_restore_enabled(enabled, &self.state_file);
+        }
+        if let Some(prev) = patch.previousEnabled {
+            crate::apps::desktop::src::main::app::ui_state::set_remote_control_previous_enabled(prev, &self.state_file);
+        }
+        Some(Ok(()))
+    }
+
+    fn on_restore_finished(&mut self, callback: Box<dyn FnMut()>) -> Option<Box<dyn FnOnce()>> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.listeners.borrow_mut().push((id, callback));
+        let listeners = self.listeners.clone();
+        Some(Box::new(move || {
+            listeners.borrow_mut().retain(|(existing, _)| *existing != id);
+        }))
     }
 }
 
@@ -945,6 +1049,7 @@ mod tests {
         let mut bridge = FakeBridge { shared: shared.clone(), state: None, set_error: None };
         let mut timers = Timers::default();
         let mut controller = RemoteControlController::new(&mut api, Some(&mut bridge));
+        controller.load_status(&mut timers);
         controller.deactivate_device("device-1", &mut timers).unwrap();
         assert_eq!(*shared.deactivated.borrow(), vec!["device-1"]);
         assert_eq!(*shared.patches.borrow(), vec![RemoteControlRestorePatch::previous_enabled(false)]);

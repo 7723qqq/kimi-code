@@ -235,6 +235,12 @@ pub fn catalogModelToRow(model: &Value) -> ModelRow {
         Some(Value::Array(arr)) => arr.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         _ => vec!["tool_use".to_string(), "thinking".to_string()],
     };
+    let support_efforts = match model.get("supportEfforts") {
+        Some(Value::Array(arr)) => arr.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        _ => Vec::new(),
+    };
+    let max_output_size = model.get("maxOutputSize").and_then(Value::as_f64);
+    let off_effort = model.get("offEffort").and_then(Value::as_str).map(str::to_string);
     ModelRow {
         model: model.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
         max_context_size: if max_ctx > 0.0 {
@@ -248,10 +254,213 @@ pub fn catalogModelToRow(model: &Value) -> ModelRow {
         },
         display_name: model.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
         capabilities,
-        support_efforts: Vec::new(),
+        support_efforts,
+        off_effort,
+        max_output_size,
         adaptive_thinking: Some(true),
         base_url: String::new(),
         ..ModelRow::default()
+    }
+}
+
+pub const MANAGED_MODEL_CAPABILITIES: &[&str] = &[
+    "image_in",
+    "video_in",
+    "dynamically_loaded_tools",
+];
+const THINKING_CAPABILITIES: &[&str] = &["thinking", "always_thinking"];
+
+/// TS `setManagedCapabilities`.
+pub fn setManagedCapabilities(
+    capabilities: &[String],
+    enabled: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let mut next: Vec<String> = capabilities
+        .iter()
+        .filter(|cap| !MANAGED_MODEL_CAPABILITIES.contains(&cap.as_str()) || enabled.contains(*cap))
+        .cloned()
+        .collect();
+    for &cap in MANAGED_MODEL_CAPABILITIES {
+        if enabled.contains(cap) && !next.iter().any(|c| c == cap) {
+            next.push(cap.to_string());
+        }
+    }
+    next
+}
+
+fn set_thinking_capability(
+    capabilities: &[String],
+    declared: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let Some(&thinking) = THINKING_CAPABILITIES.iter().find(|cap| declared.contains(**cap)) else {
+        return capabilities.to_vec();
+    };
+    let has_other = capabilities
+        .iter()
+        .any(|c| THINKING_CAPABILITIES.contains(&c.as_str()) && c != thinking);
+    if capabilities.iter().any(|c| c == thinking) && !has_other {
+        return capabilities.to_vec();
+    }
+    let mut next: Vec<String> = capabilities
+        .iter()
+        .filter(|c| !THINKING_CAPABILITIES.contains(&c.as_str()))
+        .cloned()
+        .collect();
+    next.push(thinking.to_string());
+    next
+}
+
+/// TS `normalizeEfforts`.
+pub fn normalizeEfforts(values: &[String]) -> Vec<String> {
+    let mut efforts = Vec::new();
+    for value in values {
+        for part in value.split([',', '，']) {
+            let effort = part.trim().to_lowercase();
+            if !effort.is_empty() && !efforts.iter().any(|e| e == &effort) {
+                efforts.push(effort);
+            }
+        }
+    }
+    efforts
+}
+
+/// TS `flattenCatalogModels`.
+pub fn flattenCatalogModels(providers: &[Value], preferred_provider_id: Option<&str>) -> Vec<Value> {
+    let mut out = Vec::new();
+    let collect = |match_preferred: bool, dst: &mut Vec<Value>| {
+        for provider in providers {
+            let id = provider.get("id").and_then(Value::as_str);
+            let is_pref = preferred_provider_id.is_some() && id == preferred_provider_id;
+            if is_pref != match_preferred {
+                continue;
+            }
+            if let Some(models) = provider.get("models").and_then(Value::as_array) {
+                dst.extend(models.iter().cloned());
+            }
+        }
+    };
+    collect(true, &mut out);
+    collect(false, &mut out);
+    out
+}
+
+fn model_id_tail(id: &str) -> &str {
+    id.rsplit('/').next().unwrap_or(id)
+}
+
+/// TS `findCatalogModel`.
+pub fn findCatalogModel(models: &[Value], id: &str) -> Option<Value> {
+    let key = id.trim().to_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    if let Some(exact) = models
+        .iter()
+        .find(|m| m.get("id").and_then(Value::as_str).map(|s| s.to_lowercase()) == Some(key.clone()))
+    {
+        return Some(exact.clone());
+    }
+    let tail = model_id_tail(&key);
+    models
+        .iter()
+        .find(|m| {
+            m.get("id")
+                .and_then(Value::as_str)
+                .map(|s| model_id_tail(&s.to_lowercase()).to_string())
+                .as_deref()
+                == Some(tail)
+        })
+        .cloned()
+}
+
+/// TS `applyCatalogDefaults`.
+pub fn applyCatalogDefaults(row: &ModelRow, model: &Value, apply_capabilities: bool) -> ModelRow {
+    let mut next = row.clone();
+    let max_ctx = model.get("maxContextSize").and_then(Value::as_f64).unwrap_or(0.0);
+    if row.max_context_size.trim().is_empty() && max_ctx > 0.0 {
+        next.max_context_size = if max_ctx.fract() == 0.0 {
+            format!("{}", max_ctx as i64)
+        } else {
+            max_ctx.to_string()
+        };
+    }
+    if row.max_output_size.is_none() {
+        next.max_output_size = model.get("maxOutputSize").and_then(Value::as_f64);
+    }
+    if row.support_efforts.is_empty() {
+        if let Some(arr) = model.get("supportEfforts").and_then(Value::as_array) {
+            next.support_efforts = arr.iter().filter_map(Value::as_str).map(str::to_string).collect();
+        }
+    }
+    if row.off_effort.is_none() {
+        next.off_effort = model.get("offEffort").and_then(Value::as_str).map(str::to_string);
+    }
+    if apply_capabilities {
+        let declared: std::collections::HashSet<String> = model
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        let managed = setManagedCapabilities(&row.capabilities, &declared);
+        next.capabilities = set_thinking_capability(&managed, &declared);
+    }
+    next
+}
+
+fn capabilities_for_row(row: &ModelRow) -> Vec<String> {
+    let mut capabilities = row.capabilities.clone();
+    if !row.support_efforts.is_empty()
+        && !capabilities.iter().any(|cap| cap == "thinking")
+        && !capabilities.iter().any(|cap| cap == "always_thinking")
+    {
+        capabilities.push("thinking".to_string());
+    }
+    capabilities
+}
+
+#[cfg(test)]
+mod provider_form_parity_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn normalizes_efforts_capabilities_and_catalog_defaults() {
+        assert_eq!(
+            normalizeEfforts(&["Low, High".into(), "high，medium".into()]),
+            vec!["low", "high", "medium"]
+        );
+        let mut enabled = std::collections::HashSet::new();
+        enabled.insert("image_in".to_string());
+        enabled.insert("always_thinking".to_string());
+        let row = ModelRow {
+            model: "k2".into(),
+            capabilities: vec!["tool_use".into(), "thinking".into(), "video_in".into()],
+            ..ModelRow::default()
+        };
+        let model = json!({
+            "id": "moonshot/k2",
+            "maxContextSize": 128000,
+            "maxOutputSize": 8192,
+            "supportEfforts": ["low", "high"],
+            "offEffort": "none",
+            "capabilities": ["image_in", "always_thinking"]
+        });
+        let applied = applyCatalogDefaults(&row, &model, true);
+        assert_eq!(applied.max_context_size, "128000");
+        assert_eq!(applied.max_output_size, Some(8192.0));
+        assert_eq!(applied.support_efforts, vec!["low", "high"]);
+        assert_eq!(applied.off_effort.as_deref(), Some("none"));
+        assert!(applied.capabilities.contains(&"image_in".to_string()));
+        assert!(!applied.capabilities.contains(&"video_in".to_string()));
+        assert!(applied.capabilities.contains(&"always_thinking".to_string()));
+        assert!(!applied.capabilities.contains(&"thinking".to_string()));
+
+        let providers = vec![
+            json!({ "id": "a", "models": [{ "id": "a/foo" }] }),
+            json!({ "id": "b", "models": [{ "id": "b/bar" }] }),
+        ];
+        let flat = flattenCatalogModels(&providers, Some("b"));
+        assert_eq!(flat[0]["id"], "b/bar");
+        assert_eq!(findCatalogModel(&flat, "foo").unwrap()["id"], "a/foo");
     }
 }
 

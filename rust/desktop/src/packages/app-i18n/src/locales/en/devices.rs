@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/devices.ts` (locale data, 26 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/devices.ts` (locale data, 27 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/devices.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "Remote Control devices",
   "subtitle": "Pick a device to continue",
   "refresh": "Refresh",
@@ -25,6 +25,7 @@ pub fn locale_tree() -> Value {
   "deviceCount": "{count}/{max} devices",
   "menuLabel": "Device actions",
   "rename": "Rename",
+  "renameFailed": "Rename failed. Please try again",
   "deactivate": "Take offline",
   "delete": "Delete",
   "renameTitle": "Rename device",
@@ -34,7 +35,7 @@ pub fn locale_tree() -> Value {
   "deleteTitle": "Delete {name}",
   "deleteHint": "Once deleted, the device is removed from the list until you turn Remote Control back on in Kimi Code on the host machine",
   "actionFailed": "Action failed. Check your connection and try again."
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -57,6 +58,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("deviceCount", "{count}/{max} devices"),
         ("menuLabel", "Device actions"),
         ("rename", "Rename"),
+        ("renameFailed", "Rename failed. Please try again"),
         ("deactivate", "Take offline"),
         ("delete", "Delete"),
         ("renameTitle", "Rename device"),

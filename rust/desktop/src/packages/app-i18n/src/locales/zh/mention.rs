@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/mention.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "searching": "搜索中…",
   "searchingFor": "正在搜索“{query}”…",
   "noMatch": "无匹配",
@@ -29,7 +29,7 @@ pub fn locale_tree() -> Value {
   "stateUploading": "准备中",
   "stateUploaded": "待发送",
   "stateUploadFailed": "准备失败"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

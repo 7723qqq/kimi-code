@@ -230,9 +230,9 @@ impl Desktop {
                         .w(px(560.))
                         .max_w(relative(0.92))
                         .max_h(relative(0.72))
-                        .rounded(px(12.))
-                        .bg(th.raised)
-                        .border(px(0.5))
+                        .rounded(px(18.))
+                        .bg(th.bg)
+                        .border(px(1.))
                         .border_color(th.line)
                         .shadow(vec![BoxShadow {
                             color: hsla(0.0, 0.0, 0.0, 0.08),
@@ -257,7 +257,7 @@ impl Desktop {
                                 .child(
                                     div()
                                         .rounded(px(8.))
-                                        .border(px(0.5))
+                                        .border(px(1.))
                                         .border_color(th.line_strong)
                                         .px(px(8.))
                                         .py(px(6.))
@@ -274,7 +274,7 @@ impl Desktop {
                             div()
                                 .px(px(16.))
                                 .py(px(8.))
-                                .border_t(px(0.5))
+                                .border_t(px(1.))
                                 .border_color(th.line)
                                 .child(
                                     div()
@@ -294,5 +294,78 @@ impl Desktop {
                 .into_any_element()
         };
         search_overlay
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchSessionsDialogState {
+    pub query: String,
+    pub selected_index: usize,
+    pub open: bool,
+    pub focused: bool,
+}
+
+pub fn clamp_index(len: usize, i: isize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    i.max(0).min((len - 1) as isize) as usize
+}
+
+pub fn scroll_selected_into_view(selected_index: usize, len: usize) -> Option<usize> {
+    (len > 0).then_some(clamp_index(len, selected_index as isize))
+}
+
+pub fn r#move(state: &mut SearchSessionsDialogState, len: usize, delta: isize) -> usize {
+    state.selected_index = clamp_index(len, state.selected_index as isize + delta);
+    state.selected_index
+}
+
+pub fn open_hit(state: &mut SearchSessionsDialogState, id: &str) -> String {
+    state.open = false;
+    id.to_string()
+}
+
+pub fn open_workspace_hit(state: &mut SearchSessionsDialogState, id: &str) -> String {
+    state.open = false;
+    id.to_string()
+}
+
+pub fn clear_query(state: &mut SearchSessionsDialogState) {
+    state.query.clear();
+    state.selected_index = 0;
+    state.focused = true;
+}
+
+pub fn open_selected<T: Clone>(state: &mut SearchSessionsDialogState, items: &[T]) -> Option<T> {
+    let item = items.get(state.selected_index).cloned()?;
+    state.open = false;
+    Some(item)
+}
+
+pub fn focus_input(state: &mut SearchSessionsDialogState) {
+    state.focused = true;
+}
+
+pub fn on_keydown(
+    state: &mut SearchSessionsDialogState,
+    len: usize,
+    key: &str,
+    is_ime: bool,
+) -> Option<&'static str> {
+    if is_ime {
+        return (key == "Escape").then_some("stop-propagation");
+    }
+    match key {
+        "ArrowDown" => {
+            r#move(state, len, 1);
+            Some("move")
+        }
+        "ArrowUp" => {
+            r#move(state, len, -1);
+            Some("move")
+        }
+        "Enter" => Some("open-selected"),
+        _ => None,
     }
 }

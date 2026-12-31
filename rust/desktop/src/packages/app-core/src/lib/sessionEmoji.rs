@@ -107,6 +107,10 @@ pub fn apply_session_emoji(title: &str, emoji: Option<&str>) -> String {
     }
 }
 
+fn graphemes(title: &str) -> Vec<&str> {
+    title.char_indices().map(|(i, ch)| &title[i..i + ch.len_utf8()]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -70,6 +70,13 @@ impl SessionLifecycle {
     }
 }
 
+pub fn set_session_lifecycle_handlers(
+    state: &mut SessionLifecycle,
+    handlers: Option<Box<dyn SessionLifecycleHandler>>,
+) {
+    state.set_handlers(handlers);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

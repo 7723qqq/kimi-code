@@ -78,3 +78,7 @@ pub fn permissions_self_checks() -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn install_permission_handler(permission: &str, web_contents_url: &str, is_main_frame: bool, requesting_url: &str) -> bool {
+    permission_granted(permission, web_contents_url, is_main_frame, requesting_url)
+}

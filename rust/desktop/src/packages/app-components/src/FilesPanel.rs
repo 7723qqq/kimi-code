@@ -13,8 +13,181 @@ use crate::prelude::*;
 use crate::prelude::*;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use crate::packages::app_components::src::FileTreeSidebarFrame::{FileTreeSidebarFrameState, TREE_WIDTH_KEY};
+
+#[derive(Clone, Debug)]
+struct FilesPanelContext {
+    owner: String,
+    path: PathBuf,
+    directory: bool,
+    deleted: bool,
+    position: Point<Pixels>,
+}
+
+#[derive(Clone, Copy)]
+struct FileTreeResize {
+    start_x: f32,
+    start_width: f64,
+    reverse: bool,
+}
+
+#[derive(Default)]
+struct FilesPanelUi {
+    owner: String,
+    bounds: Bounds<Pixels>,
+    context: Option<FilesPanelContext>,
+    position_open: bool,
+    initialized: bool,
+    tree: FileTreeSidebarFrameState,
+    tree_resize: Option<FileTreeResize>,
+    tree_resize_focus: Option<FocusHandle>,
+}
+
+impl FilesPanelUi {
+    fn sync_owner(&mut self, owner: &str) {
+        if self.owner != owner {
+            self.owner = owner.to_string();
+            self.context = None;
+            self.position_open = false;
+            self.tree_resize = None;
+        }
+    }
+
+    fn resize_tree(&mut self, x: f32) -> bool {
+        let Some(drag) = self.tree_resize else { return false; };
+        let delta = f64::from(x - drag.start_x) * if drag.reverse { -1. } else { 1. };
+        self.tree.set_width(drag.start_width + delta);
+        true
+    }
+
+    fn context_for(&self, owner: &str) -> Option<FilesPanelContext> {
+        self.context.as_ref().filter(|target| target.owner == owner).cloned()
+    }
+}
+
+thread_local! {
+    static FILES_PANEL_UI: std::cell::RefCell<FilesPanelUi> = std::cell::RefCell::new(FilesPanelUi::default());
+}
+
+fn files_context_actions(directory: bool, deleted: bool) -> Vec<(&'static str, &'static str)> {
+    let mut actions = Vec::new();
+    if !deleted {
+        if !directory { actions.push(("preview", "filePreview.preview")); }
+        actions.push(("open", "filePreview.openInEditor"));
+        actions.push(("reveal", "filePreview.reveal"));
+        actions.push(("quote", "selection.addToChat"));
+    }
+    actions.push(("copy", "fileTree.copyPath"));
+    actions
+}
+
+fn files_context_command(owner: &str, path: &str, action: &str) -> Option<UiCmd> {
+    if owner.is_empty() { return None; }
+    match action {
+        "open" => Some(UiCmd::FsOpen(owner.to_string(), path.to_string())),
+        "reveal" => Some(UiCmd::FsReveal(owner.to_string(), path.to_string())),
+        _ => None,
+    }
+}
 
 impl Desktop {
+    pub(crate) fn files_tree_resize_move(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let resizing = FILES_PANEL_UI.with(|state| state.borrow_mut().resize_tree(f32::from(position.x)));
+        if resizing { cx.notify(); }
+        resizing
+    }
+
+    pub(crate) fn files_tree_resize_finish(&mut self, cx: &mut Context<Self>) {
+        let width = FILES_PANEL_UI.with(|state| {
+            let mut state = state.borrow_mut();
+            state.tree_resize.take().map(|_| state.tree.width)
+        });
+        if let Some(width) = width {
+            self.tm_write_pref(TREE_WIDTH_KEY, json!(width));
+            cx.notify();
+        }
+    }
+
+    fn files_context_action(&mut self, target: &FilesPanelContext, action: &str, cx: &mut Context<Self>) {
+        FILES_PANEL_UI.with(|state| state.borrow_mut().context = None);
+        if self.selected.clone().unwrap_or_default() != target.owner
+            || !files_context_actions(target.directory, target.deleted).iter().any(|(id, _)| *id == action) { return; }
+        let path = target.path.to_string_lossy().replace('\\', "/");
+        match action {
+            "preview" => self.select_preview(target.path.clone()),
+            "open" | "reveal" => {
+                if let Some(command) = files_context_command(&target.owner, &path, action) {
+                    let _ = self.cmd_tx.send(command);
+                } else {
+                    let path = if action == "reveal" { target.path.parent().unwrap_or(&target.path) } else { &target.path };
+                    open_local_path(&path.to_string_lossy());
+                }
+            }
+            "quote" => {
+                let current = self.input.read(cx).value().to_string();
+                let separator = if current.is_empty() || current.ends_with(char::is_whitespace) { "" } else { " " };
+                self.input_refill_pending = Some(format!("{current}{separator}{} ", serialize_path_mention(&path, target.directory)));
+            }
+            "copy" => {
+                let absolute = crate::packages::app_components::src::chat::fileContextMenu::lexical_absolute(&path, &self.session_workspace_root());
+                cx.write_to_clipboard(ClipboardItem::new_string(absolute));
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn files_context_menu_el(&self, th: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (target, bounds) = FILES_PANEL_UI.with(|state| {
+            let state = state.borrow();
+            (state.context_for(self.selected.as_deref().unwrap_or("")), state.bounds)
+        });
+        let target = target?;
+        let actions = files_context_actions(target.directory, target.deleted);
+        let height = actions.len() as f32 * 30. + 12.;
+        let left = f32::from(target.position.x - bounds.left()).clamp(4., (f32::from(bounds.size.width) - 232.).max(4.));
+        let top = f32::from(target.position.y - bounds.top()).clamp(4., (f32::from(bounds.size.height) - height).max(4.));
+        let mut menu = div().id("files-context-menu").role(Role::Menu).absolute().left(px(left)).top(px(top))
+            .w(px(228.)).rounded(px(8.)).bg(th.bg).border(px(1.)).border_color(th.line).shadow_lg()
+            .p(px(4.)).flex().flex_col()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|_this, _, _, cx| {
+                FILES_PANEL_UI.with(|state| state.borrow_mut().context = None);
+                cx.notify();
+            }));
+        for (action, key) in actions {
+            let target = target.clone();
+            menu = menu.child(div().id(SharedString::from(format!("files-context-{action}"))).role(Role::MenuItem)
+                .h(px(30.)).px(px(8.)).rounded(px(5.)).cursor_pointer().hover(|row| row.bg(th.hover))
+                .text_size(px(12.)).text_color(th.text).child(t(self.locale(), key))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.files_context_action(&target, action, cx);
+                })));
+        }
+        Some(gpui_kit::deferred(menu).into_any_element())
+    }
+
+    pub fn pick_tree_root(&mut self, root: PathBuf) {
+        self.files_root = Some(root);
+    }
+
+    pub fn restore_preview(&mut self, key: Option<&str>) {
+        let Some(key) = key else { return };
+        if let Some((path, kind)) = self.preview_memory.get(key).cloned() {
+            self.preview_path = Some(path);
+            self.preview_kind = Some(kind);
+        }
+    }
+
+    pub fn on_select_file(&mut self, path: PathBuf) {
+        self.select_preview(path);
+    }
+
+    pub fn on_open_file(&mut self, target: PathBuf) {
+        self.select_preview(target);
+    }
+
     pub fn session_files_root(&self) -> Option<PathBuf> {
         let sel = self.selected.as_ref()?;
         let row = self.sessions.iter().find(|s| &s.id == sel);
@@ -131,7 +304,20 @@ impl Desktop {
         self.files_expanded.insert(path);
     }
 
-    pub fn panel_files_page(&self, th: Theme, base: &TextStyle, cx: &mut Context<Self>) -> AnyElement {
+    pub fn panel_files_page(&mut self, th: Theme, base: &TextStyle, cx: &mut Context<Self>) -> AnyElement {
+        let owner = self.selected.clone().unwrap_or_default();
+        FILES_PANEL_UI.with(|state| {
+            let mut state = state.borrow_mut();
+            if !state.initialized {
+                let prefs = read_local_json_for_init();
+                crate::packages::app_components::src::composables::useFileTreePosition::init_file_tree_position(prefs.get("fileTreePosition").and_then(Value::as_str));
+                let width = prefs.get(TREE_WIDTH_KEY).and_then(|value| value.as_f64().or_else(|| value.as_str().and_then(|value| value.parse().ok())));
+                if let Some(width) = width.filter(|width| width.is_finite()) { state.tree.set_width(width); }
+                state.initialized = true;
+            }
+            if state.tree_resize_focus.is_none() { state.tree_resize_focus = Some(cx.focus_handle()); }
+            state.sync_owner(&owner);
+        });
         let rows = if self.files_search_hits.is_empty() && self.files_grep_hits.is_empty() {
             self.files_visible_rows()
         } else {
@@ -148,18 +334,33 @@ impl Desktop {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .px(px(6.))
-                    .py(px(4.))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .bg(th.sidebar_bg)
+                    .border(px(1.))
+                    .border_color(th.line)
                     .child(
                         div()
                             .id("files-search-mode")
                             .flex_none()
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(px(4.))
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(7.))
+                            .border(px(1.))
                             .cursor_pointer()
                             .text_size(px(11.))
-                            .text_color(th.muted)
+                            .when(grep_mode_now, |d| {
+                                d.bg(th.accent_soft)
+                                    .border_color(th.accent)
+                                    .text_color(th.accent)
+                            })
+                            .when(!grep_mode_now, |d| {
+                                d.bg(th.bg)
+                                    .border_color(th.line)
+                                    .text_color(th.muted)
+                                    .hover(|d| d.bg(th.hover))
+                            })
                             .child(mode_label)
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -172,11 +373,12 @@ impl Desktop {
                     .child(
                         div()
                             .flex_1()
-                            .rounded(px(6.))
-                            .border(px(0.5))
-                            .border_color(th.line_strong)
-                            .px(px(6.))
-                            .py(px(2.))
+                            .rounded(px(8.))
+                            .bg(th.bg)
+                            .border(px(1.))
+                            .border_color(th.line)
+                            .px(px(8.))
+                            .py(px(3.))
                             .child(
                                 Textarea::new(&self.files_search_in)
                                     .appearance(false)
@@ -188,9 +390,12 @@ impl Desktop {
                         div()
                             .id("files-refresh")
                             .flex_none()
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(px(4.))
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(7.))
+                            .bg(th.bg)
+                            .border(px(1.))
+                            .border_color(th.line)
                             .cursor_pointer()
                             .text_size(px(11.))
                             .text_color(th.muted)
@@ -220,12 +425,23 @@ impl Desktop {
                         div()
                             .id("files-mkdir-toggle")
                             .flex_none()
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(px(4.))
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(7.))
+                            .border(px(1.))
                             .cursor_pointer()
                             .text_size(px(11.))
-                            .text_color(th.muted)
+                            .when(self.files_mkdir_open, |d| {
+                                d.bg(th.accent_soft)
+                                    .border_color(th.accent)
+                                    .text_color(th.accent)
+                            })
+                            .when(!self.files_mkdir_open, |d| {
+                                d.bg(th.bg)
+                                    .border_color(th.line)
+                                    .text_color(th.muted)
+                                    .hover(|d| d.bg(th.hover))
+                            })
                             .child("新建目录")
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -243,16 +459,21 @@ impl Desktop {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .px(px(6.))
-                        .py(px(2.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(8.))
+                        .bg(th.sidebar_bg)
+                        .border(px(1.))
+                        .border_color(th.line)
                         .child(
                             div()
                                 .flex_1()
-                                .rounded(px(6.))
-                                .border(px(0.5))
-                                .border_color(th.line_strong)
-                                .px(px(6.))
-                                .py(px(2.))
+                                .rounded(px(8.))
+                                .bg(th.bg)
+                                .border(px(1.))
+                                .border_color(th.line)
+                                .px(px(8.))
+                                .py(px(3.))
                                 .child(
                                     Textarea::new(&self.files_mkdir_in)
                                         .appearance(false)
@@ -266,7 +487,11 @@ impl Desktop {
                                 .flex_none()
                                 .px(px(8.))
                                 .py(px(3.))
-                                .rounded(px(6.))
+                                .rounded(px(7.))
+                                .bg(th.bg)
+                                .border(px(1.))
+                                .border_color(th.line)
+                                .hover(|d| d.bg(th.hover))
                                 .cursor_pointer()
                                 .text_size(px(12.))
                                 .text_color(th.text)
@@ -295,8 +520,10 @@ impl Desktop {
                 tree_col = tree_col.child(
                     div()
                         .id("files-search-hit")
-                        .px(px(12.))
-                        .py(px(3.))
+                        .mx(px(4.))
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(7.))
                         .cursor_pointer()
                         .hover(|d| d.bg(th.hover))
                         .child(
@@ -307,11 +534,8 @@ impl Desktop {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _ev, _w, cx| {
-                                if let Some(sid) = hit_sid.clone() {
-                                    let _ = this.cmd_tx.send(UiCmd::FsRead(sid, hit_path.clone()));
-                                }
-                                this.preview_path = Some(PathBuf::from(hit_path.clone()));
+                            cx.listener(move |this, _ev, window, cx| {
+                                this.open_file_or_native_local_html(PathBuf::from(hit_path.clone()), window, cx);
                                 cx.notify();
                             }),
                         ),
@@ -323,8 +547,10 @@ impl Desktop {
                 tree_col = tree_col.child(
                     div()
                         .id("files-grep-hit")
-                        .px(px(12.))
-                        .py(px(3.))
+                        .mx(px(4.))
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(7.))
                         .cursor_pointer()
                         .hover(|d| d.bg(th.hover))
                         .child(
@@ -347,8 +573,18 @@ impl Desktop {
             }
         }
         for (ix, (depth, entry)) in rows.iter().enumerate() {
-            let is_sel = self.preview_path.as_ref() == Some(&entry.path);
-            let glyph = if entry.is_dir {
+            let entry_path_str = entry.path.to_string_lossy();
+            let preview_str = self.preview_path.as_ref().map(|p| p.to_string_lossy());
+            let is_sel = crate::packages::app_components::src::FileTree::is_selected_path(
+                &entry_path_str,
+                preview_str.as_deref(),
+                cfg!(target_os = "windows"),
+            );
+            let is_dir = crate::packages::app_components::src::FileTree::is_directory_entry(
+                if entry.is_dir { "directory" } else { "file" },
+                entry.is_dir,
+            );
+            let glyph = if is_dir {
                 if self.files_expanded.contains(&entry.path) {
                     "▾"
                 } else {
@@ -358,7 +594,8 @@ impl Desktop {
                 "·"
             };
             let path_c = entry.path.clone();
-            let is_dir = entry.is_dir;
+            let context_path = entry.path.clone();
+            let context_deleted = entry.git_status.as_deref() == Some("deleted");
             let indent = 6.0 + (*depth as f32) * 16.0;
             let git_dot: Option<&str> = entry.git_status.as_deref().map(|st| match st {
                 "modified" => "●",
@@ -371,23 +608,24 @@ impl Desktop {
             });
             let mut row = div()
                 .id(("file-row", ix))
-                .h(px(24.))
+                .mx(px(4.))
+                .h(px(28.))
                 .flex()
                 .items_center()
                 .gap(px(4.))
                 .pl(px(indent))
-                .pr(px(6.))
-                .rounded(px(6.))
+                .pr(px(8.))
+                .rounded(px(7.))
                 .cursor_pointer()
-                .hover(|d| d.bg(th.hover))
-                .when(is_sel, |d| d.bg(th.selected_soft))
+                .when(is_sel, |d| d.bg(th.accent_soft))
+                .when(!is_sel, |d| d.hover(|d| d.bg(th.hover)))
                 .child(
                     div()
                         .w(px(14.))
                         .flex_none()
                         .text_center()
                         .text_size(px(12.))
-                        .text_color(th.muted)
+                        .text_color(if is_sel { th.accent } else { th.muted })
                         .child(glyph),
                 )
                 .when(git_dot.is_some(), |d| {
@@ -408,7 +646,7 @@ impl Desktop {
                             div()
                                 .whitespace_nowrap()
                                 .text_size(px(13.))
-                                .text_color(th.text)
+                                .text_color(if is_sel { th.accent } else { th.text })
                                 .child(entry.name.clone()),
                         ),
                 );
@@ -418,17 +656,29 @@ impl Desktop {
                     if is_dir {
                         this.toggle_file_dir(path_c.clone());
                     } else {
-                        this.select_preview(path_c.clone());
+                        this.open_file_or_native_local_html(path_c.clone(), _w, cx);
                     }
                     cx.notify();
                 }),
-            );
+            ).on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                FILES_PANEL_UI.with(|state| {
+                    let mut state = state.borrow_mut();
+                    state.position_open = false;
+                    state.context = Some(FilesPanelContext {
+                        owner: this.selected.clone().unwrap_or_default(), path: context_path.clone(),
+                        directory: is_dir, deleted: context_deleted, position: ev.position,
+                    });
+                });
+                window.focus(&this.root_focus, cx);
+                cx.notify();
+            }));
             tree_col = tree_col.child(row);
         }
         let tree = div()
-            .h(relative(0.45))
-            .flex_none()
-            .border_b(px(0.5))
+            .flex_1()
+            .min_h_0()
+            .border_b(px(1.))
             .border_color(th.line)
             .child(
                 div()
@@ -439,277 +689,140 @@ impl Desktop {
                     .track_scroll(&self.files_scroll)
                     .child(tree_col),
             );
-        let mut prev_col = div().flex().flex_col().gap(px(8.)).px(px(12.)).py(px(10.));
-        if let Some(path) = &self.preview_path {
-            prev_col = prev_col.child(
-                div().flex().flex_col().gap(px(2.)).child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(th.text)
-                        .child(path_basename(&path.to_string_lossy())),
-                ).child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(th.faint)
-                        .child(path.to_string_lossy().into_owned()),
-                ),
-            );
-        }
-        if let Some((shown, total)) = self.preview_truncated {
-            prev_col = prev_col.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(th.muted)
-                    .child(tr_fmt_named(self.locale(), "已显示 {shown} / 共 {total} 字节", &[("shown", (shown).to_string()), ("total", (total).to_string())])),
-            );
-        }
-        match &self.preview_kind {
-            None => {
-                prev_col = prev_col.child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(th.muted)
-                        .child(if self.files_root.is_some() {
-                            "点击文件查看预览"
-                        } else {
-                            "选择会话后查看文件"
-                        }),
-                );
-            }
-            Some(PreviewKind::Markdown(text)) => {
-                for block in markdown_blocks(text, th, base) {
-                    prev_col = prev_col.child(block);
-                }
-            }
-            Some(PreviewKind::Text(text)) => {
-                prev_col = prev_col.child(
-                    div()
-                        .text_size(px(12.5))
-                        .line_height(px(18.))
-                        .font_family(code_font_name())
-                        .text_color(th.text)
-                        .child(text.clone()),
-                );
-            }
-            Some(PreviewKind::Binary) => {
-                prev_col = prev_col.child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(th.muted)
-                        .child(t(self.locale(), "hdr.binary")),
-                );
-            }
-            Some(PreviewKind::Image(size)) => {
-                match &self.preview_path {
-                    Some(pp) => {
-                        prev_col = prev_col.child(
-                            div()
-                                .child(
-                                    img(pp.clone())
-                                        .max_w(px(600.))
-                                        .max_h(px(600.))
-                                        .rounded(px(8.)),
-                                ),
-                        );
-                    }
-                    None => {
-                        prev_col = prev_col.child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(th.muted)
-                                .child(tr_fmt_named(self.locale(), "图片文件 · {size} 字节", &[("size", (size).to_string())])),
-                        );
-                    }
-                }
-            }
-            Some(PreviewKind::Json(text)) => {
-                prev_col = prev_col.child(
-                    div()
-                        .text_size(px(12.5))
-                        .line_height(px(18.))
-                        .font_family(code_font_name())
-                        .text_color(th.text)
-                        .child(text.clone()),
-                );
-            }
-            Some(PreviewKind::Csv(text)) => {
-                for (rix, cline) in text.lines().take(200).enumerate() {
-                    let mut crow = div()
-                        .flex()
-                        .flex_row()
-                        .gap_2()
-                        .text_size(px(12.))
-                        .font_family(code_font_name())
-                        .when(rix == 0, |d| d.font_weight(FontWeight::BOLD));
-                    for cell in cline.split(',') {
-                        crow = crow.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(th.text)
-                                .child(cell.to_string()),
-                        );
-                    }
-                    prev_col = prev_col.child(crow);
-                }
-            }
-            Some(PreviewKind::Html(text)) => {
-                prev_col = prev_col
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(th.muted)
-                            .child("HTML 源码（用「打开」在外部浏览器预览渲染）"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .line_height(px(18.))
-                            .font_family(code_font_name())
-                            .text_color(th.text)
-                            .child(text.clone()),
-                    );
-            }
-            Some(PreviewKind::Pdf) => {
-                prev_col = prev_col.child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(th.muted)
-                        .child(t(self.locale(), "hdr.pdf")),
-                );
-            }
-            Some(PreviewKind::ImageFile(p)) => {
-                prev_col = prev_col.child(
-                    div()
-                        .child(img(p.clone()).max_w(px(600.)).max_h(px(600.)).rounded(px(8.))),
-                );
-            }
-            Some(PreviewKind::Error(e)) => {
-                prev_col = prev_col.child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(th.danger)
-                        .child(e.clone()),
-                );
-            }
-        }
-        if let Some(preview_p) = self.preview_path.clone() {
-            let sid_b = self.selected.clone().unwrap_or_default();
-            let path_b = preview_p.to_string_lossy().replace('\\', "/");
-            let mut btn_row = div().flex().items_center().gap_1().px(px(10.)).pt(px(6.));
-            let p1 = path_b.clone();
-            let s1 = sid_b.clone();
-            btn_row = btn_row.child(
-                div()
-                    .id("file-fullscreen-btn")
-                    .px(px(8.))
-                    .py(px(3.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .text_size(px(12.))
-                    .text_color(th.text)
-                    .child("全屏打开")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _ev, _w, cx| {
-                            let _ = (s1.clone(), p1.clone());
-                            this.open_panel_file(std::path::PathBuf::from(p1.clone()), cx);
-                            cx.notify();
-                        }),
-                    ),
-            );
-            if !sid_b.is_empty() {
-                let p2 = path_b.clone();
-                let s2 = sid_b.clone();
-                btn_row = btn_row.child(
-                    div()
-                        .id("file-open-btn")
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .text_size(px(12.))
-                        .text_color(th.text)
-                        .child("打开")
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _ev, _w, cx| {
-                                let _ = this.cmd_tx.send(UiCmd::FsOpen(s2.clone(), p2.clone()));
-                                cx.notify();
-                            }),
-                        ),
-                );
-                let p3 = path_b.clone();
-                let s3 = sid_b.clone();
-                btn_row = btn_row.child(
-                    div()
-                        .id("file-reveal-btn")
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .text_size(px(12.))
-                        .text_color(th.text)
-                        .child("定位")
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _ev, _w, cx| {
-                                let _ = this.cmd_tx.send(UiCmd::FsReveal(s3.clone(), p3.clone()));
-                                cx.notify();
-                            }),
-                        ),
-                );
-            }
-            {
-                let quote_path = path_b.clone();
-                btn_row = btn_row.child(
-                    div()
-                        .id("file-quote-btn")
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded(px(4.))
-                        .cursor_pointer()
-                        .text_size(px(12.))
-                        .text_color(th.text)
-                        .child("引用")
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _ev, _w, cx| {
-                                let cur = this.input.read(cx).value().to_string();
-                                let sep = if cur.is_empty() || cur.ends_with(|c: char| c.is_whitespace()) {
-                                    ""
-                                } else {
-                                    " "
-                                };
-                                this.input_refill_pending = Some(format!(
-                                    "{cur}{sep}{} ",
-                                    serialize_path_mention(&quote_path, false)
-                                ));
-                                cx.notify();
-                            }),
-                        ),
-                );
-            }
-            prev_col = prev_col.child(btn_row);
-        }
         let preview = div()
-            .id("files-preview-scroll")
+            .id("files-preview")
             .flex_1()
+            .min_w_0()
             .min_h_0()
-            .overflow_y_scroll()
-            .scrollbar_width(px(SCROLLBAR_W))
-            .track_scroll(&self.preview_scroll)
-            .child(prev_col);
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(tree)
-            .child(preview)
-            .into_any_element()
+            .h_full()
+            .child(self.panel_file_page(th, base, cx));
+        let tree_root = self.session_workspace_root();
+        let position = crate::packages::app_components::src::composables::useFileTreePosition::current_file_tree_position();
+        let position_open = FILES_PANEL_UI.with(|state| state.borrow().position_open);
+        let mut position_control = div().id("files-position-control").relative().child(div().id("files-position-trigger")
+            .px(px(6.)).py(px(3.)).rounded(px(5.)).cursor_pointer().text_size(px(12.)).text_color(th.muted)
+            .child(t(self.locale(), "fileTree.positionTitle"))
+            .on_mouse_down(MouseButton::Left, cx.listener(|_this, _, _, cx| {
+                cx.stop_propagation();
+                FILES_PANEL_UI.with(|state| {
+                    let mut state = state.borrow_mut();
+                    state.position_open = !state.position_open;
+                    state.context = None;
+                });
+                cx.notify();
+            })));
+        if position_open {
+            let mut menu = div().id("files-position-menu").absolute().top(px(28.)).right_0().w(px(140.))
+                .p(px(4.)).rounded(px(7.)).bg(th.bg).border(px(1.)).border_color(th.line).shadow_lg()
+                .flex().flex_col();
+            for next in ["left", "right"] {
+                menu = menu.child(div().id(SharedString::from(format!("files-position-{next}")))
+                    .px(px(8.)).py(px(4.)).rounded(px(5.)).cursor_pointer().hover(|row| row.bg(th.hover))
+                    .text_size(px(12.)).text_color(if next == position { th.accent } else { th.text })
+                    .child(t(self.locale(), if next == "left" { "fileTree.positionLeft" } else { "fileTree.positionRight" }))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let result = crate::packages::app_components::src::composables::useFileTreePosition::set_file_tree_position(next, &mut |_, value| {
+                            let mut prefs = read_local_json_for_init();
+                            if !prefs.is_object() { prefs = json!({}); }
+                            prefs["fileTreePosition"] = json!(value);
+                            if let Err(error) = write_json_atomic(&kimi_home().join("desktop-prefs.json"), &prefs) { this.status = error; }
+                        });
+                        if let Err(error) = result { this.status = error; }
+                        FILES_PANEL_UI.with(|state| state.borrow_mut().position_open = false);
+                        cx.notify();
+                    })));
+            }
+            position_control = position_control.child(gpui_kit::deferred(menu));
+        }
+        let position_control = position_control.on_mouse_up_out(MouseButton::Left, cx.listener(|_this, _, _, cx| {
+            FILES_PANEL_UI.with(|state| state.borrow_mut().position_open = false);
+            cx.notify();
+        }));
+        let tree_header = div().flex().items_center().justify_between().gap_1().px(px(6.)).py(px(4.))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(th.text).child(path_basename(&tree_root)))
+            .child(position_control);
+        let sidebar_body = div().h_full().min_h_0().flex().flex_col().bg(th.sidebar_bg).child(tree_header).child(tree);
+        let (tree_width, tree_dragging, tree_focus) = FILES_PANEL_UI.with(|state| {
+            let state = state.borrow();
+            (state.tree.width, state.tree_resize.is_some(), state.tree_resize_focus.clone().unwrap())
+        });
+        let mut framed = crate::packages::app_components::src::FileTreeSidebarFrame::file_tree_sidebar_frame_el(
+            tree_width, sidebar_body.into_any_element(), th,
+        );
+        if self.preview_path.is_some() {
+            let reverse = crate::packages::app_components::src::FileTreeSidebarFrame::is_reversed_resize(&position);
+            let resize = div().id("file-tree-resize").role(Role::Splitter)
+                .aria_label(t(self.locale(), "fileTree.resize"))
+                .aria_orientation(Orientation::Vertical)
+                .aria_numeric_value(tree_width)
+                .aria_min_numeric_value(crate::packages::app_components::src::FileTreeSidebarFrame::MIN_WIDTH)
+                .aria_max_numeric_value(crate::packages::app_components::src::FileTreeSidebarFrame::MAX_WIDTH)
+                .track_focus(&tree_focus).tab_stop(true).absolute().top_0().bottom_0().w(px(5.))
+                .when(reverse, |handle| handle.left(px(-2.)))
+                .when(!reverse, |handle| handle.right(px(-2.)))
+                .cursor_col_resize().bg(if tree_dragging { th.accent } else { hsla(0., 0., 0., 0.) })
+                .hover(|handle| handle.bg(th.selected))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |_this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let focus = FILES_PANEL_UI.with(|state| {
+                        let mut state = state.borrow_mut();
+                        state.tree_resize = Some(FileTreeResize { start_x: f32::from(event.position.x), start_width: state.tree.width, reverse });
+                        state.tree_resize_focus.clone()
+                    });
+                    if let Some(focus) = focus { window.focus(&focus, cx); }
+                    cx.notify();
+                }))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    let key = match event.keystroke.key.to_ascii_lowercase().as_str() {
+                        "left" | "arrowleft" => "ArrowLeft",
+                        "right" | "arrowright" => "ArrowRight",
+                        _ => return,
+                    };
+                    let width = FILES_PANEL_UI.with(|state| {
+                        let mut state = state.borrow_mut();
+                        let next = crate::packages::app_components::src::ResizeHandle::next_width_for_key(
+                            state.tree.width, state.tree.min_width, state.tree.max_width, reverse, key, event.keystroke.modifiers.shift,
+                        )?;
+                        state.tree.set_width(next);
+                        Some(state.tree.width)
+                    });
+                    if let Some(width) = width {
+                        this.tm_write_pref(TREE_WIDTH_KEY, json!(width));
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        cx.notify();
+                    }
+                }));
+            framed = framed.child(gpui_kit::deferred(resize));
+        }
+        let preview = preview.on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+            let Some(path) = this.preview_path.clone() else { return; };
+            cx.stop_propagation();
+            FILES_PANEL_UI.with(|state| state.borrow_mut().context = Some(FilesPanelContext {
+                owner: this.selected.clone().unwrap_or_default(), path, directory: false, deleted: false, position: ev.position,
+            }));
+            window.focus(&this.root_focus, cx);
+            cx.notify();
+        }));
+        let mut panel = div().id("files-panel").relative().flex().flex_1().min_h_0().w_full()
+            .on_key_down(cx.listener(|_this, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") {
+                    FILES_PANEL_UI.with(|state| { let mut state = state.borrow_mut(); state.context = None; state.position_open = false; });
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .child(canvas(|bounds, _, _| { FILES_PANEL_UI.with(|state| state.borrow_mut().bounds = bounds); }, |_, (), _, _| {}).absolute().inset_0());
+        if self.preview_path.is_none() {
+            panel = panel.flex_col().child(framed.w_full().flex_1());
+        } else if position == "left" {
+            panel = panel.flex_row().child(framed).child(preview);
+        } else {
+            panel = panel.flex_row().child(preview).child(framed);
+        }
+        if let Some(menu) = self.files_context_menu_el(th, cx) { panel = panel.child(menu); }
+        panel.into_any_element()
     }
 }
 
@@ -889,4 +1002,43 @@ pub fn snapshot_term_rows(term: &Term<TermEventProxy>, dark: bool) -> Vec<Termin
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod files_panel_ui_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn files_panel_context_is_closed_until_requested_and_clears_with_owner() {
+        let mut state = FilesPanelUi::default();
+        state.sync_owner("first");
+        assert!(state.context_for("first").is_none());
+        state.context = Some(FilesPanelContext {
+            owner: "first".into(), path: PathBuf::from("src/main.rs"), directory: false,
+            deleted: false, position: point(px(20.), px(30.)),
+        });
+        assert!(state.context_for("first").is_some());
+        assert!(state.context_for("other").is_none());
+        state.position_open = true;
+        state.sync_owner("other");
+        assert!(state.context.is_none());
+        assert!(!state.position_open);
+    }
+
+    #[core::prelude::v1::test]
+    fn files_panel_context_actions_follow_file_directory_and_deleted_state() {
+        let ids = |directory, deleted| files_context_actions(directory, deleted).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(ids(false, false), vec!["preview", "open", "reveal", "quote", "copy"]);
+        assert_eq!(ids(true, false), vec!["open", "reveal", "quote", "copy"]);
+        assert_eq!(ids(false, true), vec!["copy"]);
+        assert_eq!(ids(true, true), vec!["copy"]);
+    }
+
+    #[core::prelude::v1::test]
+    fn files_panel_context_routes_open_and_reveal_to_captured_session() {
+        assert!(matches!(files_context_command("remote-session", "src/main.rs", "open"), Some(UiCmd::FsOpen(owner, path)) if owner == "remote-session" && path == "src/main.rs"));
+        assert!(matches!(files_context_command("remote-session", "src/main.rs", "reveal"), Some(UiCmd::FsReveal(owner, path)) if owner == "remote-session" && path == "src/main.rs"));
+        assert!(files_context_command("", "src/main.rs", "open").is_none());
+        assert!(files_context_command("session", "src/main.rs", "delete").is_none());
+    }
 }

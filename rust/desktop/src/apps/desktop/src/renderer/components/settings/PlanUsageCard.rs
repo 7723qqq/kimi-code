@@ -9,6 +9,23 @@ use crate::packages::app_core::src::lib::plan_usage::{
 use serde_json::Map;
 
 impl Desktop {
+    pub fn load<T>(&mut self, fetch: impl FnOnce() -> T) -> T {
+        fetch()
+    }
+
+    pub fn money(cents: f64, currency: &str) -> String {
+        let (symbol, number) = crate::packages::app_core::src::lib::plan_usage::moneyParts(cents, currency);
+        format!("{symbol}{number}")
+    }
+
+    pub fn reset_hint(reset_at: Option<&str>, locale: Locale) -> String {
+        let Some(reset_at) = reset_at else {
+            return String::new();
+        };
+        let tr = Self::plan_usage_translator(locale);
+        formatResetAt(reset_at, &tr)
+    }
+
     fn plan_usage_translator(locale: Locale) -> impl Fn(&str, Option<&Map<String, Value>>) -> String {
         move |key: &str, params: Option<&Map<String, Value>>| -> String {
             let mut out = t(locale, key).to_string();
@@ -47,9 +64,9 @@ impl Desktop {
             .px(px(12.))
             .py(px(10.))
             .rounded(px(8.))
-            .border(px(0.5))
+            .border(px(1.))
             .border_color(th.line)
-            .bg(th.raised)
+            .bg(th.sidebar_bg)
             .child(
                 div()
                     .flex_1()
@@ -76,8 +93,8 @@ impl Desktop {
                     .flex_none()
                     .px(px(10.))
                     .py(px(5.))
-                    .rounded(px(6.))
-                    .border(px(0.5))
+                    .rounded(px(7.))
+                    .border(px(1.))
                     .border_color(th.line)
                     .cursor_pointer()
                     .text_size(px(12.))

@@ -21,3 +21,29 @@ pub use super::session_tasks::*;
 pub use super::browser_panel_state::*;
 pub use super::row_memo::*;
 pub use super::workspace_folders::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::types::*",
+    "super::apply_record_diff::*",
+    "super::collect_turn_images::*",
+    "super::conversationToTurns::*",
+    "super::diff_full_texts::*",
+    "super::diff_lines::*",
+    "super::toolCalls::*",
+    "super::mcp_auth_card::*",
+    "super::task_notification::*",
+    "super::notice_format::*",
+    "super::parse_diff::*",
+    "super::swarm_card_rows::*",
+    "super::swarm_groups::*",
+    "super::tool_diff::*",
+    "super::session_tasks::*",
+    "super::browser_panel_state::*",
+    "super::row_memo::*",
+    "super::workspace_folders::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

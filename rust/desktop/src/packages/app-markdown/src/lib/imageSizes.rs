@@ -60,6 +60,10 @@ impl MarkdownImageSizes {
     }
 }
 
+pub fn create_markdown_image_sizes() -> MarkdownImageSizes {
+    MarkdownImageSizes::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

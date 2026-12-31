@@ -97,6 +97,14 @@ pub trait FileContextMenuDom {
     fn node_has_deleted_ancestor(&self, node: u64) -> bool;
 }
 
+#[derive(Default)]
+pub struct EmptyFileContextMenuDom;
+
+impl FileContextMenuDom for EmptyFileContextMenuDom {
+    fn file_menu_target(&self, _node: u64) -> Option<FileMenuTarget> { None }
+    fn node_has_deleted_ancestor(&self, _node: u64) -> bool { false }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContextMenuEvent {
     pub target: Option<u64>,

@@ -17,8 +17,9 @@ use std::rc::Rc;
 use crate::prelude::*;
 
 use crate::apps::desktop::src::main::browser::browser_local_file::resolve_local_html_file_url;
+use crate::apps::desktop::src::main::browser::browser_overlay_preload::as_model_select_menu_payload;
 use crate::apps::desktop::src::main::browser::browser_session_store::{sessions_to_value, BrowserSessionStore};
-use crate::apps::desktop::src::shared::browser::BROWSER_STATE_URL_MAX;
+use crate::apps::desktop::src::shared::browser::{as_browser_favicon, BROWSER_STATE_URL_MAX};
 use crate::apps::desktop::src::shared::browser_annotation::browser_validators as annotation_validators;
 use crate::apps::desktop::src::shared::browser_control::is_browser_control_config;
 use crate::apps::desktop::src::shared::browser_overlay::is_browser_request_id;
@@ -250,6 +251,148 @@ pub trait BrowserIpcHost {
     fn submit_browser_overlay_form(&mut self, sender_id: &str, action: &Value);
     fn dismiss_browser_overlay(&mut self, sender_id: &str, request: &Value);
     fn focus_browser_overlay(&mut self, sender_id: &str);
+}
+
+#[derive(Default)]
+pub struct DesktopBrowserIpcHost {
+    pub local_pages_extra: Option<Rc<RefCell<LocalPagesPolicy>>>,
+    pub local_pages_policy: Option<Rc<RefCell<LocalPagesPolicy>>>,
+    pub session_store: Option<Rc<RefCell<BrowserSessionStore>>>,
+    pub renderer_messages: Vec<(String, Value)>,
+}
+
+impl BrowserIpcHost for DesktopBrowserIpcHost {
+    fn is_main_renderer_sender(&self, _sender_id: &str) -> bool { true }
+    fn is_packaged(&self) -> bool { !cfg!(debug_assertions) }
+    fn env(&self, key: &str) -> Option<String> { std::env::var(key).ok() }
+    fn exec_path(&self) -> String {
+        std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default()
+    }
+    fn platform(&self) -> String { std::env::consts::OS.to_string() }
+    fn user_data_path(&self) -> String {
+        crate::apps::desktop::src::main::app::ui_state::default_ui_state_file()
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default()
+    }
+    fn terminal_generation(&self) -> u64 { 0 }
+    fn browser_generation(&self, _browser_id: &str) -> Option<u64> { None }
+    fn main_window(&self) -> Option<BrowserWindowInfo> { None }
+    fn focus_main_window_contents(&mut self) {}
+    fn is_zh_locale(&self) -> bool {
+        crate::apps::desktop::src::main::app::ui_state::initial_locale().as_str().starts_with("zh")
+    }
+    fn show_open_dialog(&mut self, _options: &Value, _parent: bool) -> BrowserOpenDialogResult {
+        BrowserOpenDialogResult::default()
+    }
+    fn show_message_box(&mut self, _options: &Value) -> i64 { 0 }
+    fn shell(&mut self, _request: &ShellRequest) {}
+    fn set_local_pages_extra_privileges(&mut self, read: Rc<RefCell<LocalPagesPolicy>>) {
+        self.local_pages_extra = Some(read);
+    }
+    fn set_local_pages_policy(&mut self, policy: Rc<RefCell<LocalPagesPolicy>>) {
+        self.local_pages_policy = Some(policy);
+    }
+    fn set_browser_page_persistence(&mut self, store: Rc<RefCell<BrowserSessionStore>>) {
+        self.session_store = Some(store);
+    }
+    fn suspend_browser(&mut self, _browser_id: &str) {}
+    fn restore_browser(&mut self, _browser_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn browser_tab_command(&mut self, _request: &BrowserTabCommand) -> Result<Value, String> { Ok(Value::Null) }
+    fn clone_browser(&mut self, _source_id: &str, _target_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn take_local_link_grant(&mut self, _address: &str) -> bool { false }
+    fn open_browser_local_file(&mut self, _browser_id: &str, _url: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn get_browser_state(&mut self, _browser_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn navigate_browser(&mut self, _browser_id: &str, _address: &str, _local_file: bool) -> Result<Value, String> { Ok(Value::Null) }
+    fn browser_go_back(&mut self, _browser_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn browser_go_forward(&mut self, _browser_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn browser_reload(&mut self, _browser_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn browser_find(&mut self, _browser_id: &str, _text: &str, _forward: bool, _find_next: bool) {}
+    fn browser_stop_find(&mut self, _browser_id: &str) {}
+    fn browser_print(&mut self, _browser_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn update_browser_focus_emulation(&mut self, _browser_id: &str, _enabled: bool) -> Result<Value, String> { Ok(Value::Null) }
+    fn browser_zoom(&mut self, _browser_id: &str, _action: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn toggle_browser_device_mode(&mut self, _browser_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn update_browser_device_mode(&mut self, _browser_id: &str, _request: &Value) -> Result<Value, String> { Ok(Value::Null) }
+    fn set_browser_occluded(&mut self, _browser_id: &str, _occluded: bool) {}
+    fn set_browser_visible(&mut self, _browser_id: &str, _visible: bool) {}
+    fn set_browser_bounds(&mut self, _browser_id: &str, _bounds: &BrowserBounds) {}
+    fn capture_browser_screenshot(&mut self, _browser_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn close_browser(&mut self, _browser_id: &str) {}
+    fn clear_browser_data(&mut self, _browser_id: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn clear_browser_site_data(&mut self, _origin: &str) -> Result<Value, String> { Ok(Value::Null) }
+    fn browser_ids_for_site(&self, _origin: &str) -> Vec<String> { Vec::new() }
+    fn take_over_browser(&mut self, _browser_id: &str) {}
+    fn take_over_all_browsers(&mut self) {}
+    fn take_over_closed_browser(&mut self, _browser_id: &str) {}
+    fn set_browser_controls(&mut self, _config: &Value) {}
+    fn mark_browser_control_ready(&mut self, _sender_id: &str) {}
+    fn handle_browser_control_takeover(&mut self, _sender_id: &str, _payload: &Value) {}
+    fn handle_browser_control_download(&mut self, _sender_id: &str, _payload: &Value) {}
+    fn get_browser_permission_requests(&mut self) -> Value { json!([]) }
+    fn resolve_browser_permission_request(&mut self, _decision: &Value) -> bool { false }
+    fn list_browser_dialogs(&mut self) -> Value { json!([]) }
+    fn respond_browser_dialog(&mut self, _dialog_id: &str, _response: Value, _by: &str) -> String { "not_found".to_string() }
+    fn get_browser_sites(&mut self) -> Value { json!([]) }
+    fn get_browser_site(&mut self, _origin: &str) -> Value { Value::Null }
+    fn update_browser_site_permission(&mut self, _origin: &str, _permission: &str, _setting: &str) -> Value { Value::Null }
+    fn update_browser_site_autoplay(&mut self, _origin: &str, _setting: &str) -> Value { Value::Null }
+    fn update_browser_site_sound(&mut self, _origin: &str, _setting: &str) -> Value { Value::Null }
+    fn get_browser_system_permission_denials(&mut self) -> Value { json!([]) }
+    fn open_browser_system_permission_settings(&mut self, _permission: &str) {}
+    fn update_browser_preferences(&mut self, _patch: &Value) -> Value { Value::Null }
+    fn get_browser_data(&mut self) -> Value { Value::Null }
+    fn set_browser_agent_download_directory(&mut self, _directory: &str) -> Value { Value::Null }
+    fn check_browser_downloads_access(&mut self) -> Value { Value::Null }
+    fn forget_browser_site_visits(&mut self) {}
+    fn clear_browser_history(&mut self) -> Value { Value::Null }
+    fn clear_browser_downloads(&mut self) -> Value { Value::Null }
+    fn read_browser_downloads(&mut self) -> Value { json!([]) }
+    fn get_browser_download_items(&mut self) -> Value { json!([]) }
+    fn remove_browser_download(&mut self, _download_id: &str) -> Value { Value::Null }
+    fn control_browser_download(&mut self, _id: &str, _action: &str) -> Value { Value::Null }
+    fn open_browser_download(&mut self, _id: &str, _action: &str, _strings: DownloadDialogStrings) -> Value { Value::Null }
+    fn retry_browser_view_download(&mut self, _download_id: &str) -> Value { Value::Null }
+    fn on_browser_downloads_changed(&mut self, _listener: Box<dyn Fn()>) {}
+    fn send_to_renderer(&mut self, channel: &str, payload: Value) {
+        self.renderer_messages.push((channel.to_string(), payload));
+    }
+    fn downloads_watcher_contents(&mut self, _sender_id: &str) -> Option<&mut dyn BrowserContents> { None }
+    fn set_browser_agent_control(&mut self, _enabled: bool) {}
+    fn set_browser_subagent_control(&mut self, _enabled: bool) {}
+    fn apply_default_browser_zoom(&mut self, _factor: f64) {}
+    fn apply_browser_user_agent_preference(&mut self) {}
+    fn apply_browser_autoplay_policy(&mut self) {}
+    fn apply_browser_sound(&mut self) {}
+    fn track_desktop_event(&mut self, event: &str, properties: Value) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(event, properties);
+    }
+    fn pick_browser_annotation(&mut self, _browser_id: &str, _options: &BrowserAnnotationPickOptions) -> Value { Value::Null }
+    fn cancel_browser_annotation_pick(&mut self, _browser_id: &str) {}
+    fn complete_browser_annotation_capture(&mut self, _id: &str, _action: &str) -> Value { Value::Null }
+    fn collect_browser_annotation_assets(&mut self, _retained: &[String]) {}
+    fn read_browser_annotation_asset(&mut self, _reference_id: &str) -> Value { Value::Null }
+    fn show_browser_annotation(&mut self, _id: &str, _ordinal: i64, _locate: bool) -> Value { Value::Null }
+    fn hide_browser_annotation(&mut self, _reference_id: &str) {}
+    fn read_browser_receipt(&mut self, _session_id: &str, _receipt_id: &str) -> Value { Value::Null }
+    fn delete_browser_receipts(&mut self, _session_id: &str) -> Value { Value::Null }
+    fn copy_browser_receipts(&mut self, _source_id: &str, _target_id: &str) -> Value { Value::Null }
+    fn handle_browser_ui_response(&mut self, _sender_id: &str, _payload: &Value) {}
+    fn is_browser_overlay_sender(&self, _sender_id: &str) -> bool { false }
+    fn open_browser_overlay_menu(&mut self, _request: &Value) {}
+    fn open_browser_overlay_dialog(&mut self, _request: &Value) {}
+    fn close_browser_overlay_menu(&mut self, _menu_id: &str) {}
+    fn close_browser_overlay_dialog(&mut self, _dialog_id: &str, _reason: &str) {}
+    fn request_browser_overlay_dialog_dismiss(&mut self, _dialog_id: &str) {}
+    fn request_browser_overlay_host_confirm(&mut self, _sender_id: &str, _request_id: f64) {}
+    fn resolve_browser_overlay_host_confirm(&mut self, _result: &Value) {}
+    fn mark_browser_overlay_ready(&mut self, _sender_id: &str) {}
+    fn show_browser_overlay_rendered(&mut self, _sender_id: &str, _rendered: &Value) {}
+    fn mark_browser_overlay_hidden(&mut self, _sender_id: &str, _hidden: &Value) {}
+    fn activate_browser_overlay_item(&mut self, _sender_id: &str, _request: &Value) {}
+    fn submit_browser_overlay_form(&mut self, _sender_id: &str, _action: &Value) {}
+    fn dismiss_browser_overlay(&mut self, _sender_id: &str, _request: &Value) {}
+    fn focus_browser_overlay(&mut self, _sender_id: &str) {}
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -531,15 +674,6 @@ pub fn is_local_file_url(value: &str) -> bool {
     }
 }
 
-/// `asBrowserId`: a browser schema id, else null.
-pub fn as_browser_id(value: &Value) -> Option<String> {
-    if is_browser_schema_id(value) {
-        value.as_str().map(str::to_string)
-    } else {
-        None
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BrowserFindRequest {
     pub browser_id: String,
@@ -709,27 +843,6 @@ pub fn parse_browser_bounds_request(value: &Value) -> Option<BrowserBoundsReques
     }
     let bounds = as_browser_bounds(record.get("bounds")?)?;
     Some(BrowserBoundsRequest { browser_id: browser_id.as_str()?.to_string(), bounds })
-}
-
-/// `isBrowserTabCommand`: closed object with a browser id and a known action.
-pub fn is_browser_tab_command(value: &Value) -> bool {
-    let Some(record) = value.as_object() else {
-        return false;
-    };
-    if record.len() != 2 {
-        return false;
-    }
-    let Some(browser_id) = record.get("browserId") else {
-        return false;
-    };
-    if !is_browser_schema_id(browser_id) {
-        return false;
-    }
-    record
-        .get("action")
-        .and_then(Value::as_str)
-        .map(|action| BROWSER_TAB_COMMAND_ACTIONS.contains(&action))
-        .unwrap_or(false)
 }
 
 pub fn as_browser_tab_command(value: &Value) -> Option<BrowserTabCommand> {
@@ -918,6 +1031,11 @@ pub fn as_browser_overlay_menu_request(value: &Value) -> Option<Value> {
             _ => return None,
         }),
     };
+    for key in ["autoWidth", "preserveFocus", "submitOnCtrlEnter", "refresh"] {
+        if let Some(flag) = record.get(key) {
+            flag.as_bool()?;
+        }
+    }
     let offset = match record.get("offset") {
         None => None,
         Some(item) => {
@@ -987,16 +1105,22 @@ pub fn as_browser_overlay_menu_request(value: &Value) -> Option<Value> {
             return None;
         }
     }
-    let model_menu = record.get("modelMenu").cloned();
+    let model_menu = match record.get("modelMenu") {
+        None => None,
+        Some(model_menu) => Some(as_model_select_menu_payload(model_menu)?),
+    };
+    let mut projected_items = Vec::with_capacity(items.len());
     let mut ids = std::collections::HashSet::new();
     for item in items {
-        for id in overlay_item_ids(item)? {
+        let projected = as_browser_overlay_menu_item(item)?;
+        for id in overlay_item_ids(&projected)? {
             if !ids.insert(id) {
                 return None;
             }
         }
+        projected_items.push(projected);
     }
-    let all_separators = items
+    let all_separators = projected_items
         .iter()
         .all(|item| item.get("kind").and_then(Value::as_str) == Some("separator"));
     if model_menu.is_none() && all_separators {
@@ -1005,10 +1129,10 @@ pub fn as_browser_overlay_menu_request(value: &Value) -> Option<Value> {
     let mut out = serde_json::Map::new();
     out.insert("menuId".into(), record["menuId"].clone());
     out.insert("anchor".into(), browser_bounds_to_json(&anchor));
-    out.insert("items".into(), Value::Array(items.clone()));
+    out.insert("items".into(), Value::Array(projected_items));
     out.insert("placement".into(), json!(placement.unwrap_or_else(|| "bottom-end".to_string())));
-    out.insert("offset".into(), json!(offset.unwrap_or(4.0).round()));
-    out.insert("width".into(), json!(width.unwrap_or(220.0).round()));
+    out.insert("offset".into(), json!(overlay_js_round(offset.unwrap_or(4.0))));
+    out.insert("width".into(), json!(overlay_js_round(width.unwrap_or(220.0))));
     if let Some(model_menu) = model_menu {
         out.insert("modelMenu".into(), model_menu);
     }
@@ -1037,6 +1161,274 @@ pub fn as_browser_overlay_menu_request(value: &Value) -> Option<Value> {
         if !query.is_empty() {
             out.insert("query".into(), json!(query));
         }
+    }
+    Some(Value::Object(out))
+}
+
+/// `Math.round` for the numeric fields of the menu request.
+fn overlay_js_round(value: f64) -> f64 {
+    let floor = value.floor();
+    if value - floor >= 0.5 {
+        floor + 1.0
+    } else {
+        floor
+    }
+}
+
+/// `Id` as an owned string (`1..=128` of `[A-Za-z0-9:_.-]`).
+fn overlay_id_value(value: &Value) -> Option<String> {
+    is_browser_overlay_id(value).then(|| value.as_str().unwrap_or_default().to_string())
+}
+
+/// `IconName`: `1..=64` of `[A-Za-z0-9:_.-]`.
+fn overlay_icon_value(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    let units = text.encode_utf16().count();
+    if !(1..=64).contains(&units) {
+        return None;
+    }
+    if !text
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, ':' | '_' | '.' | '-'))
+    {
+        return None;
+    }
+    Some(text.to_string())
+}
+
+/// `Label`: `1..=256`.
+fn overlay_label_value(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    let units = text.encode_utf16().count();
+    (1..=256).contains(&units).then(|| text.to_string())
+}
+
+fn overlay_str_max(value: &Value, max: usize) -> Option<String> {
+    let text = value.as_str()?;
+    (text.encode_utf16().count() <= max).then(|| text.to_string())
+}
+
+fn overlay_str_len(value: &Value, min: usize, max: usize) -> Option<String> {
+    let text = value.as_str()?;
+    let units = text.encode_utf16().count();
+    (min..=max).contains(&units).then(|| text.to_string())
+}
+
+fn overlay_nonneg_int(value: &Value) -> Option<Value> {
+    let number = value.as_f64()?;
+    if !number.is_finite() || number < 0.0 || number.fract() != 0.0 || number > 9_007_199_254_740_991.0 {
+        return None;
+    }
+    if number <= i64::MAX as f64 {
+        Some(json!(number as i64))
+    } else {
+        Some(json!(number as u64))
+    }
+}
+
+/// `asMenuItem` of `shared/browser-overlay.ts`: validate one `MenuItem` union
+/// branch and project it onto the schema keys, normalizing choices options and
+/// notice, zoom flags, and item shortcut/favicon/flags/actions/progress.
+pub fn as_browser_overlay_menu_item(value: &Value) -> Option<Value> {
+    let record = value.as_object()?;
+    let kind = record.get("kind")?.as_str()?;
+    let mut out = serde_json::Map::new();
+    match kind {
+        "separator" => {
+            out.insert("kind".into(), json!("separator"));
+        }
+        "section" | "note" => {
+            out.insert("kind".into(), json!(kind));
+            out.insert("id".into(), Value::String(overlay_id_value(record.get("id")?)?));
+            out.insert("label".into(), Value::String(overlay_str_max(record.get("label")?, 1024)?));
+            if let Some(size) = record.get("size") {
+                if size.as_str()? != "xs" {
+                    return None;
+                }
+                out.insert("size".into(), json!("xs"));
+            }
+        }
+        "choices" => {
+            out.insert("kind".into(), json!("choices"));
+            out.insert("id".into(), Value::String(overlay_id_value(record.get("id")?)?));
+            out.insert("label".into(), Value::String(overlay_str_max(record.get("label")?, 1024)?));
+            if let Some(icon) = record.get("icon") {
+                out.insert("icon".into(), Value::String(overlay_icon_value(icon)?));
+            }
+            let value = record.get("value")?.as_str()?.to_string();
+            let options = record.get("options")?.as_array()?;
+            if options.is_empty() || options.len() > 8 {
+                return None;
+            }
+            let mut option_ids = std::collections::HashSet::new();
+            let mut projected = Vec::with_capacity(options.len());
+            for option in options {
+                let option = option.as_object()?;
+                let id = overlay_id_value(option.get("id")?)?;
+                let label = overlay_str_max(option.get("label")?, 256)?;
+                if !option_ids.insert(id.clone()) {
+                    return None;
+                }
+                projected.push(json!({ "id": id, "label": label }));
+            }
+            if !value.is_empty() && !option_ids.contains(&value) {
+                return None;
+            }
+            out.insert("value".into(), Value::String(value));
+            out.insert("options".into(), Value::Array(projected));
+            if let Some(disabled) = record.get("disabled") {
+                if disabled.as_bool()? {
+                    out.insert("disabled".into(), json!(true));
+                }
+            }
+            if let Some(notice) = record.get("notice") {
+                let notice = notice.as_object()?;
+                let message = overlay_str_max(notice.get("message")?, 256)?;
+                let link_label = overlay_str_max(notice.get("linkLabel")?, 64)?;
+                let action = overlay_id_value(notice.get("action")?)?;
+                out.insert(
+                    "notice".into(),
+                    json!({ "message": message, "linkLabel": link_label, "action": action }),
+                );
+            }
+        }
+        "zoom" => {
+            out.insert("kind".into(), json!("zoom"));
+            out.insert("id".into(), Value::String(overlay_id_value(record.get("id")?)?));
+            out.insert("label".into(), Value::String(overlay_label_value(record.get("label")?)?));
+            if let Some(icon) = record.get("icon") {
+                out.insert("icon".into(), Value::String(overlay_icon_value(icon)?));
+            }
+            out.insert("value".into(), Value::String(overlay_label_value(record.get("value")?)?));
+            out.insert("decreaseAction".into(), Value::String(overlay_id_value(record.get("decreaseAction")?)?));
+            out.insert("decreaseLabel".into(), Value::String(overlay_label_value(record.get("decreaseLabel")?)?));
+            out.insert("increaseAction".into(), Value::String(overlay_id_value(record.get("increaseAction")?)?));
+            out.insert("increaseLabel".into(), Value::String(overlay_label_value(record.get("increaseLabel")?)?));
+            out.insert("resetAction".into(), Value::String(overlay_id_value(record.get("resetAction")?)?));
+            out.insert("resetLabel".into(), Value::String(overlay_label_value(record.get("resetLabel")?)?));
+            for key in ["decreaseDisabled", "increaseDisabled", "resetDisabled"] {
+                if let Some(flag) = record.get(key) {
+                    if flag.as_bool()? {
+                        out.insert(key.into(), json!(true));
+                    }
+                }
+            }
+        }
+        "item" => {
+            out.insert("kind".into(), json!("item"));
+            out.insert("id".into(), Value::String(overlay_id_value(record.get("id")?)?));
+            out.insert("label".into(), Value::String(overlay_label_value(record.get("label")?)?));
+            if let Some(icon) = record.get("icon") {
+                out.insert("icon".into(), Value::String(overlay_icon_value(icon)?));
+            }
+            if let Some(favicon) = record.get("favicon") {
+                as_browser_favicon(favicon)?;
+                out.insert("favicon".into(), favicon.clone());
+            }
+            if let Some(shortcut) = record.get("shortcut") {
+                let list = shortcut.as_array()?;
+                if list.len() > 8 {
+                    return None;
+                }
+                let mut projected = Vec::with_capacity(list.len());
+                for entry in list {
+                    projected.push(Value::String(overlay_str_len(entry, 1, 24)?));
+                }
+                out.insert("shortcut".into(), Value::Array(projected));
+            }
+            for key in ["disabled", "selected", "danger", "starred", "keepOpen"] {
+                if let Some(flag) = record.get(key) {
+                    let flag = flag.as_bool()?;
+                    if key == "selected" || flag {
+                        out.insert(key.into(), json!(flag));
+                    }
+                }
+            }
+            for key in ["labelRanges", "descriptionRanges"] {
+                if let Some(ranges) = record.get(key) {
+                    let list = ranges.as_array()?;
+                    if list.len() > 64 {
+                        return None;
+                    }
+                    let mut projected = Vec::with_capacity(list.len());
+                    for range in list {
+                        let range = range.as_object()?;
+                        if range.len() != 2 {
+                            return None;
+                        }
+                        let start = overlay_nonneg_int(range.get("start")?)?;
+                        let end = overlay_nonneg_int(range.get("end")?)?;
+                        projected.push(json!({ "start": start, "end": end }));
+                    }
+                    out.insert(key.into(), Value::Array(projected));
+                }
+            }
+            if let Some(metrics) = record.get("metrics") {
+                let list = metrics.as_array()?;
+                if list.len() > 4 {
+                    return None;
+                }
+                for metric in list {
+                    let metric = metric.as_object()?;
+                    overlay_label_value(metric.get("label")?)?;
+                    overlay_label_value(metric.get("value")?)?;
+                }
+                out.insert("metrics".into(), metrics.clone());
+            }
+            if let Some(description) = record.get("description") {
+                out.insert("description".into(), Value::String(overlay_str_max(description, 1024)?));
+            }
+            if let Some(detail) = record.get("detail") {
+                out.insert("detail".into(), Value::String(overlay_str_max(detail, 1024)?));
+            }
+            if let Some(tone) = record.get("tone") {
+                let tone = tone.as_str()?;
+                if !matches!(tone, "warning" | "danger") {
+                    return None;
+                }
+                out.insert("tone".into(), json!(tone));
+            }
+            if let Some(actions) = record.get("actions") {
+                let list = actions.as_array()?;
+                if list.len() > 4 {
+                    return None;
+                }
+                let mut projected = Vec::with_capacity(list.len());
+                for action in list {
+                    let action = action.as_object()?;
+                    let mut entry = serde_json::Map::new();
+                    entry.insert("id".into(), Value::String(overlay_id_value(action.get("id")?)?));
+                    entry.insert("label".into(), Value::String(overlay_label_value(action.get("label")?)?));
+                    entry.insert("icon".into(), Value::String(overlay_icon_value(action.get("icon")?)?));
+                    if let Some(keep_open) = action.get("keepOpen") {
+                        if keep_open.as_bool()? {
+                            entry.insert("keepOpen".into(), json!(true));
+                        }
+                    }
+                    projected.push(Value::Object(entry));
+                }
+                out.insert("actions".into(), Value::Array(projected));
+            }
+            if let Some(progress) = record.get("progress") {
+                let progress = progress.as_object()?;
+                let mut entry = serde_json::Map::new();
+                entry.insert("label".into(), Value::String(overlay_label_value(progress.get("label")?)?));
+                if let Some(value) = progress.get("value") {
+                    let value = value.as_f64()?;
+                    if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                        return None;
+                    }
+                    entry.insert("value".into(), json!(value));
+                }
+                if let Some(paused) = progress.get("paused") {
+                    if paused.as_bool()? {
+                        entry.insert("paused".into(), json!(true));
+                    }
+                }
+                out.insert("progress".into(), Value::Object(entry));
+            }
+        }
+        _ => return None,
     }
     Some(Value::Object(out))
 }

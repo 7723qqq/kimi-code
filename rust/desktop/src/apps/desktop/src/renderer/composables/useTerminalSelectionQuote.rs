@@ -23,6 +23,47 @@ pub trait XtermSelectionSource {
     fn on_selection_change(&mut self, listener: SelectionChangeListener) -> Box<dyn FnOnce() + 'static>;
 }
 
+pub struct DesktopXtermSelectionSource {
+    selection: String,
+    listeners: std::rc::Rc<std::cell::RefCell<Vec<(u64, SelectionChangeListener)>>>,
+    next_id: u64,
+}
+
+impl Default for DesktopXtermSelectionSource {
+    fn default() -> Self {
+        Self {
+            selection: String::new(),
+            listeners: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+            next_id: 1,
+        }
+    }
+}
+
+impl DesktopXtermSelectionSource {
+    pub fn set_selection(&mut self, text: impl Into<String>) {
+        self.selection = text.into();
+        let has = !self.selection.is_empty();
+        for (_, listener) in self.listeners.borrow_mut().iter_mut() {
+            listener(has);
+        }
+    }
+}
+
+impl XtermSelectionSource for DesktopXtermSelectionSource {
+    fn get_selection(&self) -> String { self.selection.clone() }
+    fn has_selection(&self) -> bool { !self.selection.is_empty() }
+    fn clear_selection(&mut self) { self.set_selection(""); }
+    fn on_selection_change(&mut self, listener: SelectionChangeListener) -> Box<dyn FnOnce() + 'static> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.listeners.borrow_mut().push((id, listener));
+        let listeners = self.listeners.clone();
+        Box::new(move || {
+            listeners.borrow_mut().retain(|(existing, _)| *existing != id);
+        })
+    }
+}
+
 pub struct TerminalSelectionQuoteOptions {
     pub on_action: Box<dyn FnMut(SelectionActionPayload) + 'static>,
 }
@@ -200,6 +241,17 @@ pub fn use_terminal_selection_quote(options: TerminalSelectionQuoteOptions) -> T
 
 pub fn useTerminalSelectionQuote(options: TerminalSelectionQuoteOptions) -> TerminalSelectionQuote {
     use_terminal_selection_quote(options)
+}
+
+fn on_doc_pointer_up(pointer_down: &mut bool, button: i64, x: f64, y: f64) -> Option<(f64, f64)> {
+    if !*pointer_down {
+        return None;
+    }
+    *pointer_down = false;
+    if button != 0 {
+        return None;
+    }
+    Some((x, y))
 }
 
 #[cfg(test)]

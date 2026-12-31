@@ -13,3 +13,21 @@ pub use super::useIsDark::*;
 pub use super::useLocalFonts::*;
 pub use super::useSidebarTabs::*;
 pub use super::useSessionMentions::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::useAppearance::*",
+    "super::use_context_inspector::*",
+    "super::default_font_families::*",
+    "super::load_bundled_fonts::*",
+    "super::use_font_prefs::*",
+    "super::useHostProfile::*",
+    "super::useIsDark::*",
+    "super::useLocalFonts::*",
+    "super::useSidebarTabs::*",
+    "super::useSessionMentions::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

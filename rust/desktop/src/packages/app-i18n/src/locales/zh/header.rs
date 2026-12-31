@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/header.ts` (locale data, 39 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/header.ts` (locale data, 40 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/header.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "openInEditor": "在编辑器中打开",
   "openInEditorShort": "打开",
   "openInApp": "用 {app} 打开",
@@ -46,8 +46,9 @@ pub fn locale_tree() -> Value {
   "sessionInfoLoading": "加载中",
   "sessionInfoOpenedTabs": "已打开标签页",
   "sessionInfoAvailableTabs": "可打开",
-  "sessionInfoMore": "查看更多（{count}）"
-}"###).unwrap_or(Value::Null)
+  "sessionInfoMore": "查看更多（{count}）",
+  "debugContextMenu": "显示隐藏上下文"
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -92,5 +93,6 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("sessionInfoOpenedTabs", "已打开标签页"),
         ("sessionInfoAvailableTabs", "可打开"),
         ("sessionInfoMore", "查看更多（{count}）"),
+        ("debugContextMenu", "显示隐藏上下文"),
     ]
 }

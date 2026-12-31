@@ -7,3 +7,15 @@ pub use super::fakeKimiWebApi::*;
 pub use super::workspaceRig::*;
 pub use super::worktreeFixtures::*;
 pub use super::worktreeManageFixtures::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::fakeKimiWebApi::*",
+    "super::workspaceRig::*",
+    "super::worktreeFixtures::*",
+    "super::worktreeManageFixtures::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

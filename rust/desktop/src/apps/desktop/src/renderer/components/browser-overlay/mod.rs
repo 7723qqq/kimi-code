@@ -4,6 +4,7 @@ pub mod AnnotationDetails;
 pub mod AnnotationScroll;
 pub mod AnnotationSection;
 pub mod BrowserOverlayConfirmHost;
+pub mod BrowserOverlayHostConfirm;
 pub mod BrowserOverlayMenuEntry;
 pub mod BrowserOverlayNotice;
 pub mod BrowserOverlayZoomItem;

@@ -96,6 +96,7 @@ impl Desktop {
 
     pub fn dismiss_warning(&mut self, key: &str) {
         self.warning_notices.retain(|w| w.key != key);
+        warnings_store().lock().unwrap_or_else(|error| error.into_inner()).dismiss_warning(key);
     }
 
     pub fn push_config_warnings(&mut self, list: &[(Option<String>, String)]) {
@@ -213,4 +214,273 @@ pub fn is_error_warning_text(text: &str, error_label: &str) -> bool {
         i += 1;
     }
     false
+}
+
+
+use crate::packages::app_core::src::api::types::AppNoticeDetail;
+use crate::packages::app_i18n::src::i18n::{t, Locale};
+
+#[derive(Clone)]
+pub struct WarningsStoreState {
+    pub warnings: Vec<WarningNotice>,
+    pending_notices: Vec<WarningNotice>,
+    shown_session_warning_keys: std::collections::HashMap<String, std::collections::HashSet<String>>,
+}
+
+impl Default for WarningsStoreState {
+    fn default() -> Self {
+        Self { warnings: Vec::new(), pending_notices: Vec::new(), shown_session_warning_keys: Default::default() }
+    }
+}
+
+impl WarningsStoreState {
+    pub fn has_session_warning_shown(&self, session_id: &str, key: &str) -> bool {
+        self.shown_session_warning_keys.get(session_id).is_some_and(|keys| keys.contains(key))
+    }
+
+    pub fn mark_session_warning_shown(&mut self, session_id: &str, key: &str) {
+        self.shown_session_warning_keys.entry(session_id.to_string()).or_default().insert(key.to_string());
+    }
+
+    pub fn forget_session_warnings(&mut self, session_id: &str) { self.shown_session_warning_keys.remove(session_id); }
+
+    pub fn set_warnings(&mut self, notices: Vec<WarningNotice>) {
+        self.warnings = notices;
+        if self.warnings.len() > MAX_WARNINGS {
+            let drain = self.warnings.len() - MAX_WARNINGS;
+            self.warnings.drain(0..drain);
+        }
+        self.pending_notices = self.warnings.clone();
+    }
+
+    pub fn push_warning(&mut self, notice: WarningNotice) {
+        if self.warnings.iter().any(|existing| existing.key == notice.key) {
+            return;
+        }
+        self.pending_notices.push(notice.clone());
+        if self.pending_notices.len() > MAX_WARNINGS {
+            let overflow = self.pending_notices.len() - MAX_WARNINGS;
+            self.pending_notices.drain(0..overflow);
+        }
+        self.warnings.push(notice);
+        if self.warnings.len() > MAX_WARNINGS {
+            let drain = self.warnings.len() - MAX_WARNINGS;
+            self.warnings.drain(0..drain);
+        }
+    }
+
+    pub fn dismiss_warning(&mut self, key: &str) {
+        self.warnings.retain(|warning| warning.key != key);
+        self.pending_notices.retain(|warning| warning.key != key);
+    }
+
+    pub fn dismiss_ws_error(&mut self, locale: Locale) {
+        let title = t(locale, "warnings.wsTitle");
+        self.warnings.retain(|warning| !(warning.severity == "error" && warning.title == title));
+        self.pending_notices.retain(|warning| !(warning.severity == "error" && warning.title == title));
+    }
+
+    pub fn push_ws_error(&mut self, locale: Locale, position: &str, message: &str) {
+        let title = t(locale, "warnings.wsTitle").to_string();
+        if self
+            .warnings
+            .iter()
+            .any(|warning| warning.severity == "error" && warning.title == title && warning.message == message)
+        {
+            return;
+        }
+        let key = warning_key_for("error", &title, message, &[], &None);
+        self.push_warning(WarningNotice {
+            severity: "error".into(),
+            title,
+            message: message.to_string(),
+            details: Vec::new(),
+            copy_link: None,
+            position: position.to_string(),
+            persistent: false,
+            key,
+        });
+    }
+}
+
+pub fn warnings_store() -> std::sync::Arc<std::sync::Mutex<WarningsStoreState>> {
+    static STORE: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<WarningsStoreState>>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(WarningsStoreState::default()))).clone()
+}
+
+pub fn warningsStore() -> std::sync::Arc<std::sync::Mutex<WarningsStoreState>> {
+    warnings_store()
+}
+
+pub fn push_shared_operation_failure(operation: &str, message: &str, session_id: Option<&str>) {
+    let locale = Locale::parse(&crate::packages::app_client::src::client::deps::client_locale());
+    let notice = operation_failure_notice(operation, message, None, None, session_id, "bottom-right", locale);
+    warnings_store().lock().unwrap_or_else(|error| error.into_inner()).push_warning(notice);
+}
+
+pub fn take_pending_warning_notices() -> Vec<WarningNotice> {
+    std::mem::take(&mut warnings_store().lock().unwrap_or_else(|error| error.into_inner()).pending_notices)
+}
+
+pub fn warning_detail(label_key: &str, value: Option<&Value>, locale: Locale) -> Option<AppNoticeDetail> {
+    let value = value?;
+    if value.is_null() || value.as_str() == Some("") {
+        return None;
+    }
+    Some(AppNoticeDetail {
+        label: t(locale, &format!("warnings.details.{label_key}")).to_string(),
+        value: match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        },
+    })
+}
+
+pub fn warningDetail(label_key: &str, value: Option<&Value>, locale: Locale) -> Option<AppNoticeDetail> {
+    warning_detail(label_key, value, locale)
+}
+
+pub fn operation_failure_notice(
+    operation: &str,
+    error_message: &str,
+    title: Option<&str>,
+    message: Option<&str>,
+    session_id: Option<&str>,
+    position: &str,
+    locale: Locale,
+) -> WarningNotice {
+    let mut details: Vec<(String, String)> = Vec::new();
+    details.push((
+        t(locale, "warnings.details.operation").to_string(),
+        operation.to_string(),
+    ));
+    if let Some(session_id) = session_id.filter(|id| !id.is_empty()) {
+        details.push((
+            t(locale, "warnings.details.sessionId").to_string(),
+            session_id.to_string(),
+        ));
+    }
+    details.push((
+        t(locale, "warnings.details.message").to_string(),
+        error_message.to_string(),
+    ));
+    let title = title
+        .map(str::to_string)
+        .unwrap_or_else(|| t(locale, "warnings.operationFailedTitle").to_string());
+    let message = message
+        .map(str::to_string)
+        .unwrap_or_else(|| t(locale, "warnings.operationFailedMessage").to_string());
+    let key = warning_key_for("error", &title, &message, &details, &None);
+    WarningNotice {
+        severity: "error".into(),
+        title,
+        message,
+        details,
+        copy_link: None,
+        position: position.to_string(),
+        persistent: false,
+        key,
+    }
+}
+
+pub fn operationFailureNotice(
+    operation: &str,
+    error_message: &str,
+    title: Option<&str>,
+    message: Option<&str>,
+    session_id: Option<&str>,
+    position: &str,
+    locale: Locale,
+) -> WarningNotice {
+    operation_failure_notice(operation, error_message, title, message, session_id, position, locale)
+}
+
+pub const MAX_WARNINGS_LIMIT: usize = 50;
+
+pub fn warning_key(warning: &WarningNotice) -> String {
+    warning_key_for(
+        &warning.severity,
+        &warning.title,
+        &warning.message,
+        &warning.details,
+        &warning.copy_link,
+    )
+}
+
+pub fn normalize_warning(warning: &str, position: Option<&str>, locale: Locale) -> WarningNotice {
+    let label = format!("{}:", t(locale, "warnings.errorLabel"));
+    let lower = warning.to_ascii_lowercase();
+    let is_err = warning.starts_with(&label)
+        || lower.contains("error")
+        || lower.contains("failed")
+        || warning.contains("失败");
+    let severity = if is_err { "error" } else { "warning" }.to_string();
+    let pos = position.unwrap_or("bottom-right").to_string();
+    let details = Vec::new();
+    let key = warning_key_for(&severity, warning, "", &details, &None);
+    WarningNotice {
+        severity,
+        title: warning.to_string(),
+        message: String::new(),
+        details,
+        copy_link: None,
+        position: pos,
+        persistent: false,
+        key,
+    }
+}
+
+pub fn with_warning_limit(mut list: Vec<WarningNotice>) -> Vec<WarningNotice> {
+    if list.len() > MAX_WARNINGS_LIMIT {
+        let drop = list.len() - MAX_WARNINGS_LIMIT;
+        list.drain(..drop);
+    }
+    list
+}
+
+pub fn error_details(
+    operation: &str,
+    error_message: &str,
+    session_id: Option<&str>,
+    locale: Locale,
+) -> Vec<(String, String)> {
+    let mut details = vec![(
+        t(locale, "warnings.details.operation").to_string(),
+        operation.to_string(),
+    )];
+    if let Some(sid) = session_id.filter(|s| !s.is_empty()) {
+        details.push((
+            t(locale, "warnings.details.sessionId").to_string(),
+            sid.to_string(),
+        ));
+    }
+    details.push((
+        t(locale, "warnings.details.message").to_string(),
+        error_message.to_string(),
+    ));
+    details
+}
+
+pub fn has_session_warning_shown(
+    shown: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    session_id: &str,
+    key: &str,
+) -> bool {
+    shown.get(session_id).is_some_and(|set| set.contains(key))
+}
+
+pub fn forget_config_warnings(
+    warnings: &mut Vec<WarningNotice>,
+    config_keys: &mut std::collections::HashSet<String>,
+) {
+    let forgotten = std::mem::take(config_keys);
+    warnings.retain(|w| !forgotten.contains(&warning_key(w)));
+}
+
+pub fn reset_warnings(
+    warnings: &mut Vec<WarningNotice>,
+    config_keys: &mut std::collections::HashSet<String>,
+) {
+    warnings.clear();
+    config_keys.clear();
 }

@@ -73,6 +73,14 @@ impl SideChatCloseGuard {
     }
 }
 
+pub fn create_side_chat_close_guard(
+    has_activity: impl Fn(&str) -> bool + 'static,
+    confirm: impl Fn(&SideChatConfirmOptions) -> bool + 'static,
+    t: impl Fn(&str, Option<usize>) -> String + 'static,
+) -> SideChatCloseGuard {
+    SideChatCloseGuard::new(has_activity, confirm, t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

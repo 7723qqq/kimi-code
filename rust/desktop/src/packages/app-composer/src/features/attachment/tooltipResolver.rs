@@ -21,6 +21,20 @@ pub struct AttachmentTooltipResolverRegistry {
     token: u64,
 }
 
+pub fn get_attachment_tooltip_resolver<'a>(
+    registry: &'a AttachmentTooltipResolverRegistry,
+    att_id: &str,
+) -> Option<AttachmentTooltipInfo> {
+    registry.get(att_id)
+}
+
+pub fn set_attachment_tooltip_resolver(
+    registry: &mut AttachmentTooltipResolverRegistry,
+    resolver: AttachmentTooltipResolver,
+) -> u64 {
+    registry.set(resolver)
+}
+
 impl AttachmentTooltipResolverRegistry {
     pub fn new() -> Self {
         Self::default()

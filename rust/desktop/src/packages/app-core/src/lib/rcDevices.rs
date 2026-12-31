@@ -5,6 +5,21 @@ use super::session_route::{decode_uri_component, encode_uri_component};
 
 const DEVICE_PATH_PREFIX: &str = "/devices/";
 
+pub fn readStoredRcDeviceId(stored: Option<&str>) -> Option<String> {
+    stored.filter(|id| !id.is_empty()).map(str::to_string)
+}
+
+pub fn storeRcDeviceId(device_id: &str) -> String {
+    device_id.to_string()
+}
+
+pub fn readRcDeviceId(pathname: &str, stored: Option<&str>) -> Option<String> {
+    if let Some(from_path) = readDeviceIdFromLocation(pathname) {
+        return Some(storeRcDeviceId(&from_path));
+    }
+    readStoredRcDeviceId(stored)
+}
+
 pub fn isRcLocation(search: &str) -> bool {
     let search = search.strip_prefix('?').unwrap_or(search);
     search.split('&').any(|pair| {

@@ -328,3 +328,7 @@ pub fn renderer_log_self_checks() -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn create_renderer_log_writer(now_ms: i64, prefix: Option<&str>) -> RendererLogWriter {
+    RendererLogWriter::new(now_ms, prefix.unwrap_or("renderer"))
+}

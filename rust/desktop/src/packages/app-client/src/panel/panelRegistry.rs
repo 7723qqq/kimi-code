@@ -288,7 +288,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "file-diff",
         i18n_key: "panel.tabs.diff",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::File,
@@ -298,7 +298,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "file-text",
         i18n_key: "panel.tabs.file",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::Files,
@@ -308,7 +308,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "folder-closed",
         i18n_key: "panel.tabs.files",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::Agent,
@@ -318,7 +318,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "robot",
         i18n_key: "panel.tabs.agent",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::TurnDiff,
@@ -328,7 +328,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "file-edit",
         i18n_key: "panel.tabs.turnDiff",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::Compaction,
@@ -338,7 +338,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "collapse",
         i18n_key: "panel.tabs.compaction",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::Btw,
@@ -348,7 +348,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "message",
         i18n_key: "sideChat.title",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::Term,
@@ -358,7 +358,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "terminal",
         i18n_key: "panel.tabs.term",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::Browser,
@@ -368,7 +368,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "browser",
         i18n_key: "panel.tabs.browser",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::Inspector,
@@ -378,7 +378,7 @@ pub const PANEL_REGISTRY: &[PanelTabDef] = &[
         icon: "microscope",
         i18n_key: "panel.tabs.inspector",
         restorable: true,
-        expandable: false,
+        expandable: true,
     },
     PanelTabDef {
         r#type: PanelTabType::Context,
@@ -504,6 +504,6 @@ mod tests {
         assert_eq!((panel_registry_entry(PanelTabType::Browser).unwrap().title)(&json!({}), &t), "tr:panel.tabs.browser");
         assert_eq!((panel_registry_entry(PanelTabType::Compaction).unwrap().key_of.unwrap())(&json!({"turnId": "t1"})), "t1");
         assert_eq!(panel_registry_entry(PanelTabType::Context).unwrap().expandable, true);
-        assert_eq!(panel_registry_entry(PanelTabType::Diff).unwrap().key_of, None);
+        assert!(panel_registry_entry(PanelTabType::Diff).unwrap().key_of.is_none());
     }
 }

@@ -133,3 +133,6 @@ pub use pr_preview::*;
 pub mod browser_automation;
 #[path = "track-events.rs"]
 pub mod track_events;
+#[path = "feedback-proxy.rs"]
+pub mod feedback_proxy;
+pub use feedback_proxy::*;

@@ -15,8 +15,28 @@ pub trait PinRendererHost {
     fn mount(&mut self, selector: &str);
 }
 
+#[derive(Default)]
+pub struct DesktopPinRendererHost {
+    pub component: Option<String>,
+    pub title: Option<String>,
+    pub locale: Option<String>,
+    pub mounted_selector: Option<String>,
+    resolver: Option<Box<dyn Fn(&str) -> Option<String>>>,
+}
+
+impl PinRendererHost for DesktopPinRendererHost {
+    fn create_app(&mut self, component: &str) { self.component = Some(component.to_string()); }
+    fn set_document_title(&mut self, title: &str) { self.title = Some(title.to_string()); }
+    fn use_i18n(&mut self, locale: &str) { self.locale = Some(locale.to_string()); }
+    fn provide_icon_resolver(&mut self, resolve: impl Fn(&str) -> Option<String> + 'static) {
+        self.resolver = Some(Box::new(resolve));
+    }
+    fn mount(&mut self, selector: &str) { self.mounted_selector = Some(selector.to_string()); }
+}
+
 pub fn pin_locale(search: &str) -> &'static str {
-    if search.split('&').any(|part| part == "locale=zh") { "zh" } else { "en" }
+    let query = search.strip_prefix('?').unwrap_or(search);
+    if query.split('&').any(|part| part == "locale=zh") { "zh" } else { "en" }
 }
 
 pub fn icon_resolver(name: &str) -> Option<String> {
@@ -42,7 +62,7 @@ mod tests {
     #[core::prelude::v1::test]
     fn parses_locale_and_boots_pin() {
         assert_eq!(pin_locale(""), "en");
-        assert_eq!(pin_locale("?locale=zh"), "en");
+        assert_eq!(pin_locale("?locale=zh"), "zh");
         assert_eq!(pin_locale("locale=zh&x=1"), "zh");
         assert_eq!(pin_locale("locale=en"), "en");
         #[derive(Default)]

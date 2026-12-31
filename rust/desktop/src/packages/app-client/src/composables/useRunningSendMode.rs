@@ -108,12 +108,10 @@ fn write_prefs(entries: &[(&str, Value)]) {
         current.insert((*key).to_string(), value.clone());
     }
     let path = prefs_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(serialized) = serde_json::to_string_pretty(&Value::Object(current)) {
-        let _ = std::fs::write(path, serialized);
-    }
+    let _ = crate::apps::desktop::src::main::app::atomic_json::write_atomic_json_sync(
+        &path,
+        &Value::Object(current),
+    );
 }
 
 pub fn load_running_send_mode() -> RunningSendMode {

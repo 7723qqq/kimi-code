@@ -49,6 +49,58 @@ pub struct ScreenshotWindowCandidate {
     pub height: f64,
 }
 
+fn executable_name(platform: &str) -> Option<&'static str> {
+    match platform {
+        "darwin" | "macos" => Some("screenshot-window-list"),
+        "win32" | "windows" => Some("screenshot-window-list.exe"),
+        _ => None,
+    }
+}
+
+pub fn screenshot_window_list_executable_path(
+    name: &str,
+    is_packaged: bool,
+    resources_path: &str,
+    app_path: &str,
+) -> String {
+    if is_packaged {
+        Path::new(resources_path)
+            .join("screenshot-window-list")
+            .join(name)
+            .to_string_lossy()
+            .to_string()
+    } else {
+        Path::new(app_path)
+            .join("native")
+            .join("screenshot-window-list")
+            .join("dist")
+            .join(name)
+            .to_string_lossy()
+            .to_string()
+    }
+}
+
+pub fn list_screenshot_windows(
+    list: Option<&NativeWindowList>,
+    displays: &[DisplayLike],
+    monitors: &std::collections::HashMap<String, RegionRect>,
+    platform: &str,
+) -> std::collections::HashMap<String, Vec<ScreenshotWindowCandidate>> {
+    if executable_name(platform).is_none() {
+        return displays
+            .iter()
+            .map(|display| (display.id.clone(), Vec::new()))
+            .collect();
+    }
+    let Some(list) = list else {
+        return displays
+            .iter()
+            .map(|display| (display.id.clone(), Vec::new()))
+            .collect();
+    };
+    candidates_by_display(list, displays, monitors, matches!(platform, "win32" | "windows"))
+}
+
 /// screenshot-windows.ts: isNativeWindow
 pub fn is_native_window(value: &Value) -> bool {
     let Some(obj) = value.as_object() else {

@@ -126,6 +126,56 @@ pub fn should_scroll_on_key(event: &TranscriptKeyEvent<'_>) -> bool {
     true
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TranscriptScrollBinding {
+    pub options: TranscriptScrollBindingOptions,
+    pub scroller_id: Option<String>,
+    pub loading_older: HashSet<String>,
+}
+
+pub fn use_transcript_scroll_binding(options: TranscriptScrollBindingOptions) -> TranscriptScrollBinding {
+    TranscriptScrollBinding {
+        options,
+        scroller_id: None,
+        loading_older: HashSet::new(),
+    }
+}
+
+pub fn bind_chat_pane(current: &mut Option<String>, next: Option<String>) -> bool {
+    if *current == next {
+        return false;
+    }
+    *current = next;
+    true
+}
+
+pub fn on_transcript_key_down(event: &TranscriptKeyEvent<'_>) -> bool {
+    should_scroll_on_key(event)
+}
+
+pub fn reveal_transcript_range(in_clamped_wrap: bool) -> (bool, bool) {
+    if in_clamped_wrap {
+        (true, true)
+    } else {
+        (false, false)
+    }
+}
+
+pub fn follow_after_user_action() -> bool {
+    true
+}
+
+pub fn handle_load_older_messages(
+    session_id: Option<&str>,
+    loading_more: bool,
+    loading_older: &mut HashSet<String>,
+    has_more_messages: bool,
+) -> Option<String> {
+    let sid = can_load_older(session_id, loading_more, loading_older, has_more_messages)?;
+    loading_older.insert(sid.clone());
+    Some(sid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

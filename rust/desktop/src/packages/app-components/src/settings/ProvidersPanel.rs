@@ -8,9 +8,7 @@ use crate::formatTokens;
 use crate::i18n;
 use crate::promptId;
 use crate::api::*;
-use crate::prelude::*;
-use crate::prelude::*;
-use crate::prelude::*;
+use crate::packages::app_core::src::lib::provider_form::MANAGED_KIMI_CODE_PROVIDER_ID;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
@@ -53,7 +51,7 @@ impl Desktop {
         });
         let managed_in_list = provider_entries
             .iter()
-            .any(|e| Self::settings_pick(e, &["id"]) == "managed:kimi-code");
+            .any(|e| Self::settings_pick(e, &["id"]) == MANAGED_KIMI_CODE_PROVIDER_ID);
         let catalog_entries: Vec<Value> = data
             .get("catalog")
             .map(|c| Self::settings_array(c, &["items", "providers", "catalog"]))
@@ -93,18 +91,27 @@ impl Desktop {
         };
         let host_of = |url: &str| -> String {
             let trimmed = url.trim();
-            let after_scheme = trimmed
-                .strip_prefix("https://")
-                .or_else(|| trimmed.strip_prefix("http://"))
-                .unwrap_or(trimmed);
-            after_scheme
-                .split('/')
+            let lower = trimmed.to_ascii_lowercase();
+            let (default_port, after_scheme) = if lower.starts_with("https://") {
+                (":443", &trimmed["https://".len()..])
+            } else if lower.starts_with("http://") {
+                (":80", &trimmed["http://".len()..])
+            } else {
+                ("", trimmed)
+            };
+            let host = after_scheme
+                .split(['/', '?', '#'])
                 .next()
                 .unwrap_or("")
-                .to_lowercase()
+                .to_lowercase();
+            if !default_port.is_empty() {
+                host.strip_suffix(default_port).unwrap_or(&host).to_string()
+            } else {
+                host
+            }
         };
         let brand_icon_of = |pid: &str, pbase: &str| -> Option<&'static str> {
-            if pid == "managed:kimi-code" {
+            if pid == MANAGED_KIMI_CODE_PROVIDER_ID {
                 return Some("kimi");
             }
             if let Some(icon) = preset_icon_of(pid) {
@@ -140,7 +147,7 @@ impl Desktop {
             None
         };
         for entry in provider_entries {
-            if Self::settings_pick(&entry, &["id"]) == "managed:kimi-code" {
+            if Self::settings_pick(&entry, &["id"]) == MANAGED_KIMI_CODE_PROVIDER_ID {
                 continue;
             }
             let id = Self::settings_pick(&entry, &["id", "provider_id"]);
@@ -164,45 +171,16 @@ impl Desktop {
                         .unwrap_or(0)
                 });
             let brand_icon = brand_icon_of(&id, &base_url);
-            let brand_bg: Hsla = match brand_icon {
-                Some("kimi") => Hsla::from(rgb(0x0b0b0e)),
-                Some("zai") => Hsla::from(rgb(0x111111)),
-                Some("zhipu") => Hsla::from(rgb(0x3859ff)),
-                Some("deepseek") => Hsla::from(rgb(0x4d6bfe)),
-                Some("minimax") => Hsla::from(rgb(0xe2167e)),
-                Some("qwen") => Hsla::from(rgb(0x6336e7)),
-                _ => th.subtle,
-            };
-            let brand_letter = id
-                .trim()
-                .chars()
-                .next()
-                .map(|c| c.to_uppercase().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "?".to_string());
             let mut row = div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .child(
-                    div()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .flex_none()
-                        .rounded(px(8.))
-                        .bg(brand_bg)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .when(brand_icon.is_some(), |d| {
-                                    d.text_color(hsla(0.0, 0.0, 1.0, 1.0))
-                                })
-                                .when(brand_icon.is_none(), |d| d.text_color(th.muted))
-                                .child(brand_letter),
-                        ),
+                    crate::packages::app_components::src::settings::ProviderBrandIcon::provider_brand_icon_with_brand_el(
+                        &id,
+                        brand_icon,
+                        th,
+                    ),
                 )
                 .child(
                     div()
@@ -227,7 +205,7 @@ impl Desktop {
                                 )),
                         ),
                 );
-            let is_managed = id == "managed:kimi-code";
+            let is_managed = id == MANAGED_KIMI_CODE_PROVIDER_ID;
             if is_managed {
                 row = row.child(
                     div()
@@ -278,38 +256,40 @@ impl Desktop {
             col = col.child(row);
         }
         {
+            let managed_label = if managed_in_list {
+                let acct = crate::packages::app_components::src::settings::ManagedProviderView::account_name(
+                    Some(self.auth_nickname.as_str()),
+                    None,
+                );
+                if acct.is_empty() {
+                    "Kimi 订阅（托管）".to_string()
+                } else {
+                    format!("Kimi 订阅（托管）· {acct}")
+                }
+            } else {
+                "Kimi 订阅（托管）· 未登录".to_string()
+            };
             let mut mrow = div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .child(
-                    div()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .flex_none()
-                        .rounded(px(8.))
-                        .bg(Hsla::from(rgb(0x0b0b0e)))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(hsla(0.0, 0.0, 1.0, 1.0))
-                                .child("K"),
-                        ),
+                    crate::packages::app_components::src::settings::ProviderBrandIcon::provider_brand_icon_with_brand_el(
+                        "Kimi",
+                        Some("kimi"),
+                        th,
+                    ),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(12.))
-                        .text_color(th.text)
-                        .child(if managed_in_list {
-                            "Kimi 订阅（托管）"
-                        } else {
-                            "Kimi 订阅（托管）· 未登录"
-                        }),
+                    crate::packages::app_components::src::settings::ManagedProviderView::managed_provider_view_el(
+                        &managed_label,
+                        th,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .border(px(0.))
+                    .bg(rgba(0))
+                    .p(px(0.)),
                 );
             if managed_in_list {
                 mrow = mrow.child(
@@ -338,7 +318,7 @@ impl Desktop {
                         obj.values()
                             .filter(|m| {
                                 m.get("provider").and_then(Value::as_str)
-                                    == Some("managed:kimi-code")
+                                    == Some(MANAGED_KIMI_CODE_PROVIDER_ID)
                             })
                             .filter_map(|m| {
                                 let name = m.get("model").and_then(Value::as_str)?;
@@ -346,12 +326,13 @@ impl Desktop {
                                     .get("max_context_size")
                                     .and_then(Value::as_i64)
                                     .unwrap_or(0);
-                                let suffix = if ctx >= 1048576 {
-                                    format!(" {}M", ctx / 1048576)
-                                } else if ctx >= 1024 {
-                                    format!(" {}K", ctx / 1024)
-                                } else if ctx > 0 {
-                                    format!(" {ctx}")
+                                let suffix = if ctx > 0 {
+                                    format!(
+                                        " {}",
+                                        crate::packages::app_components::src::settings::ManagedProviderView::format_context(
+                                            &ctx.to_string()
+                                        )
+                                    )
                                 } else {
                                     String::new()
                                 };
@@ -362,14 +343,10 @@ impl Desktop {
                     .unwrap_or_default();
                 if !managed_models.is_empty() {
                     col = col.child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(th.muted)
-                            .child(format!(
-                                "{} · {}",
-                                self.tr_text("可用模型"),
-                                managed_models.join(" · ")
-                            )),
+                        crate::packages::app_components::src::settings::ProviderModelTable::provider_model_table_el(
+                            &managed_models,
+                            th,
+                        ),
                     );
                 }
                 let btn_refresh_oauth = self.settings_btn(
@@ -415,7 +392,7 @@ impl Desktop {
                         .px(px(8.))
                         .py(px(3.))
                         .rounded(px(6.))
-                        .border(px(0.5))
+                        .border(px(1.))
                         .border_color(th.line)
                         .cursor_pointer()
                         .text_size(px(11.))
@@ -434,7 +411,35 @@ impl Desktop {
             }
             col = col.child(preset_row);
         }
-        col = col.child(div().text_size(px(12.)).text_color(th.muted).child(self.tr_text("新建提供商")));
+        col = col.child(
+            crate::packages::app_components::src::settings::ProviderForm::provider_form_el(
+                &self.tr_text("新建提供商"),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        crate::packages::app_components::src::settings::ProviderBrandIcon::provider_brand_icon_el(
+                            "kimi",
+                            th,
+                        ),
+                    )
+                    .child(
+                        crate::packages::app_components::src::settings::AddProviderPage::add_provider_page_el(
+                            &self.tr_text("新建提供商"),
+                            crate::packages::app_components::src::settings::provider_model_advanced_dialog::provider_model_advanced_dialog_el(
+                                &self.tr_text("高级模型设置"),
+                                div().into_any_element(),
+                                th,
+                            )
+                            .into_any_element(),
+                            th,
+                        ),
+                    )
+                    .into_any_element(),
+                th,
+            ),
+        );
         if let Some(edit_id_now) = self.provider_editing.clone() {
             col = col.child(
                 div()
@@ -448,10 +453,11 @@ impl Desktop {
                             .child(self.tr_text("ID")),
                     )
                     .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(th.text)
-                            .child(edit_id_now),
+                        crate::packages::app_components::src::settings::ProviderIdField::provider_id_field_el(
+                            &edit_id_now,
+                            false,
+                            th,
+                        ),
                     ),
             );
         } else {
@@ -497,6 +503,16 @@ impl Desktop {
                 return;
             }
             let api_key = this.provider_key_in.read(cx).value().trim().to_string();
+            let req_val = json!({
+                "type": type_value,
+                "baseUrl": effective_base,
+                "apiKey": api_key,
+            });
+            if crate::apps::desktop::src::main::system::provider_models_fetch::as_provider_models_fetch_request(&req_val).is_none() {
+                this.settings_error = Some(this.tr_text("模型列表请求参数无效"));
+                cx.notify();
+                return;
+            }
             this.provider_models_gen += 1;
             let fetch_gen = this.provider_models_gen;
             let _ = this.cmd_tx.send(UiCmd::FetchProviderModels(
@@ -877,4 +893,76 @@ impl Desktop {
         }
         content.child(col)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProvidersPanelView {
+    List,
+    Add,
+    Edit { provider_id: String },
+    Managed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvidersPanelState {
+    pub view: ProvidersPanelView,
+    pub loading: bool,
+    pub refreshing_all: bool,
+    pub flash_id: String,
+}
+
+impl Default for ProvidersPanelState {
+    fn default() -> Self {
+        Self {
+            view: ProvidersPanelView::List,
+            loading: true,
+            refreshing_all: false,
+            flash_id: String::new(),
+        }
+    }
+}
+
+pub fn navigate(state: &mut ProvidersPanelState, next: ProvidersPanelView) {
+    state.view = next;
+}
+
+pub fn back_to_list(state: &mut ProvidersPanelState) {
+    navigate(state, ProvidersPanelView::List);
+}
+
+pub fn flash_row(state: &mut ProvidersPanelState, id: &str) {
+    state.flash_id = id.to_string();
+}
+
+pub fn on_added(state: &mut ProvidersPanelState, id: &str) {
+    state.view = ProvidersPanelView::List;
+    flash_row(state, id);
+}
+
+pub fn on_deleted(state: &mut ProvidersPanelState) {
+    state.view = ProvidersPanelView::List;
+}
+
+pub fn on_managed_row(state: &mut ProvidersPanelState, signed_in: bool) -> Option<&'static str> {
+    if signed_in {
+        navigate(state, ProvidersPanelView::Managed);
+        None
+    } else {
+        Some("login")
+    }
+}
+
+pub fn refresh_all(state: &mut ProvidersPanelState) -> bool {
+    if state.refreshing_all {
+        return false;
+    }
+    state.refreshing_all = true;
+    true
+}
+
+pub fn model_count_for(provider_id: &str, config_models: &serde_json::Map<String, Value>) -> usize {
+    config_models
+        .values()
+        .filter(|m| m.get("provider").and_then(Value::as_str) == Some(provider_id))
+        .count()
 }

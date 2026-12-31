@@ -77,6 +77,10 @@ impl SessionHoverCardController {
         self.now_ms = now_ms;
     }
 
+    pub fn set_pointer_can_hover(&mut self, pointer_can_hover: bool) {
+        self.pointer_can_hover = pointer_can_hover;
+    }
+
     pub fn listeners_attached(&self) -> bool {
         self.listeners_attached
     }

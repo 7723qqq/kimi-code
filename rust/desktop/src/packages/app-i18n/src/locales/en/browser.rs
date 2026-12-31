@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/browser.ts` (locale data, 349 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/browser.ts` (locale data, 345 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/browser.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "saveDialog": {
     "download": "Save download",
     "screenshot": "Save page screenshot"
@@ -333,12 +333,6 @@ pub fn locale_tree() -> Value {
       "timeLeft": "{progress}, {time} left",
       "paused": "Paused - {progress}"
     },
-    "timeLeft": {
-      "seconds": "{n} sec | {n} secs",
-      "minutes": "{n} min | {n} mins",
-      "hours": "{n} hour | {n} hours",
-      "days": "{n} day | {n} days"
-    },
     "openDialog": {
       "title": "Open file",
       "message": "Open “{name}”?",
@@ -423,7 +417,7 @@ pub fn locale_tree() -> Value {
     },
     "footnote": "You can watch the agent work and take over at any time"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -715,10 +709,6 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("downloads.status.speed", "{speed} - {status}"),
         ("downloads.status.timeLeft", "{progress}, {time} left"),
         ("downloads.status.paused", "Paused - {progress}"),
-        ("downloads.timeLeft.seconds", "{n} sec | {n} secs"),
-        ("downloads.timeLeft.minutes", "{n} min | {n} mins"),
-        ("downloads.timeLeft.hours", "{n} hour | {n} hours"),
-        ("downloads.timeLeft.days", "{n} day | {n} days"),
         ("downloads.openDialog.title", "Open file"),
         ("downloads.openDialog.message", "Open “{name}”?"),
         ("downloads.openDialog.detail", "The file will open in its default app."),

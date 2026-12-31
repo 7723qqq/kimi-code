@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/providers.ts` (locale data, 206 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/providers.ts` (locale data, 220 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/providers.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "Provider management",
   "loading": "Loading providers…",
   "unavailable": "Provider management is not available yet",
@@ -135,6 +135,22 @@ pub fn locale_tree() -> Value {
   "deleteProvider": "Delete provider",
   "deleteConfirm": "Delete {id} and its {count} models?",
   "deleteConfirmYes": "Delete",
+  "registry": {
+    "badge": "api.json · {host}",
+    "managedBy": "Managed by the api.json source {host}.",
+    "lockedHint": "Managed by the api.json source",
+    "keyShared": "Changing the API key also applies to the other providers of this api.json source",
+    "showHidden": "Show hidden providers ({count})",
+    "restore": "Restore all",
+    "restored": "{count} providers restored",
+    "deleteConfirm": "Delete the provider “{id}”?",
+    "deleteLastConfirm": "Delete the provider “{id}”? It is the last provider of its api.json source, so the whole source is removed.",
+    "remove": "Remove api.json source",
+    "removeConfirm": "Delete the api.json source this provider belongs to? This deletes its {count} providers and their {models} models.",
+    "removeConfirmYes": "Remove",
+    "removed": "Removed the api.json source {host}",
+    "keySaved": "Updated the api.json source key for {count} providers"
+  },
   "add": "Add",
   "groupManaged": "Kimi Subscription",
   "groupCustom": "Custom providers",
@@ -256,7 +272,7 @@ pub fn locale_tree() -> Value {
     "defaultModelUnknown": "Default model must be one of the models above"
   },
   "hintClose": "Close"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -379,6 +395,20 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("deleteProvider", "Delete provider"),
         ("deleteConfirm", "Delete {id} and its {count} models?"),
         ("deleteConfirmYes", "Delete"),
+        ("registry.badge", "api.json · {host}"),
+        ("registry.managedBy", "Managed by the api.json source {host}."),
+        ("registry.lockedHint", "Managed by the api.json source"),
+        ("registry.keyShared", "Changing the API key also applies to the other providers of this api.json source"),
+        ("registry.showHidden", "Show hidden providers ({count})"),
+        ("registry.restore", "Restore all"),
+        ("registry.restored", "{count} providers restored"),
+        ("registry.deleteConfirm", "Delete the provider “{id}”?"),
+        ("registry.deleteLastConfirm", "Delete the provider “{id}”? It is the last provider of its api.json source, so the whole source is removed."),
+        ("registry.remove", "Remove api.json source"),
+        ("registry.removeConfirm", "Delete the api.json source this provider belongs to? This deletes its {count} providers and their {models} models."),
+        ("registry.removeConfirmYes", "Remove"),
+        ("registry.removed", "Removed the api.json source {host}"),
+        ("registry.keySaved", "Updated the api.json source key for {count} providers"),
         ("add", "Add"),
         ("groupManaged", "Kimi Subscription"),
         ("groupCustom", "Custom providers"),

@@ -54,6 +54,42 @@ pub trait CliSessionImportApi {
     ) -> Result<BatchSessionResponse, String>;
 }
 
+#[derive(Default)]
+pub struct DesktopCliSessionImportApi;
+
+impl CliSessionImportApi for DesktopCliSessionImportApi {
+    fn list_importable_sessions(&self, options: &ListImportableSessionsOptions) -> Result<AppImportableSessionsPage, String> {
+        use serde_json::Value;
+        use crate::packages::app_core::src::api::types::AppImportableSession;
+        let input = serde_json::json!({ "target": options.target, "clientKinds": options.clientKinds, "q": options.q,
+            "sessionId": options.sessionId, "limit": options.limit, "cursor": options.cursor });
+        let data = super::super::client::deps::get_kimi_web_api()?.call("listImportableSessions", &serde_json::json!([input]))?;
+        let optional = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
+        let groups = data.get("groups").and_then(Value::as_array).ok_or("listImportableSessions: missing groups")?.iter().map(|group| {
+            let items = group.get("items").and_then(Value::as_array).ok_or("import group requires items")?.iter().map(|item| Ok(AppImportableSession {
+                id: optional(item, "id").ok_or("import item requires id")?, title: optional(item, "title"), clientKind: optional(item, "clientKind"),
+                workspaceId: optional(item, "workspaceId").unwrap_or_default(), cwd: optional(item, "cwd"), updatedAt: optional(item, "updatedAt").unwrap_or_default(),
+                archived: item.get("archived").and_then(Value::as_bool).unwrap_or(false),
+            })).collect::<Result<_, String>>()?;
+            Ok(AppImportableSessionGroup { key: optional(group, "key").ok_or("import group requires key")?, cwd: optional(group, "cwd"),
+                workspaceId: optional(group, "workspaceId").unwrap_or_default(), total: group.get("total").and_then(Value::as_f64).unwrap_or(0.0), items })
+        }).collect::<Result<_, String>>()?;
+        Ok(AppImportableSessionsPage { total: data.get("total").and_then(Value::as_f64).ok_or("listImportableSessions: missing total")?, groups, nextCursor: optional(&data, "nextCursor") })
+    }
+    fn import_sessions(&self, ids: &[String], target: &str) -> Result<BatchSessionResponse, String> {
+        use serde_json::Value;
+        use crate::packages::app_core::src::api::types::BatchSessionResult;
+        let data = super::super::client::deps::get_kimi_web_api()?.call("importSessions", &serde_json::json!([ids, target]))?;
+        let results = data.get("results").and_then(Value::as_array).ok_or("importSessions: missing results")?.iter().map(|result| Ok(BatchSessionResult {
+            id: result.get("id").and_then(Value::as_str).ok_or("importSessions: result requires id")?.into(),
+            ok: result.get("ok").and_then(Value::as_bool).ok_or("importSessions: result requires ok")?,
+            error: result.get("error").cloned().unwrap_or(Value::Null),
+        })).collect::<Result<_, String>>()?;
+        Ok(BatchSessionResponse { results, succeeded: data.get("succeeded").and_then(Value::as_f64).ok_or("importSessions: missing succeeded")?,
+            failed: data.get("failed").and_then(Value::as_f64).ok_or("importSessions: missing failed")? })
+    }
+}
+
 /// Store returned by `useCliSessionImportStore`.
 pub struct CliSessionImportStore {
     api: Rc<dyn CliSessionImportApi>,
@@ -296,6 +332,10 @@ pub fn cli_session_import_store(
     has_desktop_bridge: bool,
 ) -> CliSessionImportStore {
     CliSessionImportStore::new(api, is_desktop, has_desktop_bridge)
+}
+
+fn has_candidates(total: usize) -> bool {
+    total > 0
 }
 
 #[cfg(test)]

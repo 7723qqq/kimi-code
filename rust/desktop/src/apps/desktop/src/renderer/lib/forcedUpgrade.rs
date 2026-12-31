@@ -512,6 +512,56 @@ impl ForcedUpgradeController {
         self.computed_channel(&state)
     }
 
+    pub fn when_ready(&self) -> bool {
+        lock_state(&self.state).ready
+    }
+
+    pub fn evaluate(&self) -> bool {
+        let mut state = lock_state(&self.state);
+        if state.disposed || !self.deps.supported || !state.ready {
+            return false;
+        }
+        let requested_channel = self.computed_channel(&state);
+        state.evaluated_channel = Some(requested_channel);
+        state.evaluation_generation += 1;
+        let generation = state.evaluation_generation;
+        let raw = (self.deps.fetch_policy)().unwrap_or(Value::Null);
+        if generation != state.evaluation_generation
+            || self.computed_channel(&state) != requested_channel
+        {
+            return false;
+        }
+        let minimum = desktopMinimumVersion(&raw, requested_channel);
+        state.minimum_version = minimum.clone().unwrap_or_default();
+        minimum
+            .as_ref()
+            .map(|m| isForcedUpgradeRequired(&self.deps.current_version, &Value::String(m.clone())))
+            .unwrap_or(false)
+    }
+
+    pub fn prompt(&self) {
+        let mut state = lock_state(&self.state);
+        if state.disposed
+            || matches!(
+                state.phase,
+                ForcedUpgradePhase::Prompt
+                    | ForcedUpgradePhase::Checking
+                    | ForcedUpgradePhase::Downloading
+                    | ForcedUpgradePhase::Downloaded
+                    | ForcedUpgradePhase::Installing
+            )
+        {
+            return;
+        }
+        let shown_at = (self.deps.now)();
+        state.shown_at = shown_at;
+        state.skip_available_at = shown_at + 10_000.0;
+        state.remaining_seconds = 10.0;
+        state.timer_active = true;
+        self.transition(&mut state, ForcedUpgradePhase::Prompt, None);
+        self.track_action(&state, "prompt_shown", "initial");
+    }
+
     pub fn start(&self) {
         let mut state = lock_state(&self.state);
         if state.disposed {

@@ -37,7 +37,7 @@ impl Desktop {
                     .id("ms-managed-search-row")
                     .px(px(16.))
                     .py(px(10.))
-                    .border_b(px(0.5))
+                    .border_b(px(1.))
                     .border_color(th.line)
                     .child(
                         Textarea::new(&self.ws_mobile_search)
@@ -84,7 +84,7 @@ impl Desktop {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .border_t(px(0.5))
+                    .border_t(px(1.))
                     .border_color(th.line)
                     .child(
                         div()
@@ -101,7 +101,7 @@ impl Desktop {
                             .flex_none()
                             .px(px(8.))
                             .py(px(2.))
-                            .rounded(px(6.))
+                            .rounded(px(7.))
                             .text_size(px(12.))
                             .text_color(th.text)
                             .cursor_pointer()
@@ -127,9 +127,9 @@ impl Desktop {
             .child(t(loc, "account.workspace_section"));
         let card_box = div()
             .mx(px(16.))
-            .rounded(px(16.))
-            .bg(th.raised)
-            .border(px(0.5))
+            .rounded(px(12.))
+            .bg(th.bg)
+            .border(px(1.))
             .border_color(th.line)
             .flex()
             .flex_col()
@@ -254,9 +254,9 @@ impl Desktop {
         let card = |child: AnyElement| {
             div()
                 .mx(px(16.))
-                .rounded(px(16.))
-                .bg(th.raised)
-                .border(px(0.5))
+                .rounded(px(12.))
+                .bg(th.bg)
+                .border(px(1.))
                 .border_color(th.line)
                 .flex()
                 .flex_col()
@@ -302,7 +302,7 @@ impl Desktop {
                 .min_h(px(52.))
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(
                     t(locale, "mobile.rowModel").to_string(),
@@ -341,7 +341,7 @@ impl Desktop {
                 .min_h(px(52.))
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(
                     t(locale, "mobile.rowThinking").to_string(),
@@ -405,7 +405,7 @@ impl Desktop {
                 .min_h(px(52.))
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(
                     t(locale, "mobile.rowPlan").to_string(),
@@ -438,7 +438,7 @@ impl Desktop {
                 .min_h(px(52.))
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(
                     t(locale, "mobile.rowGoal").to_string(),
@@ -470,7 +470,7 @@ impl Desktop {
                 .min_h(px(52.))
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(
                     t(locale, "mobile.rowSwarm").to_string(),
@@ -508,7 +508,7 @@ impl Desktop {
                 .min_h(px(52.))
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(
                     t(locale, "mobile.rowTower").to_string(),
@@ -554,7 +554,7 @@ impl Desktop {
                 .min_h(px(52.))
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(
                     div().flex_1().min_w_0().flex().flex_col()
@@ -597,7 +597,7 @@ impl Desktop {
                 .px(px(16.))
                 .py(px(12.))
                 .min_h(px(52.))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(
                     t(locale, "mobile.rowContext").to_string(),
@@ -666,7 +666,7 @@ impl Desktop {
                 .id("ms-theme-row")
                 .px(px(16.))
                 .py(px(12.))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(theme_seg),
         );
@@ -714,7 +714,7 @@ impl Desktop {
                 .px(px(16.))
                 .py(px(12.))
                 .min_h(px(52.))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(t(locale, "mobile.rowLanguage").to_string(), None))
                 .child(lang_btns),
@@ -737,7 +737,7 @@ impl Desktop {
                 .min_h(px(52.))
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(
                     t(locale, "mobile.rowFontScale").to_string(),
@@ -787,7 +787,7 @@ impl Desktop {
                     .min_h(px(52.))
                     .cursor_pointer()
                     .hover(|d| d.bg(th.hover))
-                    .border_b(px(0.5))
+                    .border_b(px(1.))
                     .border_color(th.line)
                     .child(row_label(self.tr_text(title_zh), None))
                     .child(div().flex_none().text_size(px(17.)).text_color(th.faint).child("›"))
@@ -856,7 +856,7 @@ impl Desktop {
                 .px(px(16.))
                 .py(px(12.))
                 .min_h(px(52.))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(t(locale, "mobile.rowSendMode").to_string(), None))
                 .child(send_seg),
@@ -906,7 +906,7 @@ impl Desktop {
                 .min_h(px(52.))
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
-                .border_b(px(0.5))
+                .border_b(px(1.))
                 .border_color(th.line)
                 .child(row_label(
                     t(locale, "mobile.prefAutoTitle").to_string(),
@@ -943,7 +943,7 @@ impl Desktop {
                     .min_h(px(52.))
                     .cursor_pointer()
                     .hover(|d| d.bg(th.hover))
-                    .border_b(px(0.5))
+                    .border_b(px(1.))
                     .border_color(th.line)
                     .child(row_label(t(locale, mkey).to_string(), None))
                     .child(div().flex_none().text_size(px(17.)).text_color(th.faint).child("›"))
@@ -984,7 +984,7 @@ impl Desktop {
                         .id("ms-ws-search-row")
                         .px(px(16.))
                         .py(px(10.))
-                        .border_b(px(0.5))
+                        .border_b(px(1.))
                         .border_color(th.line)
                         .child(
                             Textarea::new(&self.mobile_ws_input)
@@ -1033,7 +1033,7 @@ impl Desktop {
                         .min_h(px(52.))
                         .cursor_pointer()
                         .hover(|d| d.bg(th.hover))
-                        .border_b(px(0.5))
+                        .border_b(px(1.))
                         .border_color(th.line)
                         .child(row_label(label, Some(root.clone())))
                         .when(cur_root == *root, |d| {
@@ -1076,7 +1076,7 @@ impl Desktop {
                     .px(px(16.))
                     .py(px(12.))
                     .min_h(px(52.))
-                    .border_b(px(0.5))
+                    .border_b(px(1.))
                     .border_color(th.line)
                     .child(
                         div()
@@ -1106,7 +1106,7 @@ impl Desktop {
                     .min_h(px(52.))
                     .cursor_pointer()
                     .hover(|d| d.bg(th.hover))
-                    .border_b(px(0.5))
+                    .border_b(px(1.))
                     .border_color(th.line)
                     .child(row_label(
                         t(locale, "mobile.signOut").to_string(),
@@ -1152,7 +1152,7 @@ impl Desktop {
                     .min_h(px(52.))
                     .cursor_pointer()
                     .hover(|d| d.bg(th.hover))
-                    .border_b(px(0.5))
+                    .border_b(px(1.))
                     .border_color(th.line)
                     .child(row_label(
                         t(locale, "sidebar.sign_in").to_string(),
@@ -1175,5 +1175,195 @@ impl Desktop {
             body.into_any_element(),
             cx,
         )
+    }
+}
+
+pub trait MobileSettingsSheetHost {
+    fn translate(&self, key: &str) -> String {
+        key.to_string()
+    }
+    fn set_running_send_mode(&mut self, _mode: &str) {}
+    fn track_setting(&mut self, _key: &str, _value: &str) {}
+    fn emit_open(&mut self, _open: bool) {}
+    fn emit_color_scheme(&mut self, _scheme: &str) {}
+    fn emit_thinking(&mut self, _level: &str) {}
+    fn emit_toggle_plan(&mut self) {}
+    fn emit_toggle_goal(&mut self) {}
+    fn emit_focus_goal(&mut self) {}
+    fn emit_set_permission(&mut self, _mode: &str) {}
+    fn emit_pick_model(&mut self) {}
+    fn emit_login(&mut self) {}
+    fn emit_logout(&mut self) {}
+    fn switch_workspace(&mut self, _key: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn toggle_auto_session_title(&mut self) {}
+    fn notify_warning(&mut self, _message: &str) {}
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopMobileSettingsSheetHost {
+    pub open: bool,
+    pub running_send_mode: Option<String>,
+    pub color_scheme: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+impl MobileSettingsSheetHost for DesktopMobileSettingsSheetHost {
+    fn translate(&self, key: &str) -> String {
+        let locale = crate::apps::desktop::src::main::app::ui_state::initial_locale();
+        let app_locale = match locale.as_str() {
+            "zh-CN" | "zh" => crate::packages::app_i18n::src::i18n::Locale::Zh,
+            _ => crate::packages::app_i18n::src::i18n::Locale::En,
+        };
+        crate::packages::app_i18n::src::i18n::t(app_locale, key).to_string()
+    }
+    fn set_running_send_mode(&mut self, mode: &str) {
+        self.running_send_mode = Some(mode.to_string());
+    }
+    fn track_setting(&mut self, key: &str, value: &str) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(
+            "setting_changed",
+            json!({ "key": key, "value": value }),
+        );
+    }
+    fn emit_open(&mut self, open: bool) {
+        self.open = open;
+    }
+    fn emit_color_scheme(&mut self, scheme: &str) {
+        self.color_scheme = Some(scheme.to_string());
+    }
+    fn notify_warning(&mut self, message: &str) {
+        self.warnings.push(message.to_string());
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MobileSettingsSheetController {
+    pub plan_mode: bool,
+    pub goal_mode: bool,
+    pub goal_active: bool,
+    pub permission: String,
+    pub highlight_timer_active: bool,
+    pub reduced_motion: bool,
+}
+
+impl MobileSettingsSheetController {
+    pub fn new() -> Self {
+        Self {
+            permission: "manual".to_string(),
+            ..Default::default()
+        }
+    }
+
+    pub fn on_running_send_mode_change(&self, host: &mut dyn MobileSettingsSheetHost, mode: &str) {
+        host.set_running_send_mode(mode);
+        host.track_setting("running-send-mode", mode);
+    }
+
+    pub fn clear_highlight_timer(&mut self) {
+        self.highlight_timer_active = false;
+    }
+
+    pub fn prefers_reduced_motion(&self) -> bool {
+        self.reduced_motion
+    }
+
+    pub fn on_color_scheme(&self, host: &mut dyn MobileSettingsSheetHost, scheme: &str) {
+        host.emit_color_scheme(scheme);
+    }
+
+    pub fn on_toggle_goal(&mut self, host: &mut dyn MobileSettingsSheetHost) {
+        if self.goal_active {
+            host.emit_focus_goal();
+            return;
+        }
+        if !self.goal_mode && self.plan_mode {
+            host.emit_toggle_plan();
+            self.plan_mode = false;
+        }
+        host.emit_toggle_goal();
+        self.goal_mode = !self.goal_mode;
+    }
+
+    pub fn on_toggle_plan(&mut self, host: &mut dyn MobileSettingsSheetHost) {
+        if !self.plan_mode && self.goal_mode {
+            host.emit_toggle_goal();
+            self.goal_mode = false;
+        }
+        host.emit_toggle_plan();
+        self.plan_mode = !self.plan_mode;
+    }
+
+    pub fn mobile_workspace_initial(label: &str) -> String {
+        label
+            .trim()
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().collect())
+            .unwrap_or_else(|| "W".to_string())
+    }
+
+    pub fn mobile_workspace_sublabel(host: &dyn MobileSettingsSheetHost, kind: &str, disabled: bool) -> String {
+        if kind == "personal" {
+            host.translate("account.personalWorkspace")
+        } else if disabled {
+            host.translate("account.workspaceDisabledHint")
+        } else {
+            host.translate("account.businessWorkspace")
+        }
+    }
+
+    pub fn on_mobile_select_workspace(&self, host: &mut dyn MobileSettingsSheetHost, key: &str, disabled: bool, current: bool) -> bool {
+        if disabled || current {
+            return false;
+        }
+        match host.switch_workspace(key) {
+            Ok(warning) => {
+                host.emit_open(false);
+                if let Some(w) = warning {
+                    host.notify_warning(&w);
+                }
+                true
+            }
+            Err(err) => {
+                host.notify_warning(&err);
+                false
+            }
+        }
+    }
+
+    pub fn set_thinking_segment(&self, host: &mut dyn MobileSettingsSheetHost, level: &str) {
+        host.emit_thinking(level);
+    }
+
+    pub fn cycle_permission(&mut self, host: &mut dyn MobileSettingsSheetHost) {
+        const MODES: &[&str] = &["manual", "yolo", "auto", "unrestricted"];
+        let idx = MODES.iter().position(|m| *m == self.permission.as_str());
+        let next = match idx {
+            Some(i) => MODES[(i + 1) % MODES.len()],
+            None => MODES[0],
+        };
+        self.permission = next.to_string();
+        host.emit_set_permission(next);
+    }
+
+    pub fn on_pick_model(&self, host: &mut dyn MobileSettingsSheetHost) {
+        host.emit_pick_model();
+        host.emit_open(false);
+    }
+
+    pub fn on_login(&self, host: &mut dyn MobileSettingsSheetHost) {
+        host.emit_login();
+        host.emit_open(false);
+    }
+
+    pub fn on_logout(&self, host: &mut dyn MobileSettingsSheetHost) {
+        host.emit_logout();
+        host.emit_open(false);
+    }
+
+    pub fn toggle_auto_session_title(&self, host: &mut dyn MobileSettingsSheetHost) {
+        host.toggle_auto_session_title();
     }
 }

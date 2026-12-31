@@ -18,21 +18,26 @@ pub struct LaunchRecord {
     pub main_exception: bool,
 }
 
-// release/release-channel.ts releaseChannelName; Rust has no isPackaged
-// carrier, so unpackaged runs also report stable (only the version-marker
-// canary/preview branches are reachable).
+struct LaunchWorker {
+    stop: std::sync::mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+    listener: u64,
+}
 
+fn launch_worker() -> &'static std::sync::Mutex<Option<LaunchWorker>> {
+    static WORKER: OnceLock<std::sync::Mutex<Option<LaunchWorker>>> = OnceLock::new();
+    WORKER.get_or_init(|| std::sync::Mutex::new(None))
+}
 
-// app/launch-state.ts:28-38 asLaunchRecord type gate.
-
-// app/launch-state.ts:40-55 evaluatePreviousLaunch.
-
-
-
-
-
-
-
+pub fn stop_launch_tracking() -> Result<(), String> {
+    let worker = launch_worker().lock().map_err(|_| "Launch heartbeat state poisoned")?.take();
+    if let Some(worker) = worker {
+        crate::diagnostics::log::remove_startup_listener(worker.listener);
+        let _ = worker.stop.send(());
+        worker.thread.join().map_err(|_| "Launch heartbeat thread panicked")?;
+    }
+    Ok(())
+}
 
 
 pub fn mark_quit_started() {
@@ -49,14 +54,8 @@ pub fn mark_clean_exit() {
 pub const LAUNCH_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 pub fn launch_channel_name() -> &'static str {
-    let version = env!("CARGO_PKG_VERSION");
-    if version.contains("-canary.") {
-        "canary"
-    } else if version.contains("-preview.") {
-        "preview"
-    } else {
-        "stable"
-    }
+    static CHANNEL: OnceLock<String> = OnceLock::new();
+    CHANNEL.get_or_init(crate::diagnostics::log::launch_channel)
 }
 
 pub fn launch_state_path() -> PathBuf {
@@ -169,7 +168,7 @@ pub fn launch_state() -> &'static std::sync::Mutex<Option<LaunchRecord>> {
 
 pub fn launch_persist_locked(current: &mut LaunchRecord) {
     current.updated_at = telemetry_now_ms();
-    let text = json!({
+    let record = json!({
         "launchId": current.launch_id,
         "pid": current.pid,
         "version": current.version,
@@ -179,9 +178,8 @@ pub fn launch_persist_locked(current: &mut LaunchRecord) {
         "cleanExit": current.clean_exit,
         "rendererGone": current.renderer_gone,
         "mainException": current.main_exception,
-    })
-    .to_string();
-    let _ = std::fs::write(launch_state_path(), text);
+    });
+    if let Err(error) = crate::app::atomic_json::write_atomic_json_sync(&launch_state_path(), &record) { crate::diagnostics::log::warn(&format!("Could not persist desktop launch state: {error}")); }
 }
 
 pub fn launch_update(f: impl FnOnce(&mut LaunchRecord)) {
@@ -201,17 +199,35 @@ pub fn mark_renderer_gone() {
     launch_update(|r| r.renderer_gone = true);
 }
 
+pub fn as_launch_record(value: &Value) -> Option<LaunchRecord> {
+    parse_launch_record(value)
+}
+
+pub fn read_launch_record(path: &Path) -> Option<LaunchRecord> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|v| as_launch_record(&v))
+}
+
+pub fn persist() {
+    let mut guard = launch_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(current) = guard.as_mut() {
+        launch_persist_locked(current);
+    }
+}
+
+pub fn update(change: impl FnOnce(&mut LaunchRecord)) {
+    launch_update(change);
+}
 
 
-// app/launch-state.ts:105-141 startLaunchTracking: evaluate the previous
-// record, track previous_launch_abnormal, write the current record,
-// heartbeat every 5 min. The TS onStartupStep stage updates and the
-// uncaughtException/unhandledRejection mainException marks have no GPUI
-// equivalents wired here; the will-quit clean-exit hook fires at every
-// true-exit point (all cx.quit sites, the window-close allow path, and
-// the relaunch path) via mark_clean_exit.
 
 pub fn start_launch_tracking() {
+    let mut worker = launch_worker().lock().unwrap_or_else(|error| error.into_inner());
+    if worker.is_some() { return; }
     {
         let guard = launch_state()
             .lock()
@@ -226,17 +242,16 @@ pub fn start_launch_tracking() {
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|v| parse_launch_record(&v));
     if let Some(abnormal) =
-        evaluate_previous_launch(previous.as_ref(), env!("CARGO_PKG_VERSION"), std::process::id(), &process_alive)
+        evaluate_previous_launch(previous.as_ref(), crate::release::pr_preview_launcher::host_identity().0.as_str(), std::process::id(), &process_alive)
     {
         track_desktop_event("previous_launch_abnormal", abnormal);
     }
     let now = telemetry_now_ms();
     let uptime_ms = telemetry_process_start().elapsed().as_millis() as i64;
     let current = LaunchRecord {
-        // diagnostics/log.ts:28 launchId = uuid-no-dash.slice(0, 12).
-        launch_id: uuid_v4_string().replace('-', "")[..12].to_string(),
+        launch_id: crate::diagnostics::log::launch_id(),
         pid: std::process::id(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: crate::release::pr_preview_launcher::host_identity().0,
         started_at: now - uptime_ms,
         updated_at: now,
         stage: "launched".to_string(),
@@ -256,10 +271,23 @@ pub fn start_launch_tracking() {
             launch_persist_locked(rec);
         }
     }
-    std::thread::spawn(move || loop {
-        std::thread::sleep(LAUNCH_HEARTBEAT_INTERVAL);
-        launch_update(|_| {});
-    });
+    let listener = crate::diagnostics::log::add_startup_listener(std::sync::Arc::new(|entry| {
+        launch_update(|record| {
+            if record.stage != "quitting" { record.stage = entry.step.clone(); }
+        });
+    }));
+    let (stop, receiver) = std::sync::mpsc::channel();
+    match std::thread::Builder::new().name("desktop-launch-heartbeat".into()).spawn(move || {
+        while matches!(receiver.recv_timeout(LAUNCH_HEARTBEAT_INTERVAL), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+            launch_update(|_| {});
+        }
+    }) {
+        Ok(thread) => *worker = Some(LaunchWorker { stop, thread, listener }),
+        Err(error) => {
+            crate::diagnostics::log::remove_startup_listener(listener);
+            crate::diagnostics::log::warn(&format!("Could not start launch heartbeat: {error}"));
+        }
+    }
 }
 
 // --- updater (release/updater.ts, release-channel.ts, canary.ts,

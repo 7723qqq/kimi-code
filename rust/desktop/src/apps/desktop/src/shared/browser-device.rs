@@ -265,6 +265,62 @@ fn value_in_range(value: f64, min: f64, max: f64) -> bool {
     value.is_finite() && value >= min && value <= max
 }
 
+/// `BrowserDeviceStateSchema.Check`.
+pub fn is_browser_device_state(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let Some(profile_id) = object.get("profileId").and_then(Value::as_str) else {
+        return false;
+    };
+    if get_browser_device_profile(profile_id).is_none() {
+        return false;
+    }
+    if !matches!(
+        object.get("orientation").and_then(Value::as_str),
+        Some("portrait" | "landscape")
+    ) {
+        return false;
+    }
+    for key in ["width", "height"] {
+        let Some(number) = object.get(key).and_then(Value::as_f64) else {
+            return false;
+        };
+        if number.fract() != 0.0
+            || !(BROWSER_DEVICE_DIMENSION_MIN as f64..=BROWSER_DEVICE_DIMENSION_MAX as f64)
+                .contains(&number)
+        {
+            return false;
+        }
+    }
+    let Some(scale_factor) = object.get("deviceScaleFactor").and_then(Value::as_f64) else {
+        return false;
+    };
+    if !scale_factor.is_finite() || scale_factor <= 0.0 || scale_factor > 10.0 {
+        return false;
+    }
+    for key in ["mobile", "touch"] {
+        if object.get(key).and_then(Value::as_bool).is_none() {
+            return false;
+        }
+    }
+    if !matches!(
+        object.get("scaleMode").and_then(Value::as_str),
+        Some("fit" | "fixed")
+    ) {
+        return false;
+    }
+    for key in ["requestedScale", "displayScale", "maxDisplayScale"] {
+        let Some(scale) = object.get(key).and_then(Value::as_f64) else {
+            return false;
+        };
+        if !value_in_range(scale, 0.01, 1.0) {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn as_browser_device_mode_request(value: &Value) -> Option<Value> {
     let object = value.as_object()?;
     let enabled = object.get("enabled")?.as_bool()?;

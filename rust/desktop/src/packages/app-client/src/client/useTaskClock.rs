@@ -50,6 +50,10 @@ impl TaskClock {
     }
 }
 
+pub fn use_task_clock() -> TaskClock {
+    TaskClock::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::TaskClock;

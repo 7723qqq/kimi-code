@@ -47,12 +47,33 @@ fn is_daemon_request_rejection(code: Option<u16>) -> bool {
     matches!(code, Some(40001) | Some(40003) | Some(40412))
 }
 
+pub fn create_web_models_fetch_impl(
+    error: &Value,
+    input: &FetchProviderModelsInput,
+) -> FetchProviderModelsResult {
+    map_daemon_fetch_error(error, input)
+}
+
+fn desktop_bridge_impl(available: bool) -> bool {
+    available
+}
+
+pub fn fetch_provider_models(
+    input: &FetchProviderModelsInput,
+    impl_fn: Option<ModelsFetchImpl<'_>>,
+) -> FetchProviderModelsResult {
+    match impl_fn {
+        Some(f) => fetch_provider_models_with_impl(input, f),
+        None => fetch_provider_models_no_transport(),
+    }
+}
+
 /// Runs `impl` over candidates; mirrors `fetchProviderModels` when an impl is present.
 pub fn fetch_provider_models_with_impl(
     input: &FetchProviderModelsInput,
     impl_fn: ModelsFetchImpl<'_>,
 ) -> FetchProviderModelsResult {
-    let api_key = input.api_key.clone().unwrap_or_default();
+    let api_key = input.api_key.as_deref().unwrap_or("").trim().to_string();
     let candidates = build_models_url_candidates(&input.base_url, &input.r#type);
     if candidates.is_empty() {
         return FetchProviderModelsResult::Err {
@@ -117,7 +138,7 @@ pub fn map_daemon_fetch_error(
     error: &Value,
     input: &FetchProviderModelsInput,
 ) -> FetchProviderModelsResult {
-    let api_key = input.api_key.clone().unwrap_or_default();
+    let api_key = input.api_key.as_deref().unwrap_or("").trim().to_string();
     let header_secrets = sensitive_models_header_values(Some(&input.headers));
     if is_models_timeout_error(error, 0) {
         return FetchProviderModelsResult::Err {

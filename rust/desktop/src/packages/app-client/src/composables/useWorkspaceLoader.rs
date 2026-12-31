@@ -41,6 +41,53 @@ pub trait WorkspaceLoaderHost {
     fn log_warn(&mut self, message: &str, error: &str);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopWorkspaceLoaderHost {
+    pub overrides: std::collections::HashMap<String, String>,
+    pub fs_home: Option<String>,
+    pub recent_roots: Vec<String>,
+}
+
+impl WorkspaceLoaderHost for DesktopWorkspaceLoaderHost {
+    fn claim_unseen_workspace_ids(&mut self, candidates: &[String]) -> Vec<String> { super::super::stores::workspaces::workspacesStore().claimUnseenWorkspaceIdsFromIds(candidates) }
+    fn removal_checkpoint(&self) -> u64 { super::super::stores::workspaces::workspacesStore().removalCheckpoint() }
+    fn merge_listed_workspaces(&mut self, list: Vec<AppWorkspace>, requested_at: u64) { super::super::stores::workspaces::workspacesStore().mergeListedWorkspaces(list, requested_at); }
+    fn release_unseen_workspace_ids(&mut self, ids: Vec<String>) { super::super::stores::workspaces::workspacesStore().releaseUnseenWorkspaceIds(&ids); }
+    fn name_overrides_by_id(&self) -> std::collections::HashMap<String, String> { super::super::stores::workspaces::workspacesStore().nameOverridesById().into_iter().collect() }
+    fn forget_workspace_name_override(&mut self, workspace_id: &str) { self.overrides.remove(workspace_id); super::super::stores::workspaces::workspacesStore().forgetWorkspaceNameOverride(workspace_id); }
+    fn apply_workspace_rename(&mut self, workspace_id: &str, name: &str) {
+        self.overrides.insert(workspace_id.to_string(), name.to_string());
+        super::super::stores::workspaces::workspacesStore().applyWorkspaceRename(workspace_id, name);
+    }
+    fn clear_workspaces(&mut self) { super::super::stores::workspaces::workspacesStore().clearWorkspaces(); }
+    fn apply_workspace_list(&mut self, list: Vec<AppWorkspace>, requested_at: u64) { super::super::stores::workspaces::workspacesStore().applyWorkspaceList(list, requested_at); }
+    fn set_fs_home(&mut self, home: Option<String>, recent_roots: Vec<String>) {
+        self.fs_home = home.clone();
+        self.recent_roots = recent_roots.clone();
+        super::super::stores::workspaces::workspacesStore().setFsHome(home, recent_roots);
+    }
+    fn session_workspace_ids(&self) -> Vec<String> {
+        super::super::stores::sessions::sessions_store_snapshot().sessions.into_iter().filter_map(|session| (!session.workspaceId.is_empty()).then_some(session.workspaceId)).collect()
+    }
+    fn list_workspaces(&mut self) -> Result<Vec<AppWorkspace>, String> {
+        let data = super::super::client::deps::get_kimi_web_api()?.call("listWorkspaces", &serde_json::json!([]))?;
+        let list = data.as_array().ok_or("listWorkspaces: expected array")?;
+        if list.iter().any(|value| value.get("id").and_then(serde_json::Value::as_str).is_none()) { return Err("listWorkspaces: workspace requires id".into()); }
+        Ok(list.iter().map(super::super::stores::workspaces::merged_workspace_from_value).collect())
+    }
+    fn update_workspace(&mut self, workspace_id: &str, name: &str) -> Result<(), String> {
+        super::super::client::deps::get_kimi_web_api()?.call("updateWorkspace", &serde_json::json!([workspace_id, { "name": name }])).map(|_| ())
+    }
+    fn get_fs_home(&mut self) -> Result<FsHomeResult, String> {
+        let data = super::super::client::deps::get_kimi_web_api()?.call("getFsHome", &serde_json::json!([]))?;
+        Ok(FsHomeResult { home: data.get("home").and_then(serde_json::Value::as_str).ok_or("getFsHome: missing home")?.into(),
+            recentRoots: data.get("recentRoots").and_then(serde_json::Value::as_array).into_iter().flatten().filter_map(serde_json::Value::as_str).map(str::to_string).collect() })
+    }
+    fn log_warn(&mut self, message: &str, error: &str) {
+        crate::apps::desktop::src::main::diagnostics::log::warn(&format!("{message}: {error}"));
+    }
+}
+
 pub struct WorkspaceLoader;
 
 impl WorkspaceLoader {

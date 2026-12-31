@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/diff.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "aheadTitle": "领先远程",
   "behindTitle": "落后远程",
   "fileCountOne": "{number} 个文件",
@@ -20,7 +20,7 @@ pub fn locale_tree() -> Value {
   "emptyFile": "空文件",
   "list": "列表",
   "tree": "树形"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

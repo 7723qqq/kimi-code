@@ -59,6 +59,51 @@ pub trait TooltipHost {
     fn clear_timeout(&mut self, timer: u64);
 }
 
+#[derive(Default)]
+pub struct DesktopTooltipHost {
+    pub next_id: u64,
+    pub styles: std::collections::BTreeSet<String>,
+    pub active_timers: std::collections::BTreeSet<u64>,
+    pub menu_open: bool,
+}
+
+impl TooltipHost for DesktopTooltipHost {
+    fn has_document(&self) -> bool { false }
+    fn has_style(&mut self, style_id: &str) -> bool { self.styles.contains(style_id) }
+    fn append_style(&mut self, style_id: &str, _style_text: &str) { self.styles.insert(style_id.to_string()); }
+    fn create_bubble(&mut self, _bubble_class: &str) -> Option<u64> {
+        self.next_id += 1;
+        Some(self.next_id)
+    }
+    fn append_to_body(&mut self, _bubble: u64) {}
+    fn set_attribute(&mut self, _bubble: u64, _name: &str, _value: &str) {}
+    fn add_document_listener(&mut self, _kind: TooltipDomEventKind, _callback: TooltipDocCallback) {}
+    fn add_window_resize_listener(&mut self, _callback: TooltipVoidCallback) {}
+    fn watch_any_menu_open(&mut self, _callback: TooltipBoolCallback) {}
+    fn set_text(&mut self, _bubble: u64, _text: &str) {}
+    fn set_style_property(&mut self, _bubble: u64, _property: &str, _value: &str) {}
+    fn add_class(&mut self, _bubble: u64, _class_name: &str) {}
+    fn remove_class(&mut self, _bubble: u64, _class_name: &str) {}
+    fn element_connected(&mut self, _element: u64) -> bool { false }
+    fn closest_tip_owner(&mut self, _target: u64) -> Option<u64> { None }
+    fn contains(&mut self, _ancestor: u64, _node: u64) -> bool { false }
+    fn bounding_rect(&mut self, _element: u64) -> TooltipRect { TooltipRect::default() }
+    fn offset_size(&mut self, _element: u64) -> (f64, f64) { (0.0, 0.0) }
+    fn viewport_size(&mut self) -> (f64, f64) { (0.0, 0.0) }
+    fn computed_token_px(&mut self, _name: &str) -> Option<f64> { None }
+    fn read_tip_text(&mut self, _element: u64) -> Option<String> { None }
+    fn element_matches_focus_visible(&mut self, _element: u64) -> bool { false }
+    fn any_menu_open(&mut self) -> bool { self.menu_open }
+    fn set_timeout(&mut self, _delay_ms: u64, _callback: TooltipVoidCallback) -> u64 {
+        self.next_id += 1;
+        self.active_timers.insert(self.next_id);
+        self.next_id
+    }
+    fn clear_timeout(&mut self, timer: u64) {
+        self.active_timers.remove(&timer);
+    }
+}
+
 pub struct TooltipSurfaceOptions {
     pub started: bool,
     pub style_id: String,
@@ -173,7 +218,7 @@ mod tests {
     #[core::prelude::v1::test]
     fn mounts_once_and_wires_listeners() {
         let mut host = FakeHost::new();
-        let mut calls = Rc::new(RefCell::new(Vec::<String>::new()));
+        let calls = Rc::new(RefCell::new(Vec::<String>::new()));
         let c = calls.clone();
         let opts = TooltipSurfaceOptions {
             started: false,

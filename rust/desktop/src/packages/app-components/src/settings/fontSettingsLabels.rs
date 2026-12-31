@@ -102,6 +102,13 @@ where
     family.to_string()
 }
 
+pub fn use_font_family_label<G>(family: &str, metadata_text: Option<&str>, translate: G) -> String
+where
+    G: Fn(&str) -> String,
+{
+    font_family_label(family, metadata_text, translate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

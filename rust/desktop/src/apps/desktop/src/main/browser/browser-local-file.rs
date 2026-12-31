@@ -17,7 +17,7 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if let Some(v) = s.get(i + 1..i + 3).and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -50,7 +50,7 @@ fn parse_file_url(target: &str) -> Result<(String, String), String> {
 }
 
 fn local_target(target: &str) -> Result<(String, String), String> {
-    if target.len() >= 5 && target[..5].eq_ignore_ascii_case("file:") {
+    if target.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:")) {
         parse_file_url(target).map_err(|_| local_file_error("invalid file URL"))
     } else {
         Ok((target.to_string(), String::new()))
@@ -86,6 +86,8 @@ pub fn resolve_local_html_file_url(target: &str, url_suffix: &str) -> Result<Str
         return Err(local_file_error("invalid URL suffix"));
     }
     let (raw, suffix) = local_target(target.trim())?;
+    #[cfg(windows)]
+    let raw = if raw.starts_with('/') && raw.as_bytes().get(1).is_some_and(u8::is_ascii_alphabetic) && raw.as_bytes().get(2) == Some(&b':') && raw.as_bytes().get(3) == Some(&b'/') { raw[1..].to_string() } else { raw };
     if raw.contains('\0') || !Path::new(&raw).is_absolute() {
         return Err(local_file_error("path must be absolute"));
     }

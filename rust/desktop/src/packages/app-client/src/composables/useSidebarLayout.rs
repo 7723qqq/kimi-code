@@ -59,10 +59,26 @@ impl SidebarLayout {
         if self.sidebar_collapsed { 0.0 } else { self.side_width() }
     }
 
+    pub fn save_sidebar_collapsed(&self) -> String {
+        self.sidebar_collapsed.to_string()
+    }
+
+    pub fn toggle_sidebar_collapse(&mut self) -> String {
+        self.toggle_collapse()
+    }
+
     pub fn toggle_collapse(&mut self) -> String {
         self.sidebar_collapsed = !self.sidebar_collapsed;
         self.sidebar_collapsed.to_string()
     }
+}
+
+pub fn use_sidebar_layout(
+    stored_width: Option<&str>,
+    stored_collapsed: Option<&str>,
+    viewport_width: f64,
+) -> SidebarLayout {
+    SidebarLayout::new(stored_width, stored_collapsed, viewport_width)
 }
 
 #[cfg(test)]

@@ -65,6 +65,22 @@ pub fn classify_feedback_client_error(input: &FeedbackErrorInput) -> FeedbackCli
     FeedbackClientFailure { error_class: "unknown".into(), ..Default::default() }
 }
 
+pub fn classify_feedback_transport_error(error: &str, signal_aborted: bool) -> FeedbackClientFailure {
+    let api_error_code = error.strip_prefix("api code ").and_then(|error| error.split_once(':')).and_then(|(code, _)| code.parse().ok());
+    let network_status = error.strip_prefix("HTTP ").and_then(|error| error.split_once(':')).and_then(|(status, _)| status.parse().ok());
+    let lower = error.to_ascii_lowercase();
+    let is_timeout_error = lower.contains("timed out") || lower.contains("timeout");
+    classify_feedback_client_error(&FeedbackErrorInput {
+        signal_aborted,
+        api_error_code,
+        is_api_error: api_error_code.is_some(),
+        is_network_error: network_status.is_some() || is_timeout_error || lower.contains("connection") || lower.contains("socket"),
+        is_timeout_error,
+        network_status,
+        ..Default::default()
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectedMediaFile {
     pub mime_type: String,
@@ -126,6 +142,17 @@ pub fn track_feedback_media_validation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[core::prelude::v1::test]
+    fn classifies_native_transport_errors() {
+        let auth = classify_feedback_transport_error("api code 40111: sign in required", false);
+        assert_eq!((auth.error_class.as_str(), auth.error_code.as_deref()), ("auth_required", Some("40111")));
+        let network = classify_feedback_transport_error("HTTP 503: unavailable", false);
+        assert_eq!((network.error_class.as_str(), network.http_status), ("network", Some(503)));
+        assert_eq!(classify_feedback_transport_error("connection timed out", false).error_class, "timeout");
+        assert_eq!(classify_feedback_transport_error("api code 40111: sign in required", true).error_class, "aborted");
+        assert_eq!(classify_feedback_transport_error("malformed response", false).error_class, "unknown");
+    }
 
     #[core::prelude::v1::test]
     fn classifies_errors_and_tracks_media_validation() {

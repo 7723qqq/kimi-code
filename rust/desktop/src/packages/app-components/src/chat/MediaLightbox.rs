@@ -32,36 +32,25 @@ impl Desktop {
             let open_ix = open_ix.wrapping_add(midx.wrapping_mul(2_000_003));
             if mid.starts_with("v:") {
                 imgs.push(
-                    div()
-                        .id(("media-video", open_ix))
-                        .w(px(72.))
-                        .h(px(72.))
-                        .rounded(px(8.))
-                        .overflow_hidden()
-                        .bg(th.well)
-                        .border(px(0.5))
-                        .border_color(th.line)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .w(px(22.))
-                                .h(px(22.))
-                                .rounded_full()
-                                .bg(th.raised)
-                                .border(px(0.5))
-                                .border_color(th.line)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(10.))
-                                .text_color(th.text)
-                                .child("▶"),
-                        )
-                        .into_any_element(),
+                    crate::packages::app_components::src::chat::VideoRailPreview::video_rail_preview_el(
+                        "▶",
+                        th,
+                    )
+                    .id(("media-video", open_ix))
+                    .w(px(72.))
+                    .h(px(72.))
+                    .overflow_hidden()
+                    .bg(th.well)
+                    .p(px(0.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .into_any_element(),
                 );
-            } else if let Some(path) = self.media_cache.get(mid) {
+            } else if let Some(path) = self.media_cache.get(&self.transcript_media_origin().media_key(mid)) {
+                if path.starts_with("blob:") {
+                    let _retained = crate::packages::app_core::src::lib::imageObjectUrls::retain_image_object_url(path);
+                }
                 let pbuf = std::path::PathBuf::from(path);
                 let open_path_s = path.clone();
                 let line_id = line.id.clone();
@@ -106,32 +95,34 @@ impl Desktop {
                         )
                         .into_any_element(),
                 );
-            } else if self.media_failed.contains(mid) {
-                let mid_retry = mid.clone();
+            } else if self.media_failed.contains(&self.transcript_media_origin().media_key(mid)) {
+                let mid_retry = self.transcript_media_origin().media_key(mid);
                 let mut retry_ix: usize = 0;
                 for b in line.id.bytes() {
                     retry_ix = retry_ix.wrapping_mul(31).wrapping_add(b as usize);
                 }
                 let retry_ix = retry_ix.wrapping_add(midx.wrapping_mul(1_000_003));
                 imgs.push(
-                    div()
-                        .id(("media-retry", retry_ix))
-                        .text_size(px(13.))
-                        .text_color(th.muted)
-                        .cursor_pointer()
-                        .child(t(self.locale(), "hdr.img_failed"))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _ev, _w, cx| {
-                                this.media_failed.remove(&mid_retry);
-                                this.media_fetching.remove(&mid_retry);
-                                this.queue_media_fetches();
-                                cx.notify();
-                            }),
-                        )
-                        .into_any_element(),
+                    crate::packages::app_components::src::chat::MediaThumb::media_thumb_el(
+                        "image",
+                        Some(t(self.locale(), "hdr.img_failed")),
+                        true,
+                        th,
+                    )
+                    .id(("media-retry", retry_ix))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _w, cx| {
+                            this.media_failed.remove(&mid_retry);
+                            this.media_fetching.remove(&mid_retry);
+                            this.queue_media_fetches();
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
                 );
-            } else if self.media_fetching.contains(mid) {
+            } else if self.media_fetching.contains(&self.transcript_media_origin().media_key(mid)) {
                 imgs.push(
                     div()
                         .text_size(px(13.))
@@ -153,15 +144,10 @@ impl Desktop {
             return None;
         }
         Some(
-            div()
+            crate::packages::app_components::src::chat::media_rail::media_rail_el(imgs, th)
                 .w_full()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap_2()
                 .mt(px(6.))
                 .when(is_user, |d| d.justify_end())
-                .children(imgs)
                 .into_any_element(),
         )
     }
@@ -180,7 +166,7 @@ impl Desktop {
                 if mid.starts_with("v:") {
                     continue;
                 }
-                if let Some(p) = self.media_cache.get(mid) {
+                if let Some(p) = self.media_cache.get(&self.transcript_media_origin().media_key(mid)) {
                     gallery.push(p.clone());
                 }
             }
@@ -366,8 +352,8 @@ impl Desktop {
                     .w(px(36.))
                     .h(px(36.))
                     .rounded_full()
-                    .bg(th.raised)
-                    .border(px(0.5))
+                    .bg(th.bg)
+                    .border(px(1.))
                     .border_color(th.line)
                     .flex()
                     .items_center()
@@ -476,8 +462,8 @@ impl Desktop {
                     .top(px(menu_y))
                     .w(px(200.))
                     .rounded(px(10.))
-                    .bg(th.raised)
-                    .border(px(0.5))
+                    .bg(th.bg)
+                    .border(px(1.))
                     .border_color(th.line)
                     .shadow(vec![BoxShadow {
                         color: hsla(0.0, 0.0, 0.0, 0.08),
@@ -547,5 +533,250 @@ impl Desktop {
             );
         }
         Some(overlay.into_any_element())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MediaLightboxItem {
+    pub kind: String,
+    pub url: String,
+    pub name: Option<String>,
+    pub path: Option<String>,
+    pub mime_type: Option<String>,
+    pub file_id: Option<String>,
+    pub session_id: Option<String>,
+}
+
+pub trait MediaLightboxHost {
+    fn translate(&self, key: &str) -> String {
+        key.to_string()
+    }
+    fn push_error(&mut self, _title: &str) {}
+    fn copy_text(&mut self, _text: &str) -> bool {
+        true
+    }
+    fn copy_image_bytes(&mut self, _bytes: &[u8], _mime: &str) -> bool {
+        true
+    }
+    fn fetch_blob(&mut self, _item: &MediaLightboxItem) -> Result<(Vec<u8>, String), String> {
+        Ok((Vec::new(), "image/png".to_string()))
+    }
+    fn save_blob_as(&mut self, _filename: &str, _bytes: &[u8]) -> bool {
+        true
+    }
+    fn reveal_in_folder(&mut self, _path: &str) -> bool {
+        true
+    }
+    fn open_with_default_app(&mut self, _path: &str) -> bool {
+        true
+    }
+    fn emit_close(&mut self) {}
+}
+
+#[derive(Default)]
+pub struct DesktopMediaLightboxHost {
+    pub last_copied: Option<String>,
+    pub closed: bool,
+}
+
+impl MediaLightboxHost for DesktopMediaLightboxHost {
+    fn translate(&self, key: &str) -> String {
+        let locale = crate::apps::desktop::src::main::app::ui_state::initial_locale();
+        let app_locale = match locale.as_str() {
+            "zh-CN" | "zh" => crate::packages::app_i18n::src::i18n::Locale::Zh,
+            _ => crate::packages::app_i18n::src::i18n::Locale::En,
+        };
+        crate::packages::app_i18n::src::i18n::t(app_locale, key).to_string()
+    }
+    fn copy_text(&mut self, text: &str) -> bool {
+        self.last_copied = Some(text.to_string());
+        true
+    }
+    fn emit_close(&mut self) { self.closed = true; }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MediaLightboxController {
+    pub gallery: Vec<MediaLightboxItem>,
+    pub current_index: usize,
+    pub menu_pos: Option<(f64, f64)>,
+    pub menu_listeners_attached: bool,
+    pub is_top_dialog: bool,
+}
+
+impl MediaLightboxController {
+    pub fn new(gallery: Vec<MediaLightboxItem>, initial_index: usize) -> Self {
+        Self {
+            current_index: initial_index.min(gallery.len().saturating_sub(1)),
+            gallery,
+            menu_pos: None,
+            menu_listeners_attached: false,
+            is_top_dialog: true,
+        }
+    }
+
+    fn current_media(&self) -> Option<&MediaLightboxItem> {
+        self.gallery.get(self.current_index)
+    }
+
+    pub fn open_menu(&mut self, x: f64, y: f64) {
+        self.menu_pos = Some((x, y));
+        self.menu_listeners_attached = true;
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu_pos = None;
+        self.detach_menu_listeners();
+    }
+
+    pub fn detach_menu_listeners(&mut self) {
+        self.menu_listeners_attached = false;
+    }
+
+    pub fn on_window_pointer_down(&mut self, inside_menu: bool) {
+        if !inside_menu {
+            self.close_menu();
+        }
+    }
+
+    pub fn on_window_keydown(&mut self, key: &str) -> bool {
+        if key != "Escape" {
+            return false;
+        }
+        self.close_menu();
+        true
+    }
+
+    pub fn on_menu_keydown(&self, key: &str, shift: bool, active_index: usize, count: usize) -> Option<usize> {
+        if count == 0 || !matches!(key, "ArrowDown" | "ArrowUp" | "Tab") {
+            return None;
+        }
+        let forward = key == "ArrowDown" || (key == "Tab" && !shift);
+        if forward {
+            Some((active_index + 1) % count)
+        } else {
+            Some((active_index + count - 1) % count)
+        }
+    }
+
+    pub fn current_blob(&self, host: &mut dyn MediaLightboxHost) -> Result<(Vec<u8>, String), String> {
+        let Some(media) = self.current_media() else {
+            return Err("no media".to_string());
+        };
+        host.fetch_blob(media)
+    }
+
+    pub fn image_subtype(mime: Option<&str>) -> Option<String> {
+        let raw = mime?.trim();
+        let rest = raw.strip_prefix("image/").or_else(|| {
+            raw.len()
+                .checked_sub(6)
+                .and_then(|_| raw.get(..6).filter(|p| p.eq_ignore_ascii_case("image/")))
+                .and_then(|_| raw.get(6..))
+        })?;
+        let lower = rest.to_lowercase();
+        if lower.is_empty() { None } else { Some(lower) }
+    }
+
+    pub fn file_name_for(media: &MediaLightboxItem, index: usize, blob_type: Option<&str>) -> String {
+        fn ext_for(sub: &str) -> &str {
+            match sub {
+                "jpeg" => "jpg",
+                "svg+xml" => "svg",
+                "vnd.microsoft.icon" | "x-icon" => "ico",
+                other => other,
+            }
+        }
+        let raw_base = media
+            .path
+            .as_deref()
+            .and_then(|p| p.rsplit(['/', '\\']).next())
+            .or(media.name.as_deref());
+        let subtype = Self::image_subtype(blob_type).or_else(|| Self::image_subtype(media.mime_type.as_deref()));
+        if let Some(raw) = raw_base.filter(|s| !s.is_empty()) {
+            let base = match raw.rfind('.') {
+                Some(dot) if dot > 0 => &raw[..dot],
+                _ => raw,
+            };
+            return match subtype.as_deref() {
+                Some(sub) => format!("{base}.{}", ext_for(sub)),
+                None => raw.to_string(),
+            };
+        }
+        format!(
+            "image-{}.{}",
+            index + 1,
+            subtype.as_deref().map(ext_for).unwrap_or("png")
+        )
+    }
+
+    pub fn copy_image(&mut self, host: &mut dyn MediaLightboxHost) {
+        self.close_menu();
+        match self.current_blob(host) {
+            Ok((bytes, mime)) => {
+                if !host.copy_image_bytes(&bytes, &mime) {
+                    host.push_error(&host.translate("mediaPreview.copyFailed"));
+                }
+            }
+            Err(_) => host.push_error(&host.translate("mediaPreview.copyFailed")),
+        }
+    }
+
+    pub fn copy_path(&mut self, host: &mut dyn MediaLightboxHost) {
+        self.close_menu();
+        let Some(path) = self.current_media().and_then(|m| m.path.clone()) else {
+            return;
+        };
+        if !host.copy_text(&path) {
+            host.push_error(&host.translate("mediaPreview.copyFailed"));
+        }
+    }
+
+    pub fn save_as(&mut self, host: &mut dyn MediaLightboxHost) {
+        self.close_menu();
+        let Some(media) = self.current_media().cloned() else {
+            return;
+        };
+        let index = self.current_index;
+        match host.fetch_blob(&media) {
+            Ok((bytes, mime)) => {
+                let filename = Self::file_name_for(&media, index, Some(&mime));
+                if !host.save_blob_as(&filename, &bytes) {
+                    host.push_error(&host.translate("mediaPreview.saveFailed"));
+                }
+            }
+            Err(_) => host.push_error(&host.translate("mediaPreview.saveFailed")),
+        }
+    }
+
+    pub fn reveal(&mut self, host: &mut dyn MediaLightboxHost) {
+        self.close_menu();
+        let Some(path) = self.current_media().and_then(|m| m.path.clone()) else {
+            return;
+        };
+        if !host.reveal_in_folder(&path) {
+            host.push_error(&host.translate("mediaPreview.revealFailed"));
+        }
+    }
+
+    pub fn open_default(&mut self, host: &mut dyn MediaLightboxHost) {
+        self.close_menu();
+        let Some(path) = self.current_media().and_then(|m| m.path.clone()) else {
+            return;
+        };
+        if !host.open_with_default_app(&path) {
+            host.push_error(&host.translate("mediaPreview.openFailed"));
+        }
+    }
+
+    pub fn on_keydown(&self, host: &mut dyn MediaLightboxHost, key: &str) -> bool {
+        if !self.is_top_dialog {
+            return false;
+        }
+        if key == "Escape" {
+            host.emit_close();
+            return true;
+        }
+        false
     }
 }

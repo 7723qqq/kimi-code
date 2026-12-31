@@ -26,6 +26,73 @@ pub struct ServerRequestTarget {
     pub authorization: Option<String>,
 }
 
+pub fn report_external_link_failure(url: &str, error: &str) -> String {
+    let message = format!("[kimi-desktop] external link open failed: {} ({error})", crate::diagnostics::log::redact_url_for_log(url));
+    crate::diagnostics::log::warn(&message);
+    let copy = |locale| crate::app::failure_dialog::FailureDialogCopy {
+        title: crate::i18n::t(locale, "app.externalLinkOpenFailedTitle").to_string(), detail: crate::i18n::t(locale, "app.externalLinkOpenFailedMessage").to_string(),
+        ok: crate::i18n::t(locale, "app.externalLinkOpenFailedOk").to_string(), copy_link: Some(crate::i18n::t(locale, "app.externalLinkOpenFailedCopy").to_string()),
+    };
+    crate::app::failure_dialog::show_failure_feedback(&crate::app::failure_dialog::DesktopFailureDialogHost::default(), "external-link", &copy(Locale::Zh), &copy(Locale::En), Some(url));
+    message
+}
+
+pub(crate) fn validate_external_url(raw: &str) -> Result<(), String> {
+    if raw.is_empty() || raw.len() > 131_072 || raw.chars().any(|character| character.is_control()) {
+        return Err("Invalid external URL".into());
+    }
+    if !is_http_url(raw) { return Err("openExternal only allows http(s) URLs".into()); }
+    let url = url::Url::parse(raw).map_err(|error| format!("Invalid external URL: {error}"))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() { return Err("openExternal only allows http(s) URLs".into()); }
+    Ok(())
+}
+
+pub fn open_external_url(url: &str) -> Result<(), String> {
+    let result = validate_external_url(url).and_then(|()| {
+        if crate::release::pr_preview_launcher::child_session().is_some() {
+            crate::release::pr_preview_launcher::request_open_external(url)
+        } else { open_external_url_unsupervised(url) }
+    });
+    if let Err(error) = &result { report_external_link_failure(url, error); }
+    result
+}
+
+pub(crate) fn open_external_url_unsupervised(url: &str) -> Result<(), String> {
+    validate_external_url(url)?;
+    crate::system::open_in::open_external_uri(url)
+}
+
+fn open_external_and_report(
+    url: &str,
+    open_external: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Option<String> {
+    open_external(url)
+        .err()
+        .map(|error| report_external_link_failure(url, &error))
+}
+
+pub fn install_external_link_guard(
+    current_url: &str,
+    target_url: &str,
+    window_open: bool,
+    server_target: Option<&ServerRequestTarget>,
+    open_external: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> LinkAction {
+    let action = if window_open {
+        decide_window_open(target_url)
+    } else {
+        decide_navigation(current_url, target_url)
+    };
+    if action == LinkAction::OpenExternal {
+        let is_server_download = server_target
+            .is_some_and(|target| is_server_api_url(target_url, &target.base_url));
+        if !is_server_download {
+            let _ = open_external_and_report(target_url, open_external);
+        }
+    }
+    action
+}
+
 /// external-links.ts: isHttpUrl
 pub fn is_http_url(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
@@ -33,21 +100,7 @@ pub fn is_http_url(url: &str) -> bool {
 
 /// external-links.ts: originOf — scheme://host[:port], lowercased.
 pub fn origin_of(url: &str) -> Option<String> {
-    let scheme_end = url.find("://")?;
-    let scheme = url[..scheme_end].to_ascii_lowercase();
-    let rest = &url[scheme_end + 3..];
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    if authority.is_empty() {
-        return None;
-    }
-    let host_end = authority.rfind(':').unwrap_or(authority.len());
-    let port = &authority[host_end..];
-    let host = &authority[..host_end];
-    if host.is_empty() {
-        return None;
-    }
-    Some(format!("{scheme}://{host}{port}").to_ascii_lowercase())
+    url::Url::parse(url).ok().map(|url| url.origin().ascii_serialization())
 }
 
 /// external-links.ts: isServerApiUrl — same origin and a pathname under
@@ -66,16 +119,7 @@ pub fn is_server_api_url(url: &str, server_base_url: &str) -> bool {
 }
 
 fn url_path(url: &str) -> String {
-    let Some(scheme_end) = url.find("://") else {
-        return String::new();
-    };
-    let rest = &url[scheme_end + 3..];
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let mut path = if authority_end < rest.len() { &rest[authority_end..] } else { "" };
-    if let Some(idx) = path.find(['?', '#']) {
-        path = &path[..idx];
-    }
-    path.to_string()
+    url::Url::parse(url).map(|url| url.path().to_string()).unwrap_or_default()
 }
 
 /// external-links.ts: decideWindowOpen
@@ -91,7 +135,7 @@ pub fn decide_window_open(url: &str) -> LinkAction {
 
 /// external-links.ts: decideNavigation
 pub fn decide_navigation(current_url: &str, target_url: &str) -> LinkAction {
-    if target_url.len() >= 5 && target_url[..5].eq_ignore_ascii_case("file:") {
+    if target_url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:")) {
         return LinkAction::Deny;
     }
     if is_http_url(target_url) && origin_of(target_url) != origin_of(current_url) {

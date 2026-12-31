@@ -16,9 +16,9 @@ pub enum ChatGateVerdict {
     ConfigureModel,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChatGateInput {
-    pub chat_model: Option<&'static str>,
+    pub chat_model: Option<String>,
     pub chat_model_managed: bool,
     pub models_ready: bool,
     pub has_models: bool,
@@ -108,7 +108,7 @@ mod tests {
     #[core::prelude::v1::test]
     fn computes_gate_and_auth_error_verdicts() {
         let free_managed = ChatGateInput {
-            chat_model: Some("m"),
+            chat_model: Some("m".to_string()),
             chat_model_managed: true,
             is_free: true,
             ..Default::default()

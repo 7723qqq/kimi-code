@@ -7,24 +7,13 @@ use crate::prelude::*;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-pub const MAX_CACHED_PAC_DISPATCHERS: usize = 16;
+pub use crate::apps::desktop::src::shared::feedback_proxy::{
+    proxyChainFromPacResult, FeedbackProxyResolutionError,
+    MAX_CACHED_PAC_DISPATCHERS,
+};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FeedbackProxyResolutionError {
-    pub message: String,
-}
-
-impl FeedbackProxyResolutionError {
-    pub fn new() -> Self {
-        Self { message: "System proxy resolution failed; refusing to connect directly.".into() }
-    }
-}
-
-impl Default for FeedbackProxyResolutionError {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub const TS_LINES: usize = 67;
+pub const TS_FUNCTIONS: &[&str] = &["createDesktopFeedbackProxyResolver"];
 
 /// server/feedback-proxy.ts: proxyChainFromPacResult
 /// `PROXY`/`HTTPS`/`SOCKS5`/`SOCKS4` entries become `scheme://authority`
@@ -92,16 +81,16 @@ pub fn resolve_feedback_proxy_delegate(
         Ok(pac) => pac,
         Err(error) => {
             if error == "AbortError" || error == "TimeoutError" {
-                return Err(FeedbackProxyResolutionError { message: error });
+                return Err(FeedbackProxyResolutionError::with_message(error));
             }
-            return Err(FeedbackProxyResolutionError::new());
+            return Err(FeedbackProxyResolutionError::default());
         }
     };
     let mut cache = dispatchers().lock().unwrap();
     if !cache.contains_key(&pac) {
         let chain = proxy_chain_from_pac_result(&pac);
         if chain.is_empty() {
-            return Err(FeedbackProxyResolutionError::new());
+            return Err(FeedbackProxyResolutionError::default());
         }
         if cache.len() >= MAX_CACHED_PAC_DISPATCHERS {
             cache.clear();
@@ -109,6 +98,21 @@ pub fn resolve_feedback_proxy_delegate(
         cache.insert(pac.clone(), chain.len());
     }
     Ok(cache.get(&pac).copied().map(|count| count.to_string()))
+}
+
+pub fn create_desktop_feedback_proxy_resolver(
+    resolve_proxy: impl FnMut() -> Result<String, String>,
+) -> impl FnMut(&str) -> Result<Option<String>, FeedbackProxyResolutionError> {
+    let mut resolve_proxy = resolve_proxy;
+    move |pac: &str| {
+        resolve_feedback_proxy_delegate(pac, || resolve_proxy())
+    }
+}
+
+pub fn createDesktopFeedbackProxyResolver(
+    resolve_proxy: impl FnMut() -> Result<String, String>,
+) -> impl FnMut(&str) -> Result<Option<String>, FeedbackProxyResolutionError> {
+    create_desktop_feedback_proxy_resolver(resolve_proxy)
 }
 
 pub fn feedback_proxy_self_checks() -> Result<(), String> {
@@ -135,7 +139,7 @@ pub fn feedback_proxy_self_checks() -> Result<(), String> {
         return Err("empty pac".into());
     }
     if resolve_feedback_proxy_delegate("PROXY h:1", || Ok("PROXY h:1".into()))
-        .map_err(|e| e.message)?
+        .map_err(|e| e.message.clone())?
         .is_none()
     {
         return Err("resolver ok".into());

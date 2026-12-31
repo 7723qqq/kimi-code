@@ -27,6 +27,18 @@ impl<T> Default for MenuStack<T> {
     }
 }
 
+pub fn is_menu_surface_element<T: PartialEq>(
+    stack: &MenuStack<T>,
+    target: Option<&T>,
+    contains: impl Fn(&T, &T) -> bool,
+) -> bool {
+    stack.is_target_in_open_surface(target, contains)
+}
+
+pub fn track_menu_surface<T>(stack: &mut MenuStack<T>, surface: T) -> u64 {
+    stack.register_menu_surface(surface)
+}
+
 impl<T> MenuStack<T> {
     pub fn new() -> Self {
         Self::default()

@@ -3,6 +3,7 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
+use crate::apps::desktop::src::renderer::components::browser::BrowserDeviceToolbar::browser_t;
 use crate::conversation;
 use crate::formatTokens;
 use crate::i18n;
@@ -14,6 +15,12 @@ use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 impl Desktop {
 
     pub fn browser_overlay_close(&mut self, _reason: &str, cx: &mut Context<Self>) {
+        self.browser_annotation_draft_base = None;
+        if let Some(pending) = self.browser_annotation_discard_pending.take() {
+            let _ = crate::apps::desktop::src::renderer::lib::browserOverlayDialog::handle_host_confirm_payload(
+                json!({ "open": false, "requestId": pending.request_id }),
+            );
+        }
         if let Some((request_id, _)) = browser_overlay_current() {
             browser_overlay_clear(request_id);
         }
@@ -159,6 +166,13 @@ impl Desktop {
             vw,
             vh,
         );
+        let measured = crate::apps::desktop::src::renderer::lib::browserOverlaySize::measure_browser_overlay_card(
+            None,
+            card_w as f64,
+            None,
+            card_h as f64,
+        );
+        let (card_w, card_h) = (measured.width as f32, measured.height as f32);
         let (bounds, _placement) = browser_overlay_layout(
             vw,
             vh,
@@ -233,13 +247,23 @@ impl Desktop {
                 *disabled = true;
             }
         }
+        let has_device = tab.and_then(|t| t.device.as_ref()).is_some();
+        let emulate_focus = tab.map(|t| t.emulate_focus).unwrap_or(false);
         let mut device_item = browser_overlay_item(
             "device-mode",
-            t(loc, "browser.menu.showDeviceToolbar"),
+            t(
+                loc,
+                if has_device {
+                    "browser.menu.hideDeviceToolbar"
+                } else {
+                    "browser.menu.showDeviceToolbar"
+                },
+            ),
             "device-desktop",
         );
-        if page_unavailable {
-            if let BrowserOverlayEntryData::Item { disabled, .. } = &mut device_item {
+        if let BrowserOverlayEntryData::Item { selected, disabled, .. } = &mut device_item {
+            *selected = Some(has_device);
+            if page_unavailable {
                 *disabled = true;
             }
         }
@@ -248,8 +272,9 @@ impl Desktop {
             t(loc, "browser.menu.emulateFocus"),
             "eye",
         );
-        if page_unavailable {
-            if let BrowserOverlayEntryData::Item { disabled, .. } = &mut emulate_item {
+        if let BrowserOverlayEntryData::Item { selected, disabled, .. } = &mut emulate_item {
+            *selected = Some(emulate_focus);
+            if page_unavailable {
                 *disabled = true;
             }
         }
@@ -361,6 +386,7 @@ impl Desktop {
             "find" => {
                 self.browser_find_open = true;
                 self.browser_find_focus_pending = true;
+                self.browser_run_find_query(true, false, cx);
             }
             "print" => {
                 if let Some(wv) = self.browser_view.clone() {
@@ -416,12 +442,10 @@ impl Desktop {
                 }
             }
             "device-mode" => {
-                self.browser_error =
-                    Some(t(loc, "browser.overlay.deviceModeUnavailable").to_string());
+                self.browser_device_toggle(cx);
             }
             "emulate-focus" => {
-                self.browser_error =
-                    Some(t(loc, "browser.overlay.emulateFocusUnavailable").to_string());
+                self.browser_toggle_focus_emulation(cx);
             }
             "screenshot" => {
                 self.browser_screenshot(cx);
@@ -453,35 +477,25 @@ impl Desktop {
     }
 
     pub fn browser_find_in_page(&mut self, query: &str, forward: bool, cx: &mut Context<Self>) {
-        let Some(view) = self.browser_view.clone() else {
-            return;
-        };
-        if query.is_empty() {
-            self.browser_stop_find(cx);
-            return;
-        }
-        let qjson = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
-        let backwards = if forward { "false" } else { "true" };
-        let script =
-            format!("(function(){{try{{return window.find({qjson},false,{backwards},true);}}catch(e){{return false;}}}})()");
-        view.update(cx, |wv, _cx| {
-            let _ = wv.raw().evaluate_script(&script);
-        });
+        self.browser_find_request(query, forward, false, cx);
     }
 
-    pub fn browser_run_find_query(&mut self, forward: bool, _find_next: bool, cx: &mut Context<Self>) {
-        let q = self.browser_find_input.read(cx).value().to_string();
-        self.browser_find_in_page(&q, forward, cx);
+    fn browser_find_request(&mut self, query: &str, forward: bool, next: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.browser_tabs.get(self.browser_active_tab) else { return; };
+        let Some(view) = tab.view.clone() else { return; };
+        let tab_id = tab.id.clone();
+        let result = view.update(cx, |view, _cx| native_browser_find(view.raw(), &tab_id, query, forward, next));
+        if let Err(error) = result { self.browser_error = Some(error); }
+        cx.notify();
+    }
+
+    pub fn browser_run_find_query(&mut self, forward: bool, find_next: bool, cx: &mut Context<Self>) {
+        let query = self.browser_find_input.read(cx).value().to_string();
+        self.browser_find_request(&query, forward, find_next, cx);
     }
 
     pub fn browser_stop_find(&mut self, cx: &mut Context<Self>) {
-        if let Some(view) = self.browser_view.clone() {
-            view.update(cx, |wv, _cx| {
-                let _ = wv.raw().evaluate_script(
-                    "(function(){try{window.getSelection().removeAllRanges();}catch(e){}})()",
-                );
-            });
-        }
+        self.browser_find_request("", true, false, cx);
     }
 
     pub fn browser_screenshot(&mut self, cx: &mut Context<Self>) {
@@ -526,8 +540,8 @@ impl Desktop {
             title: t(loc, "browser.clearDataTitle").to_string(),
             message: t(loc, "browser.clearDataMessage").to_string(),
             confirm_label: t(loc, "browser.clearDataConfirm").to_string(),
-            cancel_label: t(loc, "common.cancel").to_string(),
-            close_label: t(loc, "common.cancel").to_string(),
+            cancel_label: browser_t(loc, "common.cancel"),
+            close_label: browser_t(loc, "common.cancel"),
             variant_primary: false,
             dismissible: true,
             ..Default::default()
@@ -544,7 +558,7 @@ impl Desktop {
         dialog_id: &str,
         accept: bool,
         by_agent: bool,
-        _text: Option<String>,
+        text: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(pos) = self
@@ -555,6 +569,8 @@ impl Desktop {
             return false;
         };
         let d = self.browser_dialogs[pos].clone();
+        if by_agent { native_download_attribute_agent(&d.tab_id); } else { native_download_attribute_user(&d.tab_id); }
+        self.browser_control_record_dialog(&d, accept, by_agent, text.as_deref());
         if d.kind == "beforeunload" {
             if let Ok(mut s) = browser_unload_pending_tabs().lock() {
                 s.remove(&d.tab_id);
@@ -719,6 +735,24 @@ impl Desktop {
         if self.browser_clear_pending {
             self.browser_clear_pending = false;
             self.browser_open_clear_confirm(window, cx);
+            return;
+        }
+        if let Some(origin) = self.browser_site_clear_pending_origin.take() {
+            self.browser_site_clear_origin = Some(origin.clone());
+            let loc = self.locale();
+            let d = BrowserOverlayDialogData {
+                dialog_id: "browser-site-clear-data".to_string(),
+                title: browser_t(loc, "browser.sites.deleteData"),
+                message: browser_t(loc, "browser.sites.clearMessage")
+                    .replace("{origin}", &origin),
+                confirm_label: browser_t(loc, "browser.sites.deleteData"),
+                cancel_label: browser_t(loc, "common.cancel"),
+                close_label: browser_t(loc, "common.cancel"),
+                variant_primary: false,
+                dismissible: true,
+                ..Default::default()
+            };
+            self.browser_overlay_open_dialog(d, window, cx);
             return;
         }
         {
@@ -889,6 +923,10 @@ impl Desktop {
         let mut disabled = false;
         let mut found = false;
         for entry in &m.items {
+            if super::BrowserOverlayMenuEntry::menu_entry_action_id(entry).as_deref() == Some(item_id) {
+                found = true;
+                disabled = false;
+            }
             match entry {
                 BrowserOverlayEntryData::Item {
                     id,
@@ -966,6 +1004,19 @@ impl Desktop {
             }
             return;
         }
+        if self.browser_device_menu_action(&m.menu_id, item_id, cx) {
+            self.browser_overlay_close("action", cx);
+            return;
+        }
+        if self.browser_download_bubble_action(item_id, cx) {
+            if !keep_open {
+                self.browser_overlay_close("action", cx);
+            }
+            return;
+        }
+        if self.browser_site_info_menu_action(&m.menu_id, item_id, cx) {
+            return;
+        }
         if keep_open {
             if let Some((_, cur_cfg2)) = browser_overlay_current() {
                 if let Some(mut m2) = browser_overlay_menu_of(&cur_cfg2) {
@@ -1017,6 +1068,9 @@ impl Desktop {
         if d.loading && action == "cancel" {
             return;
         }
+        if self.browser_annotation_discard_pending.is_some() {
+            return;
+        }
         if let Some(page_id) = &d.page_dialog_id {
             if action == "auxiliary" {
                 return;
@@ -1035,8 +1089,30 @@ impl Desktop {
             return;
         }
         if dialog_id.starts_with("browser-annotation-") {
+            if action == "cancel" {
+                let current = value.clone();
+                if self.browser_annotation_has_draft(&d, current.as_deref()) {
+                    let did = d.dialog_id.clone();
+                    self.browser_annotation_request_discard(&did, "cancel", "", value, checked, cx);
+                    return;
+                }
+            }
             self.browser_settle_annotation_dialog(action, value, checked, cx);
             self.browser_overlay_close("action", cx);
+            return;
+        }
+        if dialog_id == "browser-site-clear-data" {
+            let confirmed = action == "confirm";
+            let origin = self.browser_site_clear_origin.take();
+            self.browser_overlay_close("action", cx);
+            if confirmed {
+                if let Some(origin) = origin {
+                    let _ = crate::apps::desktop::src::main::browser::browser_sites::clear_browser_site_storage(
+                        &origin,
+                        &mut crate::apps::desktop::src::renderer::components::browser::BrowserSitesPanel::EmptyBrowserCookieJar,
+                    );
+                }
+            }
             return;
         }
         if dialog_id == "browser-clear-data" {
@@ -1054,7 +1130,12 @@ impl Desktop {
         self.browser_overlay_close("action", cx);
     }
 
-    pub fn browser_overlay_dismiss(&mut self, reason: &str, cx: &mut Context<Self>) {
+    pub fn browser_overlay_dismiss(
+        &mut self,
+        reason: &str,
+        value: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some((_, cfg)) = browser_overlay_current() else {
             return;
         };
@@ -1062,6 +1143,9 @@ impl Desktop {
             BrowserOverlayConfigData::Menu { .. } => self.browser_overlay_close(reason, cx),
             BrowserOverlayConfigData::Dialog(d) => {
                 if d.loading {
+                    return;
+                }
+                if self.browser_annotation_discard_pending.is_some() {
                     return;
                 }
                 if let Some(page_id) = &d.page_dialog_id {
@@ -1072,7 +1156,13 @@ impl Desktop {
                     self.browser_settle_page_dialog(&page_id, false, false, None, cx);
                 }
                 if d.dialog_id.starts_with("browser-annotation-") {
-                    self.browser_settle_annotation_dialog("cancel", None, None, cx);
+                    let current = value.clone();
+                    if self.browser_annotation_has_draft(&d, current.as_deref()) {
+                        let did = d.dialog_id.clone();
+                        self.browser_annotation_request_discard(&did, "dismiss", reason, value, None, cx);
+                        return;
+                    }
+                    self.browser_settle_annotation_dialog("cancel", value, None, cx);
                 }
                 self.browser_overlay_close(reason, cx);
             }
@@ -1152,7 +1242,7 @@ impl Desktop {
                 let main_active = self.browser_overlay_main_handle
                     .map(|mh| cx.active_window() == Some(mh))
                     .unwrap_or(false);
-                if main_active {
+                if main_active && self.browser_annotation_discard_pending.is_none() {
                     self.browser_overlay_close("window-blur", cx);
                 }
             }
@@ -1174,10 +1264,398 @@ impl Desktop {
                 } => {
                     self.browser_overlay_dialog_action(&dialog_id, &action, value, checked, cx);
                 }
-                BrowserOverlayActionMsg::Dismiss { reason } => {
-                    self.browser_overlay_dismiss(&reason, cx);
+                BrowserOverlayActionMsg::Dismiss { reason, value } => {
+                    self.browser_overlay_dismiss(&reason, value, cx);
                 }
             }
         }
+    }
+}
+
+pub const BROWSER_OVERLAY_ANNOTATION_MAX_LEN: usize = 10_000;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowserOverlayMenuConfig {
+    pub request_id: u64,
+    pub kind: String,
+    pub dialog_id: Option<String>,
+    pub placement: String,
+    pub input_value: Option<String>,
+    pub input_read_only: bool,
+    pub input_single_line: bool,
+    pub checkbox_checked: Option<bool>,
+    pub has_checkbox: bool,
+    pub has_input: bool,
+    pub has_model_menu: bool,
+    pub has_annotation: bool,
+    pub dismissible: bool,
+    pub loading: bool,
+    pub submit_on_ctrl_enter: bool,
+    pub preserve_focus: bool,
+    pub initial_focus: String,
+    pub enabled_item_ids: Vec<String>,
+}
+
+pub trait BrowserOverlayMenuHost {
+    fn rendered(&mut self, _request_id: u64, _width: f64, _height: f64) {}
+    fn hidden(&mut self, _request_id: u64) {}
+    fn activate(&mut self, _request_id: u64, _item_id: &str) {}
+    fn submit_form(&mut self, _request_id: u64, _action: &str, _value: &str, _checked: Option<bool>) {}
+    fn dismiss(&mut self, _request_id: u64, _reason: &str) {}
+    fn request_host_confirm(&mut self, _request_id: u64) -> bool {
+        false
+    }
+    fn focus_overlay(&mut self) {}
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserOverlayMenuHost {
+    pub last_rendered: Option<(u64, f64, f64)>,
+    pub last_hidden: Option<u64>,
+    pub activated: Vec<(u64, String)>,
+    pub dismissed: Vec<(u64, String)>,
+    pub focused: bool,
+}
+
+impl BrowserOverlayMenuHost for DesktopBrowserOverlayMenuHost {
+    fn rendered(&mut self, request_id: u64, width: f64, height: f64) {
+        self.last_rendered = Some((request_id, width, height));
+    }
+    fn hidden(&mut self, request_id: u64) {
+        self.last_hidden = Some(request_id);
+    }
+    fn activate(&mut self, request_id: u64, item_id: &str) {
+        self.activated.push((request_id, item_id.to_string()));
+    }
+    fn dismiss(&mut self, request_id: u64, reason: &str) {
+        self.dismissed.push((request_id, reason.to_string()));
+    }
+    fn focus_overlay(&mut self) {
+        self.focused = true;
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BrowserOverlayMenuController {
+    pub config: Option<BrowserOverlayMenuConfig>,
+    pub input_value: String,
+    pub initial_input_value: String,
+    pub checkbox_checked: bool,
+    pub discard_confirm_open: bool,
+    pub presented: bool,
+    pub closing: bool,
+    pub resolved_placement: String,
+    pub shown_frame_active: bool,
+    pub hide_timer_active: bool,
+    pub pending_annotation_action: Option<String>,
+    pub last_size_key: String,
+    pub is_apple_platform: bool,
+    pub prefers_reduced_motion: bool,
+}
+
+impl BrowserOverlayMenuController {
+    pub fn new(is_apple_platform: bool) -> Self {
+        Self {
+            is_apple_platform,
+            resolved_placement: "bottom-end".to_string(),
+            ..Default::default()
+        }
+    }
+
+    pub fn insert_class(&mut self, value: &str, start: usize, end: usize) -> Option<usize> {
+        let cfg = self.config.as_ref()?;
+        if cfg.input_read_only {
+            return None;
+        }
+        let s = start.min(self.input_value.len());
+        let e = end.min(self.input_value.len()).max(s);
+        let before = &self.input_value[..s];
+        let after = &self.input_value[e..];
+        let leading = if !before.is_empty() && !before.ends_with(char::is_whitespace) { " " } else { "" };
+        let trailing = if !after.is_empty() && !after.starts_with(char::is_whitespace) { " " } else { "" };
+        let insertion = format!("{leading}{value}{trailing}");
+        if before.len() + insertion.len() + after.len() > BROWSER_OVERLAY_ANNOTATION_MAX_LEN {
+            return None;
+        }
+        self.input_value = format!("{before}{insertion}{after}");
+        Some(s + insertion.len())
+    }
+
+    pub fn annotation_keydown(&mut self, host: &mut dyn BrowserOverlayMenuHost, key: &str, ctrl: bool, meta: bool, is_composing: bool) -> bool {
+        let mod_held = if self.is_apple_platform { meta } else { ctrl };
+        if !is_composing && key == "Enter" && mod_held {
+            self.activate(host, "confirm");
+            return true;
+        }
+        false
+    }
+
+    pub fn enabled_items(&self) -> Vec<String> {
+        self.config
+            .as_ref()
+            .map(|c| c.enabled_item_ids.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn menu_item_key(kind: &str, id: &str, index: usize) -> String {
+        if kind == "separator" {
+            format!("separator-{index}")
+        } else {
+            id.to_string()
+        }
+    }
+
+    pub fn surface_element(&self) -> &'static str {
+        match self.config.as_ref() {
+            Some(c) if c.kind == "dialog" => "stage",
+            Some(c) if c.has_model_menu => "model-menu",
+            _ => "menu",
+        }
+    }
+
+    pub fn measured_card(&self) -> &'static str {
+        match self.config.as_ref() {
+            Some(c) if c.kind == "dialog" => "dialog",
+            Some(c) if c.has_model_menu => "model-menu",
+            _ => "menu",
+        }
+    }
+
+    pub fn cancel_shown_frame(&mut self) {
+        self.shown_frame_active = false;
+    }
+
+    pub fn cancel_pending_hide(&mut self) {
+        self.hide_timer_active = false;
+    }
+
+    pub fn apply_config(&mut self, next: BrowserOverlayMenuConfig) {
+        let prev = self.config.as_ref();
+        let updating = prev
+            .map(|p| p.request_id == next.request_id && p.kind == next.kind)
+            .unwrap_or(false);
+        if next.kind == "dialog" {
+            let reset_input = prev
+                .map(|p| p.kind != "dialog" || p.dialog_id != next.dialog_id || p.input_value != next.input_value)
+                .unwrap_or(true);
+            if reset_input {
+                self.initial_input_value = next.input_value.clone().unwrap_or_default();
+                self.input_value = self.initial_input_value.clone();
+            }
+            let reset_check = prev
+                .map(|p| p.kind != "dialog" || p.dialog_id != next.dialog_id || p.checkbox_checked != next.checkbox_checked)
+                .unwrap_or(true);
+            if reset_check {
+                self.checkbox_checked = next.checkbox_checked.unwrap_or(false);
+            }
+        }
+        self.cancel_pending_hide();
+        if !updating {
+            self.cancel_shown_frame();
+            self.presented = false;
+            self.closing = false;
+            self.discard_confirm_open = false;
+            self.pending_annotation_action = None;
+        }
+        if next.kind == "menu" {
+            self.resolved_placement = if next.placement.is_empty() {
+                "bottom-end".to_string()
+            } else {
+                next.placement.clone()
+            };
+        }
+        self.config = Some(next);
+    }
+
+    pub fn report_size(&mut self, host: &mut dyn BrowserOverlayMenuHost, width: f64, height: f64) {
+        let Some(cfg) = self.config.as_ref() else {
+            return;
+        };
+        if self.closing || width <= 0.0 || height <= 0.0 {
+            return;
+        }
+        let key = format!("{}:{width}:{height}", cfg.request_id);
+        if self.last_size_key == key {
+            return;
+        }
+        self.last_size_key = key;
+        host.rendered(cfg.request_id, width, height);
+    }
+
+    pub fn show(&mut self, request_id: u64, placement: Option<&str>) {
+        let Some(cfg) = self.config.as_ref() else {
+            return;
+        };
+        if cfg.request_id != request_id {
+            return;
+        }
+        if cfg.kind == "menu" {
+            if let Some(p) = placement {
+                self.resolved_placement = p.to_string();
+            }
+        }
+        self.closing = false;
+        self.shown_frame_active = false;
+        self.presented = true;
+    }
+
+    pub fn complete_hide(&mut self, host: &mut dyn BrowserOverlayMenuHost, request_id: u64) {
+        let matches = self.config.as_ref().map(|c| c.request_id == request_id).unwrap_or(false);
+        if !matches {
+            return;
+        }
+        self.cancel_shown_frame();
+        self.cancel_pending_hide();
+        self.config = None;
+        self.presented = false;
+        self.closing = false;
+        self.discard_confirm_open = false;
+        self.pending_annotation_action = None;
+        host.hidden(request_id);
+    }
+
+    pub fn hide(&mut self, host: &mut dyn BrowserOverlayMenuHost, request_id: u64) {
+        let matches = self.config.as_ref().map(|c| c.request_id == request_id).unwrap_or(false);
+        if !matches {
+            return;
+        }
+        self.cancel_shown_frame();
+        self.closing = true;
+        self.presented = false;
+        if self.prefers_reduced_motion {
+            self.complete_hide(host, request_id);
+        } else {
+            self.hide_timer_active = true;
+        }
+    }
+
+    pub fn has_annotation_draft(&self) -> bool {
+        let Some(cfg) = self.config.as_ref() else {
+            return false;
+        };
+        !self.closing
+            && cfg.kind == "dialog"
+            && cfg.has_annotation
+            && !cfg.input_read_only
+            && self.input_value != self.initial_input_value
+    }
+
+    pub fn request_annotation_close(&mut self, host: &mut dyn BrowserOverlayMenuHost, action: &str) -> bool {
+        if !self.has_annotation_draft() {
+            return true;
+        }
+        if self.discard_confirm_open {
+            return false;
+        }
+        let Some(req_id) = self.config.as_ref().map(|c| c.request_id) else {
+            return true;
+        };
+        if !host.request_host_confirm(req_id) {
+            return true;
+        }
+        self.discard_confirm_open = true;
+        self.pending_annotation_action = Some(action.to_string());
+        false
+    }
+
+    pub fn resolve_discard_annotation(&mut self, host: &mut dyn BrowserOverlayMenuHost, confirmed: bool) {
+        self.discard_confirm_open = false;
+        if !confirmed {
+            self.pending_annotation_action = None;
+            host.focus_overlay();
+            return;
+        }
+        let pending = self.pending_annotation_action.take();
+        if let Some(action) = pending {
+            if action == "cancel" {
+                self.activate(host, "cancel");
+            } else if let Some(req_id) = self.config.as_ref().map(|c| c.request_id) {
+                host.dismiss(req_id, &action);
+            }
+        }
+    }
+
+    pub fn cancel_dialog(&mut self, host: &mut dyn BrowserOverlayMenuHost) {
+        if self.request_annotation_close(host, "cancel") {
+            self.activate(host, "cancel");
+        }
+    }
+
+    pub fn activate(&self, host: &mut dyn BrowserOverlayMenuHost, item_id: &str) {
+        if self.discard_confirm_open {
+            return;
+        }
+        let Some(cfg) = self.config.as_ref() else {
+            return;
+        };
+        if cfg.kind == "dialog"
+            && (cfg.has_input || cfg.has_checkbox)
+            && matches!(item_id, "confirm" | "cancel" | "auxiliary")
+        {
+            let checked = if cfg.has_checkbox { Some(self.checkbox_checked) } else { None };
+            host.submit_form(cfg.request_id, item_id, &self.input_value, checked);
+            return;
+        }
+        host.activate(cfg.request_id, item_id);
+    }
+
+    pub fn submit_line(&self, host: &mut dyn BrowserOverlayMenuHost, is_composing: bool) -> bool {
+        if is_composing {
+            return false;
+        }
+        self.activate(host, "confirm");
+        true
+    }
+
+    pub fn dismiss(&mut self, host: &mut dyn BrowserOverlayMenuHost, reason: &str) {
+        if !self.request_annotation_close(host, reason) {
+            return;
+        }
+        let Some(cfg) = self.config.as_ref() else {
+            return;
+        };
+        if cfg.kind == "dialog" && (cfg.loading || !cfg.dismissible) {
+            return;
+        }
+        host.dismiss(cfg.request_id, reason);
+    }
+
+    pub fn on_keydown(&mut self, host: &mut dyn BrowserOverlayMenuHost, key: &str, ctrl: bool, meta: bool, is_composing: bool, active_index: Option<usize>) -> Option<usize> {
+        if is_composing || self.discard_confirm_open {
+            return None;
+        }
+        let cfg = self.config.as_ref()?.clone();
+        if cfg.kind == "menu" && cfg.submit_on_ctrl_enter && key == "Enter" && (ctrl || meta) {
+            self.dismiss(host, "dismiss");
+            return None;
+        }
+        if cfg.kind == "menu" && cfg.has_model_menu {
+            return None;
+        }
+        if key == "Escape" {
+            if cfg.kind == "dialog" && cfg.loading {
+                return None;
+            }
+            if cfg.kind == "dialog" && cfg.input_single_line && !cfg.dismissible {
+                self.cancel_dialog(host);
+            } else {
+                self.dismiss(host, "escape");
+            }
+            return None;
+        }
+        if cfg.kind == "menu" {
+            let count = cfg.enabled_item_ids.len();
+            if count == 0 {
+                return None;
+            }
+            let cur = active_index.unwrap_or(0);
+            if key == "ArrowDown" {
+                return Some((cur + 1) % count);
+            }
+            if key == "ArrowUp" {
+                return Some((cur + count - 1) % count);
+            }
+        }
+        None
     }
 }

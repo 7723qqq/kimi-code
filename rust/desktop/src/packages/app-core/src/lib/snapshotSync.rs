@@ -59,6 +59,10 @@ impl CoalescedAsyncRunner {
     }
 }
 
+pub fn create_coalesced_async_runner() -> CoalescedAsyncRunner {
+    CoalescedAsyncRunner::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

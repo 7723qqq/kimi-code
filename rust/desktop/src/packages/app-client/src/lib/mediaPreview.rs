@@ -194,3 +194,151 @@ mod tests {
         assert_eq!(clip_thumb_bounds(bounds, Some(outside)), None);
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedImage {
+    pub src: String,
+    pub w: u32,
+    pub h: u32,
+    pub object_url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlideData {
+    pub src: Option<String>,
+    pub w: u32,
+    pub h: u32,
+    pub thumb_cropped: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImagePreviewState {
+    pub current_index: usize,
+    pub cancelled: bool,
+    pub done: bool,
+    pub caption: String,
+    pub resolved: Vec<Option<ResolvedImage>>,
+    pub failed: std::collections::HashSet<usize>,
+}
+
+pub fn sane(value: u32) -> bool {
+    value > 0 && value <= 100_000
+}
+
+pub fn load_dims(width: u32, height: u32, aborted: bool) -> Option<(u32, u32)> {
+    if aborted || !sane(width) || !sane(height) {
+        return None;
+    }
+    Some((width, height))
+}
+
+pub fn on_abort(state: &mut ImagePreviewState) {
+    state.cancelled = true;
+    revoke_all(state);
+}
+
+pub fn resolve_image(
+    thumb_src: Option<&str>,
+    thumb_dims: Option<(u32, u32)>,
+    fallback_url: &str,
+    dimensions: Option<String>,
+    object_url: Option<String>,
+    aborted: bool,
+) -> Option<ResolvedImage> {
+    if let (Some(src), Some((w, h))) = (thumb_src, thumb_dims) {
+        if !src.is_empty() && sane(w) && sane(h) {
+            return Some(ResolvedImage {
+                src: src.to_string(),
+                w,
+                h,
+                object_url: None,
+            });
+        }
+    }
+    let src = object_url.clone().unwrap_or_else(|| fallback_url.to_string());
+    let dims = load_dims(
+        thumb_dims.map(|d| d.0).unwrap_or(0),
+        thumb_dims.map(|d| d.1).unwrap_or(0),
+        aborted,
+    )
+    .or_else(|| dims_from_media(&MediaDimensionSource { dimensions }))?;
+    Some(ResolvedImage {
+        src,
+        w: dims.0,
+        h: dims.1,
+        object_url,
+    })
+}
+
+pub fn revoke_all(state: &mut ImagePreviewState) -> Vec<String> {
+    let mut revoked = Vec::new();
+    for slot in &mut state.resolved {
+        if let Some(img) = slot.as_mut() {
+            if let Some(url) = img.object_url.take() {
+                revoked.push(url);
+            }
+        }
+    }
+    revoked
+}
+
+pub fn slide_data(
+    resolved: Option<&ResolvedImage>,
+    fallback_url: &str,
+    has_file_id: bool,
+    dimensions: Option<String>,
+) -> SlideData {
+    let (w, h) = resolved
+        .map(|r| (r.w, r.h))
+        .or_else(|| dims_from_media(&MediaDimensionSource { dimensions }))
+        .unwrap_or((800, 600));
+    let src = resolved
+        .map(|r| r.src.clone())
+        .or_else(|| if has_file_id { None } else { Some(fallback_url.to_string()) });
+    SlideData {
+        src,
+        w,
+        h,
+        thumb_cropped: true,
+    }
+}
+
+pub fn update_caption(state: &mut ImagePreviewState, path: Option<&str>, name: Option<&str>) {
+    state.caption = path
+        .filter(|s| !s.is_empty())
+        .or_else(|| name.filter(|s| !s.is_empty()))
+        .unwrap_or("")
+        .to_string();
+}
+
+pub fn visible_area(rect: VisibleArea, clips: &[(VisibleArea, bool, bool)], viewport: (f64, f64)) -> Option<VisibleArea> {
+    let mut left = rect.left.max(0.0);
+    let mut top = rect.top.max(0.0);
+    let mut right = rect.right.min(viewport.0);
+    let mut bottom = rect.bottom.min(viewport.1);
+    for (box_rect, clip_x, clip_y) in clips {
+        if *clip_x {
+            left = left.max(box_rect.left);
+            right = right.min(box_rect.right);
+        }
+        if *clip_y {
+            top = top.max(box_rect.top);
+            bottom = bottom.min(box_rect.bottom);
+        }
+    }
+    (right > left && bottom > top).then_some(VisibleArea { left, top, right, bottom })
+}
+
+pub fn open_image_preview(count: usize, start_index: usize) -> Option<ImagePreviewState> {
+    if count == 0 {
+        return None;
+    }
+    Some(ImagePreviewState {
+        current_index: start_index.min(count - 1),
+        cancelled: false,
+        done: false,
+        caption: String::new(),
+        resolved: vec![None; count],
+        failed: std::collections::HashSet::new(),
+    })
+}

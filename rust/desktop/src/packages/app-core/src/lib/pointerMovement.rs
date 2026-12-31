@@ -49,6 +49,14 @@ impl PointerTracker {
     }
 }
 
+pub fn ensure_pointer_tracking(installed: &mut bool) -> bool {
+    if *installed {
+        return false;
+    }
+    *installed = true;
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::PointerTracker;

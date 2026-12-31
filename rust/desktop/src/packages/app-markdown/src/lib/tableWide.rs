@@ -102,6 +102,58 @@ pub trait TableWideDom {
     fn now_ms(&mut self) -> f64;
 }
 
+#[derive(Default)]
+pub struct DesktopTableWideDom {
+    pub next_id: u64,
+    pub active_timers: std::collections::BTreeSet<u64>,
+}
+
+impl TableWideDom for DesktopTableWideDom {
+    fn create_element(&mut self, _tag: &str) -> u64 { self.next_id += 1; self.next_id }
+    fn set_class_name(&mut self, _element: u64, _class_name: &str) {}
+    fn class_list_toggle(&mut self, _element: u64, _class_name: &str) -> bool { false }
+    fn class_list_contains(&mut self, _element: u64, _class_name: &str) -> bool { false }
+    fn set_inner_html(&mut self, _element: u64, _html: &str) {}
+    fn set_attribute(&mut self, _element: u64, _name: &str, _value: &str) {}
+    fn get_attribute(&mut self, _element: u64, _name: &str) -> Option<String> { None }
+    fn append_child(&mut self, _parent: u64, _child: u64) {}
+    fn insert_before(&mut self, _parent: u64, _child: u64, _reference: Option<u64>) {}
+    fn remove_node(&mut self, _element: u64) {}
+    fn parent_element(&mut self, _element: u64) -> Option<u64> { None }
+    fn next_sibling(&mut self, _element: u64) -> Option<u64> { None }
+    fn closest(&mut self, _element: u64, _selector: &str) -> Option<u64> { None }
+    fn contains(&mut self, _ancestor: u64, _node: u64) -> bool { false }
+    fn bounding_rect(&mut self, _element: u64) -> TableWideRect { TableWideRect::default() }
+    fn client_width(&mut self, _element: u64) -> f64 { 0.0 }
+    fn computed_column_gap(&mut self, _element: u64) -> String { String::new() }
+    fn computed_overflow_x(&mut self, _element: u64) -> String { String::new() }
+    fn root_css_property(&mut self, _name: &str) -> Option<String> { None }
+    fn set_style_property(&mut self, _element: u64, _property: &str, _value: &str) {}
+    fn add_click_listener(&mut self, _element: u64, _callback: TableWideCallback) {}
+    fn dispatch_event(&mut self, _element: u64, _event_type: &str, _bubbles: bool) -> bool { false }
+    fn create_resize_observer(&mut self, _callback: TableWideCallback) -> u64 { self.next_id += 1; self.next_id }
+    fn resize_observe(&mut self, _observer: u64, _element: u64) {}
+    fn resize_unobserve(&mut self, _observer: u64, _element: u64) {}
+    fn resize_disconnect(&mut self, _observer: u64) {}
+    fn request_animation_frame(&mut self, _callback: TableWideCallback) -> Option<u64> { None }
+    fn cancel_animation_frame(&mut self, _frame: u64) {}
+    fn set_timeout(&mut self, _delay_ms: u64, _callback: TableWideCallback) -> u64 {
+        self.next_id += 1;
+        self.active_timers.insert(self.next_id);
+        self.next_id
+    }
+    fn clear_timeout(&mut self, timer: u64) { self.active_timers.remove(&timer); }
+    fn copy_text_to_clipboard(&mut self, _text: &str, mut callback: TableWideCopyCallback) {
+        callback(self, true);
+    }
+    fn now_ms(&mut self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ActionsRecord {
     actions: u64,
@@ -420,6 +472,50 @@ pub fn prune_table_wide_toggles(
     for wrapper in targets {
         destroy_table_wide_toggle_state(&controller.state, host, wrapper);
     }
+}
+
+pub fn find_actions(
+    controller: &TableWideController,
+    wrapper: u64,
+) -> Option<u64> {
+    controller
+        .state
+        .borrow()
+        .wrapper_actions
+        .get(&wrapper)
+        .map(|record| record.actions)
+}
+
+pub fn find_toggle(
+    controller: &TableWideController,
+    wrapper: u64,
+) -> Option<u64> {
+    controller
+        .state
+        .borrow()
+        .wrapper_actions
+        .get(&wrapper)
+        .map(|record| record.toggle)
+}
+
+pub fn destroy_table_wide_toggle(
+    controller: &TableWideController,
+    host: &mut dyn TableWideDom,
+    wrapper: u64,
+) {
+    destroy_table_wide_toggle_state(&controller.state, host, wrapper);
+}
+
+pub fn sync_layout(
+    controller: &TableWideController,
+    host: &mut dyn TableWideDom,
+    observer: u64,
+    wrapper: u64,
+    host_element: u64,
+    actions: u64,
+    observed: &Rc<RefCell<Vec<u64>>>,
+) {
+    sync_observer_layout(&controller.state, host, observer, wrapper, host_element, actions, observed);
 }
 
 pub fn destroy_table_wide_toggles(

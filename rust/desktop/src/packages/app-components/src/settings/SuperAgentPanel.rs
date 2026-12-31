@@ -3,6 +3,7 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
+use std::collections::HashMap;
 use crate::conversation;
 use crate::formatTokens;
 use crate::i18n;
@@ -33,7 +34,7 @@ impl Desktop {
                     .px(px(10.))
                     .py(px(8.))
                     .rounded(px(8.))
-                    .border(px(0.5))
+                    .border(px(1.))
                     .border_color(th.danger)
                     .child(
                         div()
@@ -388,7 +389,7 @@ impl Desktop {
                 .px(px(10.))
                 .py(px(8.))
                 .rounded(px(8.))
-                .border(px(0.5))
+                .border(px(1.))
                 .border_color(th.accent)
                 .child(
                     div()
@@ -686,5 +687,367 @@ impl Desktop {
             }
         }
         content.child(col)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SuperAgentTicketItem {
+    pub id: String,
+    pub title: String,
+    pub stage: String,
+    pub action: Option<String>,
+    pub attention_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SuperAgentEvaluationItem {
+    pub id: String,
+    pub state: String,
+    pub decision_kind: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SuperAgentStatusSnapshot {
+    pub paused: bool,
+    pub accept_mode: String,
+    pub last_event_seq: u64,
+    pub open: usize,
+    pub attention: usize,
+    pub working: usize,
+}
+
+pub trait SuperAgentPanelHost {
+    fn translate(&self, key: &str) -> String {
+        key.to_string()
+    }
+    fn fetch_status(&mut self) -> Result<SuperAgentStatusSnapshot, (u32, String)> {
+        Ok(SuperAgentStatusSnapshot::default())
+    }
+    fn fetch_tickets(&mut self) -> Result<Vec<SuperAgentTicketItem>, String> {
+        Ok(Vec::new())
+    }
+    fn fetch_evaluations(&mut self, _filter: &str) -> Result<Vec<SuperAgentEvaluationItem>, String> {
+        Ok(Vec::new())
+    }
+    fn set_experimental_flag(&mut self, _id: &str, _enabled: bool) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn get_mode(&mut self, _session_id: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn set_mode(&mut self, _session_id: &str, _enabled: bool) -> Result<(bool, Option<String>), String> {
+        Ok((_enabled, None))
+    }
+    fn create_space(&mut self, _name: &str, _goal: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn pause(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn resume(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn update_policy_accept_mode(&mut self, _mode: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn reset_policy(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll_source(&mut self, _id: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn run_ticket_action(&mut self, _ticket_id: &str, _action: &str, _answer: Option<&str>, _attention_id: Option<&str>) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn connect_events(&mut self) -> bool {
+        true
+    }
+    fn disconnect_events(&mut self) {}
+}
+
+#[derive(Default)]
+pub struct DesktopSuperAgentPanelHost {
+    pub events_connected: bool,
+}
+
+impl SuperAgentPanelHost for DesktopSuperAgentPanelHost {
+    fn translate(&self, key: &str) -> String {
+        let locale = crate::apps::desktop::src::main::app::ui_state::initial_locale();
+        let app_locale = match locale.as_str() {
+            "zh-CN" | "zh" => crate::packages::app_i18n::src::i18n::Locale::Zh,
+            _ => crate::packages::app_i18n::src::i18n::Locale::En,
+        };
+        crate::packages::app_i18n::src::i18n::t(app_locale, key).to_string()
+    }
+    fn connect_events(&mut self) -> bool { self.events_connected = true; true }
+    fn disconnect_events(&mut self) { self.events_connected = false; }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SuperAgentPanelController {
+    pub active_session_id: Option<String>,
+    pub loading: bool,
+    pub unavailable: bool,
+    pub just_enabled_flag: bool,
+    pub error_text: Option<String>,
+    pub status: Option<SuperAgentStatusSnapshot>,
+    pub tickets: Vec<SuperAgentTicketItem>,
+    pub evaluations: Vec<SuperAgentEvaluationItem>,
+    pub space_name: String,
+    pub space_goal: String,
+    pub space_busy: bool,
+    pub super_agent_mode: Option<bool>,
+    pub mode_busy: bool,
+    pub eval_filter: String,
+    pub answers: HashMap<String, String>,
+    pub busy_id: Option<String>,
+    pub live_socket_connected: bool,
+    pub refresh_in_flight: bool,
+}
+
+impl SuperAgentPanelController {
+    pub fn new(active_session_id: Option<String>) -> Self {
+        Self {
+            active_session_id,
+            eval_filter: "all".to_string(),
+            ..Default::default()
+        }
+    }
+
+    pub fn protocol_label(host: &dyn SuperAgentPanelHost, keys: &[(&str, &str)], value: Option<&str>) -> String {
+        let Some(v) = value else {
+            return String::new();
+        };
+        for (k, i18n_key) in keys {
+            if *k == v {
+                return host.translate(i18n_key);
+            }
+        }
+        v.to_string()
+    }
+
+    pub fn evaluation_badge_label(host: &dyn SuperAgentPanelHost, ev: &SuperAgentEvaluationItem) -> String {
+        const DECISION_KEYS: &[(&str, &str)] = &[
+            ("accept", "settings.superagent.decisionKinds.accept"),
+            ("attach", "settings.superagent.decisionKinds.attach"),
+            ("ignore", "settings.superagent.decisionKinds.ignore"),
+            ("stop", "settings.superagent.decisionKinds.stop"),
+            ("unavailable", "settings.superagent.decisionKinds.unavailable"),
+        ];
+        const STATE_KEYS: &[(&str, &str)] = &[
+            ("queued", "settings.superagent.evaluationStates.queued"),
+            ("running", "settings.superagent.evaluationStates.running"),
+            ("decided", "settings.superagent.evaluationStates.decided"),
+        ];
+        if ev.decision_kind.is_some() {
+            Self::protocol_label(host, DECISION_KEYS, ev.decision_kind.as_deref())
+        } else {
+            Self::protocol_label(host, STATE_KEYS, Some(&ev.state))
+        }
+    }
+
+    pub fn can_stop_ticket(ticket: &SuperAgentTicketItem) -> bool {
+        ticket.stage != "ended"
+    }
+
+    pub fn can_retry_ticket(ticket: &SuperAgentTicketItem) -> bool {
+        ticket.stage == "person"
+            && matches!(
+                ticket.action.as_deref(),
+                Some("failed" | "blocked" | "delivery")
+            )
+    }
+
+    pub fn can_resume_ticket(ticket: &SuperAgentTicketItem) -> bool {
+        ticket.stage == "ended"
+    }
+
+    pub fn can_answer_ticket(&self, ticket: &SuperAgentTicketItem) -> bool {
+        self.answers
+            .get(&ticket.id)
+            .map(|a| !a.trim().is_empty())
+            .unwrap_or(false)
+    }
+
+    pub fn disconnect_live_socket(&mut self, host: &mut dyn SuperAgentPanelHost) {
+        if self.live_socket_connected {
+            host.disconnect_events();
+            self.live_socket_connected = false;
+        }
+    }
+
+    pub fn ensure_live_socket(&mut self, host: &mut dyn SuperAgentPanelHost) {
+        if self.live_socket_connected || self.unavailable {
+            return;
+        }
+        self.live_socket_connected = host.connect_events();
+    }
+
+    pub fn refresh(&mut self, host: &mut dyn SuperAgentPanelHost, quiet: bool) {
+        if self.refresh_in_flight {
+            return;
+        }
+        self.refresh_in_flight = true;
+        if !quiet {
+            self.loading = true;
+            self.error_text = None;
+        }
+        self.unavailable = false;
+        match host.fetch_status() {
+            Ok(st) => {
+                self.status = Some(st);
+                self.tickets = host.fetch_tickets().unwrap_or_default();
+                self.evaluations = host.fetch_evaluations(&self.eval_filter).unwrap_or_default();
+                self.just_enabled_flag = false;
+                self.refresh_mode(host);
+                self.ensure_live_socket(host);
+            }
+            Err((40423, _)) => {
+                self.unavailable = true;
+                self.disconnect_live_socket(host);
+            }
+            Err((_, msg)) => {
+                self.error_text = Some(msg);
+            }
+        }
+        self.loading = false;
+        self.refresh_in_flight = false;
+    }
+
+    pub fn enable_super_agent_flag(&mut self, host: &mut dyn SuperAgentPanelHost) {
+        self.error_text = None;
+        match host.set_experimental_flag("superagent", true) {
+            Ok(saved) => {
+                if saved {
+                    self.just_enabled_flag = true;
+                }
+                self.refresh(host, false);
+            }
+            Err(err) => self.error_text = Some(err),
+        }
+    }
+
+    pub fn refresh_mode(&mut self, host: &mut dyn SuperAgentPanelHost) {
+        let Some(sid) = self.active_session_id.clone() else {
+            self.super_agent_mode = None;
+            return;
+        };
+        match host.get_mode(&sid) {
+            Ok(enabled) => self.super_agent_mode = Some(enabled),
+            Err(_) => self.super_agent_mode = None,
+        }
+    }
+
+    pub fn toggle_super_agent_mode(&mut self, host: &mut dyn SuperAgentPanelHost) {
+        let Some(sid) = self.active_session_id.clone() else {
+            return;
+        };
+        if self.mode_busy {
+            return;
+        }
+        self.error_text = None;
+        self.mode_busy = true;
+        let target = self.super_agent_mode != Some(true);
+        match host.set_mode(&sid, target) {
+            Ok((enabled, reason)) => {
+                self.super_agent_mode = Some(enabled);
+                if enabled != target {
+                    self.error_text = Some(reason.unwrap_or_else(|| host.translate("settings.superagent.unknownReason")));
+                }
+            }
+            Err(err) => self.error_text = Some(err),
+        }
+        self.mode_busy = false;
+    }
+
+    pub fn create_space(&mut self, host: &mut dyn SuperAgentPanelHost) {
+        let name = self.space_name.trim().to_string();
+        if name.is_empty() || self.space_busy {
+            return;
+        }
+        self.error_text = None;
+        self.space_busy = true;
+        let goal = self.space_goal.trim().to_string();
+        let goal_opt = if goal.is_empty() { None } else { Some(goal.as_str()) };
+        match host.create_space(&name, goal_opt) {
+            Ok(()) => {
+                self.space_name.clear();
+                self.space_goal.clear();
+                self.refresh(host, true);
+            }
+            Err(err) => self.error_text = Some(err),
+        }
+        self.space_busy = false;
+    }
+
+    pub fn toggle_pause(&mut self, host: &mut dyn SuperAgentPanelHost) {
+        self.error_text = None;
+        let paused = self.status.as_ref().map(|s| s.paused).unwrap_or(false);
+        let res = if paused { host.resume() } else { host.pause() };
+        match res {
+            Ok(()) => self.refresh(host, false),
+            Err(err) => self.error_text = Some(err),
+        }
+    }
+
+    pub fn change_accept_mode(&mut self, host: &mut dyn SuperAgentPanelHost, mode: &str) {
+        self.error_text = None;
+        match host.update_policy_accept_mode(mode) {
+            Ok(()) => self.refresh(host, false),
+            Err(err) => self.error_text = Some(err),
+        }
+    }
+
+    pub fn reset_policy(&mut self, host: &mut dyn SuperAgentPanelHost) {
+        self.error_text = None;
+        match host.reset_policy() {
+            Ok(()) => self.refresh(host, false),
+            Err(err) => self.error_text = Some(err),
+        }
+    }
+
+    pub fn change_eval_filter(&mut self, host: &mut dyn SuperAgentPanelHost, next: &str) {
+        if self.eval_filter == next {
+            return;
+        }
+        self.eval_filter = next.to_string();
+        self.refresh(host, false);
+    }
+
+    pub fn poll_source(&mut self, host: &mut dyn SuperAgentPanelHost, id: &str) {
+        self.error_text = None;
+        self.busy_id = Some(id.to_string());
+        match host.poll_source(id) {
+            Ok(()) => self.refresh(host, false),
+            Err(err) => self.error_text = Some(err),
+        }
+        self.busy_id = None;
+    }
+
+    pub fn run_ticket(&mut self, host: &mut dyn SuperAgentPanelHost, ticket: &SuperAgentTicketItem, action: &str) {
+        let answer = self.answers.get(&ticket.id).map(|a| a.trim().to_string());
+        if action == "answer" && answer.as_deref().map(|a| a.is_empty()).unwrap_or(true) {
+            return;
+        }
+        self.error_text = None;
+        self.busy_id = Some(ticket.id.clone());
+        let res = host.run_ticket_action(
+            &ticket.id,
+            action,
+            if action == "answer" { answer.as_deref() } else { None },
+            if action == "answer" { ticket.attention_id.as_deref() } else { None },
+        );
+        match res {
+            Ok(applied) => {
+                if !applied {
+                    self.error_text = Some(host.translate("settings.superagent.actionNotApplied"));
+                } else if action == "answer" {
+                    self.answers.insert(ticket.id.clone(), String::new());
+                }
+                self.refresh(host, false);
+            }
+            Err(err) => self.error_text = Some(err),
+        }
+        self.busy_id = None;
     }
 }

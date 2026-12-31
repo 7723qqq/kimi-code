@@ -85,6 +85,77 @@ pub fn decide_local_pages(
     LocalPagesDecision::Denied
 }
 
+pub const LOCAL_PAGES_UNSAFE_WARNING: &str = "[kimi-desktop] KIMI_DESKTOP_UNSAFE_LOCAL_PAGES=1: local HTML pages run with Electron's extra file:// privileges and can read other local files. This flag cannot reproduce shipped file:// behaviour, because grantFileProtocolExtraPrivileges is a build-time property of the binary: module scripts, workers, cross-frame DOM access, canvas tainting, service workers and storage all behave differently here than in a packaged build.";
+pub const LOCAL_PAGES_FUSE_TIMEOUT_WARNING: &str = "[kimi-desktop] reading the grantFileProtocolExtraPrivileges fuse timed out after 10000ms: local HTML pages stay off for this run";
+
+/// `LocalPagesPolicyOptions`.
+pub struct LocalPagesPolicyOptions {
+    pub is_packaged: bool,
+    pub unsafe_env: Option<String>,
+    pub exec_path: String,
+    pub platform: String,
+    pub warn: std::rc::Rc<dyn Fn(&str)>,
+    pub read_fuse: Option<std::rc::Rc<dyn Fn(&str) -> Result<bool, String>>>,
+}
+
+/// `LocalPagesPolicy`: the cached decision and `extraPrivileges`.
+pub struct LocalPagesPolicy {
+    decision: Option<bool>,
+    privileges: bool,
+}
+
+impl Default for LocalPagesPolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LocalPagesPolicy {
+    pub fn new() -> Self {
+        Self { decision: None, privileges: true }
+    }
+
+    /// `allowed()`: the decision is computed once; calling again reuses it.
+    pub fn allowed(&mut self, options: &LocalPagesPolicyOptions) -> bool {
+        if let Some(decision) = self.decision {
+            return decision;
+        }
+        let decision = Self::decide(options, &mut self.privileges);
+        self.decision = Some(decision);
+        decision
+    }
+
+    fn decide(options: &LocalPagesPolicyOptions, privileges: &mut bool) -> bool {
+        if options.is_packaged {
+            let binary = electron_fuse_binary(&options.exec_path, &options.platform);
+            let disabled = match &options.read_fuse {
+                Some(read_fuse) => read_fuse(&binary).unwrap_or(false),
+                None => std::fs::read(&binary)
+                    .map(|bytes| file_protocol_privileges_disabled(&bytes))
+                    .unwrap_or(false),
+            };
+            if disabled {
+                *privileges = false;
+                return true;
+            }
+        }
+        if options.unsafe_env.as_deref() != Some("1") {
+            return false;
+        }
+        (options.warn)(LOCAL_PAGES_UNSAFE_WARNING);
+        true
+    }
+
+    pub fn extra_privileges(&self) -> bool {
+        self.privileges
+    }
+}
+
+/// `createLocalPagesPolicy`.
+pub fn create_local_pages_policy() -> LocalPagesPolicy {
+    LocalPagesPolicy::new()
+}
+
 pub fn local_pages_policy_self_checks() -> Result<(), String> {
     let mut binary = vec![0u8; 64];
     let start = 8;
@@ -143,4 +214,14 @@ pub fn local_pages_policy_self_checks() -> Result<(), String> {
         return Err("env zero".into());
     }
     Ok(())
+}
+
+pub fn read_fuse_within(read_fuse: impl FnOnce() -> bool, timed_out: bool, warn: impl FnOnce(&str)) -> bool {
+    if timed_out {
+        warn(&format!(
+            "[kimi-desktop] reading the grantFileProtocolExtraPrivileges fuse timed out after {FUSE_READ_TIMEOUT_MS}ms: local HTML pages stay off for this run"
+        ));
+        return false;
+    }
+    read_fuse()
 }

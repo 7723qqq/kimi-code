@@ -30,17 +30,12 @@ pub fn is_sleep_prevention_mode(value: &str) -> bool {
 pub fn parse_windows_lid_actions(output: &str) -> Option<(u32, u32)> {
     let mut values = Vec::new();
     for line in output.lines() {
-        let trimmed = line.trim_end();
-        let token = trimmed.rsplit(' ').next().unwrap_or("");
+        let Some((_, token)) = line.rsplit_once(':') else { continue; };
+        let token = token.trim();
         let Some(hex) = token.strip_prefix("0x").or_else(|| token.strip_prefix("0X")) else {
             continue;
         };
         if hex.len() != 8 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-            continue;
-        }
-        // the TS regex anchors on `:\s*0x…` at end of line
-        let before = &trimmed[..trimmed.len() - token.len() - 1];
-        if !before.trim_end().ends_with(':') {
             continue;
         }
         values.push(u32::from_str_radix(hex, 16).ok()?);
@@ -57,11 +52,10 @@ pub fn parse_windows_lid_actions(output: &str) -> Option<(u32, u32)> {
 }
 
 fn run_checked(command: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(command)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("{command} failed: {e}"))?;
+    let mut process = Command::new(command);
+    process.args(args);
+    let out = super::command::capture(process, std::time::Duration::from_millis(LID_SLEEP_HELPER_TIMEOUT_MS), 4 * 1024 * 1024)
+        .map_err(|error| format!("{command} failed: {error}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
@@ -78,7 +72,10 @@ fn scheme_id(output: &str) -> Option<String> {
     let bytes = output.as_bytes();
     let mut i = 0;
     while i + 36 <= bytes.len() {
-        let candidate = &output[i..i + 36];
+        let Some(candidate) = output.get(i..i + 36) else {
+            i += 1;
+            continue;
+        };
         let parts: Vec<&str> = candidate.split('-').collect();
         if parts.len() == 5
             && parts[0].len() == 8
@@ -139,11 +136,10 @@ pub fn write_windows_lid_actions(actions: &[(String, Option<u32>, Option<u32>)])
     let script = format!(
         "$ErrorActionPreference = 'Stop'; $child = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','{encoded}'; exit $child.ExitCode"
     );
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-Command", &script])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("powershell failed: {e}"))?;
+    let mut process = Command::new("powershell");
+    process.args(["-NoProfile", "-Command", &script]);
+    let out = super::command::capture(process, std::time::Duration::from_secs(120), 4 * 1024 * 1024)
+        .map_err(|error| format!("powershell failed: {error}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
@@ -206,24 +202,37 @@ pub fn detect_lid_supported() -> bool {
     true
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn detect_lid_supported() -> bool { mac_lid_supported() }
+
+#[cfg(target_os = "linux")]
 pub fn detect_lid_supported() -> bool {
-    false
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(probe_linux_inhibit)
 }
 
 /// `enableWindowsLidSleepPrevention`: back up the current AC/DC, then set both
 /// to DO_NOTHING. Returns the original values so the caller can persist them.
 pub fn enable_windows_lid_sleep_prevention() -> Result<(String, u32, u32), String> {
-    let (scheme, ac, dc) = query_windows_lid_actions("scheme_current")
-        .ok_or_else(|| "powercfg lid action query failed".to_string())?;
+    let (scheme, ac, dc) = query_windows_lid_actions("scheme_current").ok_or("powercfg lid action query failed")?;
+    let backups = get_windows_lid_backups()?;
+    reject_unscoped_legacy_backup(&backups)?;
+    let mut shared = open_windows_lid_state()?;
+    shared.migrate(&backups)?;
+    shared.claim(&scheme, ac, dc)?;
+    save_windows_lid_backups(&serde_json::Map::new())?;
     if ac != WINDOWS_LIDACTION_DO_NOTHING || dc != WINDOWS_LIDACTION_DO_NOTHING {
-        write_windows_lid_actions(&[(
-            scheme.clone(),
-            Some(WINDOWS_LIDACTION_DO_NOTHING),
-            Some(WINDOWS_LIDACTION_DO_NOTHING),
-        )])?;
+        write_windows_lid_actions(&[(scheme.clone(), Some(WINDOWS_LIDACTION_DO_NOTHING), Some(WINDOWS_LIDACTION_DO_NOTHING))])?;
     }
-    Ok((scheme, ac, dc))
+    let original = shared.owned().get(&scheme).cloned().ok_or("Original power scheme backup is missing")?;
+    Ok((scheme, original["ac"].as_u64().ok_or("Invalid power scheme backup")? as u32, original["dc"].as_u64().ok_or("Invalid power scheme backup")? as u32))
+}
+
+fn reject_unscoped_legacy_backup(backups: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    if backups.is_empty() && (get_windows_lid_action_ac_original().is_some() || get_windows_lid_action_dc_original().is_some()) {
+        return Err("Legacy lid backup has no power scheme; restore the original plan manually".into());
+    }
+    Ok(())
 }
 
 /// `disableWindowsLidSleepPrevention`: restore the backed-up AC/DC.
@@ -235,7 +244,7 @@ pub fn disable_windows_lid_sleep_prevention(scheme: &str, ac: u32, dc: u32) -> R
 /// lifetime. Returns the child so the caller can kill it on disable.
 #[cfg(target_os = "linux")]
 pub fn start_linux_lid_inhibit() -> Result<std::process::Child, String> {
-    Command::new("systemd-inhibit")
+    let mut child = Command::new("systemd-inhibit")
         .args([
             "--what=handle-lid-switch",
             "--mode=block",
@@ -249,7 +258,9 @@ pub fn start_linux_lid_inhibit() -> Result<std::process::Child, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("systemd-inhibit failed: {e}"))
+        .map_err(|e| format!("systemd-inhibit failed: {e}"))?;
+    lid_helper::await_ready(&mut child, Some(b"ready\n"))?;
+    Ok(child)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -265,27 +276,27 @@ pub fn lid_helper_timeout_ms() -> u64 {
 // ---------- ui-state accessors (main/app/ui-state.ts) ----------
 
 fn ui_state_path() -> std::path::PathBuf {
-    kimi_home().join("desktop-ui-state.json")
+    crate::app::ui_state::default_ui_state_file()
 }
 
-fn ui_state_read() -> serde_json::Value {
-    std::fs::read_to_string(ui_state_path())
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .unwrap_or(serde_json::Value::Null)
+fn ui_state_read_strict() -> Result<serde_json::Value, String> {
+    match std::fs::read_to_string(ui_state_path()) {
+        Ok(text) => {
+            let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| format!("Invalid desktop UI state: {error}"))?;
+            if !value.is_object() { return Err("Invalid desktop UI state".into()); }
+            Ok(value)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
+        Err(error) => Err(format!("Could not read desktop UI state: {error}")),
+    }
 }
+
+fn ui_state_read() -> serde_json::Value { ui_state_read_strict().unwrap_or(serde_json::Value::Null) }
 
 fn ui_state_write(patch: &serde_json::Value) -> Result<(), String> {
-    let mut state = ui_state_read();
-    if !state.is_object() {
-        state = serde_json::json!({});
-    }
-    if let (Some(dst), Some(src)) = (state.as_object_mut(), patch.as_object()) {
-        for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
-        }
-    }
-    crate::prelude::write_json_atomic(&ui_state_path(), &state)
+    let patch = patch.as_object().ok_or("Invalid desktop UI state patch for power management")?.iter()
+        .map(|(key, value)| (key.clone(), Some(value.clone()))).collect::<Vec<_>>();
+    crate::app::ui_state::write_ui_state_strict(&patch, &ui_state_path()).map_err(|error| error.to_string())
 }
 
 pub fn get_prevent_system_sleep() -> String {
@@ -311,21 +322,22 @@ pub fn save_prevent_lid_sleep(enabled: bool) -> Result<(), String> {
 pub fn get_windows_lid_action_ac_original() -> Option<u32> {
     ui_state_read()
         .get("windowsLidActionAcOriginal")
-        .and_then(|v| v.as_u64())
+        .and_then(|v| v.as_u64()).filter(|value| *value <= 3)
         .map(|v| v as u32)
 }
 
 pub fn get_windows_lid_action_dc_original() -> Option<u32> {
     ui_state_read()
         .get("windowsLidActionDcOriginal")
-        .and_then(|v| v.as_u64())
+        .and_then(|v| v.as_u64()).filter(|value| *value <= 3)
         .map(|v| v as u32)
 }
 
 /// `getWindowsLidBackups`: refuses to hand back backups while the state file
 /// is marked as needing recovery, and rejects malformed entries.
 pub fn get_windows_lid_backups() -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    let state = ui_state_read();
+    let state = ui_state_read_strict()?;
+    if state.get("windowsLidBackups").is_some_and(|value| !value.is_object()) { return Err("Invalid power scheme backups".into()); }
     if state
         .get("windowsLidBackupRecoveryRequired")
         .and_then(|v| v.as_bool())
@@ -356,22 +368,9 @@ pub fn get_windows_lid_backups() -> Result<serde_json::Map<String, serde_json::V
 /// `writeUiStateRecovering`: when the existing state file is unreadable, keep
 /// a `.corrupt-<uuid>` copy and record `windowsLidBackupRecoveryRequired`.
 pub fn write_ui_state_recovering(patch: &serde_json::Value) -> Result<(), String> {
-    let path = ui_state_path();
-    let existing = std::fs::read_to_string(&path).ok();
-    let parsed = existing
-        .as_deref()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
-    if existing.is_some() && parsed.is_none() {
-        let stamp = format!("{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-        let corrupt = std::path::PathBuf::from(format!("{}.corrupt-{}", path.display(), stamp));
-        let _ = std::fs::copy(&path, &corrupt);
-        let mut recovered = patch.clone();
-        if let Some(obj) = recovered.as_object_mut() {
-            obj.insert("windowsLidBackupRecoveryRequired".into(), serde_json::Value::Bool(true));
-        }
-        return crate::prelude::write_json_atomic(&path, &recovered);
-    }
-    ui_state_write(patch)
+    let patch = patch.as_object().ok_or("Invalid desktop UI state patch for power management")?.iter()
+        .map(|(key, value)| (key.clone(), Some(value.clone()))).collect::<Vec<_>>();
+    crate::app::ui_state::write_ui_state_recovering(&patch, &ui_state_path()).map_err(|error| error.to_string())
 }
 
 pub fn save_windows_lid_backups(backups: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
@@ -410,67 +409,109 @@ impl PreventSleepState {
 
 pub fn get_prevent_sleep_state() -> PreventSleepState {
     PreventSleepState {
-        system: get_prevent_system_sleep(),
+        system: super::power_save_blocker::active_power_save_mode().as_str().into(),
         lid: get_prevent_lid_sleep(),
         lid_supported: detect_lid_supported(),
-        lid_needs_repair: false,
+        lid_needs_repair: WINDOWS_LID_NEEDS_REPAIR.load(std::sync::atomic::Ordering::Acquire),
     }
 }
 
 /// Enable or disable lid-sleep prevention, matching
 /// `updateLidSleepPrevention` in the TS.
+static LID_OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SYSTEM_OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static POWER_STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn prepare_prevent_sleep_startup() { POWER_STOPPING.store(false, std::sync::atomic::Ordering::Release); }
+pub fn cancel_prevent_sleep_startup() { POWER_STOPPING.store(true, std::sync::atomic::Ordering::Release); }
+
 pub fn set_lid_sleep_prevention_enabled(enabled: bool) -> Result<PreventSleepState, String> {
-    if enabled {
-        if !detect_lid_supported() {
-            return Err("prevent-lid-sleep unsupported on this platform".into());
+    let _operation = LID_OPERATION.lock().map_err(|_| "Lid sleep operation poisoned")?;
+    update_lid_sleep_prevention_locked(enabled)
+}
+
+fn update_lid_sleep_prevention_locked(enabled: bool) -> Result<PreventSleepState, String> {
+    let result = with_windows_lid_lock(|| {
+        if enabled {
+            if !detect_lid_supported() { return Err("prevent-lid-sleep unsupported on this platform".into()); }
+            enable_lid_prevention()?;
+            if let Err(error) = save_prevent_lid_sleep(true) {
+                #[cfg(not(windows))]
+                { let _ = disable_lid_prevention(&Default::default()); }
+                return Err(error);
+            }
+            if super::power_save_blocker::active_power_save_mode() == super::power_save_blocker::SleepPreventionMode::AllowSleep {
+                set_system_sleep_mode("prevent-app-suspension")?;
+            }
+        } else {
+            disable_lid_prevention(&Default::default())?;
+            save_prevent_lid_sleep(false)?;
         }
-        let backup = enable_lid_prevention()?;
-        if let Err(e) = save_prevent_lid_sleep(true) {
-            let _ = disable_lid_prevention(&backup);
-            return Err(e);
-        }
-        if get_prevent_system_sleep() == "allow-sleep" {
-            set_system_sleep_mode("prevent-app-suspension")?;
-        }
-    } else {
-        let backup = current_lid_backup()?;
-        disable_lid_prevention(&backup)?;
-        save_prevent_lid_sleep(false)?;
-    }
+        Ok(())
+    });
+    WINDOWS_LID_NEEDS_REPAIR.store(cfg!(windows) && result.is_err(), std::sync::atomic::Ordering::Release);
+    result?;
     Ok(get_prevent_sleep_state())
 }
 
 pub fn set_system_sleep_prevention_enabled(mode: &str) -> Result<PreventSleepState, String> {
-    if !is_sleep_prevention_mode(mode) {
-        return Err(format!("unknown sleep prevention mode: {mode}"));
-    }
-    if mode == "allow-sleep" && get_prevent_lid_sleep() {
-        let _ = set_lid_sleep_prevention_enabled(false);
-    }
+    if !is_sleep_prevention_mode(mode) { return Err(format!("unknown sleep prevention mode: {mode}")); }
+    let _operation = LID_OPERATION.lock().map_err(|_| "Lid sleep operation poisoned")?;
+    if mode == "allow-sleep" && get_prevent_lid_sleep() { update_lid_sleep_prevention_locked(false)?; }
     set_system_sleep_mode(mode)?;
     Ok(get_prevent_sleep_state())
 }
 
 pub fn set_system_sleep_mode(mode: &str) -> Result<(), String> {
-    set_prevent_system_sleep(mode)?;
-    super::apply_prevent_sleep(mode);
+    let _operation = SYSTEM_OPERATION.lock().map_err(|_| "System sleep operation poisoned")?;
+    let previous = super::power_save_blocker::active_power_save_mode();
+    super::power_save_blocker::try_apply_prevent_sleep(mode)?;
+    if let Err(error) = set_prevent_system_sleep(mode) {
+        if let Err(rollback) = super::power_save_blocker::try_apply_prevent_sleep(previous.as_str()) { return Err(format!("{error}; power inhibition rollback failed: {rollback}")); }
+        return Err(error);
+    }
     Ok(())
 }
 
-/// `applyPreventSleepOnLaunch`: restore the persisted system mode and re-arm
-/// lid prevention when it was on.
+static WINDOWS_LID_NEEDS_REPAIR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn apply_prevent_sleep_on_launch() {
-    let mode = get_prevent_system_sleep();
-    super::apply_prevent_sleep(&mode);
-    if !get_prevent_lid_sleep() {
-        return;
+    let _operation = LID_OPERATION.lock().unwrap_or_else(|error| error.into_inner());
+    if POWER_STOPPING.load(std::sync::atomic::Ordering::Acquire) { return; }
+    {
+        let _system = SYSTEM_OPERATION.lock().unwrap_or_else(|error| error.into_inner());
+        super::power_save_blocker::apply_prevent_sleep(&get_prevent_system_sleep());
     }
-    let _ = enable_lid_prevention();
+    if POWER_STOPPING.load(std::sync::atomic::Ordering::Acquire) { return; }
+    #[cfg(windows)]
+    {
+        let repair = with_windows_lid_lock(|| {
+            let backups = get_windows_lid_backups()?;
+            if !backups.is_empty() { open_windows_lid_state()?.migrate(&backups)?; save_windows_lid_backups(&serde_json::Map::new())?; }
+            Ok(compute_windows_lid_needs_repair())
+        }).unwrap_or(true);
+        WINDOWS_LID_NEEDS_REPAIR.store(repair, std::sync::atomic::Ordering::Release);
+    }
+    #[cfg(not(windows))]
+    if get_prevent_lid_sleep() {
+        if let Err(error) = enable_lid_prevention() {
+            crate::diagnostics::log::warn(&format!("[power] Could not restore lid inhibition: {error}"));
+            if let Err(error) = save_prevent_lid_sleep(false) { crate::diagnostics::log::warn(&error); }
+        }
+    }
 }
 
-/// `restorePreventSleepBeforeQuit`: release lid prevention on quit.
+pub fn try_restore_prevent_sleep_before_quit() -> Result<(), String> {
+    #[cfg(not(windows))]
+    let lid = disable_lid_prevention(&Default::default());
+    #[cfg(windows)]
+    let lid: Result<(), String> = Ok(());
+    let system = super::power_save_blocker::shutdown_power_save_blocker();
+    lid.and(system)
+}
+
 pub fn restore_prevent_sleep_before_quit() {
-    let _ = disable_lid_prevention(&current_lid_backup().unwrap_or_default());
+    if let Err(error) = try_restore_prevent_sleep_before_quit() { crate::diagnostics::log::warn(&error); }
 }
 
 // ---------- platform enable/disable ----------
@@ -481,32 +522,49 @@ fn enable_lid_prevention() -> Result<(String, u32, u32), String> {
 }
 
 #[cfg(windows)]
-fn disable_lid_prevention(backup: &(String, u32, u32)) -> Result<(), String> {
-    if backup.0.is_empty() {
-        return Ok(());
+fn disable_lid_prevention(_backup: &(String, u32, u32)) -> Result<(), String> {
+    let backups = get_windows_lid_backups()?;
+    reject_unscoped_legacy_backup(&backups)?;
+    let mut shared = open_windows_lid_state()?;
+    shared.migrate(&backups)?;
+    if shared.owned().is_empty() && get_prevent_lid_sleep() && !shared.was_released() { return Err("Original power scheme backup is missing".into()); }
+    let mut actions = Vec::new();
+    let mut existing = None;
+    for (scheme, original) in shared.restorable() {
+        let current = query_windows_lid_actions(&scheme);
+        let Some((_, ac, dc)) = current else {
+            if existing.is_none() {
+                let list = run_checked("powercfg", &["/list"])?;
+                let ids: std::collections::HashSet<_> = list.lines().filter_map(scheme_id).collect();
+                if ids.is_empty() { return Err("powercfg scheme list could not be parsed".into()); }
+                existing = Some(ids);
+            }
+            if existing.as_ref().is_some_and(|ids| ids.contains(&scheme.to_ascii_lowercase())) { return Err("powercfg lid action query failed".into()); }
+            continue;
+        };
+        let original_ac = original["ac"].as_u64().filter(|value| *value <= 3).ok_or("Invalid power scheme backup")? as u32;
+        let original_dc = original["dc"].as_u64().filter(|value| *value <= 3).ok_or("Invalid power scheme backup")? as u32;
+        let ac = (ac == WINDOWS_LIDACTION_DO_NOTHING && ac != original_ac).then_some(original_ac);
+        let dc = (dc == WINDOWS_LIDACTION_DO_NOTHING && dc != original_dc).then_some(original_dc);
+        if ac.is_some() || dc.is_some() { actions.push((scheme, ac, dc)); }
     }
-    disable_windows_lid_sleep_prevention(&backup.0, backup.1, backup.2)
-}
-
-#[cfg(windows)]
-fn current_lid_backup() -> Result<(String, u32, u32), String> {
-    query_windows_lid_actions("scheme_current").ok_or_else(|| "powercfg lid action query failed".to_string())
+    if !actions.is_empty() { write_windows_lid_actions(&actions)?; }
+    save_windows_lid_backups(&serde_json::Map::new())?;
+    shared.release()
 }
 
 #[cfg(not(windows))]
 fn enable_lid_prevention() -> Result<(String, u32, u32), String> {
-    Err("prevent-lid-sleep unsupported on this platform".into())
+    lid_helper::start()?;
+    Ok(Default::default())
 }
 
 #[cfg(not(windows))]
-fn disable_lid_prevention(_backup: &(String, u32, u32)) -> Result<(), String> {
-    Ok(())
-}
+fn disable_lid_prevention(_backup: &(String, u32, u32)) -> Result<(), String> { lid_helper::stop() }
 
 #[cfg(not(windows))]
-fn current_lid_backup() -> Result<(String, u32, u32), String> {
-    Err("prevent-lid-sleep unsupported on this platform".into())
-}
+#[path = "lid-helper.rs"]
+mod lid_helper;
 
 
 // ---------- WindowsLidState (main/system/windows-lid-state.ts) ----------
@@ -550,12 +608,11 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// sha256 of the normalized user-data + app paths, matching the TS ownerId().
 pub fn lid_owner_id() -> String {
-    let mut material = String::new();
-    if let Ok(dir) = std::env::current_exe() {
-        material.push_str(&dir.to_string_lossy().to_lowercase().replace('\\', "/"));
-    }
-    material.push('\0');
-    material.push_str(&kimi_home().to_string_lossy().to_lowercase().replace('\\', "/"));
+    let session = crate::release::pr_preview_launcher::child_session();
+    let user_data = session.and_then(|session| session["userDataDir"].as_str()).map(std::path::PathBuf::from).unwrap_or_else(kimi_home);
+    let executable = session.and_then(|session| session["hostExecutable"].as_str()).map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok()).unwrap_or_default();
+    let app_path = executable.parent().unwrap_or(&executable);
+    let material = format!("{}\0{}", user_data.to_string_lossy().to_lowercase().replace('/', "\\"), app_path.to_string_lossy().to_lowercase().replace('/', "\\"));
     sha256_hex(material.as_bytes())
 }
 
@@ -573,10 +630,16 @@ pub fn validate_plan(id: &str, plan: &serde_json::Value) -> bool {
 }
 
 pub fn open_windows_lid_state() -> Result<WindowsLidState, String> {
+    if cfg!(windows) && std::env::var_os("LOCALAPPDATA").is_none_or(|value| value.is_empty()) { return Err("LOCALAPPDATA is unavailable".into()); }
     let file = lid_state_path();
     let owner = lid_owner_id();
     let mut data = LidStateData::default();
-    if let Ok(text) = std::fs::read_to_string(&file) {
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("Could not read shared power scheme backups: {error}")),
+    };
+    if let Some(text) = text {
         let value: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("Invalid shared power scheme backups: {e}"))?;
         let version = value.get("version").and_then(|v| v.as_u64());
@@ -626,6 +689,7 @@ impl WindowsLidState {
     /// `migrate`: legacy backups must not conflict with the shared plans.
     pub fn migrate(&mut self, backups: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
         for (id, original) in backups {
+            if !is_guid(id) || original["ac"].as_u64().is_none_or(|value| value > 3) || original["dc"].as_u64().is_none_or(|value| value > 3) { return Err("Invalid power scheme backups".into()); }
             if let Some(existing) = self.data.plans.get(id) {
                 let ea = existing.get("ac").and_then(|v| v.as_u64());
                 let ed = existing.get("dc").and_then(|v| v.as_u64());
@@ -648,6 +712,7 @@ impl WindowsLidState {
     }
 
     pub fn claim(&mut self, id: &str, ac: u32, dc: u32) -> Result<(), String> {
+        if !is_guid(id) || ac > 3 || dc > 3 || self.owner.is_empty() { return Err("Invalid power scheme backup claim".into()); }
         self.add_owner(id, ac, dc);
         self.save()
     }
@@ -710,57 +775,45 @@ impl WindowsLidState {
     }
 }
 
-/// `withWindowsLidLock`: a named Global mutex held by a PowerShell child for
-/// the duration of the operation.
 pub fn with_windows_lid_lock<T>(operation: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    if cfg!(windows) && std::env::var_os("LOCALAPPDATA").is_none_or(|value| value.is_empty()) { return Err("LOCALAPPDATA is unavailable".into()); }
+    with_windows_lid_lock_for_path(&lid_state_path(), operation)
+}
+
+pub fn with_windows_lid_lock_for_path<T>(path: &std::path::Path, operation: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     #[cfg(windows)]
     {
-        let hash = sha256_hex(lid_state_path().to_string_lossy().to_lowercase().as_bytes());
-        let script = format!(
-            "$ErrorActionPreference='Stop'; $m=[Threading.Mutex]::new($false,'Global\\KimiCodeLid-{hash}'); $held=$false; try {{ try {{ $held=$m.WaitOne(180000) }} catch [Threading.AbandonedMutexException] {{ $held=$true }}; if (!$held) {{ exit 2 }}; [Console]::Out.WriteLine('ready'); [Console]::Out.Flush(); [Console]::In.ReadLine() | Out-Null }} finally {{ if ($held) {{ $m.ReleaseMutex() }}; $m.Dispose() }}"
-        );
-        let encoded = base64_utf16le(&script);
-        let mut child = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Power settings lock failed: {e}"))?;
-        use std::io::Read;
-        let mut out = Vec::new();
-        let mut buf = [0u8; 256];
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(185);
+        use std::ffi::c_void;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CreateMutexW(attributes: *const c_void, initial_owner: i32, name: *const u16) -> *mut c_void;
+            fn WaitForSingleObject(handle: *mut c_void, timeout: u32) -> u32;
+            fn ReleaseMutex(handle: *mut c_void) -> i32;
+            fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+        struct Guard { handle: *mut c_void, held: bool }
+        impl Drop for Guard {
+            fn drop(&mut self) { unsafe { if self.held { ReleaseMutex(self.handle); } CloseHandle(self.handle); } }
+        }
+        let hash = sha256_hex(path.to_string_lossy().to_lowercase().as_bytes());
+        let name: Vec<u16> = format!("Global\\KimiCodeLid-{hash}").encode_utf16().chain(Some(0)).collect();
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        if handle.is_null() { return Err(format!("Power settings lock failed: {}", std::io::Error::last_os_error())); }
+        let mut guard = Guard { handle, held: false };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
         loop {
-            if std::time::Instant::now() > deadline {
-                let _ = child.kill();
-                return Err("Power settings lock timed out".into());
-            }
-            match child.stdout.as_mut().and_then(|s| s.read(&mut buf).ok()) {
-                Some(0) | None => {
-                    let _ = child.kill();
-                    return Err("Power settings lock exited".into());
-                }
-                Some(n) => {
-                    out.extend_from_slice(&buf[..n]);
-                    if String::from_utf8_lossy(&out).contains("ready") {
-                        break;
-                    }
-                }
+            if POWER_STOPPING.load(std::sync::atomic::Ordering::Acquire) { return Err("Power settings operation cancelled during shutdown".into()); }
+            match unsafe { WaitForSingleObject(handle, 100) } {
+                0 | 0x80 => { guard.held = true; break; },
+                0x102 if std::time::Instant::now() < deadline => {},
+                0x102 => return Err("Power settings lock timed out".into()),
+                _ => return Err(format!("Power settings lock failed: {}", std::io::Error::last_os_error())),
             }
         }
-        let result = operation();
-        if let Some(stdin) = child.stdin.as_mut() {
-            use std::io::Write;
-            let _ = stdin.write_all(b"\n");
-        }
-        let _ = child.wait();
-        result
-    }
-    #[cfg(not(windows))]
-    {
         operation()
     }
+    #[cfg(not(windows))]
+    { operation() }
 }
 
 // ---------- macOS clamshell-tool (main/system/prevent-lid-sleep.ts) ----------
@@ -773,18 +826,16 @@ pub fn clamshell_tool_path() -> std::path::PathBuf {
             return std::path::PathBuf::from(preview);
         }
     }
-    let home = kimi_home();
-    let packaged = home
-        .join("resources")
-        .join("clamshell-tool")
-        .join("clamshell-tool");
-    if packaged.exists() {
-        return packaged;
+    if let Some(preview) = crate::release::pr_preview_runtime::resolve_pr_preview_native_resource(&["clamshell-tool", "clamshell-tool"]) { return preview.into(); }
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(parent) = executable.parent() {
+            for base in [parent.join("native"), parent.join("../Resources/native"), parent.join("../Resources")] {
+                let helper = base.join("clamshell-tool/clamshell-tool");
+                if helper.is_file() { return helper; }
+            }
+        }
     }
-    home.join("native")
-        .join("clamshell-tool")
-        .join("dist")
-        .join("clamshell-tool")
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/native/clamshell-tool/dist/clamshell-tool")
 }
 
 /// `detectLidSupported` on darwin: the helper binary must exist.
@@ -809,21 +860,8 @@ pub fn start_mac_lid_prevention() -> Result<std::process::Child, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("clamshell-tool failed: {e}"))?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(LID_SLEEP_HELPER_TIMEOUT_MS);
-    let mut buf = [0u8; 64];
-    loop {
-        if std::time::Instant::now() > deadline {
-            let _ = child.kill();
-            return Err("clamshell-tool timed out".into());
-        }
-        match child.stdout.as_mut().and_then(|s| s.read(&mut buf).ok()) {
-            Some(0) | None => {
-                let _ = child.kill();
-                return Err("clamshell-tool exited before activation".into());
-            }
-            Some(_) => return Ok(child),
-        }
-    }
+    lid_helper::await_ready(&mut child, None)?;
+    Ok(child)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -921,6 +959,91 @@ pub fn prevent_sleep_self_checks() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn native_lid_parser_handles_localized_labels_and_exact_hex_width() {
+        assert_eq!(parse_windows_lid_actions("交流电:0x00000001\n直流电:\t0X00000003"), Some((1, 3)));
+        for invalid in ["0x00000000\n0x00000001", "a:0x0\nb:0x00000001", "a:0x00000000\nb:0x00000004", "a:0x00000000\nb:0x00000001\nc:0x00000002"] {
+            assert!(parse_windows_lid_actions(invalid).is_none(), "{invalid}");
+        }
+    }
+}
+
 fn chr_nl() -> char {
     10 as char
+}
+
+pub fn run_process(command: &str, args: &[&str]) -> Result<String, String> {
+    run_checked(command, args)
+}
+
+pub fn probe_linux_inhibit() -> bool {
+    if cfg!(target_os = "linux") {
+        run_checked("systemd-inhibit", &["--list", "--no-pager"]).is_ok()
+    } else {
+        false
+    }
+}
+
+pub fn start_linux_lid_sleep_prevention() -> Result<std::process::Child, String> {
+    start_linux_lid_inhibit()
+}
+
+pub fn enable_linux_lid_sleep_prevention() -> Result<std::process::Child, String> {
+    start_linux_lid_inhibit()
+}
+
+pub fn disable_linux_lid_sleep_prevention(child: &mut std::process::Child) {
+    let _ = child.kill();
+}
+
+pub fn start_mac_lid_sleep_prevention() -> Result<std::process::Child, String> {
+    start_mac_lid_prevention()
+}
+
+pub fn enable_mac_lid_sleep_prevention() -> Result<std::process::Child, String> {
+    start_mac_lid_prevention()
+}
+
+pub fn disable_mac_lid_sleep_prevention(child: &mut std::process::Child) {
+    stop_mac_lid_prevention(child);
+}
+
+pub fn compute_windows_lid_needs_repair() -> bool {
+    let persisted = get_prevent_lid_sleep();
+    let (Ok(mut backups), Ok(shared)) = (get_windows_lid_backups(), open_windows_lid_state()) else { return true; };
+    let owned = shared.owned();
+    backups.extend(owned.clone());
+    match query_windows_lid_actions("scheme_current") {
+        None => {
+            persisted
+                || !backups.is_empty()
+                || get_windows_lid_action_ac_original().is_some()
+                || get_windows_lid_action_dc_original().is_some()
+        }
+        Some((scheme, ac, dc)) => {
+            if persisted {
+                return !backups.contains_key(&scheme) || ac != 0 || dc != 0;
+            }
+            if !owned.is_empty() || backups.iter().any(|(id, original)| id != &scheme || original["ac"].as_u64() != Some(ac as u64) || original["dc"].as_u64() != Some(dc as u64)) { return true; }
+            let orig_ac = get_windows_lid_action_ac_original();
+            let orig_dc = get_windows_lid_action_dc_original();
+            orig_ac.map(|v| ac != v).unwrap_or(false) || orig_dc.map(|v| dc != v).unwrap_or(false)
+        }
+    }
+}
+
+pub fn enable_lid_sleep_prevention() -> Result<(String, u32, u32), String> {
+    enable_lid_prevention()
+}
+
+pub fn disable_lid_sleep_prevention(backup: &(String, u32, u32)) -> Result<(), String> {
+    disable_lid_prevention(backup)
+}
+
+pub fn update_lid_sleep_prevention(enabled: bool) -> Result<PreventSleepState, String> {
+    set_lid_sleep_prevention_enabled(enabled)
 }

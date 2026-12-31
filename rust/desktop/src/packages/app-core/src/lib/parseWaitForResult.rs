@@ -248,6 +248,13 @@ pub fn parseWaitForResult(output: Option<&[String]>) -> Option<WaitForResult> {
     parseWaitForResultText(&output.join("\n"))
 }
 
+fn count_occurrences(text: &str, needle: &str) -> usize {
+    if needle.is_empty() {
+        return 0;
+    }
+    text.matches(needle).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

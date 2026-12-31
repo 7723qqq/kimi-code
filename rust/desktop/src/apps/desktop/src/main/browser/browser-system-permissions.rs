@@ -37,6 +37,21 @@ impl MediaAccessStatus {
     }
 }
 
+pub fn get_browser_system_permission_denials(
+    platform: &str,
+    camera: MediaAccessStatus,
+    microphone: MediaAccessStatus,
+) -> Vec<BrowserSitePermission> {
+    browser_system_permission_denials(platform, camera, microphone)
+}
+
+pub fn open_browser_system_permission_settings(
+    platform: &str,
+    permission: BrowserSitePermission,
+) -> Option<&'static str> {
+    system_permission_settings_url(platform, permission)
+}
+
 /// browser-system-permissions.ts: SETTINGS_URLS
 pub fn system_permission_settings_url(platform: &str, permission: BrowserSitePermission) -> Option<&'static str> {
     match (platform, permission) {

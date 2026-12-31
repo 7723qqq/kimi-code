@@ -317,6 +317,43 @@ pub trait GlobalShortcutBridge {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopMenuShortcutBridge {
+    pub bindings: Map<String, Value>,
+}
+
+impl MenuShortcutBridge for DesktopMenuShortcutBridge {
+    fn has_set_menu_shortcuts(&self) -> bool { true }
+    fn set_menu_shortcuts(&mut self, bindings: &Map<String, Value>) {
+        self.bindings = bindings.clone();
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopGlobalShortcutBridge {
+    pub bindings: std::collections::BTreeMap<String, String>,
+    pub suspended: bool,
+}
+
+impl GlobalShortcutBridge for DesktopGlobalShortcutBridge {
+    fn has_set_global_shortcut(&self) -> bool { true }
+    fn set_global_shortcut(&mut self, action: &str, binding: Option<String>) -> Result<GlobalShortcutResult, ()> {
+        match binding {
+            Some(b) if !b.trim().is_empty() => {
+                self.bindings.insert(action.to_string(), b);
+            }
+            _ => {
+                self.bindings.remove(action);
+            }
+        }
+        Ok(GlobalShortcutResult::Ok)
+    }
+    fn set_global_shortcut_suspended(&mut self, suspended: bool) -> Option<Result<bool, ()>> {
+        self.suspended = suspended;
+        Some(Ok(suspended))
+    }
+}
+
 /// `GLOBAL_SHORTCUT_ACTIONS`: OS-wide shortcuts the composable can push.
 pub const GLOBAL_SHORTCUT_ACTIONS: &[&str] = &["summonApp", "captureScreenshot"];
 
@@ -1033,9 +1070,9 @@ mod tests {
         let mut overrides = ShortcutOverrides::new();
         overrides.insert("composer.send".to_string(), json!("ctrl+b"));
         assert_eq!(effective_binding(&toggle_sidebar, &overrides, false), Some("mod+b".to_string()));
-        // Cross-scope overrides never suppress a non-native-wide default.
+        // Native-wide actions compete across scopes; mod+n and ctrl+n collide off Apple.
         overrides.insert("composer.send".to_string(), json!("ctrl+n"));
-        assert_eq!(effective_binding(&new_session, &overrides, false), Some("mod+n".to_string()));
+        assert_eq!(effective_binding(&new_session, &overrides, false), None);
 
         // A null override never competes.
         let mut overrides = ShortcutOverrides::new();

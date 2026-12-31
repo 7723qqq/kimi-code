@@ -52,6 +52,27 @@ pub trait OverlayScrollbarHost {
     fn clear_timeout(&mut self, timer_token: u64);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopOverlayScrollbarHost {
+    pub scroll_tops: std::collections::BTreeMap<u64, f64>,
+    pub active_timers: std::collections::BTreeSet<u64>,
+}
+
+impl OverlayScrollbarHost for DesktopOverlayScrollbarHost {
+    fn scroll_top(&mut self, el: u64) -> f64 { *self.scroll_tops.get(&el).unwrap_or(&0.0) }
+    fn set_scroll_top(&mut self, el: u64, value: f64) { self.scroll_tops.insert(el, value); }
+    fn scroll_height(&mut self, _el: u64) -> f64 { 0.0 }
+    fn client_height(&mut self, _el: u64) -> f64 { 0.0 }
+    fn offset_top(&mut self, _el: u64) -> f64 { 0.0 }
+    fn css_number(&mut self, _el: u64, _name: &str) -> Option<f64> { None }
+    fn prevent_default(&mut self, _event_token: u64) {}
+    fn set_pointer_capture(&mut self, _target: Option<u64>, _pointer_id: i64) {}
+    fn add_window_listener(&mut self, _el: u64, _kind: OverlayWindowEventKind, _drag_token: u64) {}
+    fn remove_window_listener(&mut self, _el: u64, _kind: OverlayWindowEventKind, _drag_token: u64) {}
+    fn set_timeout(&mut self, _delay_ms: u64, timer_token: u64) { self.active_timers.insert(timer_token); }
+    fn clear_timeout(&mut self, timer_token: u64) { self.active_timers.remove(&timer_token); }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverlayScrollbarDrag {
     pub el: u64,
@@ -133,6 +154,10 @@ impl OverlayScrollbarController {
 
     pub fn thumb_visible(&self) -> bool {
         self.thumb.is_some() && (self.list_hover || self.thumb_hover || self.scrolling || self.dragging)
+    }
+
+    fn read_css_number(host: &mut dyn OverlayScrollbarHost, el: u64, name: &str, fallback: f64) -> f64 {
+        Self::css_number(host, el, name, fallback)
     }
 
     fn css_number(host: &mut dyn OverlayScrollbarHost, el: u64, name: &str, fallback: f64) -> f64 {
@@ -220,6 +245,10 @@ impl OverlayScrollbarController {
 }
 
 pub use OverlayScrollbarController as UseOverlayScrollbar;
+
+pub fn use_overlay_scrollbar(scroll_el: Option<u64>) -> OverlayScrollbarController {
+    OverlayScrollbarController::new(scroll_el)
+}
 
 #[cfg(test)]
 mod tests {

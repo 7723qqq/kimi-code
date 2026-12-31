@@ -185,6 +185,65 @@ pub fn moneyParts(cents: f64, currency: &str) -> (String, String) {
     }
 }
 
+
+pub fn extractQuotaResetPercent(cardName: &str) -> Option<String> {
+    let chars: Vec<char> = cardName.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index].is_ascii_digit() {
+            let start = index;
+            while index < chars.len() && chars[index].is_ascii_digit() {
+                index += 1;
+            }
+            if index < chars.len() && chars[index] == '.' {
+                let mut probe = index + 1;
+                while probe < chars.len() && chars[probe].is_ascii_digit() {
+                    probe += 1;
+                }
+                if probe > index + 1 {
+                    index = probe;
+                }
+            }
+            if index < chars.len() && chars[index] == '%' {
+                return Some(chars[start..=index].iter().collect());
+            }
+        } else {
+            index += 1;
+        }
+    }
+    None
+}
+
+pub fn formatQuotaResetCardRowTitle(cardName: &str, t: &UsageTranslator<'_>) -> String {
+    let trimmed = cardName.trim();
+    if !trimmed.is_empty() {
+        trimmed.to_string()
+    } else {
+        t("settings.quotaReset.defaultCardName", None)
+    }
+}
+
+pub fn formatQuotaResetTimestamp(iso: &str) -> String {
+    let Some(ms) = parse_iso_ms(iso) else {
+        return String::new();
+    };
+    let secs = (ms / 1000.0).floor() as i64;
+    let (year, month, day, hour, minute) = super::local_civil_from_unix_secs(secs);
+    format!("{year:04}/{month:02}/{day:02} {hour:02}:{minute:02}")
+}
+
+pub fn quotaResetApiLanguage(locale: &str) -> String {
+    if locale.trim().to_lowercase().starts_with("zh") {
+        "zh-CN".to_string()
+    } else {
+        "en-US".to_string()
+    }
+}
+
+pub fn isQuotaResetBusinessErrorCode(code: Option<&str>) -> bool {
+    code.is_some_and(|value| value.starts_with("REASON_QUOTA_RESET_"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

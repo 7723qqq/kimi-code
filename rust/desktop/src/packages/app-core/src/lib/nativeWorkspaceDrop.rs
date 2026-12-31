@@ -44,6 +44,17 @@ pub struct PartitionedPaste {
     pub items: Vec<DroppedItem>,
 }
 
+fn bridge(has_bridge: bool) -> bool {
+    can_drop_workspace_folders(has_bridge)
+}
+
+pub fn get_path_via_bridge(
+    file: &DropFile,
+    get_path: impl Fn(&DropFile) -> Option<String>,
+) -> Option<String> {
+    resolve_file_path(file, get_path)
+}
+
 pub fn can_drop_workspace_folders(has_bridge: bool) -> bool {
     has_bridge
 }

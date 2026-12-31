@@ -81,6 +81,99 @@ pub fn build_browser_control_config(
     })
 }
 
+pub trait BrowserControlPresentationBridge {
+    fn browser_set_controls(&mut self, config: &Value);
+    fn on_browser_control_ownership(&mut self, callback: Box<dyn Fn(Value) + Send>) -> Box<dyn Fn()>;
+}
+
+#[derive(Default)]
+pub struct DesktopBrowserControlPresentationBridge {
+    pub config: Value,
+    listeners: std::sync::Arc<std::sync::Mutex<Vec<(u64, Box<dyn Fn(Value) + Send>)>>>,
+    next_id: u64,
+}
+
+impl DesktopBrowserControlPresentationBridge {
+    pub fn emit_ownership(&self, payload: Value) {
+        if let Ok(list) = self.listeners.lock() {
+            for (_, cb) in list.iter() {
+                cb(payload.clone());
+            }
+        }
+    }
+}
+
+impl BrowserControlPresentationBridge for DesktopBrowserControlPresentationBridge {
+    fn browser_set_controls(&mut self, config: &Value) {
+        self.config = config.clone();
+    }
+
+    fn on_browser_control_ownership(&mut self, callback: Box<dyn Fn(Value) + Send>) -> Box<dyn Fn()> {
+        let id = self.next_id;
+        self.next_id += 1;
+        if let Ok(mut list) = self.listeners.lock() {
+            list.push((id, callback));
+        }
+        let listeners = self.listeners.clone();
+        Box::new(move || {
+            if let Ok(mut list) = listeners.lock() {
+                list.retain(|(existing, _)| *existing != id);
+            }
+        })
+    }
+}
+
+pub struct BrowserControlPresentationWatch {
+    off_ownership: Option<Box<dyn Fn()>>,
+    stopped: bool,
+}
+
+impl BrowserControlPresentationWatch {
+    pub fn is_active(&self) -> bool {
+        !self.stopped
+    }
+
+    pub fn stop(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
+        if let Some(off) = self.off_ownership.take() {
+            off();
+        }
+    }
+}
+
+impl Drop for BrowserControlPresentationWatch {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+pub fn watch_browser_control_presentation(
+    bridge: Option<&mut dyn BrowserControlPresentationBridge>,
+    on_ownership: Option<Box<dyn Fn(Value) + Send>>,
+) -> BrowserControlPresentationWatch {
+    let Some(bridge) = bridge else {
+        return BrowserControlPresentationWatch { off_ownership: None, stopped: true };
+    };
+    let off_ownership = on_ownership.map(|callback| bridge.on_browser_control_ownership(callback));
+    BrowserControlPresentationWatch { off_ownership, stopped: false }
+}
+
+pub fn update_browser_control_presentation(
+    bridge: &mut dyn BrowserControlPresentationBridge,
+    controls: Vec<Value>,
+    t: &Translate,
+    color_scheme: Option<&str>,
+    prefers_dark: bool,
+    reduced_motion: bool,
+) -> Value {
+    let config = build_browser_control_config(controls, t, color_scheme, prefers_dark, reduced_motion);
+    bridge.browser_set_controls(&config);
+    config
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +197,54 @@ mod tests {
         let cfg2 = build_browser_control_config(vec![], &tr, Some("system"), true, true);
         assert_eq!(cfg2["colorScheme"], "dark");
         assert_eq!(cfg2["reducedMotion"], true);
+    }
+
+    struct MockBridge {
+        sent: Vec<Value>,
+        ownership: Option<Box<dyn Fn(Value) + Send>>,
+    }
+
+    impl BrowserControlPresentationBridge for MockBridge {
+        fn browser_set_controls(&mut self, config: &Value) {
+            self.sent.push(config.clone());
+        }
+        fn on_browser_control_ownership(&mut self, callback: Box<dyn Fn(Value) + Send>) -> Box<dyn Fn()> {
+            self.ownership = Some(callback);
+            Box::new(|| {})
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn watches_and_pushes_presentation() {
+        let tr: Translate = Box::new(t);
+        let mut bridge = MockBridge { sent: vec![], ownership: None };
+        let mut watch = watch_browser_control_presentation(None, None);
+        assert!(!watch.is_active());
+        watch.stop();
+
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_cb = seen.clone();
+        let mut watch = watch_browser_control_presentation(
+            Some(&mut bridge),
+            Some(Box::new(move |value| seen_cb.lock().unwrap().push(value))),
+        );
+        assert!(watch.is_active());
+        assert!(bridge.ownership.is_some());
+        let config = update_browser_control_presentation(
+            &mut bridge,
+            vec![json!({"browserId": "b"})],
+            &tr,
+            Some("dark"),
+            false,
+            true,
+        );
+        assert_eq!(config["colorScheme"], "dark");
+        assert_eq!(config["reducedMotion"], true);
+        assert_eq!(bridge.sent.len(), 1);
+        assert_eq!(bridge.sent[0], config);
+        (bridge.ownership.take().unwrap())(json!({"browserId": "b", "controlled": true}));
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        watch.stop();
+        assert!(!watch.is_active());
     }
 }

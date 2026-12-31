@@ -80,12 +80,35 @@ pub struct PrPreviewRollbackNotice {
     pub rolled_back_at: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrPreviewUpdatePhase {
+    Pending,
+    Ready,
+}
+
+impl PrPreviewUpdatePhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Ready => "ready",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrPreviewUpdateInfo {
+    pub latest_commit_sha: String,
+    pub latest_short_sha: String,
+    pub phase: PrPreviewUpdatePhase,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrPreviewState {
     pub available: bool,
     pub host_version: String,
     pub active: Option<PrPreviewActiveInfo>,
     pub last_rollback: Option<PrPreviewRollbackNotice>,
+    pub update: Option<PrPreviewUpdateInfo>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,6 +404,34 @@ pub fn as_pr_preview_rollback_notice(value: &Value) -> Option<PrPreviewRollbackN
     })
 }
 
+pub fn as_pr_preview_update_info(value: &Value) -> Option<PrPreviewUpdateInfo> {
+    let record = is_record(value)?;
+    let latest_commit_sha = is_commit_sha(record.get("latestCommitSha"))?.to_ascii_lowercase();
+    let latest_short_sha = is_str(record.get("latestShortSha"))?.to_string();
+    let phase = match is_str(record.get("phase"))? {
+        "pending" => PrPreviewUpdatePhase::Pending,
+        "ready" => PrPreviewUpdatePhase::Ready,
+        _ => return None,
+    };
+    Some(PrPreviewUpdateInfo {
+        latest_commit_sha,
+        latest_short_sha,
+        phase,
+    })
+}
+
+pub fn normalize_active_pr_preview_update(
+    active: Option<&PrPreviewActiveInfo>,
+    update: Option<&PrPreviewUpdateInfo>,
+) -> Option<PrPreviewUpdateInfo> {
+    let active = active?;
+    let update = update?;
+    if update.latest_commit_sha == active.commit_sha {
+        return None;
+    }
+    Some(update.clone())
+}
+
 pub fn as_pr_preview_state(value: &Value) -> Option<PrPreviewState> {
     let record = is_record(value)?;
     let available = record.get("available")?.as_bool()?;
@@ -393,11 +444,17 @@ pub fn as_pr_preview_state(value: &Value) -> Option<PrPreviewState> {
         Value::Null => None,
         other => Some(as_pr_preview_rollback_notice(other)?),
     };
+    let raw_update = match record.get("update") {
+        None | Some(Value::Null) => None,
+        Some(other) => Some(as_pr_preview_update_info(other)?),
+    };
+    let update = normalize_active_pr_preview_update(active.as_ref(), raw_update.as_ref());
     Some(PrPreviewState {
         available,
         host_version,
         active,
         last_rollback,
+        update,
     })
 }
 
@@ -543,7 +600,53 @@ mod tests {
         }))
         .unwrap();
         assert!(state.active.is_none());
+        assert!(state.update.is_none());
         assert!(as_pr_preview_state(&json!({"available": true, "hostVersion": "1.0"})).is_none());
+
+        let other_sha = "b".repeat(40);
+        let active_state = as_pr_preview_state(&json!({
+            "available": true,
+            "hostVersion": "1.0",
+            "active": {
+                "pr": 3, "commitSha": SHA, "shortSha": "0123456", "branch": "main",
+                "builtAt": "t1", "activatedAt": "t2", "nativeIncluded": false, "nativeFallback": false
+            },
+            "lastRollback": null,
+            "update": {
+                "latestCommitSha": other_sha,
+                "latestShortSha": "bbbbbbb",
+                "phase": "ready"
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            active_state.update,
+            Some(PrPreviewUpdateInfo {
+                latest_commit_sha: other_sha,
+                latest_short_sha: "bbbbbbb".to_string(),
+                phase: PrPreviewUpdatePhase::Ready,
+            })
+        );
+        let same_sha_state = as_pr_preview_state(&json!({
+            "available": true,
+            "hostVersion": "1.0",
+            "active": {
+                "pr": 3, "commitSha": SHA, "shortSha": "0123456", "branch": "main",
+                "builtAt": "t1", "activatedAt": "t2", "nativeIncluded": false, "nativeFallback": false
+            },
+            "lastRollback": null,
+            "update": {
+                "latestCommitSha": SHA,
+                "latestShortSha": "0123456",
+                "phase": "pending"
+            }
+        }))
+        .unwrap();
+        assert_eq!(same_sha_state.update, None);
+        assert!(as_pr_preview_state(&json!({
+            "available": true, "hostVersion": "1.0", "active": null, "lastRollback": null,
+            "update": { "latestCommitSha": "bad", "latestShortSha": "bad", "phase": "ready" }
+        })).is_none());
 
         let progress = as_pr_preview_progress(&json!({
             "pr": 5, "phase": "downloading", "downloadedBytes": 10, "totalBytes": -1

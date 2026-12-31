@@ -85,3 +85,297 @@ pub fn browser_now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+// ---------------------------------------------------------------------------
+// Port of `apps/desktop/src/shared/browser-overlay-model.ts` (46 lines):
+// strict `ModelSelectMenuPayloadSchema` validator and `asModelSelectMenuPayload`.
+// ---------------------------------------------------------------------------
+
+pub const TS_SOURCE: &str = "apps/desktop/src/shared/browser-overlay-model.ts";
+pub const TS_LINES: usize = 46;
+
+pub const TS_FUNCTIONS: &[&str] = &["asModelSelectMenuPayload"];
+
+pub const TS_EXPORTS: &[(&str, &str)] = &[
+    ("browserValidators", "const"),
+    ("asModelSelectMenuPayload", "function"),
+];
+
+fn u16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+fn is_str_len(value: &Value, min: usize, max: usize) -> bool {
+    value
+        .as_str()
+        .map(|text| {
+            let n = u16_len(text);
+            n >= min && n <= max
+        })
+        .unwrap_or(false)
+}
+
+fn is_str_array(value: &Value, max_items: usize, item_max: usize) -> bool {
+    let Some(items) = value.as_array() else {
+        return false;
+    };
+    items.len() <= max_items && items.iter().all(|v| is_str_len(v, 0, item_max))
+}
+
+fn is_only_keys(obj: &serde_json::Map<String, Value>, allowed: &[&str]) -> bool {
+    obj.keys().all(|k| allowed.contains(&k.as_str()))
+}
+
+fn is_menu_model(value: &Value) -> bool {
+    const ALLOWED: &[&str] = &[
+        "id",
+        "provider",
+        "model",
+        "displayName",
+        "maxContextSize",
+        "capabilities",
+        "supportEfforts",
+        "defaultEffort",
+    ];
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if !is_only_keys(obj, ALLOWED) {
+        return false;
+    }
+    if !obj.get("id").map(|v| is_str_len(v, 1, 512)).unwrap_or(false) {
+        return false;
+    }
+    if !obj.get("provider").map(|v| is_str_len(v, 1, 256)).unwrap_or(false) {
+        return false;
+    }
+    if !obj.get("model").map(|v| is_str_len(v, 1, 512)).unwrap_or(false) {
+        return false;
+    }
+    if let Some(v) = obj.get("displayName") {
+        if !is_str_len(v, 0, 512) {
+            return false;
+        }
+    }
+    let Some(max_ctx) = obj.get("maxContextSize").and_then(Value::as_f64) else {
+        return false;
+    };
+    if !max_ctx.is_finite() || max_ctx < 0.0 {
+        return false;
+    }
+    if let Some(v) = obj.get("capabilities") {
+        if !is_str_array(v, 32, 64) {
+            return false;
+        }
+    }
+    if let Some(v) = obj.get("supportEfforts") {
+        if !is_str_array(v, 16, 32) {
+            return false;
+        }
+    }
+    if let Some(v) = obj.get("defaultEffort") {
+        if !is_str_len(v, 0, 32) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_menu_provider(value: &Value) -> bool {
+    const ALLOWED: &[&str] = &["id", "label"];
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    is_only_keys(obj, ALLOWED)
+        && obj.get("id").map(|v| is_str_len(v, 1, 256)).unwrap_or(false)
+        && obj.get("label").map(|v| is_str_len(v, 0, 256)).unwrap_or(false)
+}
+
+fn is_menu_option(value: &Value) -> bool {
+    const ALLOWED: &[&str] = &[
+        "id",
+        "label",
+        "description",
+        "value",
+        "selected",
+        "disabled",
+        "placement",
+    ];
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if !is_only_keys(obj, ALLOWED) {
+        return false;
+    }
+    if !obj.get("id").map(|v| is_str_len(v, 1, 256)).unwrap_or(false) {
+        return false;
+    }
+    if !obj.get("label").map(|v| is_str_len(v, 0, 512)).unwrap_or(false) {
+        return false;
+    }
+    if let Some(v) = obj.get("description") {
+        if !is_str_len(v, 0, 512) {
+            return false;
+        }
+    }
+    if let Some(v) = obj.get("value") {
+        if !is_str_len(v, 0, 256) {
+            return false;
+        }
+    }
+    if let Some(v) = obj.get("selected") {
+        if !v.is_boolean() {
+            return false;
+        }
+    }
+    if let Some(v) = obj.get("disabled") {
+        if !v.is_boolean() {
+            return false;
+        }
+    }
+    matches!(obj.get("placement").and_then(Value::as_str), Some("top" | "actions"))
+}
+
+fn is_menu_model_array(value: &Value, max_items: usize) -> bool {
+    value
+        .as_array()
+        .map(|items| items.len() <= max_items && items.iter().all(is_menu_model))
+        .unwrap_or(false)
+}
+
+pub fn is_model_select_menu_payload(value: &Value) -> bool {
+    const ALLOWED: &[&str] = &[
+        "models",
+        "recentModels",
+        "providerModels",
+        "providers",
+        "activeProvider",
+        "activeProviderLabel",
+        "currentModelId",
+        "currentEffort",
+        "defaultModelId",
+        "effortDescriptions",
+        "options",
+    ];
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if !is_only_keys(obj, ALLOWED) {
+        return false;
+    }
+    if !obj.get("models").map(|v| is_menu_model_array(v, 2048)).unwrap_or(false) {
+        return false;
+    }
+    if !obj.get("recentModels").map(|v| is_menu_model_array(v, 3)).unwrap_or(false) {
+        return false;
+    }
+    if !obj.get("providerModels").map(|v| is_menu_model_array(v, 2048)).unwrap_or(false) {
+        return false;
+    }
+    let Some(providers) = obj.get("providers").and_then(Value::as_array) else {
+        return false;
+    };
+    if providers.len() > 256 || !providers.iter().all(is_menu_provider) {
+        return false;
+    }
+    if !obj.get("activeProvider").map(|v| is_str_len(v, 0, 256)).unwrap_or(false) {
+        return false;
+    }
+    if !obj.get("activeProviderLabel").map(|v| is_str_len(v, 0, 256)).unwrap_or(false) {
+        return false;
+    }
+    if let Some(v) = obj.get("currentModelId") {
+        if !is_str_len(v, 0, 512) {
+            return false;
+        }
+    }
+    if let Some(v) = obj.get("currentEffort") {
+        if !is_str_len(v, 0, 32) {
+            return false;
+        }
+    }
+    if let Some(v) = obj.get("defaultModelId") {
+        if !is_str_len(v, 0, 512) {
+            return false;
+        }
+    }
+    if let Some(v) = obj.get("effortDescriptions") {
+        let Some(map) = v.as_object() else {
+            return false;
+        };
+        if !map.iter().all(|(k, val)| {
+            let klen = u16_len(k);
+            (1..=32).contains(&klen) && is_str_len(val, 0, 1024)
+        }) {
+            return false;
+        }
+    }
+    if let Some(v) = obj.get("options") {
+        let Some(items) = v.as_array() else {
+            return false;
+        };
+        if items.len() > 32 || !items.iter().all(is_menu_option) {
+            return false;
+        }
+    }
+    true
+}
+
+/// TS `asModelSelectMenuPayload`.
+pub fn as_model_select_menu_payload(value: &Value) -> Option<Value> {
+    is_model_select_menu_payload(value).then(|| value.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_payload() -> Value {
+        json!({
+            "models": [{
+                "id": "m1",
+                "provider": "moonshot",
+                "model": "kimi-k2",
+                "displayName": "Kimi K2",
+                "maxContextSize": 128000,
+                "capabilities": ["vision"],
+                "supportEfforts": ["low", "high"],
+                "defaultEffort": "high"
+            }],
+            "recentModels": [],
+            "providerModels": [],
+            "providers": [{ "id": "moonshot", "label": "Moonshot" }],
+            "activeProvider": "moonshot",
+            "activeProviderLabel": "Moonshot",
+            "effortDescriptions": { "high": "Deep thinking" },
+            "options": [{ "id": "opt1", "label": "Manage", "placement": "actions" }]
+        })
+    }
+
+    #[core::prelude::v1::test]
+    fn validates_model_select_menu_payload_strictly() {
+        let ok = valid_payload();
+        assert!(as_model_select_menu_payload(&ok).is_some());
+
+        let mut extra = valid_payload();
+        extra.as_object_mut().unwrap().insert("unknown".into(), json!(true));
+        assert!(as_model_select_menu_payload(&extra).is_none());
+
+        let mut bad_placement = valid_payload();
+        bad_placement["options"][0]["placement"] = json!("bottom");
+        assert!(as_model_select_menu_payload(&bad_placement).is_none());
+
+        let mut too_many_recent = valid_payload();
+        let model = too_many_recent["models"][0].clone();
+        too_many_recent["recentModels"] = json!([model, model, model, model]);
+        assert!(as_model_select_menu_payload(&too_many_recent).is_none());
+
+        let mut neg_ctx = valid_payload();
+        neg_ctx["models"][0]["maxContextSize"] = json!(-1);
+        assert!(as_model_select_menu_payload(&neg_ctx).is_none());
+
+        let mut empty_effort_key = valid_payload();
+        empty_effort_key["effortDescriptions"] = json!({ "": "bad" });
+        assert!(as_model_select_menu_payload(&empty_effort_key).is_none());
+    }
+}
+

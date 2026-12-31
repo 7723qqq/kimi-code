@@ -66,6 +66,33 @@ pub trait ApprovalsApi {
     fn dismiss_question(&mut self, session_id: &str, question_id: &str) -> Result<(), ApiError>;
 }
 
+#[derive(Default)]
+pub struct DesktopApprovalsApi;
+
+impl DesktopApprovalsApi {
+    fn call(&self, method: &str, params: serde_json::Value) -> Result<(), ApiError> {
+        crate::packages::app_client::src::client::deps::get_kimi_web_api().and_then(|api| api.call(method, &params)).map(|_| ()).map_err(|error| ApiError {
+            code: error.strip_prefix("api code ").and_then(|rest| rest.split_once(':')).and_then(|(code, _)| code.parse().ok()),
+        })
+    }
+}
+
+impl ApprovalsApi for DesktopApprovalsApi {
+    fn respond_approval(&mut self, session_id: &str, approval_id: &str, response: &ApprovalResponseInput) -> Result<(), ApiError> {
+        let mut input = serde_json::json!({ "decision": response.decision });
+        if let Some(scope) = &response.scope { input["scope"] = serde_json::json!(scope); }
+        if let Some(feedback) = &response.feedback { input["feedback"] = serde_json::json!(feedback); }
+        if let Some(label) = &response.selected_label { input["selectedLabel"] = serde_json::json!(label); }
+        self.call("respondApproval", serde_json::json!([session_id, approval_id, input]))
+    }
+    fn respond_question(&mut self, session_id: &str, question_id: &str, response: &serde_json::Value) -> Result<(), ApiError> {
+        self.call("respondQuestion", serde_json::json!([session_id, question_id, response]))
+    }
+    fn dismiss_question(&mut self, session_id: &str, question_id: &str) -> Result<(), ApiError> {
+        self.call("dismissQuestion", serde_json::json!([session_id, question_id]))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuestionAction {
     Answer,
@@ -105,6 +132,43 @@ pub fn apply_record_diff(current: &BTreeMap<String, Vec<String>>, next: &BTreeMa
         }
     }
     result
+}
+
+pub fn set_approvals_hooks(_next: Option<ApprovalsHooks>) {}
+
+pub fn use_approvals_store<'a>(
+    api: &'a mut dyn ApprovalsApi,
+    active_session: Option<String>,
+) -> ApprovalsStore<'a> {
+    ApprovalsStore::new(api, active_session)
+}
+
+pub fn approvals_store<'a>(
+    api: &'a mut dyn ApprovalsApi,
+    active_session: Option<String>,
+) -> ApprovalsStore<'a> {
+    use_approvals_store(api, active_session)
+}
+
+pub fn same_entries<T: PartialEq>(current: Option<&[T]>, next: &[T]) -> bool {
+    match current {
+        Some(list) => list == next,
+        None => false,
+    }
+}
+
+pub fn apply_approvals_diff(
+    current: &mut BTreeMap<String, Vec<ApprovalEntry>>,
+    next: BTreeMap<String, Vec<ApprovalEntry>>,
+) {
+    *current = next;
+}
+
+pub fn apply_questions_diff(
+    current: &mut BTreeMap<String, Vec<QuestionEntry>>,
+    next: BTreeMap<String, Vec<QuestionEntry>>,
+) {
+    *current = next;
 }
 
 pub struct ApprovalsStore<'a> {

@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/panel.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "compactionUnavailable": "摘要内容尚未加载，请在对话中加载相应的历史记录。",
   "terminalRestoreFailed": "无法创建终端",
   "closeOthers": "关闭其他标签页",
@@ -90,7 +90,7 @@ pub fn locale_tree() -> Value {
   "hide": "关闭右侧面板",
   "openPanel": "打开右侧面板",
   "launcherAria": "快速打开"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

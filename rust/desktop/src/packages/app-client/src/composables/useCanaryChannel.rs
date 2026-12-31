@@ -22,11 +22,35 @@ pub trait CanaryBridge {
     fn canary_import_stable_settings(&self) -> Option<Result<CanaryStableImportResult, String>>;
 }
 
+#[derive(Default)]
+pub struct DesktopCanaryBridge;
+
+impl CanaryBridge for DesktopCanaryBridge {
+    fn get_canary_info(&self) -> Result<CanaryInfo, String> {
+        Err("canary channel bridge unavailable".to_string())
+    }
+    fn canary_import_stable_settings(&self) -> Option<Result<CanaryStableImportResult, String>> {
+        None
+    }
+}
+
 pub struct CanaryTracker {
     pub enabled: bool,
     pub is_canary_build: bool,
     pub is_real_canary_build: bool,
     bridge: Option<Box<dyn CanaryBridge>>,
+}
+
+fn has_bridge(available: bool) -> bool {
+    available
+}
+
+pub fn create_canary_tracker(bridge: Option<Box<dyn CanaryBridge>>) -> CanaryTracker {
+    CanaryTracker::create(bridge)
+}
+
+pub fn use_canary_channel(bridge: Option<Box<dyn CanaryBridge>>) -> CanaryTracker {
+    create_canary_tracker(bridge)
 }
 
 impl CanaryTracker {

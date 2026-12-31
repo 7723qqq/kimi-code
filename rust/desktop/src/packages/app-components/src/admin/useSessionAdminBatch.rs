@@ -16,12 +16,42 @@ pub trait SessionAdminClient {
     fn show_action_toast(&mut self, plan: AdminBatchToastPlan);
 }
 
+#[derive(Default)]
+pub struct DesktopSessionAdminClient {
+    pub errors: Vec<String>,
+}
+
+impl SessionAdminClient for DesktopSessionAdminClient {
+    fn archive_sessions(&mut self, ids: &[String]) -> SessionAdminBatchOutcome {
+        SessionAdminBatchOutcome { ok_ids: Vec::new(), succeeded: 0, failed: ids.len() }
+    }
+    fn restore_sessions(&mut self, ids: &[String]) -> SessionAdminBatchOutcome {
+        SessionAdminBatchOutcome { ok_ids: Vec::new(), succeeded: 0, failed: ids.len() }
+    }
+    fn notify_error(&mut self, title: &str) { self.errors.push(title.to_string()); }
+    fn show_action_toast(&mut self, _plan: AdminBatchToastPlan) {}
+}
+
 pub trait Translator {
     fn t(&self, key: &str, params: Option<&HashMap<String, String>>) -> String;
 }
 
 pub struct SessionAdminBatch {
     pub running: Option<SessionAdminBatchDirection>,
+}
+
+pub fn run_session_admin_batch(
+    batch: &mut SessionAdminBatch,
+    direction: SessionAdminBatchDirection,
+    ids: &[String],
+    client: &mut impl SessionAdminClient,
+    t: &impl Translator,
+) {
+    batch.run(direction, ids, client, t);
+}
+
+pub fn use_session_admin_batch() -> SessionAdminBatch {
+    SessionAdminBatch::new()
 }
 
 impl SessionAdminBatch {

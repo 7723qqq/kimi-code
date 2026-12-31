@@ -91,6 +91,55 @@ pub trait CaptureStreamHost: Send + Sync {
 }
 
 #[derive(Default)]
+pub struct DesktopCaptureStreamHost;
+
+impl CaptureStreamHost for DesktopCaptureStreamHost {
+    fn platform(&self) -> String { std::env::consts::OS.to_string() }
+    fn is_packaged(&self) -> bool { !cfg!(debug_assertions) }
+    fn renderer_dev_url(&self) -> Option<String> {
+        std::env::var("KIMI_RENDERER_URL").ok().filter(|s| !s.is_empty())
+    }
+    fn install_display_media_handler(
+        &self,
+        _handler: Arc<dyn Fn(DisplayMediaRequest) -> DisplayMediaDecision + Send + Sync>,
+    ) {}
+    fn create_host_window(&self, _url: &str) -> Result<u64, String> {
+        Err("capture stream host window requires Electron renderer".to_string())
+    }
+    fn is_window_destroyed(&self, _window: u64) -> bool { true }
+    fn contents_destroyed(&self, _window: u64) -> bool { true }
+    fn contents_crashed(&self, _window: u64) -> bool { false }
+    fn destroy_window(&self, _window: u64) {}
+    fn on_window_closed(&self, _window: u64, _handler: Arc<dyn Fn() + Send + Sync>) {}
+    fn on_render_process_gone(&self, _window: u64, _handler: Arc<dyn Fn() + Send + Sync>) {}
+    fn execute_has(&self, _window: u64, _display_id: &str) -> Result<bool, String> { Ok(false) }
+    fn execute_start_stream(
+        &self,
+        _window: u64,
+        _display_id: &str,
+        _timeout_ms: u64,
+    ) -> Result<StartResult, String> {
+        Err("capture stream start requires Electron renderer".to_string())
+    }
+    fn execute_grab(
+        &self,
+        _window: u64,
+        _display_id: &str,
+        _timeout_ms: u64,
+    ) -> Result<Option<StreamFrame>, String> {
+        Ok(None)
+    }
+    fn enumerate_sources(&self) -> Result<Vec<CaptureSource>, String> { Ok(Vec::new()) }
+    fn log(&self, level: &str, message: &str) {
+        if level.eq_ignore_ascii_case("warn") || level.eq_ignore_ascii_case("error") {
+            crate::apps::desktop::src::main::diagnostics::log::warn(message);
+        } else {
+            crate::apps::desktop::src::main::diagnostics::log::log_info(message);
+        }
+    }
+}
+
+#[derive(Default)]
 struct CaptureState {
     host_window: Option<u64>,
     handler_installed: bool,
@@ -447,6 +496,17 @@ pub fn reset_capture_streams_for_display_change(host: Arc<dyn CaptureStreamHost>
     CaptureStreamManager::new(host).reset_capture_streams_for_display_change();
 }
 
+/// `raceHostScript(work, timeoutMs, message)`: races host script execution
+/// against a timeout and returns `Err(message)` when elapsed exceeds `timeout_ms`.
+pub fn race_host_script<T>(work: impl FnOnce() -> Result<T, String>, timeout_ms: u64, message: &str) -> Result<T, String> {
+    let start = std::time::Instant::now();
+    let result = work()?;
+    if start.elapsed().as_millis() as u64 > timeout_ms {
+        return Err(message.to_string());
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,7 +816,7 @@ mod tests {
         host.state.lock().unwrap().contents_crashed = true;
         manager.warm_capture_streams(&displays);
         assert_eq!(host.create_count.load(Ordering::SeqCst), 2);
-        let closed = host.state.lock().unwrap().closed_handlers[0].clone();
+        let closed = host.state.lock().unwrap().closed_handlers.last().unwrap().clone();
         closed();
         manager.warm_capture_streams(&displays);
         assert_eq!(host.create_count.load(Ordering::SeqCst), 3);

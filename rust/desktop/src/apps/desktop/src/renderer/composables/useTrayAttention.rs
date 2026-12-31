@@ -90,19 +90,154 @@ impl Desktop {
                     open_local_path(&dir.to_string_lossy());
                 }
                 TrayCmd::Quit => {
-                    if (self.is_running || self.last_remote_enabled) && !self.quit_dont_ask {
-                        self.quit_confirm_pending = true;
-                        cx.notify();
-                    } else {
-                        tray_delete_icon();
-                        self.capture_panel_snapshot();
-                        mark_clean_exit();
-                        cx.quit();
-                    }
+                    crate::app::native_lifecycle::request_quit();
                 }
             }
         }
         tray_set_attention(self.tray_attention_snapshot());
         tray_set_locale(self.locale());
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayAttentionSessionInput {
+    pub id: String,
+    pub title: String,
+    pub updated_at: String,
+    pub archived: bool,
+    pub pending_interaction: Option<String>,
+    pub workspace_name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayRecentItem {
+    pub session_id: String,
+    pub title: String,
+    pub workspace_name: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Default)]
+pub struct TrayAttentionCounts {
+    pub unread: u32,
+    pub approvals: u32,
+    pub questions: u32,
+    pub items: Vec<TrayAttentionItemState>,
+    pub recent_items: Vec<TrayRecentItem>,
+}
+
+pub fn build_tray_attention(
+    sessions: &[TrayAttentionSessionInput],
+    visible_ids: &std::collections::HashSet<String>,
+    unread_by_session: &std::collections::HashMap<String, bool>,
+    pending_by_session: &std::collections::HashMap<String, (u32, u32)>,
+) -> TrayAttentionCounts {
+    let mut out = TrayAttentionCounts::default();
+    let mut attention_ids = std::collections::HashSet::new();
+    for s in sessions {
+        if !visible_ids.contains(&s.id) {
+            continue;
+        }
+        let flag = unread_by_session.get(&s.id).copied().unwrap_or(false);
+        let (mut approvals, mut questions) = pending_by_session
+            .get(&s.id)
+            .copied()
+            .unwrap_or_else(|| match s.pending_interaction.as_deref() {
+                Some("approval") => (1, 0),
+                Some("question") => (0, 1),
+                _ => (0, 0),
+            });
+        if !flag && approvals == 0 && questions == 0 {
+            continue;
+        }
+        if flag {
+            out.unread += 1;
+        }
+        out.approvals += approvals;
+        out.questions += questions;
+        attention_ids.insert(s.id.clone());
+        out.items.push(TrayAttentionItemState {
+            session_id: s.id.clone(),
+            title: s.title.clone(),
+            unread: flag,
+            approvals,
+            questions,
+        });
+        let _ = (&mut approvals, &mut questions);
+    }
+    let mut recent: Vec<&TrayAttentionSessionInput> = sessions
+        .iter()
+        .filter(|s| visible_ids.contains(&s.id) && !s.archived && !attention_ids.contains(&s.id))
+        .collect();
+    recent.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    for s in recent.into_iter().take(5) {
+        out.recent_items.push(TrayRecentItem {
+            session_id: s.id.clone(),
+            title: s.title.clone(),
+            workspace_name: s.workspace_name.clone(),
+            updated_at: s.updated_at.clone(),
+        });
+    }
+    out
+}
+
+pub fn tray_attention_equal(a: &TrayAttentionCounts, b: &TrayAttentionCounts) -> bool {
+    a.unread == b.unread
+        && a.approvals == b.approvals
+        && a.questions == b.questions
+        && a.recent_items == b.recent_items
+        && a.items.len() == b.items.len()
+        && a.items.iter().zip(b.items.iter()).all(|(x, y)| {
+            x.session_id == y.session_id
+                && x.title == y.title
+                && x.unread == y.unread
+                && x.approvals == y.approvals
+                && x.questions == y.questions
+        })
+}
+
+pub fn create_tray_attention_reporter(
+    last_pushed: &mut Option<TrayAttentionCounts>,
+    next: TrayAttentionCounts,
+) -> Option<TrayAttentionCounts> {
+    if last_pushed.as_ref().is_some_and(|prev| tray_attention_equal(prev, &next)) {
+        return None;
+    }
+    *last_pushed = Some(next.clone());
+    Some(next)
+}
+
+pub fn create_tray_session_selector(session_id: &str, open_session: impl FnOnce(&str)) {
+    open_session(session_id);
+}
+
+pub fn run_when_initialized(initialized: bool, f: impl FnOnce()) -> bool {
+    if initialized {
+        f();
+        true
+    } else {
+        false
+    }
+}
+
+pub fn create_tray_locale_sync(locale: &str) -> &'static str {
+    if locale == "zh" { "zh" } else { "en" }
+}
+
+pub fn use_tray_attention(
+    initialized: bool,
+    sessions: &[TrayAttentionSessionInput],
+    visible_ids: &std::collections::HashSet<String>,
+    unread_by_session: &std::collections::HashMap<String, bool>,
+    pending_by_session: &std::collections::HashMap<String, (u32, u32)>,
+) -> Option<TrayAttentionCounts> {
+    if !initialized {
+        return None;
+    }
+    Some(build_tray_attention(
+        sessions,
+        visible_ids,
+        unread_by_session,
+        pending_by_session,
+    ))
 }

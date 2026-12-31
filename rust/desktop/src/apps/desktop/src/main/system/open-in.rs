@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::system::win_registry::RegQuery;
+#[path = "open-in-windows.rs"]
+mod windows;
+#[path = "open-in-shell.rs"]
+mod native_shell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenInAppId {
@@ -124,8 +128,7 @@ const EDITOR_IDS: [OpenInAppId; 6] = [
     OpenInAppId::Xcode,
 ];
 
-const MAC_APPS: [(&str, OpenInAppId, Option<&str>); 12] = [
-    ("Typora", OpenInAppId::Typora, Some("Typora.app")),
+const MAC_APPS: [(&str, OpenInAppId, Option<&str>); 11] = [
     ("VS Code", OpenInAppId::Vscode, Some("Visual Studio Code.app")),
     ("VS Code Insiders", OpenInAppId::VscodeInsiders, Some("Visual Studio Code - Insiders.app")),
     ("Cursor", OpenInAppId::Cursor, Some("Cursor.app")),
@@ -287,7 +290,7 @@ fn terminal_command(env: &std::collections::HashMap<String, String>) -> PathBuf 
 }
 
 fn env_map() -> std::collections::HashMap<String, String> {
-    std::env::vars().collect()
+    std::env::vars_os().filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))).collect()
 }
 
 /// `listAvailableOpenInApps` — macOS bundles + Windows install/registry probes.
@@ -310,67 +313,27 @@ pub fn list_available_open_in_apps(file_path: Option<&str>) -> Vec<OpenInAppInfo
     if MARKDOWN_FILE_EXTS.contains(&ext.as_str()) && resolve_bundle_path("Typora.app", &home).is_some() {
         available.insert(0, OpenInAppInfo { id: OpenInAppId::Typora, label: "Typora", preferred: false });
     }
-    let mut extras = mac_file_extras(&ext, &home);
-    available.append(&mut extras);
-    drop_editors_for_pdf(&ext, available)
+    let mut result = Vec::new();
+    if available.first().is_some_and(|app| app.id == OpenInAppId::Typora) { result.push(available.remove(0)); }
+    result.extend(mac_file_extras(&ext, &home));
+    result.extend(drop_editors_for_pdf(&ext, available));
+    result
 }
 
 fn windows_open_in_apps(file_path: Option<&str>) -> Vec<OpenInAppInfo> {
     let env = env_map();
-    let query = RegQuery::new();
+    let detect = |ids: &[OpenInAppId], preferred| ids.iter().filter_map(|id| {
+        windows::resolve(*id, &env, &|path| default_exists(&path.to_string_lossy()), &super::win_registry::query_reg_value)
+            .map(|_| OpenInAppInfo { id: *id, label: windows::label(*id), preferred })
+    }).collect::<Vec<_>>();
     let ext = ext_of(file_path);
-    let mut base = Vec::new();
-    for (id, label, exe) in [
-        (OpenInAppId::Vscode, "VS Code", r"Microsoft VS Code\Code.exe"),
-        (OpenInAppId::VscodeInsiders, "VS Code Insiders", r"Microsoft VS Code Insiders\Code - Insiders.exe"),
-        (OpenInAppId::Cursor, "Cursor", r"cursor\Cursor.exe"),
-        (OpenInAppId::Zed, "Zed", r"Zed\Zed.exe"),
-    ] {
-        if first_existing(editor_exe_candidates(&env, &[exe])).is_some()
-            || query
-                .query(&format!(r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{}", exe.rsplit('\\').next().unwrap_or("")), None)
-                .is_some()
-        {
-            base.push(OpenInAppInfo { id, label, preferred: false });
-        }
-    }
-    if env.get("SystemRoot").is_some() {
-        base.push(OpenInAppInfo { id: OpenInAppId::Explorer, label: "File Explorer", preferred: false });
-    }
-    let mut markdown_apps = Vec::new();
-    if MARKDOWN_FILE_EXTS.contains(&ext.as_str())
-        && first_existing(editor_exe_candidates(&env, &[r"Typora\Typora.exe"])).is_some()
-    {
-        markdown_apps.push(OpenInAppInfo { id: OpenInAppId::Typora, label: "Typora", preferred: false });
-    }
-    let is_browser_ext = BROWSER_FILE_EXTS.contains(&ext.as_str())
-        || ext == ".pdf"
-        || WIN_IMAGE_FILE_EXTS.contains(&ext.as_str());
-    if !is_browser_ext {
-        let mut out = markdown_apps;
-        out.extend(base);
-        return out;
-    }
-    let mut browsers = Vec::new();
-    for (id, label, exe) in [
-        (OpenInAppId::Chrome, "Chrome", r"Google\Chrome\Application\chrome.exe"),
-        (OpenInAppId::Edge, "Edge", r"Microsoft\Edge\Application\msedge.exe"),
-        (OpenInAppId::Firefox, "Firefox", r"Mozilla Firefox\firefox.exe"),
-        (OpenInAppId::Brave, "Brave", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-    ] {
-        let mut candidates = Vec::new();
-        if let Some(local) = env.get("LOCALAPPDATA") {
-            candidates.push(Path::new(local).join(exe));
-        }
-        candidates.extend(editor_exe_candidates(&env, &[exe]));
-        if first_existing(candidates).is_some() {
-            browsers.push(OpenInAppInfo { id, label, preferred: true });
-        }
-    }
-    let mut out = browsers;
-    out.extend(markdown_apps);
-    out.extend(drop_editors_for_pdf(&ext, base));
-    out
+    let base = detect(windows::BASE, false);
+    let markdown = if MARKDOWN_FILE_EXTS.contains(&ext.as_str()) { detect(&[OpenInAppId::Typora], false) } else { Vec::new() };
+    let browser_ext = BROWSER_FILE_EXTS.contains(&ext.as_str()) || ext == ".pdf" || WIN_IMAGE_FILE_EXTS.contains(&ext.as_str());
+    let mut result = if browser_ext { detect(windows::BROWSERS, true) } else { Vec::new() };
+    result.extend(markdown);
+    result.extend(if browser_ext { drop_editors_for_pdf(&ext, base) } else { base });
+    result
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -401,6 +364,39 @@ fn run_detached(command: &Path, args: &[String]) -> Result<(), String> {
 
 /// `openInApp` — macOS `open -a`, Windows direct exe launch.
 pub fn open_in_app(app_id: &str, target_path: &str) -> OpenInResult {
+    if crate::release::pr_preview_launcher::child_session().is_some() {
+        return match crate::release::pr_preview_launcher::request_open_in(app_id, target_path) {
+            Ok(()) => OpenInResult::Ok,
+            Err(error) => OpenInResult::Err(error),
+        };
+    }
+    open_in_app_unsupervised(app_id, target_path)
+}
+
+pub(crate) fn open_external_uri(uri: &str) -> Result<(), String> {
+    native_shell::open_uri(uri)
+}
+
+fn open_in_result(result: Result<(), String>) -> OpenInResult {
+    match result { Ok(()) => OpenInResult::Ok, Err(error) => OpenInResult::Err(error) }
+}
+
+pub(crate) fn open_in_app_unsupervised(app_id: &str, target_path: &str) -> OpenInResult {
+    if !crate::ipc::handlers::systemTerminalIpc::valid_open_in_arguments(Some(app_id), Some(target_path)) {
+        return OpenInResult::Err("invalid open-in arguments".into());
+    }
+    if app_id == "system" {
+        let entry = match std::fs::symlink_metadata(target_path) {
+            Ok(entry) => entry,
+            Err(_) => return OpenInResult::Err("path does not exist".into()),
+        };
+        if !entry.is_file() || entry.file_type().is_symlink() { return OpenInResult::Err("system open only supports regular files".into()); }
+        let ext = ext_of(Some(target_path));
+        let supported = (ext != ".pdf" && PREVIEW_FILE_EXTS.contains(&ext.as_str())) || BROWSER_FILE_EXTS.contains(&ext.as_str()) || MARKDOWN_FILE_EXTS.contains(&ext.as_str())
+            || crate::packages::app_core::src::lib::pure_preview::is_office_document_path(target_path);
+        if !supported { return OpenInResult::Err("system open only supports image, HTML, Markdown, or Office document files".into()); }
+        return open_in_result(native_shell::open_path(Path::new(target_path)));
+    }
     let Some(id) = OpenInAppId::parse(app_id) else {
         return OpenInResult::Err(format!("unknown open-in app: {app_id}"));
     };
@@ -408,37 +404,25 @@ pub fn open_in_app(app_id: &str, target_path: &str) -> OpenInResult {
         if !cfg!(target_os = "linux") {
             return OpenInResult::Err("file-manager is only supported on Linux".into());
         }
-        if !Path::new(target_path).is_dir() {
-            return OpenInResult::Err("file-manager only supports directories".into());
-        }
-        return match Command::new("xdg-open").arg(target_path).status() {
-            Ok(status) if status.success() => OpenInResult::Ok,
-            Ok(status) => OpenInResult::Err(format!("xdg-open exited with {status}")),
-            Err(e) => OpenInResult::Err(e.to_string()),
-        };
+        if !default_is_dir(target_path) { return OpenInResult::Err("file-manager only supports directories".into()); }
+        return open_in_result(native_shell::open_path(Path::new(target_path)));
     }
     if cfg!(windows) {
         let env = env_map();
-        let exe = match id {
-            OpenInAppId::Explorer => Some(PathBuf::from("explorer.exe")),
-            OpenInAppId::WindowsTerminal => Some(terminal_command(&env)),
-            OpenInAppId::Vscode => first_existing(editor_exe_candidates(&env, &[r"Microsoft VS Code\Code.exe"])),
-            OpenInAppId::VscodeInsiders => {
-                first_existing(editor_exe_candidates(&env, &[r"Microsoft VS Code Insiders\Code - Insiders.exe"]))
-            }
-            OpenInAppId::Cursor => first_existing(editor_exe_candidates(&env, &[r"cursor\Cursor.exe"])),
-            OpenInAppId::Zed => first_existing(editor_exe_candidates(&env, &[r"Zed\Zed.exe"])),
-            OpenInAppId::GitBash => first_existing(editor_exe_candidates(&env, &[r"Git\git-bash.exe"])),
-            OpenInAppId::Typora => first_existing(editor_exe_candidates(&env, &[r"Typora\Typora.exe"])),
-            OpenInAppId::Chrome => first_existing(editor_exe_candidates(&env, &[r"Google\Chrome\Application\chrome.exe"])),
-            OpenInAppId::Edge => first_existing(editor_exe_candidates(&env, &[r"Microsoft\Edge\Application\msedge.exe"])),
-            OpenInAppId::Firefox => first_existing(editor_exe_candidates(&env, &[r"Mozilla Firefox\firefox.exe"])),
-            OpenInAppId::Brave => first_existing(editor_exe_candidates(&env, &[r"BraveSoftware\Brave-Browser\Application\brave.exe"])),
-            _ => None,
+        if id == OpenInAppId::Explorer {
+            return match std::fs::metadata(target_path) {
+                Ok(entry) if entry.is_dir() => open_in_result(native_shell::open_path(Path::new(target_path))),
+                Ok(_) => open_in_result(native_shell::reveal_path(Path::new(target_path))),
+                Err(error) => OpenInResult::Err(error.to_string()),
+            };
+        }
+        if !windows::BASE.contains(&id) && !windows::BROWSERS.contains(&id) && id != OpenInAppId::Typora { return OpenInResult::Err(format!("unknown open-in app: {app_id}")); }
+        let Some(exe) = windows::resolve(id, &env, &|path| default_exists(&path.to_string_lossy()), &super::win_registry::query_reg_value) else {
+            return OpenInResult::Err(format!("{} is not installed", windows::label(id)));
         };
-        let Some(exe) = exe else {
-            return OpenInResult::Err("app is not installed".into());
-        };
+        if id == OpenInAppId::WindowsTerminal && !exe.to_string_lossy().to_ascii_lowercase().ends_with("wt.exe") {
+            return open_in_result(native_shell::open_console(&exe, Path::new(target_path)));
+        }
         let args: Vec<String> = match id {
             OpenInAppId::GitBash => vec![format!("--cd={target_path}")],
             OpenInAppId::WindowsTerminal => vec!["-d".into(), target_path.to_string()],
@@ -474,7 +458,7 @@ pub fn open_in_app(app_id: &str, target_path: &str) -> OpenInResult {
         _ => None,
     };
     let args: Vec<String> = if id == OpenInAppId::Finder {
-        if Path::new(target_path).is_dir() {
+        if default_is_dir(target_path) {
             vec![target_path.to_string()]
         } else {
             vec!["-R".into(), target_path.to_string()]
@@ -486,14 +470,21 @@ pub fn open_in_app(app_id: &str, target_path: &str) -> OpenInResult {
             return OpenInResult::Err(format!("unknown open-in app: {app_id}"));
         };
         let Some(path) = resolve_bundle_path(bundle, &home) else {
-            return OpenInResult::Err(format!("{app_id} is not installed"));
+            let label = MAC_APPS.iter().find(|(_, app, _)| *app == id).map(|(label, _, _)| *label)
+                .or_else(|| MAC_BROWSERS.iter().find(|(_, app, _)| *app == id).map(|(label, _, _)| *label)).unwrap_or(if id == OpenInAppId::Typora { "Typora" } else { "Preview" });
+            return OpenInResult::Err(format!("{label} is not installed"));
         };
         vec!["-a".into(), path.to_string_lossy().to_string(), target_path.to_string()]
     };
-    match Command::new("open").args(&args).status() {
-        Ok(status) if status.success() => OpenInResult::Ok,
-        Ok(status) => OpenInResult::Err(format!("open exited with code {status}")),
-        Err(e) => OpenInResult::Err(e.to_string()),
+    let mut command = Command::new("/usr/bin/open");
+    command.args(&args);
+    match super::command::capture(command, std::time::Duration::from_secs(10), 64 * 1024) {
+        Ok(output) if output.status.success() => OpenInResult::Ok,
+        Ok(output) => {
+            let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            OpenInResult::Err(if error.is_empty() { format!("open exited with code {}", output.status) } else { error })
+        }
+        Err(error) => OpenInResult::Err(error),
     }
 }
 
@@ -540,4 +531,57 @@ pub fn open_in_self_checks() -> Result<(), String> {
         return Err("drop_editors_for_pdf kept an editor".into());
     }
     Ok(())
+}
+
+pub fn default_exists(path: &str) -> bool {
+    Path::new(path).exists() || std::fs::symlink_metadata(path).is_ok()
+}
+
+pub fn default_is_dir(path: &str) -> bool {
+    std::fs::metadata(path).map(|entry| entry.is_dir()).unwrap_or(true)
+}
+
+pub fn is_dir(path: &str) -> bool {
+    default_is_dir(path)
+}
+
+pub fn default_run(command: &Path, args: &[String]) -> Result<(), String> {
+    run_detached(command, args)
+}
+
+pub fn file_extension(file_path: Option<&str>) -> String {
+    ext_of(file_path)
+}
+
+pub fn detect_mac_browsers(home: &str) -> Vec<OpenInAppInfo> {
+    mac_browsers(home)
+}
+
+pub fn detect_mac_file_extras(ext: &str, home: &str) -> Vec<OpenInAppInfo> {
+    mac_file_extras(ext, home)
+}
+
+pub fn detect(file_path: Option<&str>) -> Vec<OpenInAppInfo> {
+    list_available_open_in_apps(file_path)
+}
+
+pub fn build_open_args(app_id: &str, target_path: &str) -> Vec<String> {
+    if app_id == "windows-terminal" {
+        vec!["-d".to_string(), target_path.to_string()]
+    } else {
+        vec![target_path.to_string()]
+    }
+}
+
+pub fn open_in_app_windows(app_id: &str, target_path: &str) -> OpenInResult {
+    open_in_app(app_id, target_path)
+}
+
+pub fn resolve_with_install_fallback(candidates: &[PathBuf]) -> Option<PathBuf> {
+    first_existing(candidates.to_vec())
+}
+
+pub fn vscode_like_fallback(env: &std::collections::HashMap<String, String>, exe: &str) -> Option<PathBuf> {
+    let candidates = path_exe_candidates(env, exe);
+    first_existing(candidates)
 }

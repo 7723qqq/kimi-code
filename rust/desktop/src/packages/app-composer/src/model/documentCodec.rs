@@ -97,15 +97,34 @@ fn collect_text(node: &ComposerDocNode, out: &mut String) {
             }
         }
         ComposerDocNode::Paragraph { content } => {
-            for child in content {
-                match child {
-                    ComposerDocNode::Text(text) => out.push_str(text),
-                    _ => {}
-                }
-            }
+            for child in content { collect_text(child, out); }
         }
         ComposerDocNode::Text(text) => out.push_str(text),
-        _ => {}
+        ComposerDocNode::Mention { attrs, raw_dest } => out.push_str(&crate::packages::app_composer::src::model::positionMapping::serialize_mention(
+            attrs.get("kind").and_then(Value::as_str).unwrap_or("file"),
+            attrs.get("name").and_then(Value::as_str).unwrap_or(""),
+            attrs.get("path").and_then(Value::as_str).unwrap_or(""),
+            raw_dest.as_deref().or_else(|| attrs.get("rawDest").and_then(Value::as_str)),
+        )),
+        ComposerDocNode::Attachment(attrs) => out.push_str(&crate::packages::app_composer::src::model::positionMapping::serialize_attachment(
+            attrs.get("attId").and_then(Value::as_str).unwrap_or(""),
+            attrs.get("name").and_then(Value::as_str).unwrap_or(""),
+            attrs.get("comment").and_then(Value::as_str),
+        )),
+        ComposerDocNode::Quote(attrs) => out.push_str(&crate::packages::app_composer::src::model::positionMapping::serialize_quote(
+            attrs.get("text").and_then(Value::as_str).unwrap_or(""),
+            attrs.get("comment").and_then(Value::as_str),
+            attrs.get("source").and_then(Value::as_str),
+        )),
+        ComposerDocNode::BrowserReference(attrs) => out.push_str(&crate::packages::app_composer::src::model::wire_codec::serialize_browser_reference_wire(
+            attrs.get("label").and_then(Value::as_str).unwrap_or(""),
+            attrs.get("refId").and_then(Value::as_str).unwrap_or(""),
+        )),
+        ComposerDocNode::PastedText(attrs) => out.push_str(&crate::packages::app_composer::src::model::wire_codec::serialize_pasted_text(attrs.get("text").and_then(Value::as_str).unwrap_or(""))),
+        ComposerDocNode::Link(attrs) => out.push_str(&crate::packages::app_composer::src::model::positionMapping::serialize_link(
+            attrs.get("href").and_then(Value::as_str).unwrap_or(""),
+            attrs.get("label").and_then(Value::as_str).unwrap_or(""),
+        )),
     }
 }
 
@@ -168,11 +187,9 @@ impl InlineCodecHost for InlineLinksCodecHost {
                 InlineSegment::PastedText(attrs)
             }
             crate::packages::app_composer::src::model::inlineLinks::InlineSegment::Link { attrs, .. } => {
-                InlineSegment::Link(serde_json::json!({
-                    "href": attrs.href,
-                    "label": attrs.label,
-                    "kind": attrs.kind,
-                }))
+                let mut value = serde_json::json!({ "href": attrs.href, "label": attrs.label, "kind": attrs.kind });
+                if let Some(custom) = attrs.custom_label { value["customLabel"] = serde_json::json!(custom); }
+                InlineSegment::Link(value)
             }
             crate::packages::app_composer::src::model::inlineLinks::InlineSegment::Text(value) => {
                 InlineSegment::Text(value)
@@ -230,7 +247,7 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         }
-        assert_eq!(doc_to_text(&revived), "a\n\nb");
+        assert_eq!(doc_to_text(&revived), "a\n[](/x)\nb");
     }
 
     #[core::prelude::v1::test]

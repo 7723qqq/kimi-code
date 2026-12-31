@@ -14,6 +14,61 @@ use crate::prelude::*;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
+const BROWSER_HOST_BRIDGE_BODY_LIMIT: usize = 4 * 1024 * 1024;
+
+pub fn is_run(value: &Value) -> bool {
+    value
+        .as_object()
+        .and_then(|obj| obj.get("operation"))
+        .and_then(Value::as_str)
+        .is_some()
+}
+
+pub fn is_subagent_run(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    obj.get("agentId").and_then(Value::as_str).is_some()
+        && obj.get("generation").and_then(Value::as_f64).is_some()
+        && obj.get("turnId").and_then(Value::as_f64).is_some()
+}
+
+pub fn read_body(bytes: &[u8]) -> Result<Value, String> {
+    if bytes.len() > BROWSER_HOST_BRIDGE_BODY_LIMIT {
+        return Err("request body too large".to_string());
+    }
+    if bytes.is_empty() {
+        return Ok(Value::Null);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    serde_json::from_str(text).map_err(|e| e.to_string())
+}
+
+pub fn send_json(status: u16, value: &Value) -> (u16, String) {
+    (status, serde_json::to_string(value).unwrap_or_else(|_| "null".to_string()))
+}
+
+#[derive(Clone, Debug)]
+pub struct BrowserHostBridgeHandle {
+    pub url: String,
+    pub token: String,
+    pub closed: bool,
+}
+
+impl BrowserHostBridgeHandle {
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+}
+
+pub fn start_browser_host_bridge(port: u16, token: String) -> BrowserHostBridgeHandle {
+    BrowserHostBridgeHandle {
+        url: format!("http://127.0.0.1:{port}"),
+        token,
+        closed: false,
+    }
+}
+
 impl Desktop {
 
     pub fn bridge_find_tab(&self, tab_id: &str) -> Option<usize> {
@@ -65,8 +120,7 @@ impl Desktop {
         let visible = self.panel_open
             && self.panel_page == PanelPage::Browser
             && ix == self.browser_active_tab;
-        let redacted = tab.url.to_ascii_lowercase().starts_with("file:")
-            && !self.bridge_agent_local_files();
+        let redacted = self.bridge_is_local_tab(ix, cx) && !self.bridge_agent_local_files();
         let snap_url = if redacted {
             String::new()
         } else {
@@ -164,6 +218,12 @@ impl Desktop {
         let Some(view) = self.browser_tabs.get(tab_ix).and_then(|t| t.view.clone()) else {
             return false;
         };
+        if self.bridge_pending.iter().find(|pending| pending.seq == op_seq).is_some_and(|pending| {
+            let op = pending.input["operation"].as_str().unwrap_or_default();
+            (op.starts_with("page.element.") || op.starts_with("page.visual.")) && !op.ends_with("snapshot") && !op.ends_with("crop")
+        }) {
+            if let Some(tab) = self.browser_tabs.get(tab_ix) { native_download_attribute_agent(&tab.id); }
+        }
         self.bridge_seq += 1;
         let eseq = self.bridge_seq;
         let tx = self.bridge_eval_tx.clone();
@@ -186,11 +246,11 @@ impl Desktop {
             .unwrap_or(false)
     }
 
-    pub fn bridge_is_local_tab(&self, ix: usize) -> bool {
-        self.browser_tabs
-            .get(ix)
-            .map(|t| t.url.to_ascii_lowercase().starts_with("file:"))
-            .unwrap_or(false)
+    pub fn bridge_is_local_tab(&self, ix: usize, cx: &App) -> bool {
+        self.browser_tabs.get(ix).is_some_and(|tab| {
+            let current = tab.view.as_ref().and_then(|view| view.read(cx).raw().url().ok());
+            super::browser_view::is_local_file_url(current.as_deref().unwrap_or(&tab.url))
+        })
     }
 
     pub fn bridge_visual_snap_state(
@@ -269,6 +329,10 @@ impl Desktop {
         let mut result_blocks: Vec<Value> = Vec::new();
         let mut next_cursor: Option<String> = None;
         let mut truncated = scan_truncated;
+        let captured_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
         for block in blocks.iter().skip(offset) {
             result_blocks.push(block.clone());
             let next = offset + result_blocks.len();
@@ -282,7 +346,7 @@ impl Desktop {
                 "ok": true, "operation": op,
                 "text": {
                     "snapshotId": snap_id, "source": "dom", "scope": scope,
-                    "capturedAt": 0, "blocks": result_blocks.clone(),
+                    "capturedAt": captured_at, "blocks": result_blocks.clone(),
                     "scanTruncated": scan_truncated, "truncated": truncated,
                     "nextCursor": next_cursor, "maxChars": max_chars,
                 }
@@ -313,7 +377,7 @@ impl Desktop {
                     "snapshotId": snap_id,
                     "source": "dom",
                     "scope": scope,
-                    "capturedAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
+                    "capturedAt": captured_at,
                     "blocks": result_blocks,
                     "scanTruncated": scan_truncated,
                     "truncated": truncated,
@@ -510,7 +574,6 @@ impl Desktop {
                     Ok(v) => {
                         let mut obj = v.as_object().cloned().unwrap_or_default();
                         obj.insert("tab".to_string(), tab_value);
-                        // capturedAt from slice uses 0 placeholder sources; fix to now
                         Some(Value::Object(obj))
                     }
                     Err((code, msg)) => Some(bridge_err(&op, &code, &msg)),
@@ -930,7 +993,7 @@ impl Desktop {
                 );
                 return;
             };
-            let local_refused = self.bridge_is_local_tab(ix) && !self.bridge_agent_local_files();
+            let local_refused = self.bridge_is_local_tab(ix, cx) && !self.bridge_agent_local_files();
             if local_refused && op != "tab.get_state" {
                 send(
                     &reply,
@@ -1006,6 +1069,10 @@ impl Desktop {
                 }
             }
         }
+        if controlled_ops {
+            native_download_attribute_agent(&tab_id);
+        }
+        self.browser_control_begin_activity(&op, &input, &tab_id, cx);
         match op.as_str() {
             "browser.get_state" => {
                 send(&reply, bridge_ok(&op, json!({ "browser": self.bridge_browser_snapshot(cx) })));
@@ -1015,7 +1082,7 @@ impl Desktop {
                     .filter(|ix| *ix < self.browser_tabs.len())
                     .or_else(|| self.browser_tabs.len().checked_sub(1));
                 if let Some(ix) = shown_ix {
-                    if self.bridge_is_local_tab(ix) && !self.bridge_agent_local_files() {
+                    if self.bridge_is_local_tab(ix, cx) && !self.bridge_agent_local_files() {
                         send(
                             &reply,
                             bridge_err(
@@ -1039,11 +1106,16 @@ impl Desktop {
                     send(&reply, bridge_err(&op, "TAB_NOT_FOUND", &format!("Browser tab \"{tab_id}\" does not exist.")));
                     return;
                 };
-                self.bridge_controlled_tab = Some(tab_id.clone());
-                self.bridge_controlled_session = session_id.clone();
+                self.browser_control_control_tab(
+                    &tab_id,
+                    session_id.as_deref(),
+                    None,
+                    cx,
+                );
                 if op == "browser.switch_tab" {
                     self.browser_active_tab = ix;
                     self.browser_sync_active();
+                    self.browser_control_refresh_surface();
                 }
                 send(
                     &reply,
@@ -1068,8 +1140,7 @@ impl Desktop {
                     );
                     return;
                 }
-                self.bridge_controlled_tab = None;
-                self.bridge_controlled_session = None;
+                self.browser_control_release_tab(&tab_id, cx);
                 send(&reply, bridge_ok(&op, json!({ "browser": self.bridge_browser_snapshot(cx) })));
             }
             "browser.close_tab" => {
@@ -1091,19 +1162,16 @@ impl Desktop {
                 if !self.bridge_agent_local_files() {
                     if let Some(arr) = history.as_array_mut() {
                         arr.retain(|e| {
-                            !e.get("url")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_ascii_lowercase()
-                                .starts_with("file:")
+                            !super::browser_view::is_local_file_url(e.get("url").and_then(Value::as_str).unwrap_or(""))
                         });
                     }
                 }
                 send(&reply, bridge_ok(&op, json!({ "history": history })));
             }
             "browser.get_downloads" => {
-                let downloads = bridge_read_ui_records(false);
-                send(&reply, bridge_ok(&op, json!({ "downloads": downloads })));
+                native_download_poll();
+                let downloads = native_download_items_value();
+                send(&reply, bridge_ok(&op, json!({ "downloads": downloads, "capabilities": native_download_capabilities_value() })));
             }
             "browser.get_device_profiles" => {
                 send(
@@ -1160,7 +1228,7 @@ impl Desktop {
                 } else {
                     input.get("url").and_then(Value::as_str).unwrap_or("").to_string()
                 };
-                if raw.to_ascii_lowercase().starts_with("file:")
+                if super::browser_view::is_local_file_url(&raw)
                     && !self.bridge_agent_local_files()
                 {
                     send(
@@ -1647,6 +1715,7 @@ impl Desktop {
                 send(&reply, bridge_err(&op, "INVALID_REQUEST", "unsupported browser operation"));
             }
         }
+        self.browser_control_reconcile_activities(cx);
     }
 
     pub fn bridge_capture_tab(
@@ -1991,10 +2060,15 @@ impl Desktop {
                 "create_tab" => {
                     self.browser_new_tab(window, cx);
                     let ix = self.browser_active_tab;
-                    if let Some(tab) = self.browser_tabs.get(ix) {
-                        self.bridge_controlled_tab = Some(tab.id.clone());
+                    let new_tab_id = self.browser_tabs.get(ix).map(|tab| tab.id.clone());
+                    if let Some(new_tab_id) = new_tab_id {
+                        self.browser_control_control_tab(
+                            &new_tab_id,
+                            p.session_id.as_deref(),
+                            None,
+                            cx,
+                        );
                     }
-                    self.bridge_controlled_session = p.session_id.clone();
                     let query = p.input.get("query").and_then(Value::as_str).map(|s| s.to_string());
                     let target = p
                         .input

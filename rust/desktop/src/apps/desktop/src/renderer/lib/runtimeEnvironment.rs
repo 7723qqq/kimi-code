@@ -43,6 +43,10 @@ impl RuntimeEnvironmentVersionTrigger {
     }
 }
 
+pub fn create_runtime_environment_version_trigger() -> RuntimeEnvironmentVersionTrigger {
+    RuntimeEnvironmentVersionTrigger::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::RuntimeEnvironmentVersionTrigger;

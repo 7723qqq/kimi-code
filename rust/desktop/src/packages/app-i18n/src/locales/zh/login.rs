@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/login.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "登录 Kimi Code",
   "hostTitle": "在「{name}」上登录 Kimi Code",
   "close": "关闭 (Esc)",
@@ -118,7 +118,7 @@ pub fn locale_tree() -> Value {
   "apiKeyFailed": "验证失败：{error}",
   "loginBack": "返回登录方式",
   "loginConfigured": "登录配置已完成"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

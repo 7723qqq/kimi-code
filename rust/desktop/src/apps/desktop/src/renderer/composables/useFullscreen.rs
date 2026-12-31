@@ -20,9 +20,46 @@ pub fn create_fullscreen_tracker(bridge: Option<&mut impl FullscreenBridge>) -> 
     let mut is_fullscreen = false;
     if let Some(bridge) = bridge {
         is_fullscreen = bridge.is_fullscreen();
-        bridge.on_fullscreen_changed(Box::new(|_| {}));
+        global_tracker().lock().unwrap().is_fullscreen = is_fullscreen;
+        bridge.on_fullscreen_changed(Box::new(|flag| {
+            if let Ok(mut tracker) = global_tracker().lock() {
+                apply_fullscreen_changed(&mut tracker, flag);
+            }
+        }));
     }
     FullscreenTracker { is_fullscreen }
+}
+
+pub struct DesktopFullscreenBridge {
+    fullscreen: std::sync::Arc<Mutex<bool>>,
+    listeners: Vec<Box<dyn Fn(bool) + Send>>,
+}
+
+impl Default for DesktopFullscreenBridge {
+    fn default() -> Self {
+        Self { fullscreen: std::sync::Arc::new(Mutex::new(false)), listeners: Vec::new() }
+    }
+}
+
+impl DesktopFullscreenBridge {
+    pub fn set_fullscreen(&self, fullscreen: bool) {
+        if let Ok(mut flag) = self.fullscreen.lock() {
+            *flag = fullscreen;
+        }
+        for listener in &self.listeners {
+            listener(fullscreen);
+        }
+    }
+}
+
+impl FullscreenBridge for DesktopFullscreenBridge {
+    fn is_fullscreen(&self) -> bool {
+        self.fullscreen.lock().map(|g| *g).unwrap_or(false)
+    }
+
+    fn on_fullscreen_changed(&mut self, callback: Box<dyn Fn(bool) + Send>) {
+        self.listeners.push(callback);
+    }
 }
 
 pub fn apply_fullscreen_changed(tracker: &mut FullscreenTracker, flag: bool) {

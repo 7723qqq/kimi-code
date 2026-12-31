@@ -66,6 +66,48 @@ pub fn humanize_cron_schedule(cron: &str, recurring: bool) -> Option<String> {
     None
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CollapsedPrompt {
+    pub text: String,
+    pub has_more: bool,
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+fn take_utf16_prefix(text: &str, limit: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let width = ch.len_utf16();
+        if used + width > limit {
+            break;
+        }
+        out.push(ch);
+        used += width;
+    }
+    out
+}
+
+pub fn collapse_prompt(text: &str, limit: usize) -> CollapsedPrompt {
+    let first_line = text.split('\n').next().unwrap_or("");
+    let has_more = text.contains('\n') || utf16_len(text) > limit;
+    let collapsed = if utf16_len(first_line) > limit {
+        format!("{}…", take_utf16_prefix(first_line, limit).trim_end())
+    } else {
+        first_line.to_string()
+    };
+    CollapsedPrompt {
+        text: collapsed,
+        has_more,
+    }
+}
+
+pub fn collapse_prompt_default(text: &str) -> CollapsedPrompt {
+    collapse_prompt(text, 120)
+}
+
 pub fn structured_rows(value: &Value) -> String {
     match value {
         Value::Object(map) => map
@@ -86,5 +128,33 @@ pub fn structured_rows(value: &Value) -> String {
         Value::Array(arr) => tr_fmt(initial_locale(), "[{} 项]", &[(arr.len()).to_string()]),
         Value::Null => String::new(),
         other => truncate(&other.to_string(), 200),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn keeps_short_single_line_prompt_intact() {
+        let result = collapse_prompt_default("Check the deploy status");
+        assert_eq!(result.text, "Check the deploy status");
+        assert!(!result.has_more);
+    }
+
+    #[core::prelude::v1::test]
+    fn truncates_long_prompt_with_ellipsis() {
+        let long = "a".repeat(150);
+        let result = collapse_prompt(&long, 120);
+        assert!(result.has_more);
+        assert!(result.text.ends_with('…'));
+        assert!(result.text.len() < long.len());
+    }
+
+    #[core::prelude::v1::test]
+    fn shows_only_first_line_for_multiline_prompt() {
+        let result = collapse_prompt_default("first line\nsecond line\nthird line");
+        assert_eq!(result.text, "first line");
+        assert!(result.has_more);
     }
 }

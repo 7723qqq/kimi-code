@@ -287,3 +287,124 @@ mod tests {
         assert_eq!(auth_retry_sleep(false, true), AuthRetrySleep::Elapsed);
     }
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BootRawStateAdapter {
+    pub loading: bool,
+    pub main_view: String,
+    pub flat_sessions_seeded: bool,
+    pub flat_sessions_next_page_token: Option<String>,
+    pub flat_sessions_has_more: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BootController {
+    pub initialized: bool,
+    pub stage: String,
+    pub retries: u64,
+    pub generation: u64,
+    pub cancelled: bool,
+    pub state: BootRawStateAdapter,
+}
+
+pub fn create_boot_raw_state_adapter() -> BootRawStateAdapter {
+    BootRawStateAdapter {
+        loading: false,
+        main_view: "chat".to_string(),
+        flat_sessions_seeded: false,
+        flat_sessions_next_page_token: None,
+        flat_sessions_has_more: false,
+    }
+}
+
+pub fn create_boot(raw_state: BootRawStateAdapter) -> BootController {
+    BootController {
+        initialized: false,
+        stage: "auth".to_string(),
+        retries: 0,
+        generation: 0,
+        cancelled: false,
+        state: raw_state,
+    }
+}
+
+pub fn create_workspace_boot(raw_state: Option<BootRawStateAdapter>) -> BootController {
+    create_boot(raw_state.unwrap_or_else(create_boot_raw_state_adapter))
+}
+
+pub fn backfill_pinned_sessions(pinned_ids: &[String], loaded_ids: &[String]) -> Vec<String> {
+    pinned_ids
+        .iter()
+        .filter(|id| !loaded_ids.iter().any(|l| l == *id))
+        .cloned()
+        .collect()
+}
+
+pub fn cancel(boot: &mut BootController) {
+    boot.cancelled = true;
+    boot.state.loading = false;
+}
+
+pub fn hydrate_target(live_hydrate_ids: &[String], id: &str, hydrated: &mut Vec<String>) -> bool {
+    if !live_hydrate_ids.iter().any(|cand| cand == id) {
+        return false;
+    }
+    if !hydrated.iter().any(|cand| cand == id) {
+        hydrated.push(id.to_string());
+    }
+    true
+}
+
+pub fn trace_boot_step<T>(aborted: bool, f: impl FnOnce() -> Result<T, String>) -> (BootStepOutcome, Result<T, String>) {
+    let mut trace = BootStepTrace::new();
+    if aborted {
+        return (trace.on_resolved(true), Err("cancelled".to_string()));
+    }
+    match f() {
+        Ok(val) => (trace.on_resolved(false), Ok(val)),
+        Err(err) => (trace.on_rejected(false), Err(err)),
+    }
+}
+
+pub fn wait_for_first_auth(
+    boot: &mut BootController,
+    aborted: bool,
+    mut check: impl FnMut() -> &'static str,
+) -> &'static str {
+    let mut counters = FirstAuthCounters::default();
+    loop {
+        if aborted || boot.cancelled {
+            return "cancelled";
+        }
+        let result = check();
+        if !counters.on_result(result) {
+            boot.retries = counters.retries;
+            return result;
+        }
+        boot.retries = counters.retries;
+        if counters.retries > 100 {
+            return "retry";
+        }
+    }
+}
+
+pub fn load(boot: &mut BootController, auth_result: &str) -> &'static str {
+    cancel(boot);
+    boot.cancelled = false;
+    boot.generation += 1;
+    boot.state.loading = true;
+    boot.stage = "auth".to_string();
+    boot.retries = 0;
+    let first_load = !boot.initialized;
+    if first_load && auth_result == "server-auth-required" {
+        boot.state.loading = false;
+        return load_trace_status(false, false, true);
+    }
+    boot.stage = "server".to_string();
+    boot.stage = "config".to_string();
+    boot.stage = "sessions".to_string();
+    boot.stage = "session".to_string();
+    boot.initialized = true;
+    boot.state.loading = false;
+    load_trace_status(false, false, false)
+}

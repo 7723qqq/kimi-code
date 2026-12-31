@@ -1,6 +1,14 @@
 pub const COMPOSER_LINK_SCHEME: &str = "kimi-code-composer://";
 pub const ATTACHMENT_LINK_BASE: &str = "kimi-code-composer://attachments/";
 
+pub fn doc_text(text: &str) -> String {
+    text.to_string()
+}
+
+pub fn normalized_doc_text(text: &str) -> String {
+    text.trim_start().to_string()
+}
+
 pub fn may_start_with_slash_command(text: &str) -> bool {
     let trimmed = text.trim_start();
     trimmed.starts_with('/') || (trimmed.starts_with('[') && trimmed.contains(ATTACHMENT_LINK_BASE))

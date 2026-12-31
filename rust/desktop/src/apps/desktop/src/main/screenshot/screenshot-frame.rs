@@ -947,3 +947,236 @@ pub fn shot_fill_quad(bounds: Bounds<Pixels>, color: Hsla) -> PaintQuad {
         border_style: BorderStyle::default(),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Exact port of `apps/desktop/src/main/screenshot/screenshot-frame.ts` (104L).
+// ---------------------------------------------------------------------------
+
+const SCREENSHOT_PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+const SCREENSHOT_BMP_HEADER_BYTES: usize = 122;
+
+fn validate_bitmap_dimensions(buf_len: usize, width: usize, height: usize, check_bmp_cap: bool) -> Result<(), String> {
+    if width < 1 || height < 1 || width > 0x7fff_ffff || height > 0x7fff_ffff {
+        return Err("invalid-screenshot-bitmap".into());
+    }
+    let expected = width
+        .checked_mul(height)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "invalid-screenshot-bitmap".to_string())?;
+    if buf_len != expected {
+        return Err("invalid-screenshot-bitmap".into());
+    }
+    if check_bmp_cap && buf_len > (u32::MAX as usize - SCREENSHOT_BMP_HEADER_BYTES) {
+        return Err("invalid-screenshot-bitmap".into());
+    }
+    Ok(())
+}
+
+fn unpremultiply_channel(value: u8, alpha: u8) -> u8 {
+    if alpha == 255 {
+        return value;
+    }
+    if alpha == 0 {
+        return 0;
+    }
+    let scaled = (value as f64) * (255.0 / (alpha as f64));
+    scaled.round().clamp(0.0, 255.0) as u8
+}
+
+fn write_bmp_v4_header(frame: &mut [u8], width: usize, height: usize, bitmap_len: usize, masks: [u32; 4]) {
+    frame[0] = b'B';
+    frame[1] = b'M';
+    let total = frame.len() as u32;
+    frame[2..6].copy_from_slice(&total.to_le_bytes());
+    frame[10..14].copy_from_slice(&(SCREENSHOT_BMP_HEADER_BYTES as u32).to_le_bytes());
+    frame[14..18].copy_from_slice(&108u32.to_le_bytes());
+    frame[18..22].copy_from_slice(&(width as i32).to_le_bytes());
+    frame[22..26].copy_from_slice(&(-(height as i32)).to_le_bytes());
+    frame[26..28].copy_from_slice(&1u16.to_le_bytes());
+    frame[28..30].copy_from_slice(&32u16.to_le_bytes());
+    frame[30..34].copy_from_slice(&3u32.to_le_bytes());
+    frame[34..38].copy_from_slice(&(bitmap_len as u32).to_le_bytes());
+    frame[54..58].copy_from_slice(&masks[0].to_le_bytes());
+    frame[58..62].copy_from_slice(&masks[1].to_le_bytes());
+    frame[62..66].copy_from_slice(&masks[2].to_le_bytes());
+    frame[66..70].copy_from_slice(&masks[3].to_le_bytes());
+    frame[70..74].copy_from_slice(&0x7352_4742u32.to_le_bytes());
+}
+
+/// `screenshotBitmapFrame`: wraps premultiplied BGRA pixels in a top-down
+/// BITMAPV4HEADER BMP and un-premultiplies RGB channels in place.
+pub fn screenshot_bitmap_frame(bitmap: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
+    validate_bitmap_dimensions(bitmap.len(), width, height, true)?;
+    let mut frame = vec![0u8; SCREENSHOT_BMP_HEADER_BYTES + bitmap.len()];
+    write_bmp_v4_header(
+        &mut frame,
+        width,
+        height,
+        bitmap.len(),
+        [0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000],
+    );
+    frame[SCREENSHOT_BMP_HEADER_BYTES..].copy_from_slice(bitmap);
+    let mut offset = SCREENSHOT_BMP_HEADER_BYTES;
+    while offset < frame.len() {
+        let alpha = frame[offset + 3];
+        if alpha != 255 {
+            for channel in 0..3 {
+                frame[offset + channel] = unpremultiply_channel(frame[offset + channel], alpha);
+            }
+        }
+        offset += 4;
+    }
+    Ok(frame)
+}
+
+/// `screenshotRgbaFrame`: wraps straight RGBA pixels in a top-down
+/// BITMAPV4HEADER BMP with RGBA channel masks.
+pub fn screenshot_rgba_frame(rgba: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
+    validate_bitmap_dimensions(rgba.len(), width, height, true)?;
+    let mut frame = vec![0u8; SCREENSHOT_BMP_HEADER_BYTES + rgba.len()];
+    write_bmp_v4_header(
+        &mut frame,
+        width,
+        height,
+        rgba.len(),
+        [0x0000_00ff, 0x0000_ff00, 0x00ff_0000, 0xff00_0000],
+    );
+    frame[SCREENSHOT_BMP_HEADER_BYTES..].copy_from_slice(rgba);
+    Ok(frame)
+}
+
+fn screenshot_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(chunk_type);
+    out.extend_from_slice(data);
+    let mut crc_input = Vec::with_capacity(4 + data.len());
+    crc_input.extend_from_slice(chunk_type);
+    crc_input.extend_from_slice(data);
+    out.extend_from_slice(&shot_crc32(&crc_input).to_be_bytes());
+}
+
+/// `encodeScreenshotBitmap`: converts premultiplied BGRA pixels to straight
+/// RGBA scanlines and encodes a PNG (IHDR + sRGB + zlib level-1 IDAT + IEND).
+pub fn encode_screenshot_bitmap(bitmap: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
+    validate_bitmap_dimensions(bitmap.len(), width, height, false)?;
+    let stride = width * 4;
+    let mut rows = vec![0u8; (stride + 1) * height];
+    for y in 0..height {
+        let mut target = y * (stride + 1);
+        rows[target] = 0;
+        target += 1;
+        let row_start = y * stride;
+        let row_end = (y + 1) * stride;
+        let mut source = row_start;
+        while source < row_end {
+            let alpha = bitmap[source + 3];
+            rows[target] = unpremultiply_channel(bitmap[source + 2], alpha);
+            rows[target + 1] = unpremultiply_channel(bitmap[source + 1], alpha);
+            rows[target + 2] = unpremultiply_channel(bitmap[source], alpha);
+            rows[target + 3] = alpha;
+            target += 4;
+            source += 4;
+        }
+    }
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder
+        .write_all(&rows)
+        .map_err(|e| format!("screenshot-png-compress: {e}"))?;
+    let compressed = encoder
+        .finish()
+        .map_err(|e| format!("screenshot-png-compress: {e}"))?;
+
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&(width as u32).to_be_bytes());
+    ihdr[4..8].copy_from_slice(&(height as u32).to_be_bytes());
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+
+    let mut out = Vec::with_capacity(SCREENSHOT_PNG_SIGNATURE.len() + 25 + 13 + compressed.len() + 36);
+    out.extend_from_slice(&SCREENSHOT_PNG_SIGNATURE);
+    screenshot_png_chunk(&mut out, b"IHDR", &ihdr);
+    screenshot_png_chunk(&mut out, b"sRGB", &[0]);
+    screenshot_png_chunk(&mut out, b"IDAT", &compressed);
+    screenshot_png_chunk(&mut out, b"IEND", &[]);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod screenshot_frame_ts_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn encodes_bitmap_frame_and_unpremultiplies_alpha() {
+        // 2x1 premultiplied BGRA: opaque pixel, half-alpha pixel, wait 2 pixels
+        let bitmap = [
+            10, 20, 30, 255, // opaque BGRA
+            64, 32, 16, 128, // ~50% alpha BGRA
+        ];
+        let frame = screenshot_bitmap_frame(&bitmap, 2, 1).unwrap();
+        assert_eq!(frame.len(), 122 + 8);
+        assert_eq!(&frame[0..2], b"BM");
+        assert_eq!(u32::from_le_bytes(frame[10..14].try_into().unwrap()), 122);
+        assert_eq!(i32::from_le_bytes(frame[18..22].try_into().unwrap()), 2);
+        assert_eq!(i32::from_le_bytes(frame[22..26].try_into().unwrap()), -1);
+        assert_eq!(u32::from_le_bytes(frame[54..58].try_into().unwrap()), 0x00ff_0000);
+        assert_eq!(u32::from_le_bytes(frame[70..74].try_into().unwrap()), 0x7352_4742);
+        assert_eq!(&frame[122..126], &[10, 20, 30, 255]);
+        assert_eq!(&frame[126..130], &[128, 64, 32, 128]);
+        assert!(screenshot_bitmap_frame(&bitmap, 0, 1).is_err());
+        assert!(screenshot_bitmap_frame(&bitmap, 3, 1).is_err());
+    }
+
+    #[core::prelude::v1::test]
+    fn encodes_rgba_frame_with_rgba_masks() {
+        let rgba = [1, 2, 3, 0];
+        let frame = screenshot_rgba_frame(&rgba, 1, 1).unwrap();
+        assert_eq!(frame.len(), 126);
+        assert_eq!(u32::from_le_bytes(frame[54..58].try_into().unwrap()), 0x0000_00ff);
+        assert_eq!(u32::from_le_bytes(frame[62..66].try_into().unwrap()), 0x00ff_0000);
+        assert_eq!(&frame[122..126], &[1, 2, 3, 0]);
+    }
+
+    #[core::prelude::v1::test]
+    fn encodes_png_with_srgb_and_valid_idat() {
+        let bitmap = [
+            10, 20, 30, 255, // B=10, G=20, R=30, A=255 -> RGBA [30, 20, 10, 255]
+            50, 50, 50, 0,   // zero alpha -> RGBA [0, 0, 0, 0]
+        ];
+        let png = encode_screenshot_bitmap(&bitmap, 2, 1).unwrap();
+        assert_eq!(&png[0..8], &SCREENSHOT_PNG_SIGNATURE);
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 2);
+        assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 1);
+        assert_eq!(png[24], 8);
+        assert_eq!(png[25], 6);
+        assert_eq!(&png[37..41], b"sRGB");
+        assert_eq!(&png[50..54], b"IDAT");
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+
+        let idat_len = u32::from_be_bytes(png[33 + 13..37 + 13].try_into().unwrap()) as usize;
+        // Read IDAT chunk directly by walking chunks
+        let mut cursor = 8usize;
+        let mut idat = Vec::new();
+        while cursor < png.len() {
+            let len = u32::from_be_bytes(png[cursor..cursor + 4].try_into().unwrap()) as usize;
+            let ty = &png[cursor + 4..cursor + 8];
+            let data = &png[cursor + 8..cursor + 8 + len];
+            if ty == b"IDAT" {
+                idat.extend_from_slice(data);
+            }
+            let expected_crc = u32::from_be_bytes(png[cursor + 8 + len..cursor + 12 + len].try_into().unwrap());
+            let mut crc_buf = Vec::with_capacity(4 + len);
+            crc_buf.extend_from_slice(ty);
+            crc_buf.extend_from_slice(data);
+            assert_eq!(shot_crc32(&crc_buf), expected_crc);
+            cursor += 12 + len;
+        }
+        let _ = idat_len;
+        let mut decoder = flate2::read::ZlibDecoder::new(&idat[..]);
+        let mut raw = Vec::new();
+        decoder.read_to_end(&mut raw).unwrap();
+        assert_eq!(raw, vec![0, 30, 20, 10, 255, 0, 0, 0, 0]);
+        assert!(encode_screenshot_bitmap(&[], 1, 1).is_err());
+    }
+}
+

@@ -52,6 +52,10 @@ impl EscInterruptState {
     }
 }
 
+pub fn use_esc_interrupt() -> EscInterruptState {
+    EscInterruptState::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

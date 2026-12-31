@@ -295,6 +295,32 @@ impl SparkTargetEngine {
         weight_scale_search: bool,
         global_scale_search: bool,
     ) -> Result<Self, String> {
+        Self::load_nvfp4_full_opts_with_assets(
+            path,
+            max_ctx,
+            mode,
+            use_ceil,
+            use_nvfp4_kv,
+            use_wht,
+            weight_scale_search,
+            global_scale_search,
+            None,
+            None,
+        )
+    }
+
+    pub fn load_nvfp4_full_opts_with_assets<P: AsRef<Path>>(
+        path: P,
+        max_ctx: usize,
+        mode: NvMode,
+        use_ceil: bool,
+        use_nvfp4_kv: bool,
+        use_wht: bool,
+        weight_scale_search: bool,
+        global_scale_search: bool,
+        merge_lora_arg: Option<(&Path, f32)>,
+        imp_path_arg: Option<&Path>,
+    ) -> Result<Self, String> {
         let gpu_lock = GpuLease::acquire(0, "spark-target-nvfp4")?;
         let ctx = CudaContext::new(0)?;
         let arch = ctx.arch_string()?;
@@ -486,7 +512,7 @@ impl SparkTargetEngine {
         let search_radius_opt: i32 = std::env::var("SPARK_NVFP4_SEARCH_RADIUS")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(1)
+            .unwrap_or(if imp_path_arg.is_some() { 2 } else { 1 })
             .clamp(0, 4);
         let d_search_factors = if search_global { ctx.alloc(8 * 4)? } else { 0 };
         let d_search_err = if search_global { ctx.alloc(8 * 4)? } else { 0 };
@@ -496,27 +522,47 @@ impl SparkTargetEngine {
         }
         let bf16_search_fn = nvk.bf16_to_nvfp4_search;
         let bf16_factors_fn = nvk.bf16_search_factors;
-        let merge_lora: Option<(crate::lora::LoraAdapter, CuFunction, f32)> = match std::env::var("SPARK_NVFP4_MERGE_LORA") {
-            Ok(p) if from_hf_bf16 && !p.trim().is_empty() => {
-                let adapter = crate::lora::LoraAdapter::load(&ctx, "merge", p.trim())?;
-                let lfn = ctx.get_fn(module, "nv_merge_lora_bf16")?;
-                let lscale: f32 = std::env::var("SPARK_NVFP4_MERGE_LORA_SCALE")
-                    .ok()
-                    .and_then(|s| s.parse::<f32>().ok())
-                    .unwrap_or(1.0f32);
-                println!("[nvfp4] merging LoRA from {} (alpha={} max_rank={} scale={lscale})", p.trim(), adapter.alpha, adapter.max_rank);
-                Some((adapter, lfn, lscale))
-            }
-            _ => None,
-        };
-        let imp_tables: Option<Vec<[Vec<f32>; 4]>> = match std::env::var("SPARK_NVFP4_IMP_PATH") {
-            Ok(p) if from_hf_bf16 && weight_scale_search && !p.trim().is_empty() => {
-                let bytes = std::fs::read(p.trim()).map_err(|e| format!("read SPARK_NVFP4_IMP_PATH {p}: {e}"))?;
+        let merge_lora: Option<(crate::lora::LoraAdapter, CuFunction, f32)> =
+            if from_hf_bf16 {
+                if let Ok(p) = std::env::var("SPARK_NVFP4_MERGE_LORA")
+                    && !p.trim().is_empty()
+                {
+                    let adapter = crate::lora::LoraAdapter::load(&ctx, "merge", p.trim())?;
+                    let lfn = ctx.get_fn(module, "nv_merge_lora_bf16")?;
+                    let lscale: f32 = std::env::var("SPARK_NVFP4_MERGE_LORA_SCALE")
+                        .ok()
+                        .and_then(|s| s.parse::<f32>().ok())
+                        .unwrap_or(1.0f32);
+                    println!("[nvfp4] merging LoRA from {} (alpha={} max_rank={} scale={lscale})", p.trim(), adapter.alpha, adapter.max_rank);
+                    Some((adapter, lfn, lscale))
+                } else if let Some((lp, lscale)) = merge_lora_arg {
+                    let adapter = crate::lora::LoraAdapter::load(&ctx, "merge", lp)?;
+                    let lfn = ctx.get_fn(module, "nv_merge_lora_bf16")?;
+                    println!("[nvfp4] merging LoRA from {} (alpha={} max_rank={} scale={lscale})", lp.display(), adapter.alpha, adapter.max_rank);
+                    Some((adapter, lfn, lscale))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+        let imp_path_resolved: Option<std::path::PathBuf> =
+            if from_hf_bf16 && weight_scale_search {
+                match std::env::var("SPARK_NVFP4_IMP_PATH") {
+                    Ok(p) if !p.trim().is_empty() => Some(std::path::PathBuf::from(p.trim())),
+                    _ => imp_path_arg.map(|p| p.to_path_buf()),
+                }
+            } else {
+                None
+            };
+        let imp_tables: Option<Vec<[Vec<f32>; 4]>> = match imp_path_resolved {
+            Some(p) => {
+                let bytes = std::fs::read(&p).map_err(|e| format!("read SPARK_NVFP4_IMP_PATH {}: {e}", p.display()))?;
                 let hdr = 24usize;
                 let per_layer_f32 = H + Q_DIM + H + FFN;
                 let expect = hdr + N_LAYERS * per_layer_f32 * 4;
                 if bytes.len() != expect || &bytes[0..4] != b"NVIM" {
-                    return Err(format!("invalid NVIM file {p}: len={} (expect {expect})", bytes.len()));
+                    return Err(format!("invalid NVIM file {}: len={} (expect {expect})", p.display(), bytes.len()));
                 }
                 let imp_pow: f32 = std::env::var("SPARK_NVFP4_IMP_POWER")
                     .ok()

@@ -124,6 +124,50 @@ pub fn parse_terminal_close(payload: &Value) -> Option<String> {
     record.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string)
 }
 
+pub fn as_terminal_create_options(value: &Value) -> TerminalCreateOptions {
+    parse_terminal_create_options(value)
+}
+
+pub fn as_renderer_track_event(event: &str, payload: &Value) -> Option<(String, Value)> {
+    if event.trim().is_empty() || !payload.is_object() {
+        return None;
+    }
+    Some((event.to_string(), payload.clone()))
+}
+
+pub fn renderer_log_source(os_pid: Option<u32>) -> Option<String> {
+    os_pid.map(|pid| format!("r{pid}"))
+}
+
+pub const SYSTEM_TERMINAL_IPC_CHANNELS: &[&str] = &[
+    "openExternal",
+    "writeClipboardText",
+    "collectFeedbackDiagnostics",
+    "serverCredential",
+    "dialogOpen",
+    "dialogSave",
+    "openInList",
+    "openInApp",
+    "providerModelsFetch",
+    "screenshotCapture",
+    "screenshotCancel",
+    "preventSystemSleep",
+    "getPreventSystemSleep",
+    "preventSleepState",
+    "setPreventLidSleep",
+    "rendererLog",
+    "track",
+    "terminalInspect",
+    "terminalCreate",
+    "terminalInput",
+    "terminalResize",
+    "terminalClose",
+];
+
+pub fn register_system_terminal_ipc() -> &'static [&'static str] {
+    SYSTEM_TERMINAL_IPC_CHANNELS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

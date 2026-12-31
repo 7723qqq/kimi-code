@@ -2,6 +2,7 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
+use std::collections::HashMap;
 use crate::conversation;
 use crate::formatTokens;
 use crate::i18n;
@@ -151,9 +152,9 @@ impl Desktop {
                     .overflow_y_scroll()
                     .track_scroll(&self.toc_scroll)
                     .rounded(px(12.))
-                    .border(px(0.5))
+                    .border(px(1.))
                     .border_color(th.line_strong)
-                    .bg(th.raised)
+                    .bg(th.bg)
                     .shadow_sm()
                     .py(px(8.))
                     .child(
@@ -206,5 +207,256 @@ impl Desktop {
             div().into_any_element()
         };
         toc_el
+    }
+}
+
+pub const CONVERSATION_TOC_RAIL_ROW_HEIGHT: f64 = 8.0;
+pub const CONVERSATION_TOC_EXPANDED_WIDTH: f64 = 260.0;
+pub const CONVERSATION_TOC_RIGHT_INSET: f64 = 12.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConversationTocEntry {
+    pub id: String,
+    pub role: String,
+    pub no: usize,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ConversationTocController {
+    pub items: Vec<ConversationTocEntry>,
+    pub active_turn_id: Option<String>,
+    pub expanded: bool,
+    pub expanded_width: f64,
+    pub panel_height: f64,
+    pub hovered_id: Option<String>,
+    pub can_scroll_up: bool,
+    pub can_scroll_down: bool,
+    pub rail_wave_position: Option<f64>,
+    pub directory_entries: HashMap<String, (f64, f64)>,
+    pub open_timer_active: bool,
+    pub close_timer_active: bool,
+    pub alignment_version: u64,
+    pub manual_browse: bool,
+    pub hover_positioning: bool,
+    pub last_rail_pointer: Option<(f64, f64)>,
+    pub rail_scroll_top: f64,
+    pub list_scroll_top: f64,
+}
+
+impl ConversationTocController {
+    pub fn new(items: Vec<ConversationTocEntry>) -> Self {
+        Self {
+            items,
+            expanded_width: CONVERSATION_TOC_EXPANDED_WIDTH,
+            panel_height: 360.0,
+            ..Default::default()
+        }
+    }
+
+    pub fn toc_item_key(item: &ConversationTocEntry) -> String {
+        item.id.clone()
+    }
+
+    pub fn clear_preview_on_blur(&mut self, focus_stayed_inside: bool) {
+        if focus_stayed_inside {
+            return;
+        }
+        self.close_directory();
+    }
+
+    pub fn register_entry(&mut self, id: &str, bounds: Option<(f64, f64)>) {
+        match bounds {
+            Some(b) => {
+                self.directory_entries.insert(id.to_string(), b);
+            }
+            None => {
+                self.directory_entries.remove(id);
+            }
+        }
+    }
+
+    pub fn update_scroll_edges(&mut self, scroll_top: f64, scroll_height: f64, client_height: f64) {
+        self.list_scroll_top = scroll_top;
+        self.can_scroll_up = scroll_top > 1.0;
+        self.can_scroll_down = scroll_height - client_height - scroll_top > 1.0;
+    }
+
+    pub fn sync_rail(&mut self, list_top: f64, list_height: f64, scroll_height: f64, rail_client_height: f64) {
+        self.update_scroll_edges(self.list_scroll_top, scroll_height, list_height);
+        if self.hover_positioning || self.directory_entries.is_empty() {
+            return;
+        }
+        let center = list_top + list_height / 2.0;
+        let mut nearest: Option<(&str, f64, f64, f64)> = None;
+        for (id, (top, height)) in &self.directory_entries {
+            if *height <= 0.0 {
+                continue;
+            }
+            let bottom = top + height;
+            let dist = if center < *top {
+                top - center
+            } else if center > bottom {
+                center - bottom
+            } else {
+                0.0
+            };
+            if nearest.map(|n| dist < n.1).unwrap_or(true) {
+                nearest = Some((id.as_str(), dist, *top, *height));
+            }
+        }
+        let Some((id, _, top, height)) = nearest else {
+            return;
+        };
+        let Some(index) = self.items.iter().position(|it| it.id == id) else {
+            return;
+        };
+        let fraction = ((center - top) / height).clamp(0.0, 1.0);
+        self.rail_scroll_top = ((index as f64 + fraction) * CONVERSATION_TOC_RAIL_ROW_HEIGHT - rail_client_height / 2.0 + 8.0).max(0.0);
+    }
+
+    pub fn reveal_directory_item(&mut self, id: Option<&str>, version: u64, list_height: f64) -> Option<f64> {
+        let target_id = id?;
+        if version != self.alignment_version || !self.expanded {
+            return None;
+        }
+        let (top, height) = *self.directory_entries.get(target_id)?;
+        let delta = top - (list_height - height) / 2.0;
+        self.list_scroll_top = (self.list_scroll_top + delta).max(0.0);
+        Some(self.list_scroll_top)
+    }
+
+    pub fn begin_directory_browse(&mut self) {
+        self.hover_positioning = false;
+        self.manual_browse = true;
+        self.alignment_version += 1;
+    }
+
+    pub fn scroll_from_rail(&mut self, delta_y: f64, delta_mode: u32, list_client_height: f64, ctrl_key: bool) {
+        if ctrl_key || delta_y == 0.0 {
+            return;
+        }
+        self.open_directory();
+        self.begin_directory_browse();
+        let unit = match delta_mode {
+            1 => 40.0,
+            2 => list_client_height,
+            _ => 1.0,
+        };
+        self.list_scroll_top = (self.list_scroll_top + delta_y * unit).max(0.0);
+    }
+
+    pub fn bar_scale(&self, id: &str) -> f64 {
+        let Some(index) = self.items.iter().position(|it| it.id == id) else {
+            return 1.0;
+        };
+        let wave = self.rail_wave_position.or_else(|| {
+            self.hovered_id
+                .as_deref()
+                .and_then(|hid| self.items.iter().position(|it| it.id == hid))
+                .map(|i| i as f64)
+        });
+        let Some(pos) = wave else {
+            return 1.0;
+        };
+        let proximity = (1.0 - (index as f64 - pos).abs() / 3.0).max(0.0);
+        1.0 + 2.5 * proximity.powf(1.5)
+    }
+
+    pub fn cancel_scheduled_open(&mut self) {
+        self.open_timer_active = false;
+    }
+
+    pub fn cancel_scheduled_close(&mut self) {
+        self.close_timer_active = false;
+    }
+
+    pub fn schedule_open_directory(&mut self) {
+        self.cancel_scheduled_close();
+        if self.expanded || self.open_timer_active {
+            return;
+        }
+        self.open_timer_active = true;
+    }
+
+    pub fn schedule_close_directory(&mut self, focus_inside_nav: bool) {
+        self.cancel_scheduled_open();
+        self.cancel_scheduled_close();
+        if !self.expanded || focus_inside_nav {
+            return;
+        }
+        self.close_timer_active = true;
+    }
+
+    pub fn close_directory(&mut self) {
+        self.cancel_scheduled_open();
+        self.cancel_scheduled_close();
+        self.alignment_version += 1;
+        self.expanded = false;
+        self.hovered_id = None;
+        self.manual_browse = false;
+        self.hover_positioning = false;
+        self.last_rail_pointer = None;
+        self.rail_wave_position = None;
+    }
+
+    pub fn open_directory(&mut self) {
+        self.cancel_scheduled_open();
+        self.cancel_scheduled_close();
+        if self.expanded {
+            return;
+        }
+        self.expanded = true;
+        self.manual_browse = self.hover_positioning;
+        self.alignment_version += 1;
+    }
+
+    pub fn highlight_item(&mut self, id: &str, pointer: Option<(f64, f64, f64, f64)>) {
+        if let Some((px, py, row_top, row_height)) = pointer {
+            if self.last_rail_pointer == Some((px, py)) {
+                return;
+            }
+            self.last_rail_pointer = Some((px, py));
+            if let Some(index) = self.items.iter().position(|it| it.id == id) {
+                let fraction = if row_height > 0.0 {
+                    ((py - row_top) / row_height).clamp(0.0, 1.0) - 0.5
+                } else {
+                    0.0
+                };
+                self.rail_wave_position = Some(index as f64 + fraction);
+            }
+            self.schedule_open_directory();
+        } else {
+            self.open_directory();
+        }
+        self.hovered_id = Some(id.to_string());
+        self.hover_positioning = true;
+        self.manual_browse = true;
+        self.alignment_version += 1;
+    }
+
+    pub fn leave_rail(&mut self) {
+        self.hover_positioning = false;
+        self.last_rail_pointer = None;
+        self.rail_wave_position = None;
+    }
+
+    pub fn leave_nav(&mut self, focus_inside_nav: bool) {
+        self.leave_rail();
+        if !self.expanded {
+            self.cancel_scheduled_open();
+            self.hovered_id = None;
+            self.manual_browse = false;
+            return;
+        }
+        self.schedule_close_directory(focus_inside_nav);
+    }
+
+    pub fn measure(&mut self, nav_left: f64, parent_right: f64, parent_height: f64) {
+        let available_width = parent_right - nav_left - 44.0 - CONVERSATION_TOC_RIGHT_INSET;
+        self.expanded_width = available_width.clamp(0.0, CONVERSATION_TOC_EXPANDED_WIDTH);
+        self.panel_height = (parent_height - 160.0)
+            .min(parent_height * 0.7)
+            .clamp(80.0, 360.0);
     }
 }

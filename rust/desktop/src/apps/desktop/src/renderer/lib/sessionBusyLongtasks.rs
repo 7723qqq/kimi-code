@@ -13,6 +13,18 @@ pub struct BusyLongtaskSample {
     pub busy_duration_ms: f64,
 }
 
+fn long_task_observer_ctor(available: bool) -> bool {
+    available
+}
+
+pub fn create_busy_longtask_watcher(
+    emit: Box<dyn Fn(&BusyLongtaskSample)>,
+    now: Box<dyn Fn() -> f64>,
+    observer_available: Box<dyn Fn() -> bool>,
+) -> BusyLongtaskWatcher {
+    BusyLongtaskWatcher::new(emit, now, observer_available)
+}
+
 pub struct BusyLongtaskWatcher {
     emit: Box<dyn Fn(&BusyLongtaskSample)>,
     now: Box<dyn Fn() -> f64>,

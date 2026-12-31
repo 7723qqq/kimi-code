@@ -124,22 +124,43 @@ pub fn telemetry_persist_locked(state: &TelemetryState) {
         .iter()
         .map(|e| json!({ "event": e.event, "properties": e.properties }))
         .collect();
-    let _ = std::fs::write(telemetry_pending_path(), Value::Array(arr).to_string());
+    if let Err(error) = crate::app::atomic_json::write_atomic_json_sync(&telemetry_pending_path(), &Value::Array(arr)) {
+        crate::diagnostics::log::warn(&format!("Could not persist desktop telemetry: {error}"));
+    }
 }
 
-pub fn telemetry_flushing() -> &'static AtomicBool {
-    static FLUSHING: AtomicBool = AtomicBool::new(false);
-    &FLUSHING
+enum TelemetryCommand { Flush, Shutdown }
+
+struct TelemetryWorker {
+    sender: std::sync::mpsc::SyncSender<TelemetryCommand>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+fn telemetry_worker() -> &'static std::sync::Mutex<Option<TelemetryWorker>> {
+    static WORKER: OnceLock<std::sync::Mutex<Option<TelemetryWorker>>> = OnceLock::new();
+    WORKER.get_or_init(|| std::sync::Mutex::new(None))
 }
 
 pub fn telemetry_flush_async() {
-    if telemetry_flushing().swap(true, Ordering::SeqCst) {
-        return;
+    let worker = telemetry_worker().lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(worker) = worker.as_ref() { let _ = worker.sender.try_send(TelemetryCommand::Flush); }
+}
+
+pub fn shutdown_telemetry_slice() -> Result<(), String> {
+    stop_desktop_system_metrics();
+    let launch = crate::app::launch_state::stop_launch_tracking();
+    let worker = telemetry_worker().lock().map_err(|_| "Telemetry worker state poisoned")?.take();
+    let mut result = Ok(());
+    if let Some(worker) = worker {
+        let _ = worker.sender.send(TelemetryCommand::Shutdown);
+        result = worker.thread.join().map_err(|_| "Desktop telemetry worker panicked".to_string());
     }
-    std::thread::spawn(move || {
-        telemetry_flush();
-        telemetry_flushing().store(false, Ordering::SeqCst);
-    });
+    {
+        let mut state = telemetry_lock();
+        telemetry_persist_locked(&state);
+        state.sender_ready = false;
+    }
+    launch.and(result)
 }
 
 // cloudTransport.ts buildPayload/flattenEvent/applyServerPrefix (323-356)
@@ -228,7 +249,7 @@ pub fn telemetry_flush() {
     };
     let payload = telemetry_cloud_payload(&batch);
     let sent = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_millis(crate::diagnostics::telemetry::SHUTDOWN_TIMEOUT_MS))
         .build()
         .and_then(|client| {
             client
@@ -252,6 +273,7 @@ pub fn telemetry_flush() {
         let mut merged: std::collections::VecDeque<TelemetryPendingEvent> =
             batch.into_iter().collect();
         merged.append(&mut state.pending);
+        while merged.len() > TELEMETRY_MAX_PENDING { merged.pop_front(); }
         state.pending = merged;
         telemetry_persist_locked(&state);
     } else {
@@ -320,6 +342,22 @@ pub fn telemetry_logs_dir() -> PathBuf {
 // login-host / default-slot steps of the TS chain need the TS config oauth
 // ref and are not carried (no Rust carrier at startup).
 
+thread_local! {
+    static RUNTIME_LOCALE: std::cell::RefCell<String> = std::cell::RefCell::new("en".to_string());
+}
+
+pub fn set_runtime_locale(locale: &str) {
+    RUNTIME_LOCALE.with(|slot| *slot.borrow_mut() = locale.to_string());
+}
+
+pub fn get_runtime_locale() -> String {
+    RUNTIME_LOCALE.with(|slot| slot.borrow().clone())
+}
+
+pub fn set_desktop_track_impl(sender_ready: bool) {
+    telemetry_lock().sender_ready = sender_ready;
+}
+
 pub fn try_send_desktop_event(event: &str, properties: Option<Value>) {
     crate::apps::desktop::src::backend::diagnostics::track::try_send_desktop_event(event, properties.as_ref());
 }
@@ -327,7 +365,7 @@ pub fn try_send_desktop_event(event: &str, properties: Option<Value>) {
 pub fn track_desktop_event(event: &str, properties: Value) {
     let flush = {
         let mut state = telemetry_lock();
-        if !state.sender_ready && state.pending.len() >= TELEMETRY_MAX_PENDING {
+        if state.pending.len() >= TELEMETRY_MAX_PENDING {
             state.pending.pop_front();
         }
         state.pending.push_back(TelemetryPendingEvent {
@@ -355,8 +393,8 @@ pub fn init_telemetry_slice() {
     if INITED.swap(true, Ordering::SeqCst) {
         return;
     }
-    let _ = kimi_device_id();
     let consent = telemetry_consent_enabled();
+    if consent { let _ = kimi_device_id(); }
     {
         let mut state = telemetry_lock();
         state.sender_ready = consent;
@@ -387,12 +425,22 @@ pub fn init_telemetry_slice() {
         }
     }
     if consent {
-        telemetry_flush_async();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(TELEMETRY_FLUSH_INTERVAL);
-            telemetry_flush();
-        });
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        match std::thread::Builder::new().name("desktop-telemetry".into()).spawn(move || {
+            loop {
+                match receiver.recv_timeout(TELEMETRY_FLUSH_INTERVAL) {
+                    Ok(TelemetryCommand::Shutdown) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Ok(TelemetryCommand::Flush) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => telemetry_flush(),
+                }
+            }
+        }) {
+            Ok(thread) => {
+                *telemetry_worker().lock().unwrap_or_else(|error| error.into_inner()) = Some(TelemetryWorker { sender, thread });
+                telemetry_flush_async();
+            }
+            Err(error) => crate::diagnostics::log::warn(&format!("Could not start desktop telemetry: {error}")),
+        }
+        start_system_metrics();
     }
     start_launch_tracking();
-    start_system_metrics();
 }

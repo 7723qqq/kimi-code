@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/providers.ts` (locale data, 206 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/providers.ts` (locale data, 220 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/providers.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "供应商管理",
   "loading": "加载提供商中…",
   "unavailable": "暂不支持提供商管理",
@@ -135,6 +135,22 @@ pub fn locale_tree() -> Value {
   "deleteProvider": "删除供应商",
   "deleteConfirm": "确认删除 {id} 及其 {count} 个模型？",
   "deleteConfirmYes": "确认删除",
+  "registry": {
+    "badge": "api.json · {host}",
+    "managedBy": "由 api.json 源 {host} 管理。",
+    "lockedHint": "由 api.json 源管理",
+    "keyShared": "修改 API Key 将对同属于当前 api.json 源的其他供应商生效",
+    "showHidden": "查看已隐藏的供应商（{count}）",
+    "restore": "全部恢复",
+    "restored": "已恢复 {count} 个供应商",
+    "deleteConfirm": "确定删除当前的供应商【{id}】？",
+    "deleteLastConfirm": "确定删除当前的供应商【{id}】？它是所属 api.json 源下的最后一个供应商，删除后会移除整个源。",
+    "remove": "移除 api.json 源",
+    "removeConfirm": "确定删除当前供应商所属的 api.json 源？这会删除该源下的 {count} 个供应商和它们的 {models} 个模型。",
+    "removeConfirmYes": "确认移除",
+    "removed": "已移除 api.json 源 {host}",
+    "keySaved": "已更新 api.json 源的 key，{count} 个供应商同时生效"
+  },
   "add": "添加",
   "groupManaged": "Kimi 订阅",
   "groupCustom": "自定义供应商",
@@ -202,9 +218,9 @@ pub fn locale_tree() -> Value {
   "catalog": {
     "sourceCatalog": "从 models.dev 添加",
     "sourceManual": "手动添加",
-    "sourceRegistry": "注册表",
-    "registryHint": "从 api.json 注册表导入供应商与模型；同一 URL 重复导入即为刷新",
-    "registryUrlLabel": "注册表 URL",
+    "sourceRegistry": "api.json 源",
+    "registryHint": "从 api.json 源导入供应商与模型；同一 URL 重复导入即为刷新",
+    "registryUrlLabel": "api.json 源 URL",
     "registryImported": "已导入 {count} 个供应商",
     "searchPlaceholder": "搜索供应商",
     "loading": "加载目录中…",
@@ -248,7 +264,7 @@ pub fn locale_tree() -> Value {
     "apiKeyRequired": "API Key 不能为空",
     "credentialConflict": "API Key 和 API Key 环境变量只能填写一个",
     "baseUrlRequired": "Base URL 不能为空",
-    "registryUrlRequired": "注册表 URL 不能为空",
+    "registryUrlRequired": "api.json 源 URL 不能为空",
     "modelRequired": "模型 ID 不能为空",
     "contextSizeRequired": "上下文长度不能为空",
     "contextSizeInvalid": "上下文长度需为正整数",
@@ -256,7 +272,7 @@ pub fn locale_tree() -> Value {
     "defaultModelUnknown": "默认模型必须是上方模型之一"
   },
   "hintClose": "关闭"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -379,6 +395,20 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("deleteProvider", "删除供应商"),
         ("deleteConfirm", "确认删除 {id} 及其 {count} 个模型？"),
         ("deleteConfirmYes", "确认删除"),
+        ("registry.badge", "api.json · {host}"),
+        ("registry.managedBy", "由 api.json 源 {host} 管理。"),
+        ("registry.lockedHint", "由 api.json 源管理"),
+        ("registry.keyShared", "修改 API Key 将对同属于当前 api.json 源的其他供应商生效"),
+        ("registry.showHidden", "查看已隐藏的供应商（{count}）"),
+        ("registry.restore", "全部恢复"),
+        ("registry.restored", "已恢复 {count} 个供应商"),
+        ("registry.deleteConfirm", "确定删除当前的供应商【{id}】？"),
+        ("registry.deleteLastConfirm", "确定删除当前的供应商【{id}】？它是所属 api.json 源下的最后一个供应商，删除后会移除整个源。"),
+        ("registry.remove", "移除 api.json 源"),
+        ("registry.removeConfirm", "确定删除当前供应商所属的 api.json 源？这会删除该源下的 {count} 个供应商和它们的 {models} 个模型。"),
+        ("registry.removeConfirmYes", "确认移除"),
+        ("registry.removed", "已移除 api.json 源 {host}"),
+        ("registry.keySaved", "已更新 api.json 源的 key，{count} 个供应商同时生效"),
         ("add", "添加"),
         ("groupManaged", "Kimi 订阅"),
         ("groupCustom", "自定义供应商"),
@@ -423,9 +453,9 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("tags.paygo", "按量 API"),
         ("catalog.sourceCatalog", "从 models.dev 添加"),
         ("catalog.sourceManual", "手动添加"),
-        ("catalog.sourceRegistry", "注册表"),
-        ("catalog.registryHint", "从 api.json 注册表导入供应商与模型；同一 URL 重复导入即为刷新"),
-        ("catalog.registryUrlLabel", "注册表 URL"),
+        ("catalog.sourceRegistry", "api.json 源"),
+        ("catalog.registryHint", "从 api.json 源导入供应商与模型；同一 URL 重复导入即为刷新"),
+        ("catalog.registryUrlLabel", "api.json 源 URL"),
         ("catalog.registryImported", "已导入 {count} 个供应商"),
         ("catalog.searchPlaceholder", "搜索供应商"),
         ("catalog.loading", "加载目录中…"),
@@ -461,7 +491,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("error.apiKeyRequired", "API Key 不能为空"),
         ("error.credentialConflict", "API Key 和 API Key 环境变量只能填写一个"),
         ("error.baseUrlRequired", "Base URL 不能为空"),
-        ("error.registryUrlRequired", "注册表 URL 不能为空"),
+        ("error.registryUrlRequired", "api.json 源 URL 不能为空"),
         ("error.modelRequired", "模型 ID 不能为空"),
         ("error.contextSizeRequired", "上下文长度不能为空"),
         ("error.contextSizeInvalid", "上下文长度需为正整数"),

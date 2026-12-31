@@ -7,14 +7,14 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/worktreeSession.ts
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "mainDirectory": "主目录",
   "createdFrom": "基于 {ref} 创建",
   "remoteBase": "基于最新远端代码创建",
   "worktreeMissing": "工作树目录不存在",
   "directoryMissing": "目录不存在",
   "notPushed": "未推送",
-  "detachedHead": "HEAD {'@'} {sha}",
+  "detachedHead": "HEAD @ {sha}",
   "detachedTooltip": "当前不在任何分支上，新提交可能会丢失。",
   "loadFailed": "信息加载失败。",
   "statsErrorTitle": "无法统计改动",
@@ -39,7 +39,7 @@ pub fn locale_tree() -> Value {
     "draft": "草稿",
     "unknown": "未知"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -51,7 +51,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("worktreeMissing", "工作树目录不存在"),
         ("directoryMissing", "目录不存在"),
         ("notPushed", "未推送"),
-        ("detachedHead", "HEAD {'@'} {sha}"),
+        ("detachedHead", "HEAD @ {sha}"),
         ("detachedTooltip", "当前不在任何分支上，新提交可能会丢失。"),
         ("loadFailed", "信息加载失败。"),
         ("statsErrorTitle", "无法统计改动"),

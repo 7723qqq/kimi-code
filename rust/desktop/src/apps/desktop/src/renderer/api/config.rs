@@ -140,6 +140,123 @@ pub fn read_kimi_api_config(
     }
 }
 
+pub fn accepts_injected_origin(desktop_variant: bool, protocol: Option<&str>, page_origin: Option<&str>) -> bool {
+    if desktop_variant {
+        return true;
+    }
+    if let Some(proto) = protocol {
+        if !proto.is_empty() {
+            return proto == "app:";
+        }
+    }
+    let Some(origin) = page_origin.filter(|o| !o.is_empty()) else {
+        return false;
+    };
+    split_url(origin).is_some_and(|(s, _, _)| s == "app")
+}
+
+pub fn is_same_origin_as_page(raw: &str, page_origin: Option<&str>) -> bool {
+    let Some(page) = page_origin.filter(|o| !o.is_empty()) else {
+        return false;
+    };
+    let (Some((s1, a1, _)), Some((s2, a2, _))) = (split_url(raw), split_url(page)) else {
+        return false;
+    };
+    s1 == s2 && a1.eq_ignore_ascii_case(&a2)
+}
+
+pub fn stored_injected_origin(session_storage: &std::collections::BTreeMap<String, String>) -> Option<String> {
+    session_storage.get(INJECTED_ORIGIN_KEY).cloned()
+}
+
+pub fn clear_injected_origin(session_storage: &mut std::collections::BTreeMap<String, String>) {
+    session_storage.remove(INJECTED_ORIGIN_KEY);
+}
+
+fn query_param(search: &str, key: &str) -> Option<String> {
+    let trimmed = search.trim_start_matches('?');
+    for pair in trimmed.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if k == key {
+            return Some(v.to_string());
+        }
+    }
+    None
+}
+
+pub fn connected_to_embedded_server(
+    search: &str,
+    session_storage: &mut std::collections::BTreeMap<String, String>,
+) -> bool {
+    let embedded = query_param(search, "kimi_embedded").as_deref() == Some("1");
+    if query_param(search, "kimi_origin").is_none() {
+        return session_storage.get(EMBEDDED_SERVER_KEY).map(String::as_str) == Some("1");
+    }
+    if embedded {
+        session_storage.insert(EMBEDDED_SERVER_KEY.to_string(), "1".to_string());
+    } else {
+        session_storage.remove(EMBEDDED_SERVER_KEY);
+    }
+    embedded
+}
+
+pub fn injected_server_origin(
+    desktop_variant: bool,
+    protocol: Option<&str>,
+    page_origin: Option<&str>,
+    search: &str,
+    session_storage: &mut std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let stored = stored_injected_origin(session_storage);
+    if !accepts_injected_origin(desktop_variant, protocol, page_origin) {
+        let s = stored.filter(|v| !v.is_empty())?;
+        if is_http_server_origin(&s) && is_same_origin_as_page(&s, page_origin) {
+            return Some(s);
+        }
+        clear_injected_origin(session_storage);
+        return None;
+    }
+    let from_query = query_param(search, "kimi_origin").filter(|v| !v.is_empty());
+    let candidate = from_query.clone().or(stored)?;
+    if !is_http_server_origin(&candidate) {
+        clear_injected_origin(session_storage);
+        return None;
+    }
+    if let Some(q) = from_query {
+        session_storage.insert(INJECTED_ORIGIN_KEY.to_string(), q);
+    }
+    Some(candidate)
+}
+
+pub fn resolve_server_origin(
+    desktop_variant: bool,
+    protocol: Option<&str>,
+    page_origin: Option<&str>,
+    search: &str,
+    env_url: Option<&str>,
+    session_storage: &mut std::collections::BTreeMap<String, String>,
+) -> String {
+    if let Some(injected) = injected_server_origin(desktop_variant, protocol, page_origin, search, session_storage) {
+        return normalize_server_origin(Some(&injected));
+    }
+    normalize_server_origin(env_url)
+}
+
+pub fn get_client_id(
+    get_stored: impl FnOnce(&str) -> Option<String>,
+    set_stored: impl FnOnce(&str, &str),
+) -> String {
+    let existing = get_stored(CLIENT_ID_KEY);
+    let (id, generated) = client_id_from_stored(existing.as_deref());
+    if generated {
+        set_stored(CLIENT_ID_KEY, &id);
+    }
+    id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

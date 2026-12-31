@@ -47,6 +47,18 @@ impl LaunchActionPayload {
     }
 }
 
+fn bridge(available: bool) -> bool {
+    available
+}
+
+pub fn create_jump_list_reporter() -> JumpListReportDriver {
+    JumpListReportDriver::new()
+}
+
+pub fn use_jump_list() -> JumpListReportDriver {
+    create_jump_list_reporter()
+}
+
 pub fn jump_list_entries_equal(a: &[JumpListWorkspaceEntry], b: &[JumpListWorkspaceEntry]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.name == y.name && x.root == y.root)
 }

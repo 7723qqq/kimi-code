@@ -32,6 +32,22 @@ pub trait AppearanceStorage {
     fn remove(&mut self, key: &str);
 }
 
+fn storage_get(storage: &dyn AppearanceStorage, key: &str) -> Option<String> {
+    storage.get(key)
+}
+
+fn storage_set(storage: &mut dyn AppearanceStorage, key: &str, value: &str) {
+    storage.set(key, value);
+}
+
+fn storage_remove(storage: &mut dyn AppearanceStorage, key: &str) {
+    storage.remove(key);
+}
+
+fn is_font_scale(value: &str) -> bool {
+    FontScale::parse(value).is_some()
+}
+
 pub fn load_color_scheme(storage: &dyn AppearanceStorage) -> ColorScheme {
     storage.get(KEY_COLOR_SCHEME).and_then(|v| ColorScheme::parse(&v)).unwrap_or(ColorScheme::System)
 }
@@ -62,6 +78,38 @@ pub trait ThemeMetaHost {
     fn theme_color_meta_count(&self) -> usize;
     fn meta_media(&self, index: usize) -> String;
     fn set_meta_content(&mut self, index: usize, content: &str);
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopThemeMetaHost {
+    pub color_scheme: String,
+    pub font_scale: String,
+    pub metas: Vec<(String, String)>,
+}
+
+impl ThemeMetaHost for DesktopThemeMetaHost {
+    fn set_dataset_color_scheme(&mut self, scheme: &str) {
+        self.color_scheme = scheme.to_string();
+        let path = crate::apps::desktop::src::main::app::ui_state::default_ui_state_file();
+        crate::apps::desktop::src::main::app::ui_state::write_ui_state_patch(
+            &[("colorScheme".to_string(), Some(serde_json::json!(scheme)))],
+            &path,
+        );
+    }
+    fn set_dataset_font_scale(&mut self, scale: &str) {
+        self.font_scale = scale.to_string();
+    }
+    fn theme_color_meta_count(&self) -> usize {
+        self.metas.len()
+    }
+    fn meta_media(&self, index: usize) -> String {
+        self.metas.get(index).map(|(m, _)| m.clone()).unwrap_or_default()
+    }
+    fn set_meta_content(&mut self, index: usize, content: &str) {
+        if let Some(entry) = self.metas.get_mut(index) {
+            entry.1 = content.to_string();
+        }
+    }
 }
 
 pub fn apply_color_scheme(scheme: ColorScheme, host: &mut dyn ThemeMetaHost) {

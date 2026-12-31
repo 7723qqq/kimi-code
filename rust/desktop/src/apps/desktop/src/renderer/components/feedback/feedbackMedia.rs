@@ -5,6 +5,18 @@ pub const TS_SOURCE: &str = "apps/desktop/src/renderer/components/feedback/feedb
 pub const TS_LINES: usize = 28;
 pub const FEEDBACK_MEDIA_LIMIT: usize = 5;
 
+pub fn native_feedback_mime(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif",
+        "webp" => "image/webp", "bmp" => "image/bmp", "avif" => "image/avif",
+        "svg" => "image/svg+xml", "ico" => "image/x-icon", "tif" | "tiff" => "image/tiff",
+        "heic" => "image/heic", "heif" => "image/heif", "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime", "webm" => "video/webm", "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo", "ogv" => "video/ogg", "mpeg" | "mpg" => "video/mpeg",
+        _ => "application/octet-stream",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FeedbackMedia {
     pub kind: String,

@@ -352,3 +352,121 @@ mod tests {
         assert!(build_browser_run_tool_schema(&json!({ "not": {} })).is_err());
     }
 }
+
+pub use crate::apps::desktop::src::backend::browser::browser_tool_schema::{enum_type, merge};
+
+pub fn as_node(value: &Value) -> &SchemaNode {
+    value
+}
+
+pub fn described_by(nodes: &[SchemaNode]) -> Option<String> {
+    let mut texts: Vec<&str> = Vec::new();
+    for node in nodes {
+        if let Some(text) = node.get("description").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+            if !texts.contains(&text) {
+                texts.push(text);
+            }
+        }
+    }
+    if texts.is_empty() {
+        None
+    } else {
+        Some(texts.join(" "))
+    }
+}
+
+pub fn merge_numeric_keywords(nodes: &[SchemaNode], target: &mut Map<String, Value>) {
+    for keyword in ["minimum", "exclusiveMinimum", "minLength", "minItems"] {
+        let values: Vec<f64> = nodes.iter().filter_map(|n| n.get(keyword).and_then(Value::as_f64)).collect();
+        if values.len() == nodes.len() {
+            target.insert(keyword.to_string(), json!(values.into_iter().fold(f64::INFINITY, f64::min)));
+        }
+    }
+    for keyword in ["maximum", "exclusiveMaximum", "maxLength", "maxItems"] {
+        let values: Vec<f64> = nodes.iter().filter_map(|n| n.get(keyword).and_then(Value::as_f64)).collect();
+        if values.len() == nodes.len() {
+            target.insert(keyword.to_string(), json!(values.into_iter().fold(f64::NEG_INFINITY, f64::max)));
+        }
+    }
+    for keyword in ["pattern", "format"] {
+        let mut unique: Vec<Value> = Vec::new();
+        for node in nodes {
+            if let Some(v) = node.get(keyword) {
+                if !unique.contains(v) {
+                    unique.push(v.clone());
+                }
+            }
+        }
+        if unique.len() == 1 && nodes.iter().all(|n| n.get(keyword).is_some()) {
+            target.insert(keyword.to_string(), unique.remove(0));
+        }
+    }
+}
+
+pub fn merge_objects(nodes: &[SchemaNode]) -> SchemaNode {
+    let mut merged = Map::new();
+    let mut keys: Vec<String> = Vec::new();
+    for node in nodes {
+        for key in properties(node).keys() {
+            push_unique(&mut keys, key.clone());
+        }
+    }
+    for key in &keys {
+        let candidates: Vec<SchemaNode> = nodes.iter().filter_map(|n| properties(n).get(key).cloned()).collect();
+        merged.insert(key.clone(), merge(&candidates));
+    }
+    let shared: Vec<String> = nodes
+        .first()
+        .map(required)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|k| merged.contains_key(k) && nodes.iter().all(|n| required(n).contains(k)))
+        .collect();
+    let mut out = Map::new();
+    out.insert("type".into(), json!("object"));
+    if let Some(desc) = described_by(nodes) {
+        out.insert("description".into(), json!(desc));
+    }
+    if !shared.is_empty() {
+        out.insert("required".into(), json!(shared));
+    }
+    out.insert("properties".into(), Value::Object(merged));
+    if nodes.iter().all(|n| n.get("additionalProperties") == Some(&json!(false))) {
+        out.insert("additionalProperties".into(), json!(false));
+    }
+    Value::Object(out)
+}
+
+pub fn merge_scalars(nodes: &[SchemaNode]) -> SchemaNode {
+    let mut merged = Map::new();
+    if let Some(desc) = described_by(nodes) {
+        merged.insert("description".into(), json!(desc));
+    }
+    let mut types: Vec<Value> = Vec::new();
+    for node in nodes {
+        if let Some(v) = node.get("type") {
+            push_unique(&mut types, v.clone());
+        }
+    }
+    if types.len() != 1 || !types[0].is_string() {
+        return Value::Object(merged);
+    }
+    let node_type = types.remove(0);
+    merged.insert("type".into(), node_type.clone());
+    if node_type != json!("boolean") && nodes.iter().all(|n| n.get("enum").is_some_and(Value::is_array)) {
+        let mut values: Vec<Value> = Vec::new();
+        for node in nodes {
+            for item in node.get("enum").and_then(Value::as_array).cloned().unwrap_or_default() {
+                push_unique(&mut values, item);
+            }
+        }
+        merged.insert("enum".into(), Value::Array(values));
+        return Value::Object(merged);
+    }
+    merge_numeric_keywords(nodes, &mut merged);
+    let items: Vec<SchemaNode> = nodes.iter().filter_map(|n| n.get("items").cloned()).collect();
+    if items.len() == nodes.len() {
+        merged.insert("items".into(), merge(&items));
+    }
+    Value::Object(merged)
+}

@@ -93,6 +93,38 @@ pub const COMPOSER_KEYMAP_BINDINGS: &[(&str, &str)] = &[
     ("Cmd-Shift-ArrowRight", "extendToTextblockEnd"),
 ];
 
+pub fn create_leading_slash_command_decorations(
+    doc: &PmDoc,
+    may_start_with_slash: bool,
+    command_range: Option<(i64, i64, String)>,
+) -> Option<(i64, i64, String)> {
+    if !may_start_with_slash {
+        return None;
+    }
+    let _ = doc;
+    command_range
+}
+
+pub fn create_attachment_error_decorations(
+    doc: &PmDoc,
+    lookup: impl Fn(&str) -> Option<bool>,
+) -> Vec<(AttachmentDecorationKind, i64, i64)> {
+    attachment_error_decorations(doc, lookup)
+}
+
+pub fn write_composer_clipboard(
+    selection_empty: bool,
+    has_clipboard_data: bool,
+    copy: Option<(String, String)>,
+    html: &str,
+) -> Option<ClipboardWrite> {
+    composer_clipboard_writes(selection_empty, has_clipboard_data, copy, html)
+}
+
+pub fn composer_plugins(recognize_slash_commands: bool) -> Vec<&'static str> {
+    composer_plugin_plan(recognize_slash_commands)
+}
+
 /// The plugin list `composerPlugins` builds, in order.
 pub fn composer_plugin_plan(recognize_slash_commands: bool) -> Vec<&'static str> {
     let mut plan = vec!["history", "keymap", "baseKeymap", "trailingPillCaretAnchor"];
@@ -161,7 +193,7 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn decorates_missing_and_error_attachments() {
-        let att = |id: &str| PmInline::Attachment { att_id: id.into(), name: id.into(), comment: None };
+        let att = |id: &str| PmInline::Attachment { att_id: id.into(), name: id.into(), kind: "file".into(), comment: None };
         let d = doc(vec![vec![PmInline::Text("a".into()), att("ok"), att("err"), att("gone")]]);
         let decorations = attachment_error_decorations(&d, |id| match id {
             "ok" => Some(false),

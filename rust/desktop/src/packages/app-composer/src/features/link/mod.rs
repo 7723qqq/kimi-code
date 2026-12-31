@@ -1,3 +1,10 @@
+#[path = "edit.rs"]
+pub mod edit;
+pub mod index;
+#[path = "metadata.rs"]
+pub mod metadata;
+#[path = "pill.rs"]
+pub mod pill;
 #[path = "url.rs"]
 pub mod url;
 pub use url::*;

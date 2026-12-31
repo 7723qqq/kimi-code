@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/tools.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "mcpAuth": {
     "approval": "等待你允许 {server} 启动授权。",
     "preparing": "正在准备 {server} 授权…",
@@ -913,7 +913,7 @@ pub fn locale_tree() -> Value {
     "collected": "用户回答收集",
     "unanswered": "未作答"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

@@ -20,7 +20,7 @@ pub fn brand_logo_el(id: &'static str, size: f32, dark: bool, th: Theme) -> AnyE
         .h(px(size))
         .flex_none()
         .rounded(px(size * 0.225))
-        .border(px(0.5))
+        .border(px(1.))
         .border_color(th.line)
         .bg(tile_bg)
         .overflow_hidden()
@@ -84,4 +84,8 @@ pub fn brand_logo_el(id: &'static str, size: f32, dark: bool, th: Theme) -> AnyE
                 .bg(corner_bg),
         )
         .into_any_element()
+}
+
+fn blink_once(blinking: &mut bool) {
+    *blinking = true;
 }

@@ -334,3 +334,265 @@ impl Desktop {
         content.child(col)
     }
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpFormState {
+    pub open: bool,
+    pub editing_name: Option<String>,
+    pub name: String,
+    pub transport: String,
+    pub command: String,
+    pub args: String,
+    pub url: String,
+    pub saving: bool,
+    pub loading: bool,
+    pub inspecting: bool,
+    pub busy_server: Option<String>,
+    pub error_text: Option<String>,
+    pub feedback: Option<(String, String)>,
+    pub inspections: std::collections::BTreeMap<String, Value>,
+}
+
+impl McpFormState {
+    pub fn new() -> Self {
+        Self {
+            transport: "stdio".to_string(),
+            ..Default::default()
+        }
+    }
+
+    pub fn can_save(&self) -> bool {
+        if self.saving || self.name.trim().is_empty() {
+            return false;
+        }
+        if self.transport == "stdio" {
+            !self.command.trim().is_empty()
+        } else {
+            !self.url.trim().is_empty()
+        }
+    }
+}
+
+pub fn refresh(state: &mut McpFormState, result: Result<(), String>) {
+    state.loading = false;
+    state.error_text = result.err();
+}
+
+pub fn inspect_all(state: &mut McpFormState, items: Result<Vec<Value>, String>) {
+    state.inspecting = false;
+    match items {
+        Ok(list) => {
+            state.error_text = None;
+            state.inspections.clear();
+            for item in list {
+                if let Some(rt) = item.get("runtimeName").and_then(Value::as_str) {
+                    state.inspections.insert(rt.to_string(), item.clone());
+                }
+                if let Some(loc) = item.get("locator").and_then(Value::as_object) {
+                    let src = loc.get("source").and_then(Value::as_str).unwrap_or("");
+                    let key = if src == "global" {
+                        loc.get("name").and_then(Value::as_str)
+                    } else {
+                        loc.get("serverName").and_then(Value::as_str)
+                    };
+                    if let Some(k) = key {
+                        state.inspections.insert(k.to_string(), item.clone());
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            state.error_text = Some(err);
+        }
+    }
+}
+
+pub fn open_create(state: &mut McpFormState) {
+    state.editing_name = None;
+    state.name.clear();
+    state.transport = "stdio".to_string();
+    state.command.clear();
+    state.args.clear();
+    state.url.clear();
+    state.open = true;
+}
+
+pub fn open_edit(state: &mut McpFormState, server: &Value) {
+    let name = server.get("name").and_then(Value::as_str).unwrap_or("");
+    let cfg = server.get("config").and_then(Value::as_object);
+    let transport = cfg
+        .and_then(|c| c.get("transport"))
+        .and_then(Value::as_str)
+        .filter(|t| *t == "http" || *t == "sse")
+        .unwrap_or("stdio");
+    let command = cfg
+        .and_then(|c| c.get("command"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let args = cfg
+        .and_then(|c| c.get("args"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    let url = cfg
+        .and_then(|c| c.get("url"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    state.editing_name = Some(name.to_string());
+    state.name = name.to_string();
+    state.transport = transport.to_string();
+    state.command = command.to_string();
+    state.args = args;
+    state.url = url.to_string();
+    state.open = true;
+}
+
+pub fn close_form(state: &mut McpFormState) {
+    state.open = false;
+    state.editing_name = None;
+}
+
+pub fn build_payload(state: &McpFormState) -> Value {
+    let name = state.name.trim();
+    if state.transport == "stdio" {
+        let args: Vec<Value> = if state.args.trim().is_empty() {
+            Vec::new()
+        } else {
+            state
+                .args
+                .trim()
+                .split_whitespace()
+                .map(|s| Value::String(s.to_string()))
+                .collect()
+        };
+        json!({
+            "name": name,
+            "transport": "stdio",
+            "command": state.command.trim(),
+            "args": args,
+        })
+    } else {
+        json!({
+            "name": name,
+            "transport": state.transport,
+            "url": state.url.trim(),
+        })
+    }
+}
+
+pub fn save_server(state: &McpFormState) -> Option<(String, String, Value)> {
+    if !state.can_save() {
+        return None;
+    }
+    let mut payload = build_payload(state);
+    if let Some(editing) = state.editing_name.as_deref() {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.remove("name");
+        }
+        Some((
+            "PUT".to_string(),
+            format!("/api/v1/mcp/servers/{}", url_escape_segment(editing)),
+            payload,
+        ))
+    } else {
+        Some(("POST".to_string(), "/api/v1/mcp/servers".to_string(), payload))
+    }
+}
+
+pub fn test_server(state: &mut McpFormState, name: &str, result: Result<(bool, String), String>) {
+    state.busy_server = None;
+    match result {
+        Ok((success, output)) => {
+            let sev = if success { "success" } else { "warning" };
+            let text = if !output.is_empty() {
+                output
+            } else if success {
+                "Test passed".to_string()
+            } else {
+                "Test failed".to_string()
+            };
+            state.feedback = Some((sev.to_string(), text));
+        }
+        Err(err) => {
+            state.feedback = Some(("warning".to_string(), err));
+        }
+    }
+    let _ = name;
+}
+
+pub fn remove_server(name: &str) -> String {
+    format!("/api/v1/mcp/servers/{}", url_escape_segment(name))
+}
+
+pub fn mcp_auth_locator(server: &Value) -> Value {
+    let name = server.get("name").and_then(Value::as_str).unwrap_or("");
+    let source = server.get("source").and_then(Value::as_str).unwrap_or("global");
+    if source == "plugin" {
+        if let Some(plugin_id) = server
+            .get("plugin")
+            .and_then(|p| p.get("id"))
+            .and_then(Value::as_str)
+        {
+            return json!({
+                "source": "plugin",
+                "pluginId": plugin_id,
+                "serverName": name,
+            });
+        }
+    }
+    json!({
+        "source": "global",
+        "name": name,
+    })
+}
+
+pub fn authorize_server(server: &Value, cwd: Option<&str>) -> Value {
+    let mut body = json!({ "locator": mcp_auth_locator(server) });
+    if let Some(c) = cwd {
+        body["cwd"] = Value::String(c.to_string());
+    }
+    body
+}
+
+pub fn reset_auth(server: &Value, cwd: Option<&str>) -> Value {
+    authorize_server(server, cwd)
+}
+
+pub fn server_summary(server: &Value) -> String {
+    let cfg = server.get("config").and_then(Value::as_object);
+    let transport = cfg
+        .and_then(|c| c.get("transport"))
+        .and_then(Value::as_str)
+        .unwrap_or("stdio");
+    if transport == "stdio" {
+        let cmd = cfg
+            .and_then(|c| c.get("command"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let args = cfg
+            .and_then(|c| c.get("args"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        if args.is_empty() {
+            cmd.to_string()
+        } else {
+            format!("{cmd} {args}")
+        }
+    } else {
+        cfg.and_then(|c| c.get("url"))
+            .and_then(Value::as_str)
+            .unwrap_or(transport)
+            .to_string()
+    }
+}

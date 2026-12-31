@@ -1,10 +1,10 @@
-//! Port of `packages/app-core/src/api/types.ts` (2578 lines).
+//! Port of `packages/app-core/src/api/types.ts` (3080 lines).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
 
 pub const TS_SOURCE: &str = "packages/app-core/src/api/types.ts";
-pub const TS_LINES: usize = 2578;
+pub const TS_LINES: usize = 3080;
 
 pub const TS_FUNCTIONS: &[&str] = &["isBusinessMembershipRevokedCode"];
 
@@ -76,6 +76,8 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("AppMessage", "interface"),
     ("PromptSubmission", "interface"),
     ("PromptSubmitResult", "interface"),
+    ("AppQueuedInput", "interface"),
+    ("PendingCompaction", "interface"),
     ("InteractionRespondResult", "interface"),
     ("ApprovalResponse", "interface"),
     ("AppApprovalRequest", "interface"),
@@ -264,6 +266,15 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("OAuthRegion", "type"),
     ("OAuthLoginStartResult", "type"),
     ("ManagedQuotaResult", "type"),
+    ("AppResourceConfigItem", "interface"),
+    ("AppToolsConfig", "interface"),
+    ("QuotaResetCard", "interface"),
+    ("QuotaResetCardsQuery", "interface"),
+    ("QuotaResetCardActionOptions", "interface"),
+    ("QuotaResetCardsResult", "type"),
+    ("QuotaResetCardEligibilityResult", "type"),
+    ("QuotaResetCardUseResult", "type"),
+    ("AppToolCatalogEntry", "interface"),
     ("ManagedUserInfoResult", "type"),
     ("ManagedWorkspaceTarget", "type"),
     ("ManagedWorkspace", "type"),
@@ -334,7 +345,8 @@ pub struct AppTurnRetry {
     pub errorMessage: String,
     pub statusCode: f64,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppSessionUsage {
     pub inputTokens: f64,
     pub outputTokens: f64,
@@ -345,13 +357,15 @@ pub struct AppSessionUsage {
     pub contextLimit: f64,
     pub turnCount: f64,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ExternalSessionOwner {
     pub clientIdentity: String,
     pub clientDisplayName: String,
     pub pid: f64,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppSession {
     pub id: String,
     pub title: String,
@@ -377,19 +391,22 @@ pub struct AppSession {
     pub clientKind: AppClientKind,
     pub visibility: Vec<AppVisibilityClientKind>,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppWorktreeBase {
     pub r#ref: String,
     pub remote: bool,
     pub commit: String,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppWorktreeSetupRequest {
     pub sourceBranch: String,
     pub includeLocalChanges: bool,
     pub useRemote: bool,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppWorktreeSetupStep {
     pub kind: AppWorktreeSetupStepKind,
     pub state: AppWorktreeSetupStepState,
@@ -398,14 +415,16 @@ pub struct AppWorktreeSetupStep {
     pub output: String,
     pub timedOut: bool,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppWorktreeSetupFailure {
     pub kind: AppWorktreeSetupFailureKind,
     pub remoteRef: String,
     pub conflictFiles: Vec<String>,
     pub timeoutSeconds: f64,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppWorktreeSetup {
     pub status: AppWorktreeSetupStatus,
     pub purpose: String,
@@ -417,7 +436,8 @@ pub struct AppWorktreeSetup {
     pub stoppedStep: AppWorktreeSetupStepKind,
     pub failure: AppWorktreeSetupFailure,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppSessionWorktree {
     pub path: String,
     pub branch: String,
@@ -428,7 +448,8 @@ pub struct AppSessionWorktree {
     pub setup: AppWorktreeSetup,
     pub heldPrompt: AppWorktreeHeldPrompt,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppWorktreeHeldPrompt {
     pub promptId: String,
     pub kind: String,
@@ -439,7 +460,8 @@ pub struct AppWorktreeHeldPrompt {
     pub metadata: Value,
     pub failure: Value,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppSkillRef {
     pub name: String,
     pub path: String,
@@ -718,7 +740,8 @@ pub struct ListImportableSessionsOptions {
     pub limit: Option<f64>,
     pub cursor: Option<String>,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AppWorkspace {
     pub id: String,
     pub root: String,
@@ -829,6 +852,19 @@ pub struct PromptSubmitResult {
     pub status: String,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppQueuedInput {
+    pub promptId: String,
+    pub content: Vec<AppMessageContent>,
+    pub skills: Option<Vec<AppSkillRef>>,
+    pub clientMetadata: Option<Value>,
+    pub createdAt: String,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PendingCompaction {
+    pub promptId: String,
+    pub instruction: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct InteractionRespondResult {
     pub outcome: InteractionOutcome,
     pub endedAt: String,
@@ -936,17 +972,22 @@ pub struct AppAgentState {
     pub status: String,
     pub compacting: bool,
     pub compactingStartedAt: f64,
+    pub pendingCompaction: Option<PendingCompaction>,
     pub model: String,
     pub thinking: String,
     pub permissionMode: String,
     pub planMode: bool,
+    pub planModeAvailable: bool,
     pub specMode: bool,
     pub specGoal: Value,
     pub phase: String,
     pub round: f64,
     pub swarmMode: bool,
+    pub swarmModeAvailable: bool,
     pub helloWorldMode: bool,
     pub towerMode: bool,
+    pub towerModeAvailable: bool,
+    pub goalModeAvailable: bool,
     pub profileRevision: f64,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1244,6 +1285,11 @@ pub struct AppHostDefinition {
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppHost {
+    pub host: String,
+    pub identityFile: String,
+    pub remoteBin: String,
+    pub name: String,
+    pub enabled: Option<bool>,
     pub id: String,
     pub status: String,
     pub remoteVersion: String,
@@ -1297,6 +1343,8 @@ pub struct AppConfig {
     pub defaultProvider: String,
     pub defaultModel: String,
     pub secondaryModel: Value,
+    pub autoReview: Value,
+    pub tools: Value,
     pub models: Value,
     pub force: bool,
     pub followMain: bool,
@@ -1317,6 +1365,8 @@ pub struct AppConfig {
     pub experimental: AppExperimentalConfig,
     pub promptOptimizer: Value,
     pub advisor: Value,
+    pub edge: Value,
+    pub draftReview: Value,
     pub completionGuard: Value,
     pub enabled: bool,
     pub mode: String,
@@ -1462,6 +1512,29 @@ pub struct AppPluginAuthor {
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppPluginInfo {
+    pub id: String,
+    pub displayName: String,
+    pub description: String,
+    pub shortDescription: String,
+    pub longDescription: String,
+    pub version: String,
+    pub enabled: bool,
+    pub state: String,
+    pub skillCount: f64,
+    pub mcpServerCount: f64,
+    pub enabledMcpServerCount: f64,
+    pub hookCount: f64,
+    pub commandCount: f64,
+    pub hasErrors: bool,
+    pub managed: bool,
+    pub source: AppPluginSource,
+    pub originalSource: String,
+    pub origin: AppPluginOrigin,
+    pub installedAt: String,
+    pub catalogId: String,
+    pub github: AppPluginGithubMetadata,
+    pub skills: Vec<AppPluginSkillInfo>,
+    pub mcpServers: Vec<AppPluginMcpServerInfo>,
     pub root: String,
     pub updatedAt: String,
     pub manifestKind: String,
@@ -2183,4 +2256,75 @@ mod tests {
         assert_eq!(BUSINESS_WORKSPACE_DISABLED_ERROR_CODE, "business_workspace_disabled");
         assert_eq!(MANAGED_KIMI_CODE_PROVIDER_ID, "managed:kimi-code");
     }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppResourceConfigItem {
+    pub id: String,
+    pub content: Value,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppToolsConfig {
+    pub enabled: Option<Vec<String>>,
+    pub disabled: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppToolCatalogEntry {
+    pub name: String,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuotaResetCard {
+    pub id: String,
+    pub cardName: String,
+    pub status: String,
+    pub expiredAt: String,
+    pub usedAt: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuotaResetCardsQuery {
+    pub pageSize: Option<i64>,
+    pub pageToken: Option<String>,
+    pub language: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuotaResetCardActionOptions {
+    pub language: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum QuotaResetApiError {
+    Error { message: String, status: Option<f64>, errorCode: Option<String> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum QuotaResetCardsResult {
+    Ok {
+        availableCards: Vec<QuotaResetCard>,
+        historyCards: Vec<QuotaResetCard>,
+        nextPageToken: Option<String>,
+    },
+    Error { message: String, status: Option<f64>, errorCode: Option<String> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum QuotaResetCardEligibilityResult {
+    Ok {
+        usable: bool,
+        reason: String,
+        isLegacyPlan: bool,
+        resetCode5h: bool,
+        resetCode7d: bool,
+    },
+    Error { message: String, status: Option<f64>, errorCode: Option<String> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum QuotaResetCardUseResult {
+    Ok { card: QuotaResetCard, quotaRefreshed: bool },
+    Error { message: String, status: Option<f64>, errorCode: Option<String> },
 }

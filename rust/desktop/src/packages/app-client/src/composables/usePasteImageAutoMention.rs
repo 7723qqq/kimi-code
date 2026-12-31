@@ -9,6 +9,18 @@ pub const KEY_PASTE_IMAGE_AUTO_MENTION: &str = "kimi-web.paste-image-auto-mentio
 
 static PASTE_IMAGE_AUTO_MENTION: AtomicBool = AtomicBool::new(false);
 
+fn storage_get<F: Fn(&str) -> Option<String>>(read: F, key: &str) -> Option<String> {
+    read(key)
+}
+
+fn storage_set<F: FnMut(&str, &str)>(mut write: F, key: &str, value: &str) {
+    write(key, value);
+}
+
+pub fn use_paste_image_auto_mention() -> bool {
+    paste_image_auto_mention()
+}
+
 pub fn load_paste_image_auto_mention(value: Option<&str>) -> bool {
     value == Some("1")
 }

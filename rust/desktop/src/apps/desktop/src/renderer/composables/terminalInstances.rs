@@ -46,6 +46,15 @@ pub fn select_all_terminal_in(target: &str) -> bool {
     false
 }
 
+pub fn prepare_terminal_instance(id: &str, instance: SharedTerminalInstance, owner: Owner) {
+    register_terminal_instance(id, instance, owner);
+    mark_terminal_instance_moving(id);
+}
+
+pub fn take_prepared_terminal(id: &str, owner: Owner) -> Option<SharedTerminalInstance> {
+    adopt_terminal_instance(id, owner)
+}
+
 pub fn register_terminal_instance(id: &str, instance: SharedTerminalInstance, owner: Owner) {
     registry().lock().unwrap().instances.insert(id.to_string(), Entry { instance, owner: Some(owner) });
 }

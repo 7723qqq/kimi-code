@@ -8,3 +8,16 @@ pub use super::heights::*;
 pub use super::intent::*;
 pub use super::layout_model::*;
 pub use super::scrollController::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::anchor::*",
+    "super::heights::*",
+    "super::intent::*",
+    "super::layout_model::*",
+    "super::scrollController::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

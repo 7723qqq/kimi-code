@@ -8,6 +8,17 @@ pub struct BrowserValidator<T> {
     parse: fn(&Value) -> Option<T>,
 }
 
+pub fn define_browser_validator<T>(
+    check: fn(&Value) -> bool,
+    parse: fn(&Value) -> Option<T>,
+) -> BrowserValidator<T> {
+    BrowserValidator::define(check, parse)
+}
+
+pub fn browser_validator_schema(value: &Value, keys: &[&str]) -> Option<Value> {
+    pick_object_keys(value, keys)
+}
+
 impl<T> BrowserValidator<T> {
     pub fn define(check: fn(&Value) -> bool, parse: fn(&Value) -> Option<T>) -> Self {
         Self { check, parse }

@@ -18,11 +18,23 @@ pub const PASTED_TEXT_LINK_BASE: &str = "kimi-code-composer://pasted-text/";
 pub enum PmInline {
     Text(String),
     BrowserReference { label: String, ref_id: String },
-    Attachment { att_id: String, name: String, comment: Option<String> },
+    Attachment { att_id: String, name: String, kind: String, comment: Option<String> },
     Quote { text: String, comment: Option<String>, source: Option<String> },
     PastedText(String),
-    Link { href: String, label: String },
+    Link { href: String, label: String, kind: String, custom_label: Option<bool> },
     Mention { kind: String, name: String, path: String, raw_dest: Option<String> },
+}
+
+pub fn inline_serialized_length(inline: &PmInline) -> i64 {
+    inline.serialized_length()
+}
+
+pub fn compute_serialized_length(doc: &PmDoc) -> i64 {
+    doc.paragraphs
+        .iter()
+        .map(|p| p.children.iter().map(inline_serialized_length).sum::<i64>())
+        .sum::<i64>()
+        + doc.paragraphs.len().saturating_sub(1) as i64
 }
 
 pub fn utf16_len(value: &str) -> usize { value.encode_utf16().count() }
@@ -119,7 +131,7 @@ impl PmInline {
                 BROWSER_REFERENCE_LINK_BASE,
                 encode_wire_component(ref_id)
             ),
-            Self::Attachment { att_id, name, comment } => serialize_attachment(att_id, name, comment.as_deref()),
+            Self::Attachment { att_id, name, comment, .. } => serialize_attachment(att_id, name, comment.as_deref()),
             Self::Quote { text, comment, source } => serialize_quote(text, comment.as_deref(), source.as_deref()),
             Self::PastedText(text) => format!(
                 "[{}]({}{})",
@@ -127,7 +139,7 @@ impl PmInline {
                 PASTED_TEXT_LINK_BASE,
                 encode_wire_component(text)
             ),
-            Self::Link { href, label } => serialize_link(href, label),
+            Self::Link { href, label, .. } => serialize_link(href, label),
             Self::Mention { kind, name, path, raw_dest } => serialize_mention(kind, name, path, raw_dest.as_deref()),
         }
     }
@@ -374,18 +386,18 @@ mod tests {
         let text = PmInline::Text("a😀".into());
         assert_eq!(text.node_size(), 3);
         assert_eq!(text.serialized_length(), 3);
-        let att = PmInline::Attachment { att_id: "att1".into(), name: "n".into(), comment: None };
+        let att = PmInline::Attachment { att_id: "att1".into(), name: "n".into(), kind: "file".into(), comment: None };
         assert_eq!(att.serialized(), "[n](kimi-code-composer://attachments/att1)");
         assert_eq!(att.serialized_length(), 42);
-        let quoted = PmInline::Attachment { att_id: "att1".into(), name: "n".into(), comment: Some("hi".into()) };
+        let quoted = PmInline::Attachment { att_id: "att1".into(), name: "n".into(), kind: "file".into(), comment: Some("hi".into()) };
         assert!(quoted.serialized().contains("?comment=hi"));
         let quote = PmInline::Quote { text: "hello world".into(), comment: Some("c".into()), source: Some("s".into()) };
         assert_eq!(quote.serialized(), "[hello world](kimi-code-composer://quote/hello%20world?source=s?comment=c)");
         let pasted = PmInline::PastedText("x y".into());
         assert_eq!(pasted.serialized(), "[x y](kimi-code-composer://pasted-text/x%20y)");
-        let link = PmInline::Link { href: "https://a.com/x(1)".into(), label: "l".into() };
+        let link = PmInline::Link { href: "https://a.com/x(1)".into(), label: "l".into(), kind: "web".into(), custom_label: None };
         assert_eq!(link.serialized(), "[l](https://a.com/x\\(1\\))");
-        let link_space = PmInline::Link { href: "https://a.com/a b".into(), label: "l".into() };
+        let link_space = PmInline::Link { href: "https://a.com/a b".into(), label: "l".into(), kind: "web".into(), custom_label: None };
         assert_eq!(link_space.serialized(), "[l](<https://a.com/a b>)");
         let skill = PmInline::Mention { kind: "skill".into(), name: "sk".into(), path: "p/q".into(), raw_dest: None };
         assert_eq!(skill.serialized(), "[sk](kimi-code://skill/sk?path=p%2Fq)");

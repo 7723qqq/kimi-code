@@ -93,7 +93,7 @@ pub struct PromptSnapshotInput {
 
 pub fn merge_prompt_snapshots(
     prompts: &[PromptSnapshotInput],
-    mut on_remap: Option<&mut dyn FnMut(usize, &MergeRemaps)>,
+    on_remap: Option<&mut dyn FnMut(usize, &MergeRemaps)>,
 ) -> Option<ComposerDocumentSnapshot> {
     if !prompts.iter().any(|prompt| prompt.snapshot.is_some()) {
         return None;

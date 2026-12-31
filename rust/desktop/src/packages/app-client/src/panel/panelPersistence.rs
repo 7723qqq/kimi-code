@@ -131,10 +131,34 @@ impl PanelStorage for MemoryPanelStorage {
     }
 }
 
+#[cfg(test)]
 static DEFAULT_STORAGE: LazyLock<MemoryPanelStorage> = LazyLock::new(MemoryPanelStorage::new);
 
+#[derive(Clone)]
+pub struct DesktopPanelStorage(crate::packages::app_core::src::lib::safe_storage::DesktopStringStorage);
+
+impl DesktopPanelStorage {
+    pub fn new(storage: crate::packages::app_core::src::lib::safe_storage::DesktopStringStorage) -> Self { Self(storage) }
+    fn entries(&self) -> Vec<(String, String)> {
+        match self.0.entries() { Ok(entries) => entries, Err(error) => { self.0.record_error(error); Vec::new() } }
+    }
+}
+
+impl PanelStorage for DesktopPanelStorage {
+    fn length(&self) -> usize { self.entries().len() }
+    fn key(&self, index: usize) -> Option<String> { self.entries().get(index).map(|(key, _)| key.clone()) }
+    fn get_item(&self, key: &str) -> Option<String> {
+        match self.0.get_string(key) { Ok(value) => value, Err(error) => { self.0.record_error(error); None } }
+    }
+    fn set_item(&mut self, key: &str, value: &str) -> Result<(), String> { self.0.set_string(key, Some(value)) }
+    fn remove_item(&mut self, key: &str) { if let Err(error) = self.0.set_string(key, None) { self.0.record_error(error); } }
+}
+
 pub fn default_panel_storage() -> Option<Box<dyn PanelStorage>> {
-    Some(Box::new(DEFAULT_STORAGE.clone()))
+    #[cfg(test)]
+    { Some(Box::new(DEFAULT_STORAGE.clone())) }
+    #[cfg(not(test))]
+    { Some(Box::new(DesktopPanelStorage::new(crate::packages::app_core::src::lib::safe_storage::DesktopStringStorage::shared()))) }
 }
 
 #[cfg(test)]

@@ -603,6 +603,46 @@ pub fn start_browser_bridge(req_tx: Sender<BridgeReq>) {
                             ),
                         }
                     }
+                    "/takeover-refusal" => {
+                        let input = body_val.get("input").cloned().unwrap_or(Value::Null);
+                        let session_id = body_val.get("sessionId").and_then(Value::as_str);
+                        let run = body_val.get("run").and_then(|v| {
+                            let agent_id = v.get("agentId").and_then(Value::as_str)?;
+                            let generation = v.get("generation").and_then(Value::as_u64)?;
+                            let turn_id = v.get("turnId").and_then(Value::as_u64)?;
+                            Some(crate::apps::desktop::src::shared::browser_run::BrowserSubagentRun {
+                                agent_id: agent_id.to_string(),
+                                generation,
+                                turn_id,
+                            })
+                        });
+                        let result = match session_id {
+                            Some(sid)
+                                if crate::apps::desktop::src::main::browser::browser_control_ownership::browser_control_ownership()
+                                    .is_taken_over(sid, run.as_ref()) =>
+                            {
+                                let err = crate::apps::desktop::src::main::browser::browser_control_ownership::browser_user_takeover_error();
+                                let operation = input
+                                    .get("operation")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("unknown");
+                                json!({
+                                    "protocol": input
+                                        .get("protocol")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("kimi.browser/1.0.0"),
+                                    "operation": operation,
+                                    "ok": false,
+                                    "error": {
+                                        "code": err.code.as_str(),
+                                        "message": err.message,
+                                    },
+                                })
+                            }
+                            _ => Value::Null,
+                        };
+                        respond(200, &json!({ "result": result }), &mut stream)
+                    }
                     "/dialogs/forget" | "/restore-subagent-runs" | "/revoke-subagent-run"
                     | "/track" => {
                         respond(200, &json!({ "ok": true }), &mut stream)

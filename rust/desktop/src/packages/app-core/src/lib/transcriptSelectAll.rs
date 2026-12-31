@@ -9,6 +9,18 @@ pub struct SelectAllKeyEventLike {
     pub default_prevented: bool,
 }
 
+fn closest_region(in_region: bool) -> bool {
+    in_region
+}
+
+fn is_editable_target(tag: &str, content_editable: bool) -> bool {
+    content_editable || matches!(tag.to_ascii_lowercase().as_str(), "input" | "textarea" | "select")
+}
+
+fn select_contents_of(text: &str) -> (usize, usize) {
+    (0, text.encode_utf16().count())
+}
+
 pub fn is_select_all_key_event(event: &SelectAllKeyEventLike, apple: bool) -> bool {
     let select_all_modifier = if apple {
         event.meta_key && !event.ctrl_key

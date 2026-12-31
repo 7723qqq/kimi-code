@@ -66,8 +66,11 @@ impl Desktop {
     }
 
     pub fn term_resize(&mut self, cols: u16, rows: u16) {
-        let cols = cols.clamp(1, 500);
-        let rows = rows.clamp(1, 500);
+        use crate::apps::desktop::src::main::terminal::manager::{
+            clamp_dimension, DEFAULT_COLS, DEFAULT_ROWS,
+        };
+        let cols = clamp_dimension(Some(cols as f64), DEFAULT_COLS);
+        let rows = clamp_dimension(Some(rows as f64), DEFAULT_ROWS);
         if (cols, rows) == self.term_dims {
             return;
         }
@@ -193,7 +196,7 @@ impl Desktop {
     }
 
     pub fn term_new_tab(&mut self, cx: &mut Context<Self>) {
-        const MAX_TERMINALS: usize = 32;
+        use crate::apps::desktop::src::main::terminal::manager::MAX_TERMINALS;
         let total = self.term_tabs.len()
             + self
                 .term_buckets
@@ -201,7 +204,7 @@ impl Desktop {
                 .map(|(tabs, _, _)| tabs.len())
                 .sum::<usize>();
         if total >= MAX_TERMINALS {
-            self.status = "终端数量已达上限（32）".to_string();
+            self.status = format!("终端数量已达上限（{MAX_TERMINALS}）");
             cx.notify();
             return;
         }
@@ -406,7 +409,7 @@ impl Desktop {
     }
 
     pub fn term_new_ssh_tab(&mut self, target: TermSshTarget, cx: &mut Context<Self>) {
-        const MAX_TERMINALS: usize = 32;
+        use crate::apps::desktop::src::main::terminal::manager::MAX_TERMINALS;
         let total = self.term_tabs.len()
             + self
                 .term_buckets
@@ -414,7 +417,7 @@ impl Desktop {
                 .map(|(tabs, _, _)| tabs.len())
                 .sum::<usize>();
         if total >= MAX_TERMINALS {
-            self.status = "终端数量已达上限（32）".to_string();
+            self.status = format!("终端数量已达上限（{MAX_TERMINALS}）");
             cx.notify();
             return;
         }
@@ -754,7 +757,10 @@ impl Desktop {
     }
 
     pub fn terminal_bottom_open(&self) -> bool {
-        self.panel_open && self.panel_page == PanelPage::Terminal && !self.panel_expanded
+        !self.terminal_dock_right
+            && self.panel_open
+            && self.panel_page == PanelPage::Terminal
+            && !self.panel_expanded
     }
 
     pub fn terminal_height_max(&self, vh: f32) -> f32 {
@@ -786,10 +792,11 @@ impl Desktop {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_1()
-                .px(px(8.))
-                .py(px(4.))
-                .border_b(px(0.5))
+                .gap(px(4.))
+                .h(px(36.))
+                .px(px(10.))
+                .bg(th.sidebar_bg)
+                .border_b(px(1.))
                 .border_color(th.line);
             for tid in self.term_tabs.clone() {
                 let active = tid == self.term_active_tab_id;
@@ -815,7 +822,7 @@ impl Desktop {
                 let icon_color = if exited && !active {
                     th.faint
                 } else if active {
-                    th.text
+                    th.text_strong
                 } else {
                     th.muted
                 };
@@ -835,9 +842,14 @@ impl Desktop {
                         .gap_1()
                         .px(px(8.))
                         .py(px(3.))
-                        .rounded(px(6.))
+                        .rounded(px(7.))
                         .cursor_pointer()
-                        .when(active, |d| d.bg(th.selected_soft))
+                        .when(active, |d| {
+                            d.bg(th.bg)
+                                .border(px(1.))
+                                .border_color(th.line)
+                        })
+                        .when(!active, |d| d.hover(|d| d.bg(th.hover)))
                         .child(
                             div()
                                 .flex_none()
@@ -850,7 +862,12 @@ impl Desktop {
                                 .max_w(px(160.))
                                 .truncate()
                                 .text_size(px(11.))
-                                .text_color(if active { th.text } else { icon_color })
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(if active { th.text_strong } else { icon_color })
                                 .child(label),
                         )
                         .child(
@@ -858,10 +875,10 @@ impl Desktop {
                                 .id(("terminal-tab-close", tid as usize))
                                 .flex_none()
                                 .px(px(2.))
-                                .rounded(px(4.))
+                                .rounded(px(6.))
                                 .text_size(px(11.))
                                 .text_color(th.muted)
-                                .hover(|d| d.bg(th.hover).text_color(th.text))
+                                .hover(|d| d.bg(th.hover).text_color(th.text_strong))
                                 .child("×")
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -891,11 +908,13 @@ impl Desktop {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.))
+                    .rounded(px(7.))
+                    .border(px(1.))
+                    .border_color(th.line)
                     .cursor_pointer()
                     .text_size(px(14.))
                     .text_color(th.muted)
-                    .hover(|d| d.bg(th.hover))
+                    .hover(|d| d.bg(th.hover).border_color(th.line_strong).text_color(th.text_strong))
                     .child("+")
                     .on_mouse_down(
                         MouseButton::Left,
@@ -905,6 +924,61 @@ impl Desktop {
                     ),
             );
             tabs_row = tabs_row.child(div().flex_1());
+            if self.term_exited.is_none() && !self.term_tabs.is_empty() {
+                tabs_row = tabs_row.child(
+                    div()
+                        .id("terminal-clear")
+                        .h(px(24.))
+                        .px(px(7.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.))
+                        .border(px(1.))
+                        .border_color(th.line)
+                        .cursor_pointer()
+                        .text_size(px(11.))
+                        .text_color(th.muted)
+                        .hover(|d| d.bg(th.hover).border_color(th.line_strong).text_color(th.text_strong))
+                        .child("清空")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _ev, _w, cx| {
+                                this.write_terminal(b"\x0c");
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+            if !self.panel_expanded {
+                let dock_label = if self.terminal_dock_right { "底部" } else { "右侧" };
+                tabs_row = tabs_row.child(
+                    div()
+                        .id("terminal-dock-toggle")
+                        .h(px(24.))
+                        .px(px(7.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.))
+                        .border(px(1.))
+                        .border_color(th.line)
+                        .cursor_pointer()
+                        .text_size(px(11.))
+                        .text_color(th.muted)
+                        .hover(|d| d.bg(th.hover).border_color(th.line_strong).text_color(th.text_strong))
+                        .child(dock_label)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _ev, _w, cx| {
+                                this.terminal_dock_right = !this.terminal_dock_right;
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
             if self.term_exited.is_some() {
                 tabs_row = tabs_row.child(
                     div()
@@ -915,11 +989,13 @@ impl Desktop {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(6.))
+                        .rounded(px(7.))
+                        .border(px(1.))
+                        .border_color(th.line)
                         .cursor_pointer()
                         .text_size(px(13.))
                         .text_color(th.muted)
-                        .hover(|d| d.bg(th.hover).text_color(th.text))
+                        .hover(|d| d.bg(th.hover).border_color(th.line_strong).text_color(th.text_strong))
                         .child("↩")
                         .on_mouse_down(
                             MouseButton::Left,
@@ -941,11 +1017,13 @@ impl Desktop {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.))
+                    .rounded(px(7.))
+                    .border(px(1.))
+                    .border_color(th.line)
                     .cursor_pointer()
                     .text_size(px(13.))
                     .text_color(th.muted)
-                    .hover(|d| d.bg(th.hover).text_color(th.text))
+                    .hover(|d| d.bg(th.hover).border_color(th.line_strong).text_color(th.text_strong))
                     .child("⌄")
                     .on_mouse_down(
                         MouseButton::Left,
@@ -971,9 +1049,9 @@ impl Desktop {
                     .gap_2()
                     .px(px(10.))
                     .py(px(6.))
-                    .rounded(px(8.))
-                    .border(px(0.5))
-                    .border_color(th.danger)
+                    .rounded(px(12.))
+                    .border(px(1.))
+                    .border_color(th.danger_bd)
                     .bg(th.danger_soft)
                     .child(
                         div()
@@ -989,10 +1067,11 @@ impl Desktop {
                             .flex_none()
                             .px(px(10.))
                             .py(px(4.))
-                            .rounded(px(6.))
+                            .rounded(px(7.))
                             .cursor_pointer()
                             .text_size(px(12.))
                             .text_color(th.danger)
+                            .hover(|d| d.bg(th.hover))
                             .child(confirm_label)
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -1008,10 +1087,11 @@ impl Desktop {
                             .flex_none()
                             .px(px(10.))
                             .py(px(4.))
-                            .rounded(px(6.))
+                            .rounded(px(7.))
                             .cursor_pointer()
                             .text_size(px(12.))
                             .text_color(th.muted)
+                            .hover(|d| d.bg(th.hover))
                             .child(cancel_label)
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -1048,15 +1128,11 @@ impl Desktop {
             );
         } else if self.term_lines.is_empty() && self.term_grid.is_none() && self.term_exited.is_none() {
             col = col.child(
-                div()
-                    .h(px(row_h))
-                    .flex_none()
-                    .text_size(px(tsize))
-                    .line_height(px(row_h))
-                    .font_family(tfont.clone())
-                    .text_color(th.muted)
-                    .whitespace_nowrap()
-                    .child(self.tr_text("终端启动中…")),
+                super::PanelTermTab::panel_term_tab_el(&super::PanelTermTab::Props {
+                    ptyId: self.term_pid.map(|p| p.to_string()),
+                    error: Some(self.tr_text("终端启动中…")),
+                    active: true,
+                }),
             );
         }
         if let Some(exit_text) = &self.term_exited {
@@ -1142,6 +1218,44 @@ impl Desktop {
             }
             col = col.child(r);
         }
+        let term_view_el = {
+            let line_strings: Vec<String> = self
+                .term_lines
+                .iter()
+                .map(|r| r.runs.iter().map(|run| run.text.as_str()).collect::<String>())
+                .collect();
+            let tv_state = super::TerminalView::TerminalViewState {
+                props: super::TerminalView::Props {
+                    tabId: self.term_active_tab_id.to_string(),
+                    active: true,
+                    panelHost: true,
+                },
+                locale: self.locale(),
+                families: vec![tfont.clone()],
+                size_override: Some(tsize as f64),
+                token_size: tsize as f64,
+                is_dark: self.term_is_dark(),
+                screen_reader: crate::apps::desktop::src::renderer::composables::useTerminalScreenReader::terminal_screen_reader_value(),
+                menu_focus: super::TerminalView::MenuFocusSync::default(),
+                mounted: true,
+                unmounted: false,
+                host_present: true,
+                term_bound: self.term_grid.is_some(),
+                unmounted_released: false,
+                resize_deadline: None,
+                resize_timer_pending: false,
+                menu_focus_set_by_us: false,
+                quote_dismissed: false,
+                events: Vec::new(),
+            };
+            super::TerminalView::terminal_view_el(&tv_state, &line_strings)
+        };
+        let drop_zone_el = super::TerminalDropZone::terminal_drop_zone_el(
+            &super::TerminalDropZone::TerminalDropZoneState {
+                revealed: false,
+                over: false,
+            },
+        );
         div()
             .id("terminal-page")
             .flex_1()
@@ -1170,6 +1284,230 @@ impl Desktop {
                 }),
             )
             .child(col)
+            .when(self.term_lines.is_empty(), |d| d.child(term_view_el))
+            .child(drop_zone_el)
             .into_any_element()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TerminalPanelTabItem {
+    pub id: String,
+    pub shell: String,
+    pub binary: Option<String>,
+    pub status: String,
+    pub cwd: String,
+}
+
+pub trait TerminalPanelHost {
+    fn approve_close(&mut self, _tab_ids: &[String]) -> bool {
+        true
+    }
+    fn close_tab(&mut self, _id: &str) {}
+    fn activate_tab(&mut self, _id: &str) {}
+    fn focus_view(&mut self, _id: &str) {}
+    fn focus_tab_el(&mut self, _id: &str) {}
+    fn move_tab(&mut self, _id: &str, _index: usize) {}
+    fn emit_move_to_panel(&mut self, _id: &str, _index: usize) {}
+    fn restart_tab(&mut self, _id: &str) {}
+    fn ensure_tab(&mut self, _cwd: Option<&str>) {}
+    fn new_tab(&mut self, _cwd: Option<&str>) -> Option<String> {
+        None
+    }
+    fn show_context_menu(&mut self, _id: &str, _x: f64, _y: f64, _keyboard: bool) {}
+    fn close_context_menu(&mut self) {}
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopTerminalPanelHost {
+    pub active_tab: Option<String>,
+    pub focused_view: Option<String>,
+    pub closed_tabs: Vec<String>,
+    pub context_menu_open: bool,
+}
+
+impl TerminalPanelHost for DesktopTerminalPanelHost {
+    fn close_tab(&mut self, id: &str) {
+        self.closed_tabs.push(id.to_string());
+    }
+    fn activate_tab(&mut self, id: &str) {
+        self.active_tab = Some(id.to_string());
+    }
+    fn focus_view(&mut self, id: &str) {
+        self.focused_view = Some(id.to_string());
+    }
+    fn show_context_menu(&mut self, _id: &str, _x: f64, _y: f64, _keyboard: bool) {
+        self.context_menu_open = true;
+    }
+    fn close_context_menu(&mut self) {
+        self.context_menu_open = false;
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TerminalPanelController {
+    pub tabs: Vec<TerminalPanelTabItem>,
+    pub active_tab_id: Option<String>,
+    pub cwd: Option<String>,
+    pub waiting_first_tab_focus: bool,
+    pub tab_refs: std::collections::HashSet<String>,
+    pub view_refs: std::collections::HashSet<String>,
+    pub drag_just_consumed: bool,
+}
+
+impl TerminalPanelController {
+    pub fn new(cwd: Option<String>) -> Self {
+        Self { cwd, ..Default::default() }
+    }
+
+    pub fn close_tab(&mut self, host: &mut dyn TerminalPanelHost, tab: &TerminalPanelTabItem) {
+        self.close_tabs(host, std::slice::from_ref(tab));
+    }
+
+    pub fn close_tabs(&mut self, host: &mut dyn TerminalPanelHost, tabs: &[TerminalPanelTabItem]) {
+        if tabs.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = tabs.iter().map(|t| t.id.clone()).collect();
+        if !host.approve_close(&ids) {
+            return;
+        }
+        for id in &ids {
+            host.close_tab(id);
+            self.tabs.retain(|t| &t.id != id);
+        }
+        if let Some(active) = self.active_tab_id.clone() {
+            if self.tabs.iter().any(|t| t.id == active) {
+                self.activate_and_focus(host, &active);
+            } else if let Some(first) = self.tabs.first().map(|t| t.id.clone()) {
+                self.activate_and_focus(host, &first);
+            } else {
+                self.active_tab_id = None;
+            }
+        }
+    }
+
+    pub fn new_tab(&mut self, host: &mut dyn TerminalPanelHost) {
+        if self.tabs.is_empty() {
+            host.ensure_tab(self.cwd.as_deref());
+            self.focus_first_tab_when_landed(host);
+            return;
+        }
+        if let Some(id) = host.new_tab(self.cwd.as_deref()) {
+            self.activate_and_focus(host, &id);
+        }
+    }
+
+    pub fn focus_first_tab_when_landed(&mut self, host: &mut dyn TerminalPanelHost) {
+        self.waiting_first_tab_focus = true;
+        if let Some(first) = self.tabs.first().map(|t| t.id.clone()) {
+            self.waiting_first_tab_focus = false;
+            self.activate_and_focus(host, &first);
+        }
+    }
+
+    pub fn restart_active(&self, host: &mut dyn TerminalPanelHost) {
+        if let Some(id) = self.active_tab_id.as_deref() {
+            host.restart_tab(id);
+        }
+    }
+
+    pub fn select_context_action(&mut self, host: &mut dyn TerminalPanelHost, action: &str, id: &str) {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        match action {
+            "move" => host.emit_move_to_panel(id, usize::MAX),
+            "close" => {
+                let target = self.tabs[idx].clone();
+                self.close_tab(host, &target);
+            }
+            "close-others" => {
+                let others: Vec<TerminalPanelTabItem> = self.tabs.iter().filter(|t| t.id != id).cloned().collect();
+                self.close_tabs(host, &others);
+            }
+            "close-right" => {
+                let right: Vec<TerminalPanelTabItem> = self.tabs[idx + 1..].to_vec();
+                self.close_tabs(host, &right);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn open_context_menu(&self, host: &mut dyn TerminalPanelHost, id: &str, x: f64, y: f64, keyboard: bool) {
+        host.show_context_menu(id, x, y, keyboard);
+    }
+
+    pub fn activate_from_click(&mut self, host: &mut dyn TerminalPanelHost, id: &str) {
+        if self.drag_just_consumed {
+            self.drag_just_consumed = false;
+            return;
+        }
+        self.activate_and_focus(host, id);
+    }
+
+    pub fn views_in_stable_order(tabs: &[TerminalPanelTabItem]) -> Vec<TerminalPanelTabItem> {
+        let mut sorted = tabs.to_vec();
+        sorted.sort_by(|a, b| a.id.cmp(&b.id));
+        sorted
+    }
+
+    pub fn set_tab_ref(&mut self, id: &str, mounted: bool) {
+        if mounted {
+            self.tab_refs.insert(id.to_string());
+        } else {
+            self.tab_refs.remove(id);
+        }
+    }
+
+    pub fn set_view_ref(&mut self, id: &str, mounted: bool) {
+        if mounted {
+            self.view_refs.insert(id.to_string());
+        } else {
+            self.view_refs.remove(id);
+        }
+    }
+
+    pub fn activate_and_focus(&mut self, host: &mut dyn TerminalPanelHost, id: &str) {
+        self.active_tab_id = Some(id.to_string());
+        host.activate_tab(id);
+        host.focus_view(id);
+    }
+
+    pub fn on_tab_keydown(&mut self, host: &mut dyn TerminalPanelHost, index: usize, key: &str, alt: bool, shift: bool, is_composing: bool) -> bool {
+        if is_composing || index >= self.tabs.len() {
+            return false;
+        }
+        if alt && matches!(key, "ArrowLeft" | "ArrowRight") {
+            let tab_id = self.tabs[index].id.clone();
+            let target = if key == "ArrowLeft" {
+                index.saturating_sub(1)
+            } else {
+                (index + 1).min(self.tabs.len() - 1)
+            };
+            host.move_tab(&tab_id, target);
+            host.focus_tab_el(&tab_id);
+            return true;
+        }
+        if key == "ContextMenu" || (shift && key == "F10") {
+            let tab_id = self.tabs[index].id.clone();
+            self.open_context_menu(host, &tab_id, 0.0, 0.0, true);
+            return true;
+        }
+        let target = match key {
+            "ArrowLeft" => index.saturating_sub(1),
+            "ArrowRight" => (index + 1).min(self.tabs.len() - 1),
+            "Home" => 0,
+            "End" => self.tabs.len() - 1,
+            _ => return false,
+        };
+        if target == index {
+            return false;
+        }
+        let next_id = self.tabs[target].id.clone();
+        self.active_tab_id = Some(next_id.clone());
+        host.activate_tab(&next_id);
+        host.focus_tab_el(&next_id);
+        true
     }
 }

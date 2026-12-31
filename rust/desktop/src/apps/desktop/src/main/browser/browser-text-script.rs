@@ -58,6 +58,30 @@ pub trait BrowserTextDom {
     fn viewport(&self) -> Rect;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserTextDom {
+    pub viewport_rect: Rect,
+}
+
+impl BrowserTextDom for DesktopBrowserTextDom {
+    type Node = usize;
+    fn body(&self) -> Option<Self::Node> { None }
+    fn lookup_element(&self, _snapshot_id: &str, _ref_id: &str, _probe: bool) -> Option<Self::Node> { None }
+    fn is_connected(&self, _node: Self::Node) -> bool { false }
+    fn node_id(&self, node: Self::Node) -> usize { node }
+    fn parent_of(&self, _node: Self::Node) -> Option<Self::Node> { None }
+    fn assigned_slot(&self, _node: Self::Node) -> Option<Self::Node> { None }
+    fn root_host(&self, _node: Self::Node) -> Option<Self::Node> { None }
+    fn node(&self, _node: Self::Node) -> TextNode { TextNode::Text(String::new()) }
+    fn attribute(&self, _node: Self::Node, _name: &str) -> Option<String> { None }
+    fn is_style_skipped(&self, _node: Self::Node) -> bool { false }
+    fn children(&self, _node: Self::Node) -> Vec<Self::Node> { Vec::new() }
+    fn assigned_nodes(&self, _node: Self::Node) -> Vec<Self::Node> { Vec::new() }
+    fn has_layout_rects(&self, _node: Self::Node) -> bool { false }
+    fn rect(&self, _node: Self::Node) -> Rect { Rect::default() }
+    fn viewport(&self) -> Rect { self.viewport_rect }
+}
+
 fn is_sensitive_autocomplete(value: &str) -> bool {
     value.to_lowercase().split_whitespace().any(|token| matches!(token, "current-password" | "new-password" | "one-time-code" | "cc-number" | "cc-csc"))
 }

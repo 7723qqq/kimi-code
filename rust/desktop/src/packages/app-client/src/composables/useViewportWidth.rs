@@ -28,6 +28,14 @@ impl ViewportWidthState {
         self.width = inner_width;
     }
 
+    fn start_listening(&mut self) {
+        self.listening = true;
+    }
+
+    fn stop_listening(&mut self) {
+        self.listening = false;
+    }
+
     pub fn subscribe(&mut self) {
         self.subscribers += 1;
         if !self.listening {
@@ -47,6 +55,10 @@ impl ViewportWidthState {
     pub fn is_listening(&self) -> bool {
         self.listening
     }
+}
+
+pub fn use_viewport_width(initial: f64) -> ViewportWidthState {
+    ViewportWidthState::new(initial)
 }
 
 #[cfg(test)]

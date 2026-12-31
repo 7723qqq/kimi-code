@@ -11,6 +11,16 @@ pub enum BrowserSiteAutoplay {
     Block,
 }
 
+impl BrowserSiteAutoplay {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Allow => "allow",
+            Self::Block => "block",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserAutoplayPolicy {
     DocumentUserActivationRequired,

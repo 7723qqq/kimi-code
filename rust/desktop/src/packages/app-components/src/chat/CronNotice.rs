@@ -43,3 +43,21 @@ impl Desktop {
         cx.notify();
     }
 }
+
+pub fn cron_notice_el(label: &str, schedule: &str, th: Theme) -> Div {
+    div()
+        .rounded(px(8.))
+        .border(px(1.))
+        .border_color(th.line)
+        .bg(th.surface)
+        .px(px(10.))
+        .py(px(6.))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .text_size(px(12.))
+        .child(div().text_color(th.text).child(label.to_string()))
+        .child(div().text_size(px(11.)).text_color(th.faint).child(schedule.to_string()))
+}

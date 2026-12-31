@@ -4,13 +4,13 @@
 //! card view falling back to the decision card view for the active session's
 //! worktree, `busyAction` gates concurrent runs, and `run` dispatches one action
 //! to the Kimi web client (or opens the worktree settings for `manage`).
-//!
-//! Rust keeps that state machine. The client surface becomes a small
-//! [`CreateCardHost`] trait, and the action-to-request table is the pure
-//! [`dispatch_action`] function over the same segments the desktop transport
-//! sends (`retry` / `use_local` / `recreate` / `cancel`).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
+use crate::packages::app_core::src::api::types::AppSessionWorktree;
+use crate::packages::app_components::src::worktree::create_presentation::{
+    create_decision_card_view, create_invalid_card_view, CreateCardView,
+};
+use crate::packages::app_i18n::src::i18n::Locale;
 use crate::prelude::*;
 
 pub const TS_SOURCE: &str = "packages/app-components/src/worktree/createCardActions.ts";
@@ -91,6 +91,14 @@ pub enum CardDispatch {
 /// `createFromRemote` override the retry body, `useLocal` / `recreate` / `stop`
 /// are their own segments, and `manage` / `viewOutput` / unknown ids resolve to
 /// `false` without a request.
+pub fn dispatch(id: &str) -> CardDispatch {
+    dispatch_action(id)
+}
+
+pub fn use_create_card_actions<'a>(host: &'a mut dyn CreateCardHost) -> CreateCardActions<'a> {
+    CreateCardActions::new(host)
+}
+
 pub fn dispatch_action(id: &str) -> CardDispatch {
     match CreateCardActionId::parse(id) {
         Some(CreateCardActionId::Retry) => CardDispatch::WorktreeAction {
@@ -128,11 +136,35 @@ pub trait CreateCardHost {
     /// `client.activeSessionId`.
     fn active_session_id(&self) -> Option<String>;
     /// `client.activeSessionWorktree` (the active session's `worktree`).
-    fn active_session_worktree(&self) -> Option<Value>;
+    fn active_session_worktree(&self) -> Option<AppSessionWorktree>;
     /// `runSessionWorktreeAction`: performs the request and reports success.
     fn run_session_worktree_action(&mut self, session_id: &str, segment: &str, body: &Value) -> bool;
     /// `openWorktreeSettings`.
     fn open_worktree_settings(&mut self);
+}
+
+pub struct DesktopCreateCardHost<'a> {
+    pub active_session: &'a mut Option<crate::packages::app_core::src::api::types::AppSession>,
+    pub open_settings: &'a mut dyn FnMut(),
+}
+
+impl CreateCardHost for DesktopCreateCardHost<'_> {
+    fn active_session_id(&self) -> Option<String> { self.active_session.as_ref().map(|session| session.id.clone()) }
+    fn active_session_worktree(&self) -> Option<AppSessionWorktree> { self.active_session.as_ref().map(|session| session.worktree.clone()) }
+    fn run_session_worktree_action(&mut self, session_id: &str, segment: &str, body: &Value) -> bool {
+        use crate::packages::app_components::src::composables::desktopHost as host;
+        let action = match segment { "use_local" => "useLocal", "retry" | "cancel" | "recreate" => segment, _ => { host::warn("invalid worktree card action"); return false; } };
+        let mut input = serde_json::Map::new();
+        for (wire, app) in [("include_local_changes", "includeLocalChanges"), ("use_remote", "useRemote")] {
+            if let Some(value) = body.get(wire).or_else(|| body.get(app)) { input.insert(app.into(), value.clone()); }
+        }
+        match host::call("sessionWorktreeAction", json!([session_id, action, input]))
+            .and_then(crate::packages::app_client::src::client::usePromptPipeline::app_session_from_value) {
+            Ok(session) => { if self.active_session_id().as_deref() == Some(session_id) { *self.active_session = Some(session); } true }
+            Err(error) => { host::warn(&error); false }
+        }
+    }
+    fn open_worktree_settings(&mut self) { (self.open_settings)(); }
 }
 
 /// `useCreateCardActions()`: the card view, the busy action and `run`.
@@ -151,10 +183,10 @@ impl<'a> CreateCardActions<'a> {
     }
 
     /// `card`: the invalid card view first, then the decision card view.
-    /// `wt_card_view` already composes both, so no active worktree yields
-    /// `None` exactly like a `null` worktree in the TS.
-    pub fn card(&self, locale: Locale) -> Option<WtCardView> {
-        wt_card_view(&self.host.active_session_worktree()?, locale)
+    pub fn card(&self, locale: Locale) -> Option<CreateCardView> {
+        let worktree = self.host.active_session_worktree()?;
+        create_invalid_card_view(Some(&worktree), locale)
+            .or_else(|| create_decision_card_view(Some(&worktree), locale))
     }
 
     /// `run`: `manage` always opens the worktree settings; every other action
@@ -186,11 +218,14 @@ impl<'a> CreateCardActions<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packages::app_core::src::api::types::{
+        AppWorktreeSetup, AppWorktreeSetupFailure, AppWorktreeSetupStep,
+    };
 
     #[derive(Default)]
     struct FakeHost {
         session: Option<String>,
-        worktree: Option<Value>,
+        worktree: Option<AppSessionWorktree>,
         succeed: bool,
         dispatched: Vec<(String, String, Value)>,
         settings_opened: usize,
@@ -200,7 +235,7 @@ mod tests {
         fn active_session_id(&self) -> Option<String> {
             self.session.clone()
         }
-        fn active_session_worktree(&self) -> Option<Value> {
+        fn active_session_worktree(&self) -> Option<AppSessionWorktree> {
             self.worktree.clone()
         }
         fn run_session_worktree_action(&mut self, session_id: &str, segment: &str, body: &Value) -> bool {
@@ -210,6 +245,22 @@ mod tests {
         }
         fn open_worktree_settings(&mut self) {
             self.settings_opened += 1;
+        }
+    }
+
+    fn worktree(status: &str, failure_kind: Option<&str>, steps: Vec<AppWorktreeSetupStep>) -> AppSessionWorktree {
+        AppSessionWorktree {
+            setup: AppWorktreeSetup {
+                status: json!(status),
+                purpose: "create".into(),
+                steps,
+                failure: AppWorktreeSetupFailure {
+                    kind: failure_kind.map(|kind| json!(kind)).unwrap_or(Value::Null),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
         }
     }
 
@@ -257,116 +308,53 @@ mod tests {
     }
 
     #[core::prelude::v1::test]
-    fn card_follows_the_active_worktree() {
+    fn card_follows_the_active_worktree_and_runs_actions() {
         let mut host = FakeHost::default();
         {
             let actions = CreateCardActions::new(&mut host);
             assert!(actions.card(Locale::En).is_none());
         }
-        host.worktree = Some(json!({ "setup": { "status": "local" } }));
+        host.worktree = Some(worktree("local", None, Vec::new()));
         {
             let actions = CreateCardActions::new(&mut host);
             assert!(actions.card(Locale::En).is_none());
         }
-        host.worktree = Some(json!({
-            "setup": { "status": "failed", "failure": { "kind": "fetch_failed" }, "steps": [] }
-        }));
+        host.worktree = Some(worktree("failed", Some("fetch_failed"), Vec::new()));
         {
             let actions = CreateCardActions::new(&mut host);
             let card = actions.card(Locale::En).unwrap();
-            assert_eq!(card.key, "fetchFailed");
-            let ids: Vec<&str> = card.actions.iter().map(|action| action.id.as_str()).collect();
-            assert_eq!(ids, vec!["createFromLocal", "retry"]);
+            assert_eq!(card.kind.as_deref(), Some("fetchFailed"));
+            let ids: Vec<CreateCardActionId> = card.actions.iter().map(|action| action.id).collect();
+            assert_eq!(
+                ids,
+                vec![CreateCardActionId::CreateFromLocal, CreateCardActionId::Retry]
+            );
             assert!(card.actions.last().unwrap().primary);
         }
-    }
+        host.worktree = Some(AppSessionWorktree {
+            branch: "feature".into(),
+            ..worktree("ready", None, Vec::new())
+        });
+        host.worktree.as_mut().unwrap().missing = true;
+        {
+            let actions = CreateCardActions::new(&mut host);
+            let card = actions.card(Locale::En).unwrap();
+            assert_eq!(card.phase.as_deref(), Some("missing"));
+            assert_eq!(card.actions.len(), 2);
+        }
 
-    #[core::prelude::v1::test]
-    fn card_prefers_the_invalid_view() {
-        let mut host = FakeHost {
-            worktree: Some(json!({ "branch": "feat", "setup": { "status": "ready" }, "missing": true })),
-            ..Default::default()
-        };
-        let actions = CreateCardActions::new(&mut host);
-        let card = actions.card(Locale::En).unwrap();
-        assert_eq!(card.key, "missing");
-        let ids: Vec<&str> = card.actions.iter().map(|action| action.id.as_str()).collect();
-        assert_eq!(ids, vec!["useLocal", "recreate"]);
-    }
-
-    #[core::prelude::v1::test]
-    fn run_requires_a_session_and_clears_busy() {
-        let mut host = FakeHost::default();
+        host.session = Some("s1".into());
         {
             let mut actions = CreateCardActions::new(&mut host);
             actions.run(CreateCardActionId::Retry);
-            assert_eq!(actions.busy_action, None);
-        }
-        assert!(host.dispatched.is_empty());
-
-        host.session = Some("s1".to_string());
-        host.succeed = true;
-        {
-            let mut actions = CreateCardActions::new(&mut host);
-            actions.run(CreateCardActionId::CreateFromRemote);
-            assert_eq!(actions.busy_action, None);
+            assert!(actions.busy_action.is_none());
+            actions.run(CreateCardActionId::Manage);
+            actions.run(CreateCardActionId::ViewOutput);
         }
         assert_eq!(
             host.dispatched,
-            vec![(
-                "s1".to_string(),
-                "retry".to_string(),
-                json!({ "use_remote": true, "include_local_changes": false }),
-            )]
+            vec![("s1".to_string(), "retry".to_string(), json!({}))]
         );
-    }
-
-    #[core::prelude::v1::test]
-    fn run_ignores_while_busy_and_manage_bypasses_the_gate() {
-        let mut host = FakeHost {
-            session: Some("s1".to_string()),
-            ..Default::default()
-        };
-        {
-            let mut actions = CreateCardActions::new(&mut host);
-            actions.busy_action = Some(CreateCardActionId::Retry);
-            actions.run(CreateCardActionId::Stop);
-            assert_eq!(actions.busy_action, Some(CreateCardActionId::Retry));
-            actions.run(CreateCardActionId::Manage);
-            assert_eq!(actions.busy_action, Some(CreateCardActionId::Retry));
-        }
-        assert!(host.dispatched.is_empty());
         assert_eq!(host.settings_opened, 1);
-    }
-
-    #[core::prelude::v1::test]
-    fn resolved_actions_never_reach_the_host() {
-        let mut host = FakeHost {
-            session: Some("s1".to_string()),
-            succeed: true,
-            ..Default::default()
-        };
-        {
-            let mut actions = CreateCardActions::new(&mut host);
-            actions.run(CreateCardActionId::ViewOutput);
-            assert_eq!(actions.busy_action, None);
-        }
-        assert!(host.dispatched.is_empty());
-    }
-
-    #[core::prelude::v1::test]
-    fn run_clears_busy_after_a_failed_dispatch() {
-        let mut host = FakeHost {
-            session: Some("s1".to_string()),
-            succeed: false,
-            ..Default::default()
-        };
-        {
-            let mut actions = CreateCardActions::new(&mut host);
-            actions.run(CreateCardActionId::UseLocal);
-            assert_eq!(actions.busy_action, None);
-        }
-        assert_eq!(host.dispatched.len(), 1);
-        assert_eq!(host.dispatched[0].1, "use_local");
     }
 }

@@ -71,6 +71,10 @@ pub fn goal_visible_output(lines: &[String], kind: &str) -> Vec<String> {
     }
 }
 
+pub fn use_goal_tool_card(kind: &str, lines: &[String]) -> Vec<String> {
+    goal_visible_output(lines, kind)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

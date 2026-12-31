@@ -42,6 +42,10 @@ impl Default for AppViewportVarsWriter {
     }
 }
 
+pub fn create_app_viewport_vars_writer() -> AppViewportVarsWriter {
+    AppViewportVarsWriter::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

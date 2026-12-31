@@ -10,6 +10,30 @@ impl ViewportDismissRegistry {
         Self::default()
     }
 
+    fn install(&mut self) {
+        if self.installed {
+            return;
+        }
+        self.installed = true;
+    }
+
+    fn uninstall(&mut self) {
+        if !self.installed {
+            return;
+        }
+        self.installed = false;
+    }
+
+    pub fn notify(&self) -> usize {
+        self.notify_count()
+    }
+
+    pub fn subscribe_viewport_change(&mut self) -> u64 {
+        let id = self.subscribe();
+        self.install();
+        id
+    }
+
     pub fn subscribe(&mut self) -> u64 {
         self.next_id += 1;
         let id = self.next_id;

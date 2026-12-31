@@ -12,7 +12,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/host-client.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/host-client.ts";
 pub const TS_LINES: usize = 146;
 
 pub const TS_FUNCTIONS: &[&str] = &[
@@ -643,6 +643,34 @@ impl DesktopBrowserHostClient {
         Err(HostClientError::new(message))
     }
 
+    pub fn takeover_refusal(
+        &self,
+        input: &Value,
+        session_id: &str,
+        run: Option<&BrowserSubagentRun>,
+        signal: Option<Arc<BrowserAbortSignal>>,
+    ) -> Result<Option<Value>, HostClientError> {
+        let mut body = serde_json::Map::new();
+        body.insert("input".to_string(), input.clone());
+        body.insert("sessionId".to_string(), Value::String(session_id.to_string()));
+        if let Some(run) = run {
+            body.insert("run".to_string(), subagent_run_json(run));
+        }
+        let payload = self.inner.request(
+            "/takeover-refusal",
+            PendingInit {
+                method: "POST".to_string(),
+                body: Some(Value::Object(body).to_string()),
+                signal,
+            },
+            Some(self.inner.control_timeout_ms),
+        )?;
+        match payload.get("result") {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => Ok(Some(value.clone())),
+        }
+    }
+
     pub fn collect_dialogs(
         &self,
         session_id: &str,
@@ -769,6 +797,12 @@ pub fn create_desktop_browser_host_client(
         subagent_control,
         inner,
     }
+}
+
+/// `controlFrom(state, key)`: builds a reactive control handle backed by the
+/// shared client state and key.
+fn control_from(state: Arc<Mutex<HostClientState>>, key: ControlKey) -> Arc<HostAgentControl> {
+    HostAgentControl::new(state, key)
 }
 
 #[cfg(test)]

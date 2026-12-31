@@ -3,7 +3,7 @@
 use super::browser_autoplay::BrowserSiteAutoplay;
 use super::browser_sound::BrowserSiteSound;
 use reqwest::Url;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
 pub const BROWSER_SITE_PERMISSIONS: [&str; 9] = [
@@ -118,6 +118,59 @@ pub struct BrowserSiteRecord {
 pub struct BrowserSiteInfo {
     pub site: BrowserSiteRecord,
     pub cookie_count: u64,
+}
+
+impl BrowserSiteRecord {
+    pub fn to_value(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        out.insert("origin".into(), json!(self.origin));
+        out.insert("lastVisitedAt".into(), json!(self.last_visited_at));
+        let mut permissions = serde_json::Map::new();
+        for (permission, setting) in &self.permissions {
+            permissions.insert(permission.as_str().to_string(), json!(setting.as_str()));
+        }
+        out.insert("permissions".into(), Value::Object(permissions));
+        if let Some(autoplay) = self.autoplay {
+            out.insert("autoplay".into(), json!(autoplay.as_str()));
+        }
+        if let Some(sound) = self.sound {
+            out.insert("sound".into(), json!(sound.as_str()));
+        }
+        Value::Object(out)
+    }
+}
+
+impl BrowserSiteInfo {
+    pub fn to_value(&self) -> Value {
+        let mut out = match self.site.to_value() {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        out.insert("cookieCount".into(), json!(self.cookie_count));
+        Value::Object(out)
+    }
+}
+
+impl BrowserSitePermissionUpdate {
+    pub fn to_value(&self) -> Value {
+        json!({
+            "origin": self.origin,
+            "permission": self.permission.as_str(),
+            "setting": self.setting.as_str(),
+        })
+    }
+}
+
+impl BrowserSiteAutoplayUpdate {
+    pub fn to_value(&self) -> Value {
+        json!({ "origin": self.origin, "setting": self.setting.as_str() })
+    }
+}
+
+impl BrowserSiteSoundUpdate {
+    pub fn to_value(&self) -> Value {
+        json!({ "origin": self.origin, "setting": self.setting.as_str() })
+    }
 }
 
 fn parse_site_autoplay(value: &Value) -> Option<BrowserSiteAutoplay> {

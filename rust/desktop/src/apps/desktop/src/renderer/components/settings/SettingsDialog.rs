@@ -10,6 +10,119 @@ use crate::promptId;
 use crate::api::*;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use crate::packages::app_components::src::settings::secondary_model_settings::{
+    Props as SecondarySettingsProps, SecondaryModelSettingsState,
+};
+use crate::packages::app_components::src::settings::SecondaryModelPicker::{
+    SecondaryModelGroup, SecondaryModelOption, FOLLOW_ID, PROVIDER_PREFIX,
+};
+
+#[derive(Clone)]
+pub struct SecondarySettingsUi {
+    pub settings: SecondaryModelSettingsState,
+    pub active_key: String,
+    pub effort_for: Option<String>,
+    pub remove_pending: Option<String>,
+}
+
+impl SecondarySettingsUi {
+    pub fn new(config: Option<&Value>, models: &[Value], model_config: Option<&Value>, locale: Locale) -> Self {
+        let mut settings = SecondaryModelSettingsState::new(SecondarySettingsProps::default());
+        settings.locale = locale;
+        let mut state = Self { settings, active_key: FOLLOW_ID.to_string(), effort_for: None, remove_pending: None };
+        state.sync(config, models, model_config, locale);
+        state
+    }
+
+    pub fn sync(&mut self, config: Option<&Value>, models: &[Value], model_config: Option<&Value>, locale: Locale) {
+        let mut groups: Vec<SecondaryModelGroup> = Vec::new();
+        let mut info = std::collections::HashMap::new();
+        for raw in models {
+            let Some(model) = ModelInfo::from_api_value(raw) else { continue; };
+            if info.contains_key(&model.id) { continue; }
+            info.insert(model.id.clone(), crate::packages::app_components::src::composer::model_select_menu::composer_model_thinking_info(
+                &model, model_config.and_then(|config| config.get(&model.id)),
+            ));
+            let option = SecondaryModelOption { id: model.id, label: model.label };
+            if let Some(group) = groups.iter_mut().find(|group| group.provider == model.provider) {
+                group.options.push(option);
+            } else {
+                groups.push(SecondaryModelGroup { provider: model.provider, options: vec![option] });
+            }
+        }
+        self.settings.locale = locale;
+        self.settings.props = SecondarySettingsProps {
+            config: config.filter(|value| !value.is_null()).cloned(), groups, model_info_by_id: info,
+        };
+        self.settings.sync_from_config(config.filter(|value| !value.is_null()));
+    }
+
+    pub fn filtered_groups(&self, query: &str) -> Vec<SecondaryModelGroup> {
+        self.settings.picker_groups().into_iter().filter_map(|mut group| {
+            let provider = crate::packages::app_core::src::lib::model_display::provider_display_name(
+                &group.provider, &|key| t(self.settings.locale, key).to_string(), Some(&self.settings.providers),
+            );
+            group.options.retain(|option| crate::packages::app_components::src::settings::single_model_effort_picker::matches_filter(
+                &option.label, &option.id, &provider, query,
+            ));
+            (!group.options.is_empty() || query.trim().is_empty()).then_some(group)
+        }).collect()
+    }
+
+    pub fn option_keys(&self, query: &str) -> Vec<String> {
+        crate::packages::app_components::src::settings::SecondaryModelPicker::option_ids(&self.filtered_groups(query))
+    }
+
+    pub fn move_active(&mut self, query: &str, delta: isize) {
+        let keys = self.option_keys(query);
+        let current = keys.iter().position(|key| key == &self.active_key).unwrap_or(0);
+        self.active_key = keys[(current as isize + delta).rem_euclid(keys.len() as isize) as usize].clone();
+    }
+
+    pub fn activate(&mut self, key: &str) {
+        if key == FOLLOW_ID {
+            self.settings.on_toggle_follow();
+        } else if let Some(provider) = key.strip_prefix(PROVIDER_PREFIX) {
+            if self.settings.picker_groups().iter().any(|group| group.provider == provider) {
+                self.settings.on_toggle_provider(provider);
+            }
+        } else if self.settings.is_known_model(key) || self.settings.items.iter().any(|item| item.alias == key) {
+            self.settings.on_toggle_model(key);
+        }
+        self.settings.take_emitted_patches();
+        self.remove_pending = None;
+    }
+
+    pub fn close_picker(&mut self) -> bool {
+        if self.settings.is_empty_selection() { return false; }
+        self.settings.picker_open = false;
+        true
+    }
+
+    pub fn discard_empty(&mut self) {
+        self.settings.restore_committed_selection();
+        self.settings.picker_open = false;
+    }
+
+    pub fn set_effort(&mut self, alias: &str, effort: &str) {
+        let allowed = effort.is_empty() || self.settings.effort_options_for(alias).iter().any(|(value, _)| value == effort);
+        if allowed && self.settings.supports_thinking(alias) {
+            self.settings.on_effort_change(alias, effort);
+            self.settings.take_emitted_patches();
+            self.effort_for = None;
+        }
+    }
+
+    pub fn config_patch(&self) -> Option<Value> {
+        if self.settings.is_empty_selection() { return None; }
+        let next = self.settings.committed_config();
+        (self.settings.props.config != next).then(|| {
+            crate::packages::app_core::src::lib::secondary_model::to_secondary_model_config_patch(
+                self.settings.props.config.as_ref(), next.as_ref(),
+            )
+        })
+    }
+}
 
 impl Desktop {
 
@@ -41,6 +154,8 @@ impl Desktop {
     }
 
     pub fn managed_clear_workspace_state(&mut self) {
+        self.user_menu_submenu = false;
+        self.user_menu_usage.invalidate_usage();
         self.managed_workspaces = Vec::new();
         self.managed_workspaces_loaded = false;
         self.managed_workspaces_loading = false;
@@ -110,6 +225,9 @@ impl Desktop {
         if row.disabled || self.managed_switching_key.is_some() || row.current {
             return;
         }
+        self.user_menu_submenu = false;
+        self.settings_data.remove("account");
+        self.user_menu_usage.invalidate_usage();
         self.managed_switching_key = Some(row.key.clone());
         let target = if row.kind == "business" {
             json!({ "kind": "business", "business_id": row.business_id })
@@ -163,7 +281,7 @@ impl Desktop {
     ) -> AnyElement {
         let switching = self.managed_switching_key.as_deref() == Some(w.key.as_str());
         let busy_any = self.managed_switching_key.is_some();
-        let personal = w.kind == "personal";
+        let personal = crate::apps::desktop::src::renderer::components::UserMenuWorkspaceItem::avatar_shape(&w.kind) == "circle";
         let initial = Self::managed_ws_initial(&w.name);
         let subtitle = self.managed_ws_subtitle(w);
         let name = w.name.clone();
@@ -185,6 +303,11 @@ impl Desktop {
             avatar.rounded_full()
         } else {
             avatar.rounded(px(6.))
+        };
+        let status_glyph = match crate::apps::desktop::src::renderer::components::UserMenuWorkspaceItem::status_kind(switching, w.current) {
+            "spinner" => "…",
+            "check" => "✓",
+            _ => "",
         };
         let mut item = div()
             .id(("managed-ws-item", ix))
@@ -227,13 +350,7 @@ impl Desktop {
                     .justify_center()
                     .text_size(px(12.))
                     .text_color(th.accent)
-                    .child(if switching {
-                        "…".to_string()
-                    } else if w.current {
-                        "✓".to_string()
-                    } else {
-                        String::new()
-                    }),
+                    .child(status_glyph.to_string()),
             );
         if !w.disabled && !busy_any {
             item = item.cursor_pointer().hover(|d| d.bg(th.hover));
@@ -383,7 +500,7 @@ impl Desktop {
                         .id("managed-ws-search-row")
                         .px(px(12.))
                         .py(px(6.))
-                        .border_b(px(0.5))
+                        .border_b(px(1.))
                         .border_color(th.line)
                         .child(
                             Textarea::new(&self.ws_menu_search)
@@ -453,7 +570,7 @@ impl Desktop {
                 }
             }
         }
-        out.push(div().h(px(0.5)).mx(px(8.)).my(px(4.)).bg(th.line).into_any_element());
+        out.push(div().h(px(1.)).mx(px(8.)).my(px(4.)).bg(th.line).into_any_element());
         out
     }
     pub fn settings_scalar_rows(v: &Value) -> Vec<(String, String)> {
@@ -649,6 +766,7 @@ impl Desktop {
                 let _ = self.cmd_tx.send(UiCmd::FsBrowse(None));
             }
             "closeWindow" => {
+                let _ = self.cmd_tx.send(UiCmd::ClearSession);
                 self.selected = None;
                 self.lines = Vec::new();
                 self.view = json!({ "turns": [], "hasMore": false });
@@ -672,14 +790,7 @@ impl Desktop {
                 self.settings_error = None;
             }
             "quit" => {
-                if (self.is_running || self.last_remote_enabled) && !self.quit_dont_ask {
-                    self.quit_confirm_pending = true;
-                    cx.notify();
-                } else {
-                    self.capture_panel_snapshot();
-                    mark_clean_exit();
-                    cx.quit();
-                }
+                crate::app::native_lifecycle::request_quit();
             }
             "reloadPage" => {
                 self.panel_open = true;
@@ -723,13 +834,7 @@ impl Desktop {
                 self.open_panel_page(PanelPage::Settings, cx);
                 self.settings_section = "advanced".to_string();
                 self.settings_error = None;
-                if update_supported() {
-                    self.status = t(self.locale(), "settings.updateChecking").to_string();
-                    let _ = self.cmd_tx.send(UiCmd::UpdateCheckManual);
-                } else {
-                    self.status =
-                        t(self.locale(), "settings.updateCheckUnsupported").to_string();
-                }
+                self.request_manual_update_check(cx);
             }
             "retryConnection" => {
                 let _ = self.cmd_tx.send(UiCmd::FetchMeta);
@@ -792,6 +897,10 @@ impl Desktop {
         body: Option<Value>,
         cx: &mut Context<Self>,
     ) {
+        if method == "POST" && path == "/api/v1/config" {
+            self.settings_controller_action(SettingsAction::Config(body.unwrap_or_else(|| json!({}))), cx);
+            return;
+        }
         self.settings_loading = true;
         self.settings_error = None;
         let _ = self.cmd_tx.send(UiCmd::SettingsAction(
@@ -810,11 +919,16 @@ impl Desktop {
         value: Value,
         cx: &mut Context<Self>,
     ) {
+        if file == "desktop-prefs.json" {
+            let previous = self.settings_data.get(section).and_then(|data| data.get("local"));
+            let patch: serde_json::Map<String, Value> = value.as_object().into_iter().flatten()
+                .filter(|(key, next)| previous.and_then(|previous| previous.get(key.as_str())) != Some(*next))
+                .map(|(key, next)| (key.clone(), next.clone())).collect();
+            if !patch.is_empty() { self.settings_controller_action(SettingsAction::LocalPreferences(Value::Object(patch)), cx); }
+            return;
+        }
         self.settings_loading = true;
         self.settings_error = None;
-        if file == "desktop-prefs.json" {
-            refresh_font_cache_from(&value);
-        }
         let _ = self.cmd_tx.send(UiCmd::LocalPrefsSet(
             section.to_string(),
             file.to_string(),
@@ -828,18 +942,20 @@ impl Desktop {
         input: &Entity<TextareaState>,
         th: Theme,
     ) -> impl IntoElement {
-        div()
-            .rounded(px(6.))
-            .border(px(0.5))
-            .border_color(th.line_strong)
-            .px(px(8.))
-            .py(px(4.))
-            .child(
-                Textarea::new(input)
-                    .appearance(false)
-                    .bordered(false)
-                    .w_full(),
-            )
+        crate::packages::app_ui::src::components::ui::Field::Props::default().field_el(
+            div()
+                .rounded(px(8.))
+                .border(px(1.))
+                .border_color(th.line)
+                .px(px(8.))
+                .py(px(4.))
+                .child(
+                    Textarea::new(input)
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full(),
+                ),
+        )
     }
 
     pub fn panel_settings_page(&mut self, th: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -852,9 +968,15 @@ impl Desktop {
             && !self.settings_data.contains_key(&section)
             && !self.settings_fetch_failed.iter().any(|s| s == &section)
         {
-            self.settings_loading = true;
-            let _ = self.cmd_tx.send(UiCmd::SettingsFetch(section.clone()));
+            if section == "archived" {
+                self.settings_controller_action(SettingsAction::LoadArchived, cx);
+            } else {
+                self.settings_loading = true;
+                let _ = self.cmd_tx.send(UiCmd::SettingsFetch(section.clone()));
+            }
         }
+        let visible_tab_defs = crate::apps::desktop::src::renderer::lib::settingsTabs::visible_settings_tabs(true, false);
+        let can_pick_ws = crate::apps::desktop::src::renderer::lib::nativeWorkspacePicker::can_pick_workspace_directory(true);
         let sections: [&str; 23] = [
             "general",
             "account",
@@ -880,46 +1002,126 @@ impl Desktop {
             "locale",
             "health",
         ];
-        let mut tabs = div().flex().flex_wrap().gap_1().px(px(10.)).py(px(8.));
-        for (tix, key) in sections.iter().enumerate() {
-            let key = *key;
+        let tab_glyph = |key: &str| -> &'static str {
+            match key {
+                "general" => "⚙",
+                "account" => "👤",
+                "agent" => "✦",
+                "mcp" => "⌘",
+                "providers" => "◈",
+                "hosts" => "⌂",
+                "remote" => "⇄",
+                "browser" => "◎",
+                "worktrees" => "⎇",
+                "plugins" => "⊞",
+                "superagent" => "⚡",
+                "shortcuts" => "⌨",
+                "advanced" => "⋯",
+                "lab" => "⚗",
+                "archived" => "▤",
+                "sessionAdmin" => "☰",
+                "skills" => "✧",
+                "workspaces" => "🗀",
+                "capabilities" => "◧",
+                "tools" => "⚒",
+                "config" => "{}",
+                "locale" => "文",
+                "health" => "♥",
+                _ => "•",
+            }
+        };
+        let settings_query = self
+            .settings_search_in
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let filtered_sections: Vec<&str> = sections
+            .iter()
+            .copied()
+            .filter(|key| {
+                if settings_query.is_empty() {
+                    return true;
+                }
+                let lbl = t(self.locale(), &format!("tab.{key}")).to_lowercase();
+                key.to_lowercase().contains(&settings_query) || lbl.contains(&settings_query)
+            })
+            .collect();
+        let mut tabs = div()
+            .id("pf-tabs")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(8.));
+        if filtered_sections.is_empty() {
+            tabs = tabs.child(
+                div()
+                    .px(px(10.))
+                    .py(px(16.))
+                    .text_size(px(12.))
+                    .text_color(th.muted)
+                    .child("无匹配设置项"),
+            );
+        }
+        for (tix, key) in filtered_sections.iter().copied().enumerate() {
             let label = t(self.locale(), &format!("tab.{key}")).to_string();
             let active = key == section;
             let key_owned = key.to_string();
             tabs = tabs.child(
                 div()
                     .id(("settings-tab", tix))
-                    .px(px(9.))
-                    .py(px(4.))
-                    .rounded_full()
+                    .w_full()
+                    .h(px(34.))
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .cursor_pointer()
-                    .text_size(px(12.))
-                    .border(px(0.5))
-                    .border_color(th.line)
-                    .when(active, |d| d.bg(th.accent_soft).text_color(th.text))
-                    .when(!active, |d| d.text_color(th.muted))
-                    .child(label)
+                    .text_size(px(13.))
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .when(active, |d| {
+                        d.bg(th.accent_soft)
+                            .text_color(th.accent)
+                    })
+                    .when(!active, |d| {
+                        d.text_color(th.muted)
+                            .hover(|d| d.bg(th.hover).text_color(th.text))
+                    })
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .flex_none()
+                            .text_center()
+                            .text_size(px(12.))
+                            .text_color(if active { th.accent } else { th.faint })
+                            .child(tab_glyph(key)),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(label))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _w, cx| {
-                            this.settings_section = key_owned.clone();
-                            this.settings_error = None;
-                            cx.notify();
+                            this.settings_controller_action(SettingsAction::Tab(key_owned.clone()), cx);
                         }),
                     ),
             );
         }
         let mut content = div()
-            .id("settings-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.settings_scroll)
+            .id("settings-content")
+            .w_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .px(px(12.))
-            .py(px(10.));
+            .gap(px(14.))
+            .px(px(22.))
+            .py(px(18.));
         if self.settings_loading {
             content = content.child(
                 div()
@@ -930,11 +1132,19 @@ impl Desktop {
         }
         if let Some(err) = &self.settings_error {
             content = content.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(th.danger)
-                    .child(err.clone()),
+                crate::packages::app_components::src::ErrorBoundary::error_boundary_el(
+                    true,
+                    err,
+                    div().into_any_element(),
+                    th,
+                ),
             );
+        }
+        if section == "archived" && self.settings_fetch_failed.iter().any(|failed| failed == "archived") {
+            content = content.child(self.settings_btn("archived-retry", &super::settings_host::settings_translation(self.locale(), "common.errorBoundaryRetry", &[]), th, cx, |this, cx| {
+                this.settings_fetch_failed.retain(|section| section != "archived");
+                this.settings_controller_action(SettingsAction::LoadArchived, cx);
+            }));
         }
         if section == "superagent" {
             if let Some(snap) = self.super_snapshot.clone() {
@@ -945,9 +1155,10 @@ impl Desktop {
                         .gap_1()
                         .px(px(10.))
                         .py(px(8.))
-                        .rounded(px(8.))
-                        .border(px(0.5))
+                        .rounded(px(12.))
+                        .border(px(1.))
                         .border_color(th.accent)
+                        .bg(th.accent_soft)
                         .child(
                             div()
                                 .text_size(px(12.))
@@ -1047,17 +1258,192 @@ impl Desktop {
                 }
             };
         }
-        div()
+        let section_title = t(self.locale(), &format!("tab.{section}")).to_string();
+        let pf_sidebar = div()
+            .w(px(196.))
+            .flex_none()
+            .h_full()
             .flex()
             .flex_col()
-            .size_full()
-            .child(tabs)
+            .bg(th.sidebar_bg)
+            .border_r(px(1.))
+            .border_color(th.line)
             .child(
                 div()
-                    .border_t(px(0.5))
-                    .border_color(th.line),
+                    .px(px(14.))
+                    .h(px(44.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .border_b(px(1.))
+                    .border_color(th.line)
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(th.text_strong)
+                            .child(self.tr("settings.title")),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded(px(5.))
+                            .bg(th.accent_soft)
+                            .text_size(px(11.))
+                            .text_color(th.accent)
+                            .child(format!("{}", sections.len())),
+                    ),
             )
-            .child(content)
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .flex_none()
+                    .border_b(px(1.))
+                    .border_color(th.line)
+                    .child(
+                        div()
+                            .h(px(34.))
+                            .px(px(9.))
+                            .rounded(px(9.))
+                            .bg(th.bg)
+                            .border(px(1.))
+                            .border_color(th.line)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(svg().path("kimi/search.svg").size(px(13.)).text_color(th.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        Textarea::new(&self.settings_search_in)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .w_full(),
+                                    ),
+                            )
+                            .when(!settings_query.is_empty(), |box_d| {
+                                box_d.child(
+                                    div()
+                                        .id("pf-search-clear")
+                                        .w(px(20.))
+                                        .h(px(20.))
+                                        .rounded(px(5.))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .text_color(th.muted)
+                                        .hover(|d| d.bg(th.hover).text_color(th.text))
+                                        .child("×")
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _ev, window, cx| {
+                                                let input = this.settings_search_in.clone();
+                                                input.update(cx, |s, cx| {
+                                                    s.set_value("", window, cx);
+                                                });
+                                                cx.notify();
+                                            }),
+                                        ),
+                                )
+                            }),
+                    ),
+            )
+            .child(tabs);
+        let pf_main = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(th.bg)
+            .child(
+                div()
+                    .h(px(44.))
+                    .flex_none()
+                    .px(px(22.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .border_b(px(1.))
+                    .border_color(th.line)
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(th.text_strong)
+                            .child(section_title),
+                    )
+                    .child(div().flex_1()),
+            )
+            .child(div().id("settings-scroll").flex_1().min_h_0().min_w_0().overflow_hidden().child(
+                crate::packages::app_ui::src::components::ui::ScrollArea::ScrollArea::new(
+                    "settings-scroll-area", Default::default(), content,
+                ).track_scroll(&self.settings_scroll),
+            ))
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(20.))
+                    .py(px(10.))
+                    .bg(th.bg)
+                    .border_t(px(1.))
+                    .border_color(th.line)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(th.muted)
+                            .child(self.tr("settings.title")),
+                    )
+                    .child(
+                        div()
+                            .id("settings-footer-close")
+                            .px(px(12.))
+                            .py(px(5.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(th.line)
+                            .bg(th.bg)
+                            .hover(|d| d.bg(th.hover))
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .text_color(th.text)
+                            .child(t(self.locale(), "settings.close").to_string())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _w, cx| {
+                                    this.settings_controller_action(SettingsAction::Close, cx);
+                                }),
+                            ),
+                    ),
+            );
+        div()
+            .id("settings-page")
+            .flex()
+            .flex_row()
+            .size_full()
+            .bg(th.bg)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !event.keystroke.key.eq_ignore_ascii_case("escape") { return; }
+                if crate::packages::app_ui::src::components::ui::Dialog::native_open_dialog_count(window, cx) > 0 { return; }
+                if !this.runtime_env_open && this.remote_conflict.is_none() { this.settings_controller_action(SettingsAction::Close, cx); }
+                window.prevent_default();
+                cx.stop_propagation();
+            }))
+            .child(pf_sidebar)
+            .child(pf_main)
             .into_any_element()
     }
 
@@ -1080,7 +1466,20 @@ impl Desktop {
             .cursor_pointer()
             .text_size(px(12.))
             .text_color(th.text)
-            .child(label_owned)
+            .child(
+                crate::packages::app_ui::src::components::ui::Button::Props {
+                    variant: "secondary".to_string(),
+                    size: "sm".to_string(),
+                    disabled: false,
+                    loading: false,
+                    danger: false,
+                    r#type: "button".to_string(),
+                    icon: String::new(),
+                    trailingIcon: String::new(),
+                    keys: Vec::new(),
+                }
+                .button_el(label_owned),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _ev, _w, cx| {
@@ -1098,7 +1497,18 @@ impl Desktop {
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let mut col = div().flex().flex_col().gap_2();
         col = col.child(div().text_size(px(13.)).text_color(th.text).child(self.tr("tab.workspaces")));
-        for entry in Self::settings_array(data, &["items", "workspaces"]) {
+        let ws_entries = Self::settings_array(data, &["items", "workspaces"]);
+        if ws_entries.is_empty() {
+            col = col.child(
+                crate::packages::app_ui::src::components::ui::EmptyState::Props {
+                    title: Value::String(t(self.locale(), "sidebar.no_workspaces").to_string()),
+                    hint: String::new(),
+                    size: "sm".to_string(),
+                }
+                .empty_state_el(None, None),
+            );
+        }
+        for entry in ws_entries {
             let id = Self::settings_pick(&entry, &["id", "workspace_id"]);
             let name = Self::settings_pick(&entry, &["name", "root", "id"]);
             let root = Self::settings_pick(&entry, &["root"]);
@@ -1107,77 +1517,86 @@ impl Desktop {
                 .get("session_count")
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
-            let mut row = div()
+            let row = div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap_2()
+                .child(svg().path("kimi/folder.svg").size(px(16.)).flex_none().text_color(th.muted))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(12.)).text_color(th.text).child(name.clone()))
+                        .child(div().w_full().truncate().text_size(px(12.)).text_color(th.text).child(name.clone()))
                         .child(
                             div()
+                                .w_full()
+                                .truncate()
                                 .text_size(px(11.))
                                 .text_color(th.muted)
                                 .child(tr_fmt_named(self.locale(), "{root} · {kind} · {session_count} 个会话", &[("root", (root).to_string()), ("kind", (kind).to_string()), ("session_count", (session_count).to_string())])),
                         ),
+                )
+                .child(
+                    crate::packages::app_ui::src::components::ui::MetricBadge::Props {
+                        label: Value::Null,
+                        muted: true,
+                    }
+                    .metric_badge_el(session_count.to_string()),
                 );
+            let mut actions = div().w_full().flex().flex_wrap().items_center().gap_1();
+            let trust_target = WorkspaceTrustTarget::new(root.clone(), Some(id.clone()), entry.get("host_id").or_else(|| entry.get("hostId")).and_then(Value::as_str).map(str::to_string));
             if !root.is_empty() {
-                let tkey = normalize_ws_key(&root);
-                if !self.trust_by_root.contains_key(&tkey)
-                    && !self.trust_error_by_root.contains_key(&tkey)
-                    && !self.trust_loading_roots.contains(&tkey)
+                let tkey = self.workspace_trust.key(&trust_target);
+                if !self.workspace_trust.trusted.contains_key(&tkey)
+                    && !self.workspace_trust.errors.contains_key(&tkey)
+                    && !self.workspace_trust.pending.contains_key(&tkey)
                 {
-                    self.fetch_workspace_trust(root.clone(), cx);
+                    self.fetch_workspace_trust(trust_target.clone(), cx);
                 }
                 let (chip_key, chip_color): (&'static str, Hsla) =
-                    if self.trust_loading_roots.contains(&tkey) {
+                    if self.workspace_trust.pending.contains_key(&tkey) {
                         ("workspace.trust.checking", th.muted)
-                    } else if self.trust_error_by_root.contains_key(&tkey) {
+                    } else if self.workspace_trust.errors.contains_key(&tkey) {
                         ("workspace.trust.checkFailed", th.danger)
                     } else {
-                        match self.trust_by_root.get(&tkey) {
+                        match self.workspace_trust.trusted.get(&tkey) {
                             Some(true) => ("workspace.trust.trusted", th.accent),
                             Some(false) => ("workspace.trust.untrusted", th.muted),
                             None => ("workspace.trust.unknown", th.muted),
                         }
                     };
-                row = row.child(
-                    div()
-                        .px(px(8.))
-                        .py(px(2.))
-                        .rounded(px(6.))
-                        .text_size(px(11.))
-                        .text_color(chip_color)
-                        .child(t(self.locale(), chip_key)),
+                actions = actions.child(
+                    crate::packages::app_ui::src::components::ui::Badge::Props {
+                        variant: "neutral".to_string(),
+                        size: "sm".to_string(),
+                        dot: true,
+                    }
+                    .badge_el(
+                        crate::packages::app_ui::src::components::ui::Pill::Props {
+                            clickable: false,
+                            active: false,
+                            disabled: false,
+                            ariaPressed: false,
+                        }
+                        .pill_el(t(self.locale(), chip_key)),
+                    ),
                 );
             }
             if !id.is_empty() {
-                let trust_id = id.clone();
-                let trust_root = root.clone();
+                let grant_target = trust_target.clone();
                 let btn = self.settings_btn("workspace-trust", "信任", th, cx, move |this, cx| {
-                    this.set_workspace_trust_by_root(
-                        trust_root.clone(),
-                        Some(trust_id.clone()),
-                        true,
-                        cx,
-                    );
+                    this.request_workspace_trust(grant_target.clone(), Some(true), cx);
                 });
-                row = row.child(btn);
-                let untrust_id = id.clone();
-                let untrust_root = root.clone();
+                actions = actions.child(btn);
+                let revoke_target = trust_target.clone();
                 let btn = self.settings_btn("workspace-untrust", "取消信任", th, cx, move |this, cx| {
-                    this.set_workspace_trust_by_root(
-                        untrust_root.clone(),
-                        Some(untrust_id.clone()),
-                        false,
-                        cx,
-                    );
+                    this.request_workspace_trust(revoke_target.clone(), Some(false), cx);
                 });
-                row = row.child(btn);
+                actions = actions.child(btn);
                 let primary_id = id.clone();
                 let primary_root = root.clone();
                 let btn = self.settings_btn("workspace-primary", "设为主", th, cx, move |this, cx| {
@@ -1189,7 +1608,7 @@ impl Desktop {
                         cx,
                     );
                 });
-                row = row.child(btn);
+                actions = actions.child(btn);
                 let toggle_id = id.clone();
                 let btn = self.settings_btn("workspace-worktrees", "工作树", th, cx, move |this, cx| {
                     if this.worktrees_ws.as_deref() == Some(toggle_id.as_str()) {
@@ -1201,7 +1620,7 @@ impl Desktop {
                     }
                     cx.notify();
                 });
-                row = row.child(btn);
+                actions = actions.child(btn);
                 let delete_id = id.clone();
                 let btn = self.settings_btn("workspace-delete", "删除", th, cx, move |this, cx| {
                     this.settings_act(
@@ -1212,40 +1631,19 @@ impl Desktop {
                         cx,
                     );
                 });
-                row = row.child(btn);
+                actions = actions.child(btn);
             }
-            col = col.child(row);
+            col = col.child(div().w_full().min_w_0().flex().flex_col().gap_1().child(row).child(actions));
             if !id.is_empty() && self.worktrees_ws.as_deref() == Some(id.as_str()) {
                 if let Some((repo_root, current_root, repo_branch)) =
                     self.wt_listing_meta.clone()
                 {
-                    let mut meta = div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .px(px(22.))
-                        .text_size(px(11.))
-                        .text_color(th.muted)
-                        .child(format!(
-                            "{}: {}",
-                            t(self.locale(), "wt.repo_root"),
-                            if repo_root.is_empty() { "—" } else { &repo_root }
-                        ));
-                    if !current_root.is_empty() {
-                        meta = meta.child(format!(
-                            "{}: {}",
-                            t(self.locale(), "wt.current_checkout"),
-                            current_root
-                        ));
+                    let mut ws_dirs = Vec::new();
+                    if !repo_root.is_empty() {
+                        ws_dirs.push(repo_root.clone());
                     }
-                    if !repo_branch.is_empty() {
-                        meta = meta.child(format!(
-                            "{}: {}",
-                            t(self.locale(), "wt.branch"),
-                            repo_branch
-                        ));
+                    if !current_root.is_empty() && current_root != repo_root {
+                        ws_dirs.push(current_root.clone());
                     }
                     let refresh_id = id.clone();
                     let btn_refresh = self.settings_btn(
@@ -1260,8 +1658,14 @@ impl Desktop {
                             cx.notify();
                         },
                     );
-                    meta = meta.child(btn_refresh);
-                    col = col.child(meta);
+                    col = col.child(
+                        crate::packages::app_components::src::dialogs::WorkspaceEditDialog::workspace_edit_dialog_el(
+                            if repo_branch.is_empty() { &name } else { &repo_branch },
+                            &ws_dirs,
+                            th,
+                            vec![btn_refresh.into_any_element()],
+                        ),
+                    );
                 }
                 for wt in self.worktrees.clone() {
                     let wt_path = wt.path.clone();
@@ -1650,8 +2054,8 @@ impl Desktop {
             col = col.child(
                 div()
                     .w_full()
-                    .rounded(px(8.))
-                    .border(px(0.5))
+                    .rounded(px(12.))
+                    .border(px(1.))
                     .border_color(th.warning_bd)
                     .bg(th.warning_soft)
                     .px(px(10.))
@@ -1706,40 +2110,48 @@ impl Desktop {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            let browse_entries: Vec<crate::packages::app_core::src::api::types::FsBrowseEntry> = entries
+                .iter()
+                .take(30)
+                .filter_map(|e| {
+                    let path = e.get("path").and_then(Value::as_str)?;
+                    if path.is_empty() {
+                        return None;
+                    }
+                    Some(crate::packages::app_core::src::api::types::FsBrowseEntry {
+                        name: e.get("name").and_then(Value::as_str).unwrap_or(path).to_string(),
+                        path: path.to_string(),
+                        isDir: e.get("isDir").or_else(|| e.get("is_dir")).and_then(Value::as_bool).unwrap_or(true),
+                    })
+                })
+                .collect();
             let cur_path = browse
                 .get("path")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
+            let pick_path = cur_path.clone();
+            let btn_pick = self.settings_btn("workspace-browse-pick", "选择此目录", th, cx, move |this, cx| {
+                this.workspace_root_pending = Some(pick_path.clone());
+                cx.notify();
+            });
+            let selected_paths: Vec<String> = self
+                .workspace_root_pending
+                .iter()
+                .cloned()
+                .collect();
             col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .text_color(th.muted)
-                            .child(tr_fmt_named(self.locale(), "浏览: {cur_path}", &[("cur_path", (cur_path).to_string())])),
-                    )
-                    .child({
-                        let pick_path = cur_path.clone();
-                        self.settings_btn("workspace-browse-pick", "选择此目录", th, cx, move |this, cx| {
-                            this.workspace_root_pending = Some(pick_path.clone());
-                            cx.notify();
-                        })
-                    }),
+                crate::packages::app_components::src::dialogs::AddWorkspaceDialog::add_workspace_dialog_el(
+                    &cur_path,
+                    &browse_entries,
+                    &selected_paths,
+                    th,
+                    vec![btn_pick.into_any_element()],
+                ),
             );
-            for entry in entries.iter().take(30) {
-                let epath = entry.get("path").and_then(Value::as_str).unwrap_or("").to_string();
-                let ename = entry.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-                if epath.is_empty() {
-                    continue;
-                }
-                let nav_path = epath.clone();
-                let btn = self.settings_btn("workspace-browse-nav", &ename, th, cx, move |this, cx| {
+            for entry in &browse_entries {
+                let nav_path = entry.path.clone();
+                let btn = self.settings_btn("workspace-browse-nav", &entry.name, th, cx, move |this, cx| {
                     let _ = this.cmd_tx.send(UiCmd::FsBrowse(Some(nav_path.clone())));
                     cx.notify();
                 });
@@ -1756,13 +2168,30 @@ impl Desktop {
         cx: &mut Context<Self>,
         content: gpui_kit::Stateful<gpui_kit::Div>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        use crate::apps::desktop::src::renderer::components::remote_control::{
+            RemoteControlDeviceList, RemoteControlPanel, RemoteControlShare,
+        };
         let mut col = div().flex().flex_col().gap_2();
         col = col.child(div().text_size(px(13.)).text_color(th.text).child(self.tr("tab.remote")));
         let status_data = data.get("status").cloned().unwrap_or(Value::Null);
-        let enabled = status_data
+        let has_status = status_data.is_object();
+        let status_enabled = status_data
             .get("enabled")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let status_state = status_data.get("state").and_then(Value::as_str);
+        let rc_view = RemoteControlPanel::panel_view_state(
+            has_status,
+            status_enabled,
+            status_state,
+            self.settings_loading && !has_status,
+            self.settings_error.is_some() && !has_status,
+            false,
+            false,
+            false,
+            false,
+        );
+        let enabled = rc_view.enabled;
         for (k, v) in Self::settings_scalar_rows(&status_data) {
             col = col.child(
                 div()
@@ -1773,24 +2202,114 @@ impl Desktop {
                     .child(div().flex_1().min_w_0().text_color(th.text).child(v)),
             );
         }
+        let share_url = status_data
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if enabled && !share_url.is_empty() {
+            let copy_url = share_url.clone();
+            let open_share_url = share_url.clone();
+            let copy_label = t(self.locale(), RemoteControlShare::copy_label_key(false)).to_string();
+            let btn_copy_share = self.settings_btn("remote-share-copy", &copy_label, th, cx, move |this, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy_url.clone()));
+                this.status = t(this.locale(), RemoteControlShare::copy_label_key(true)).to_string();
+                cx.notify();
+            });
+            let btn_open_share = self.settings_btn("remote-share-open", &t(self.locale(), "remoteControl.openLink").to_string(), th, cx, move |_this, _cx| {
+                open_url(&open_share_url);
+            });
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(12.))
+                    .border(px(1.))
+                    .border_color(th.line)
+                    .bg(th.surface)
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(th.muted)
+                            .child(t(self.locale(), "remoteControl.statusOn").to_string()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(th.text)
+                            .truncate()
+                            .child(share_url.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .child(btn_copy_share)
+                            .child(btn_open_share),
+                    ),
+            );
+        }
+        let toggle_label = if rc_view.opening {
+            "正在启用…"
+        } else if rc_view.closing {
+            "正在禁用…"
+        } else if enabled {
+            "禁用"
+        } else {
+            "启用"
+        };
+        let switch_disabled = rc_view.switch_disabled;
         let btn_toggle = self.settings_btn(
             "remote-toggle",
-            if enabled { "禁用" } else { "启用" },
+            toggle_label,
             th,
             cx,
             move |this, cx| {
-                let _ = this.cmd_tx.send(UiCmd::RemoteSetEnabled(!enabled));
+                if switch_disabled {
+                    return;
+                }
+                match RemoteControlPanel::switch_action(!enabled, this.auth_signed_in == Some(true)) {
+                    "login_required" => {
+                        this.settings_error = Some(t(this.locale(), "login.requiredTitle").to_string());
+                        this.settings_section = "account".to_string();
+                        cx.notify();
+                    }
+                    "enable" => {
+                        let _ = this.cmd_tx.send(UiCmd::RemoteSetEnabled(true));
+                    }
+                    _ => {
+                        let _ = this.cmd_tx.send(UiCmd::RemoteSetEnabled(false));
+                    }
+                }
             },
         );
         col = col.child(btn_toggle);
         {
             let restore_cur = self.remote_restore_pref;
+            let should_restore = crate::apps::desktop::src::main::server::remote_control_restore::should_restore_remote_control(
+                &crate::apps::desktop::src::main::server::remote_control_restore::RemoteControlRestoreState {
+                    restore_enabled: restore_cur,
+                    previous_enabled: enabled,
+                },
+            );
+            let restore_disabled = rc_view.restore_disabled;
             let btn_restore = self.settings_btn(
                 "remote-restore-pref",
-                &tr_fmt(self.locale(), "恢复上次状态: {}", &[(if restore_cur { "开" } else { "关" }).to_string()]),
+                &tr_fmt(
+                    self.locale(),
+                    "恢复上次状态: {}",
+                    &[(if should_restore || restore_cur { "开" } else { "关" }).to_string()],
+                ),
                 th,
                 cx,
                 move |this, cx| {
+                    if restore_disabled {
+                        return;
+                    }
                     this.remote_restore_pref = !restore_cur;
                     let _ = this.cmd_tx.send(UiCmd::LocalPrefsSet(
                         "remote".to_string(),
@@ -1830,9 +2349,10 @@ impl Desktop {
                     .gap_1()
                     .px(px(10.))
                     .py(px(8.))
-                    .rounded(px(8.))
-                    .border(px(0.5))
-                    .border_color(th.danger)
+                    .rounded(px(12.))
+                    .border(px(1.))
+                    .border_color(th.danger_bd)
+                    .bg(th.danger_soft)
                     .child(
                         div()
                             .text_size(px(12.))
@@ -1873,12 +2393,12 @@ impl Desktop {
         if let Some(target_id) = self.remote_rename_target.clone() {
             let confirm_id = target_id.clone();
             let btn_confirm = self.settings_btn("remote-rename-confirm", "确认改名", th, cx, move |this, cx| {
-                let alias = this.remote_alias_in.read(cx).value().trim().to_string();
-                if alias.is_empty() || alias.chars().count() > 50 {
+                let raw_alias = this.remote_alias_in.read(cx).value().to_string();
+                let Some(alias) = RemoteControlDeviceList::validate_rename_alias(&raw_alias) else {
                     this.settings_error = Some("别名不能为空且不超过 50 字".into());
                     cx.notify();
                     return;
-                }
+                };
                 this.remote_rename_target = None;
                 this.settings_act(
                     "remote",
@@ -1901,70 +2421,298 @@ impl Desktop {
                     .child(btn_cancel),
             );
         }
-        if let Some(devices) = data.get("devices") {
-            col = col.child(div().text_size(px(12.)).text_color(th.muted).child("设备"));
-            for entry in Self::settings_array(devices, &["devices", "items"]) {
-                let id = Self::settings_pick(&entry, &["device_id", "id"]);
-                let name = Self::settings_pick(&entry, &["alias", "name", "id"]);
-                let mut row = div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
+        {
+            let devices_val = data.get("devices");
+            let device_entries = devices_val
+                .map(|d| Self::settings_array(d, &["devices", "items"]))
+                .unwrap_or_default();
+            let list_view = RemoteControlDeviceList::device_list_view(
+                devices_val.is_some(),
+                device_entries.len(),
+                self.settings_loading && devices_val.is_none(),
+                self.settings_error.is_some() && devices_val.is_none(),
+            );
+            col = col.child(div().text_size(px(12.)).text_color(th.muted).child(t(self.locale(), "remoteControl.devicesTitle").to_string()));
+            match list_view {
+                RemoteControlDeviceList::DeviceListView::Loading => {
+                    col = col.child(
                         div()
-                            .flex_1()
-                            .min_w_0()
                             .text_size(px(12.))
-                            .text_color(th.text)
-                            .child(name.clone()),
+                            .text_color(th.faint)
+                            .child(t(self.locale(), "common.loading").to_string()),
                     );
-                if !id.is_empty() {
-                    let rename_id = id.clone();
-                    let rename_name = name.clone();
-                    let btn = self.settings_btn("remote-rename-device", "重命名", th, cx, move |this, cx| {
-                        this.remote_rename_target = Some(rename_id.clone());
-                        this.agent_prefill_pending
-                            .push((this.remote_alias_in.clone(), rename_name.clone()));
-                        cx.notify();
-                    });
-                    row = row.child(btn);
-                    let dstatus = Self::settings_pick(&entry, &["status", "state"]);
-                    let is_online = entry
-                        .get("online")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(dstatus == "online" || dstatus == "connected");
-                    if is_online || dstatus.is_empty() {
-                    let deact_id = id.clone();
-                    let btn =
-                        self.settings_btn("remote-deactivate", "停用", th, cx, move |this, cx| {
-                            this.settings_act(
-                                "remote",
-                                "POST",
-                                format!(
-                                    "/api/v1/remote-control/devices/{}/deactivate",
-                                    url_escape_segment(&deact_id)
-                                ),
-                                Some(json!({})),
-                                cx,
-                            );
-                        });
-                    row = row.child(btn);
-                    }
-                    if !is_online || dstatus.is_empty() {
-                    let del_id = id.clone();
-                    let btn = self.settings_btn("remote-delete-device", "删除", th, cx, move |this, cx| {
-                        this.settings_act(
-                            "remote",
-                            "DELETE",
-                            format!("/api/v1/remote-control/devices/{}", url_escape_segment(&del_id)),
-                            None,
-                            cx,
+                }
+                RemoteControlDeviceList::DeviceListView::LoadError => {
+                    col = col.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(th.danger)
+                            .child(self.settings_error.clone().unwrap_or_default()),
+                    );
+                }
+                RemoteControlDeviceList::DeviceListView::Empty => {
+                    col = col.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(th.faint)
+                            .child(t(self.locale(), "remoteControl.emptyDevicesTitle").to_string()),
+                    );
+                }
+                RemoteControlDeviceList::DeviceListView::List => {
+                    let rc_entries: Vec<crate::packages::app_components::src::sidebar::RcDeviceSwitcher::RcDeviceEntry> =
+                        device_entries
+                            .iter()
+                            .map(|e| crate::packages::app_components::src::sidebar::RcDeviceSwitcher::RcDeviceEntry {
+                                device_id: Self::settings_pick(e, &["device_id", "id"]),
+                                alias: Self::settings_pick(e, &["alias", "name", "id"]),
+                                status: {
+                                    let st = Self::settings_pick(e, &["status", "state"]);
+                                    if st.is_empty() && e.get("online").and_then(Value::as_bool) == Some(false) {
+                                        "offline".to_string()
+                                    } else if st.is_empty() {
+                                        "online".to_string()
+                                    } else {
+                                        st
+                                    }
+                                },
+                            })
+                            .collect();
+                    let online_n = crate::packages::app_components::src::sidebar::RcDeviceSwitcher::online_devices(&rc_entries).len();
+                    let offline_n = crate::packages::app_components::src::sidebar::RcDeviceSwitcher::offline_devices(&rc_entries).len();
+                    let mobile_entries: Vec<crate::apps::desktop::src::renderer::components::mobile::mobile_devices_view::MobileDeviceEntry> =
+                        rc_entries
+                            .iter()
+                            .map(|e| crate::apps::desktop::src::renderer::components::mobile::mobile_devices_view::MobileDeviceEntry {
+                                device_id: e.device_id.clone(),
+                                alias: e.alias.clone(),
+                                status: e.status.clone(),
+                            })
+                            .collect();
+                    let current_device_id = status_data
+                        .get("device_id")
+                        .or_else(|| status_data.get("deviceId"))
+                        .and_then(Value::as_str);
+                    let rc_devices_vec: Vec<crate::packages::app_core::src::lib::rcDevicesApi::RcDevice> =
+                        device_entries
+                            .iter()
+                            .map(|e| crate::packages::app_core::src::lib::rcDevicesApi::RcDevice {
+                                device_id: Self::settings_pick(e, &["device_id", "id"]),
+                                alias: Self::settings_pick(e, &["alias", "name", "id"]),
+                                status: {
+                                    let st = Self::settings_pick(e, &["status", "state"]);
+                                    if st.is_empty() && e.get("online").and_then(Value::as_bool) == Some(false) {
+                                        "offline".to_string()
+                                    } else if st.is_empty() {
+                                        "online".to_string()
+                                    } else {
+                                        st
+                                    }
+                                },
+                                platform: Self::settings_pick(e, &["platform", "os"]),
+                                client_version: Self::settings_pick(e, &["client_version", "clientVersion", "version"]),
+                                local_base_url: Self::settings_pick(e, &["local_base_url", "localBaseUrl"]),
+                                created_at: Self::settings_pick(e, &["created_at", "createdAt"]),
+                                updated_at: Self::settings_pick(e, &["updated_at", "updatedAt"]),
+                                last_remote_access_at: Self::settings_pick(e, &["last_remote_access_at", "lastRemoteAccessAt"]),
+                            })
+                            .collect();
+                    col = col
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(th.faint)
+                                .child(format!("{online_n} online · {offline_n} offline")),
+                        )
+                        .child(
+                            crate::packages::app_components::src::sidebar::RcDeviceSwitcher::rc_device_switcher_el(
+                                &rc_entries,
+                                current_device_id,
+                                false,
+                                th,
+                            ),
+                        )
+                        .child(
+                            crate::apps::desktop::src::renderer::components::remote_control::RemoteControlPanel::remote_control_panel_el(
+                                &crate::apps::desktop::src::renderer::components::remote_control::RemoteControlPanel::RemoteControlPanelState {
+                                    signed_in: self.auth_signed_in == Some(true),
+                                    status: Some(crate::packages::app_core::src::api::types::RemoteControlStatus {
+                                        enabled: rc_view.enabled,
+                                        state: Self::settings_pick(&status_data, &["state", "status"]),
+                                        url: Self::settings_pick(&status_data, &["url", "share_url", "shareUrl"]),
+                                        device_id: current_device_id.unwrap_or("").to_string(),
+                                        device_name: Self::settings_pick(&status_data, &["device_name", "deviceName"]),
+                                        error: Self::settings_pick(&status_data, &["error"]),
+                                        conflict: status_data.get("conflict").cloned().unwrap_or(Value::Null),
+                                        pid: status_data.get("pid").and_then(Value::as_f64).unwrap_or(0.0),
+                                        local_origin: Self::settings_pick(&status_data, &["local_origin", "localOrigin"]),
+                                        started_at: status_data.get("started_at").or_else(|| status_data.get("startedAt")).and_then(Value::as_f64).unwrap_or(0.0),
+                                    }),
+                                    status_error: self.settings_error.clone(),
+                                    status_loading: self.settings_loading,
+                                    enabling: rc_view.opening,
+                                    disabling: rc_view.closing,
+                                    conflict: status_data
+                                        .get("conflict")
+                                        .and_then(crate::apps::desktop::src::renderer::composables::useRemoteControl::holder_from_value),
+                                    toggle_error: self.settings_error.clone(),
+                                    devices: Some(rc_devices_vec.clone()),
+                                    devices_loading: self.settings_loading,
+                                    devices_refreshing: false,
+                                    devices_error: None,
+                                    restore_enabled: self.remote_restore_pref,
+                                    restore_state_loading: false,
+                                    restore_state_saving: false,
+                                    restore_state_error: None,
+                                    events: Vec::new(),
+                                },
+                            ),
+                        )
+                        .child(
+                            crate::apps::desktop::src::renderer::components::remote_control::RemoteControlShare::remote_control_share_el(
+                                &crate::apps::desktop::src::renderer::components::remote_control::RemoteControlShare::RemoteControlShareState {
+                                    url: share_url.clone(),
+                                    source: "settings".to_string(),
+                                    qr_data_url: None,
+                                    qr_generation: 0,
+                                    copied: false,
+                                    copy_failed: false,
+                                    copied_deadline: None,
+                                    events: Vec::new(),
+                                },
+                            ),
+                        )
+                        .child(
+                            crate::apps::desktop::src::renderer::components::remote_control::RemoteControlDeviceList::remote_control_device_list_el(
+                                &crate::apps::desktop::src::renderer::components::remote_control::RemoteControlDeviceList::RemoteControlDeviceListState {
+                                    devices: Some(rc_devices_vec),
+                                    loading: self.settings_loading,
+                                    refreshing: false,
+                                    error: self.settings_error.clone(),
+                                    current_device_id: current_device_id.map(str::to_string),
+                                    menu: crate::packages::app_components::src::composables::useAnchoredMenu::AnchoredMenu::default(),
+                                    menu_device: None,
+                                    rename: crate::apps::desktop::src::renderer::components::remote_control::RemoteControlDeviceList::DeviceRenameState {
+                                        renaming_id: self.remote_rename_target.clone(),
+                                        value: self.remote_alias_in.read(cx).value().to_string(),
+                                        submitting: false,
+                                        failed: false,
+                                    },
+                                    events: Vec::new(),
+                                },
+                            ),
+                        )
+                        .child(
+                            crate::apps::desktop::src::renderer::components::mobile::mobile_devices_view::mobile_devices_view_el(
+                                &mobile_entries,
+                                th,
+                            ),
                         );
-                    });
-                    row = row.child(btn);
+                    if let Some(ref target_id) = self.remote_rename_target {
+                        if let Some(dev) = mobile_entries.iter().find(|d| &d.device_id == target_id) {
+                            col = col.child(
+                                crate::apps::desktop::src::renderer::components::mobile::mobile_device_detail::mobile_device_detail_el(
+                                    &dev.alias,
+                                    &dev.status,
+                                    th,
+                                ),
+                            );
+                        }
+                    }
+                    for entry in device_entries {
+                        let id = Self::settings_pick(&entry, &["device_id", "id"]);
+                        let name = Self::settings_pick(&entry, &["alias", "name", "id"]);
+                        let platform = Self::settings_pick(&entry, &["platform", "os"]);
+                        let client_ver = Self::settings_pick(&entry, &["client_version", "clientVersion", "version"]);
+                        let meta = RemoteControlDeviceList::device_meta(
+                            &crate::apps::desktop::src::renderer::components::mobile::device_platform::format_device_platform(&platform),
+                            &client_ver,
+                        );
+                        let is_current = !id.is_empty()
+                            && RemoteControlPanel::device_action_target(&id, current_device_id)
+                                == "current_device";
+                        let mut row = div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(th.text)
+                                            .child(if is_current {
+                                                format!("{name}（本机）")
+                                            } else {
+                                                name.clone()
+                                            }),
+                                    )
+                                    .when(!meta.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(th.faint)
+                                                .child(meta.clone()),
+                                        )
+                                    }),
+                            );
+                        if !id.is_empty() {
+                            let rename_id = id.clone();
+                            let rename_name = name.clone();
+                            let btn = self.settings_btn("remote-rename-device", "重命名", th, cx, move |this, cx| {
+                                this.remote_rename_target = Some(rename_id.clone());
+                                this.agent_prefill_pending
+                                    .push((this.remote_alias_in.clone(), rename_name.clone()));
+                                cx.notify();
+                            });
+                            row = row.child(btn);
+                            let dstatus = Self::settings_pick(&entry, &["status", "state"]);
+                            let effective_status = if dstatus.is_empty() {
+                                if entry.get("online").and_then(Value::as_bool) == Some(false) {
+                                    "offline"
+                                } else {
+                                    "online"
+                                }
+                            } else {
+                                dstatus.as_str()
+                            };
+                            let action = RemoteControlPanel::device_action_kind(effective_status);
+                            if action == "deactivate" || dstatus.is_empty() {
+                                let deact_id = id.clone();
+                                let btn = self.settings_btn("remote-deactivate", "停用", th, cx, move |this, cx| {
+                                    this.settings_act(
+                                        "remote",
+                                        "POST",
+                                        format!(
+                                            "/api/v1/remote-control/devices/{}/deactivate",
+                                            url_escape_segment(&deact_id)
+                                        ),
+                                        Some(json!({})),
+                                        cx,
+                                    );
+                                });
+                                row = row.child(btn);
+                            }
+                            if action == "delete" || dstatus.is_empty() {
+                                let del_id = id.clone();
+                                let btn = self.settings_btn("remote-delete-device", "删除", th, cx, move |this, cx| {
+                                    this.settings_act(
+                                        "remote",
+                                        "DELETE",
+                                        format!("/api/v1/remote-control/devices/{}", url_escape_segment(&del_id)),
+                                        None,
+                                        cx,
+                                    );
+                                });
+                                row = row.child(btn);
+                            }
+                        }
+                        col = col.child(row);
                     }
                 }
-                col = col.child(row);
             }
         }
         content.child(col)
@@ -2045,31 +2793,29 @@ impl Desktop {
         let _ = cx;
         let mut col = div().flex().flex_col().gap_2();
         col = col.child(div().text_size(px(13.)).text_color(th.text).child(t(self.locale(), "hdr.tool_catalog")));
+        let mut rows: Vec<AnyElement> = Vec::new();
         for entry in Self::settings_array(data, &["tools", "items", "catalog"]) {
             let name = Self::settings_pick(&entry, &["name", "id", "tool_name"]);
             let desc = Self::settings_pick(&entry, &["description", "summary"]);
-            col = col.child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w(px(150.))
-                            .flex_none()
-                            .text_size(px(12.))
-                            .text_color(th.text)
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .text_color(th.muted)
-                            .child(desc),
-                    ),
+            rows.push(
+                crate::packages::app_components::src::settings::default_tools_row::default_tools_row_el(
+                    &name,
+                    &desc,
+                    th,
+                )
+                .into_any_element(),
             );
         }
+        col = col.child(
+            crate::packages::app_components::src::settings::default_tools_setting::default_tools_setting_el(
+                crate::packages::app_components::src::settings::default_tools_panel::default_tools_panel_el(
+                    rows,
+                    th,
+                )
+                .into_any_element(),
+                th,
+            ),
+        );
         content.child(col)
     }
 
@@ -2186,340 +2932,303 @@ impl Desktop {
         content.child(col)
     }
 
+    pub fn session_admin_submit_on_enter(&mut self, cx: &mut Context<Self>) {
+        if crate::packages::app_components::src::admin::SessionAdminView::should_apply_on_enter(self.session_admin_live.workspace_menu_open)
+            && self.session_admin_live.running.is_none() {
+            self.session_admin_apply_query(cx);
+        }
+    }
+
+    pub fn session_admin_fetch(&mut self, cx: &mut Context<Self>) {
+        if self.session_admin_live.running.is_some() { return; }
+        self.session_admin_live.bind(&self.backend);
+        let (request, query) = self.session_admin_live.begin_page();
+        if let Err(error) = self.cmd_tx.send(UiCmd::SessionAdminFetch(request.clone(), query)) {
+            self.session_admin_live.receive_page(&request, Err(error.to_string()));
+        }
+        cx.notify();
+    }
+
+    fn session_admin_apply_query(&mut self, cx: &mut Context<Self>) {
+        use crate::packages::app_client::src::client::useSessionAdmin::valid_session_admin_dates;
+        if self.session_admin_live.running.is_some() { return; }
+        let mut filters = self.session_admin_live.draft.clone();
+        filters.updatedFrom = self.session_admin_from.read(cx).value().trim().to_string();
+        filters.updatedTo = self.session_admin_to.read(cx).value().trim().to_string();
+        self.session_admin_live.draft = filters.clone();
+        if !valid_session_admin_dates(&filters) {
+            self.session_admin_live.action_error = Some(self.tr("admin.invalidDateRange").into());
+            cx.notify();
+            return;
+        }
+        self.session_admin_live.apply_filters(filters);
+        self.session_admin_fetch(cx);
+    }
+
+    fn session_admin_button(
+        &self, id: &'static str, label: &str, enabled: bool, th: Theme, cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Desktop, &mut Window, &mut Context<Self>) + 'static,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let seq = self.settings_btn_counter.get() + 1;
+        self.settings_btn_counter.set(seq);
+        div().id((id, seq as usize)).px(px(8.)).py(px(4.)).rounded(px(6.))
+            .bg(if enabled { th.hover } else { th.surface })
+            .text_size(px(12.)).text_color(if enabled { th.text } else { th.muted })
+            .child(label.to_string()).when(enabled, |button| {
+                button.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _event, window, cx| {
+                    on_click(this, window, cx);
+                }))
+            })
+    }
+
     pub fn settings_session_admin(
         &mut self,
         th: Theme,
-        data: &Value,
+        _data: &Value,
         cx: &mut Context<Self>,
         content: gpui_kit::Stateful<gpui_kit::Div>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let mut col = div().flex().flex_col().gap_2();
-        col = col.child(
-            div()
-                .text_size(px(13.))
-                .text_color(th.text)
-                .child(self.tr("tab.sessionAdmin")),
-        );
-        col = col.child(
-            div()
-                .text_size(px(12.))
-                .text_color(th.muted)
-                .child(self.tr("admin.subtitle")),
-        );
-        if let Some(receipt) = self.session_admin_receipt.clone() {
-            col = col.child(div().text_size(px(12.)).text_color(th.accent).child(receipt));
-        }
-        let all_sessions: Vec<Value> = data
-            .get("items")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let status_filter = self.session_admin_status.clone();
-        let sessions: Vec<Value> = all_sessions
-            .iter()
-            .filter(|s| {
-                let archived = s.get("archived").and_then(Value::as_bool).unwrap_or(false);
-                match status_filter.as_str() {
-                    "open" => !archived,
-                    "done" => archived,
-                    _ => true,
-                }
-            })
-            .cloned()
-            .collect();
-        let archived_of = |id: &str| -> Option<bool> {
-            all_sessions
-                .iter()
-                .find(|s| s.get("id").and_then(Value::as_str) == Some(id))
-                .map(|s| s.get("archived").and_then(Value::as_bool).unwrap_or(false))
-        };
-        let selected_open: Vec<String> = self
-            .session_admin_selected
-            .iter()
-            .filter(|id| archived_of(id) == Some(false))
-            .cloned()
-            .collect();
-        let selected_done: Vec<String> = self
-            .session_admin_selected
-            .iter()
-            .filter(|id| archived_of(id) == Some(true))
-            .cloned()
-            .collect();
-        let status_label = match status_filter.as_str() {
-            "open" => self.tr("admin.statusOpen"),
-            "done" => self.tr("admin.statusDone"),
-            _ => self.tr("admin.statusAll"),
-        };
-        let visible_ids: Vec<String> = sessions
-            .iter()
-            .filter_map(|s| s.get("id").and_then(Value::as_str).map(|x| x.to_string()))
-            .collect();
-        let all_shown_selected = !visible_ids.is_empty()
-            && visible_ids
-                .iter()
-                .all(|id| self.session_admin_selected.contains(id));
-        let filter_row = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .flex_wrap()
-            .child({
-                let cur = status_filter.clone();
-                self.settings_btn(
-                    "session-admin-status",
-                    status_label,
-                    th,
-                    cx,
-                    move |this, cx| {
-                        this.session_admin_status = match cur.as_str() {
-                            "all" => "open".to_string(),
-                            "open" => "done".to_string(),
-                            _ => "all".to_string(),
-                        };
-                        cx.notify();
-                    },
-                )
-            })
-            .child({
-                let ids = visible_ids.clone();
-                let all_selected = all_shown_selected;
-                self.settings_btn(
-                    "session-admin-select-all",
-                    self.tr("admin.selectPageAll"),
-                    th,
-                    cx,
-                    move |this, cx| {
-                        if all_selected {
-                            this.session_admin_selected.retain(|id| !ids.contains(id));
-                        } else {
-                            for id in &ids {
-                                if !this.session_admin_selected.contains(id) {
-                                    this.session_admin_selected.push(id.clone());
-                                }
-                            }
-                        }
-                        this.session_admin_confirm = None;
-                        cx.notify();
-                    },
-                )
-            })
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(th.muted)
-                    .child(format!("{} · {}", sessions.len(), all_sessions.len())),
-            );
-        col = col.child(filter_row);
-        if !self.session_admin_selected.is_empty() {
-            let count_text = self
-                .tr("admin.batchSelected")
-                .replace("{n}", &self.session_admin_selected.len().to_string());
-            let bar = div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .flex_wrap()
-                .child(div().text_size(px(12.)).text_color(th.text).child(count_text))
-                .child(self.settings_btn(
-                    "session-admin-clear",
-                    self.tr("admin.clearSelection"),
-                    th,
-                    cx,
-                    move |this, cx| {
-                        this.session_admin_selected.clear();
-                        this.session_admin_confirm = None;
-                        this.session_admin_receipt = None;
-                        cx.notify();
-                    },
-                ))
-                .child({
-                    let has_open = !selected_open.is_empty();
-                    self.settings_btn(
-                        "session-admin-archive",
-                        self.tr("admin.markDone"),
-                        th,
-                        cx,
-                        move |this, cx| {
-                            if !has_open {
-                                return;
-                            }
-                            this.session_admin_confirm = Some("archive".to_string());
-                            this.session_admin_receipt = None;
-                            cx.notify();
-                        },
-                    )
-                })
-                .child({
-                    let has_done = !selected_done.is_empty();
-                    self.settings_btn(
-                        "session-admin-restore",
-                        self.tr("admin.reopen"),
-                        th,
-                        cx,
-                        move |this, cx| {
-                            if !has_done {
-                                return;
-                            }
-                            this.session_admin_confirm = Some("restore".to_string());
-                            this.session_admin_receipt = None;
-                            cx.notify();
-                        },
-                    )
-                });
-            col = col.child(bar);
-        }
-        if let Some(dir) = self.session_admin_confirm.clone() {
-            let (ids, key, receipt_key) = if dir == "archive" {
-                (
-                    selected_open.clone(),
-                    "admin.confirmArchive",
-                    "admin.receiptArchive",
-                )
-            } else {
-                (
-                    selected_done.clone(),
-                    "admin.confirmRestore",
-                    "admin.receiptRestore",
-                )
-            };
-            let confirm_text = self
-                .tr(key)
-                .replace("{n}", &ids.len().to_string());
-            let confirm_ids = ids.clone();
-            let confirm_dir = dir.clone();
-            let confirm_receipt_key = receipt_key.to_string();
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .flex_wrap()
-                    .child(div().text_size(px(12.)).text_color(th.danger).child(confirm_text))
-                    .child(self.settings_btn(
-                        "session-admin-confirm-run",
-                        self.tr("admin.confirm"),
-                        th,
-                        cx,
-                        move |this, cx| {
-                            let run_ids = confirm_ids.clone();
-                            let n = run_ids.len();
-                            this.session_admin_confirm = None;
-                            if n == 0 {
-                                cx.notify();
-                                return;
-                            }
-                            this.session_admin_receipt = Some(
-                                this.tr(&confirm_receipt_key)
-                                    .replace("{n}", &n.to_string()),
-                            );
-                            this.session_admin_selected.clear();
-                            let _ = this.cmd_tx.send(if confirm_dir == "archive" {
-                                UiCmd::ArchiveSessions(run_ids)
-                            } else {
-                                UiCmd::RestoreSessions(run_ids)
-                            });
-                            cx.notify();
-                        },
-                    ))
-                    .child(self.settings_btn(
-                        "session-admin-confirm-cancel",
-                        self.tr("admin.cancel"),
-                        th,
-                        cx,
-                        move |this, cx| {
-                            this.session_admin_confirm = None;
-                            cx.notify();
-                        },
-                    )),
-            );
-        }
-        if sessions.is_empty() {
-            col = col.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(th.muted)
-                    .child(self.tr("admin.empty")),
-            );
-        }
-        for s in &sessions {
-            let sid = s.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-            if sid.is_empty() {
-                continue;
+        use crate::packages::app_components::src::admin::{MultiSelectMenu, SessionAdminPagination, SessionAdminTable, SessionAdminView};
+        use crate::packages::app_components::src::admin::page_items::PageItem;
+        self.session_admin_live.bind(&self.backend);
+        if !self.session_admin_live.state.seeded { self.session_admin_fetch(cx); }
+        let admin = self.session_admin_live.clone();
+        let sessions = admin.rows.clone();
+        let can_act = admin.running.is_none() && !admin.state.loading && !admin.state.materializing_all && admin.error.is_none();
+        let can_query = admin.running.is_none();
+        let selected_open = admin.state.selection.selected_ids_by_archived(false);
+        let selected_done = admin.state.selection.selected_ids_by_archived(true);
+        let mut col = div().flex().flex_col().gap_2()
+            .child(div().text_size(px(13.)).text_color(th.text).child(self.tr("tab.sessionAdmin")))
+            .child(div().text_size(px(12.)).text_color(th.muted).child(self.tr("admin.subtitle")));
+        let mut workspace_options: Vec<MultiSelectMenu::MultiSelectOption> = admin.workspaces.iter().filter_map(|workspace| {
+            let id = workspace.get("id").and_then(Value::as_str)?;
+            let name = workspace.get("name").and_then(Value::as_str).filter(|name| !name.is_empty())
+                .or_else(|| workspace.get("root").and_then(Value::as_str)).unwrap_or(id);
+            Some(MultiSelectMenu::MultiSelectOption { id: id.into(), name: name.into() })
+        }).collect();
+        for id in &admin.draft.workspaceIds {
+            if !workspace_options.iter().any(|option| &option.id == id) {
+                workspace_options.push(MultiSelectMenu::MultiSelectOption { id: id.clone(), name: id.clone() });
             }
-            let archived = s.get("archived").and_then(Value::as_bool).unwrap_or(false);
-            let title_raw = s.get("title").and_then(Value::as_str).unwrap_or("").to_string();
-            let title = if title_raw.is_empty() { sid.clone() } else { title_raw };
-            let when_raw = s
-                .get("archived_at")
-                .and_then(Value::as_str)
-                .filter(|_| archived)
-                .or_else(|| s.get("updated_at").and_then(Value::as_str))
-                .unwrap_or("");
-            let when = match (when_raw.get(..10), when_raw.get(11..16)) {
-                (Some(d), Some(t)) => format!("{d} {t}"),
-                _ => when_raw.to_string(),
-            };
-            let checked = self.session_admin_selected.contains(&sid);
-            let toggle_id = sid.clone();
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(self.settings_btn(
-                    "session-admin-toggle",
-                    if checked { "[x]" } else { "[ ]" },
-                    th,
-                    cx,
-                    move |this, cx| {
-                        if let Some(pos) =
-                            this.session_admin_selected.iter().position(|id| id == &toggle_id)
-                        {
-                            this.session_admin_selected.remove(pos);
-                        } else {
-                            this.session_admin_selected.push(toggle_id.clone());
-                        }
-                        this.session_admin_confirm = None;
-                        cx.notify();
-                    },
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(12.))
-                        .text_color(th.text)
-                        .child(format!("{title} · {when}")),
-                )
-                .child(
-                    div().text_size(px(12.)).text_color(th.muted).child(
-                        if archived {
-                            self.tr("admin.statusDone")
-                        } else {
-                            self.tr("admin.statusOpen")
-                        },
-                    ),
-                );
-            let row_id = sid.clone();
-            let row_dir = if archived { "restore" } else { "archive" };
-            row = row.child(self.settings_btn(
-                "session-admin-row-action",
-                if archived {
-                    self.tr("admin.reopen")
-                } else {
-                    self.tr("admin.markDone")
-                },
-                th,
-                cx,
-                move |this, cx| {
-                    this.session_admin_selected = vec![row_id.clone()];
-                    this.session_admin_confirm = Some(row_dir.to_string());
-                    this.session_admin_receipt = None;
-                    cx.notify();
-                },
-            ));
-            col = col.child(row);
         }
-        content.child(col)
+        let (tags, overflow) = MultiSelectMenu::visible_tags_and_overflow(&workspace_options, &admin.draft.workspaceIds);
+        let workspace_label = if tags.is_empty() { self.tr("admin.allWorkspaces").to_string() } else {
+            let mut label = tags.iter().map(|tag| tag.name.clone()).collect::<Vec<_>>().join(", ");
+            if overflow > 0 { label.push_str(&format!(" +{overflow}")); }
+            label
+        };
+        col = col.child(div().flex().items_center().gap_2()
+            .child(self.tr("admin.filterWorkspace"))
+            .child(self.session_admin_button("admin-workspaces", &workspace_label, can_query, th, cx, |this, _, cx| {
+                this.session_admin_live.workspace_menu_open = !this.session_admin_live.workspace_menu_open;
+                cx.notify();
+            })));
+        if admin.workspace_menu_open {
+            let query = self.session_admin_workspace_query.read(cx).value().to_string();
+            let options = workspace_options.clone();
+            let mut menu = div().flex().flex_col().gap_1().p(px(8.)).border(px(1.)).border_color(th.line)
+                .child(self.settings_input_el(&self.session_admin_workspace_query, th))
+                .child(self.session_admin_button("admin-workspaces-all", self.tr("admin.selectAll"), can_query, th, cx, move |this, _, cx| {
+                    this.session_admin_live.draft.workspaceIds = MultiSelectMenu::toggle_all(&options, &this.session_admin_live.draft.workspaceIds);
+                    cx.notify();
+                }));
+            let filtered = MultiSelectMenu::filtered_options(&workspace_options, &query);
+            if filtered.is_empty() { menu = menu.child(self.tr("admin.noWorkspaceMatch")); }
+            for option in filtered {
+                let id = option.id.clone();
+                let label = format!("{} {}", if admin.draft.workspaceIds.contains(&id) { "☑" } else { "☐" }, option.name);
+                let options = workspace_options.clone();
+                menu = menu.child(self.session_admin_button("admin-workspace-option", &label, can_query, th, cx, move |this, _, cx| {
+                    this.session_admin_live.draft.workspaceIds = MultiSelectMenu::toggle_option(&options, &this.session_admin_live.draft.workspaceIds, &id);
+                    cx.notify();
+                }));
+            }
+            col = col.child(menu);
+        }
+        let mut filters = div().flex().items_center().flex_wrap().gap_1().child(self.tr("admin.filterStatus"));
+        for option in SessionAdminView::status_filter_options(self.locale()) {
+            let label = format!("{}{}", if option.value == admin.draft.status { "● " } else { "" }, option.label);
+            filters = filters.child(self.session_admin_button("admin-status-option", &label, can_query, th, cx, move |this, _, cx| {
+                this.session_admin_live.draft.status = option.value.clone();
+                cx.notify();
+            }));
+        }
+        col = col.child(filters);
+        let mut times = div().flex().items_center().flex_wrap().gap_1().child(self.tr("admin.filterTime"));
+        for option in SessionAdminView::time_filter_options(self.locale()) {
+            let label = format!("{}{}", if option.value == admin.time_preset { "● " } else { "" }, option.label);
+            times = times.child(self.session_admin_button("admin-time-option", &label, can_query, th, cx, move |this, window, cx| {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_secs_f64() * 1000.).unwrap_or_default();
+                let to = SessionAdminView::preset_updated_to(now, &option.value);
+                this.session_admin_live.time_preset = option.value.clone();
+                this.session_admin_live.draft.updatedFrom.clear();
+                this.session_admin_live.draft.updatedTo = to.clone();
+                this.session_admin_from.update(cx, |state, cx| state.set_value("", window, cx));
+                this.session_admin_to.update(cx, |state, cx| state.set_value(to.clone(), window, cx));
+                cx.notify();
+            }));
+        }
+        col = col.child(times).child(div().flex().items_center().gap_1()
+            .child(div().w(px(160.)).child(self.settings_input_el(&self.session_admin_from, th)))
+            .child("—")
+            .child(div().w(px(160.)).child(self.settings_input_el(&self.session_admin_to, th)))
+            .child(self.session_admin_button("admin-query", self.tr("admin.query"), can_query, th, cx, |this, _, cx| {
+                this.session_admin_live.workspace_menu_open = false;
+                this.session_admin_apply_query(cx);
+            }))
+            .child(self.session_admin_button("admin-reset", self.tr("admin.reset"), can_query, th, cx, |this, window, cx| {
+                this.session_admin_live.draft = crate::packages::app_client::src::client::useSessionAdmin::SessionAdminState::default().filters;
+                this.session_admin_live.time_preset = "all".into();
+                this.session_admin_live.workspace_menu_open = false;
+                this.session_admin_from.update(cx, |state, cx| state.set_value("", window, cx));
+                this.session_admin_to.update(cx, |state, cx| state.set_value("", window, cx));
+                this.session_admin_apply_query(cx);
+            }))
+            .child(self.session_admin_button("admin-refresh", self.tr("common.refresh"), can_query, th, cx, |this, _, cx| this.session_admin_fetch(cx))));
+        if let Some(error) = &admin.error {
+            col = col.child(div().text_size(px(12.)).text_color(th.danger).child(error.clone()));
+        }
+        if let Some(error) = &admin.action_error {
+            col = col.child(div().text_size(px(12.)).text_color(th.danger).child(error.clone()));
+        }
+        let entries: Vec<_> = admin.state.items.iter().map(|item| (item.id.clone(), item.archived)).collect();
+        let (page_selected, _) = SessionAdminTable::selection_flags(entries.len(), entries.iter().filter(|(id, _)| admin.state.selection.selected_ids.contains(id)).count());
+        let mut selection_bar = div().flex().items_center().flex_wrap().gap_1()
+            .child(self.session_admin_button("admin-select-page", &format!("{} {}", if page_selected { "☑" } else { "☐" }, self.tr("admin.selectPageAll")), can_act && !entries.is_empty(), th, cx, move |this, _, cx| {
+                this.session_admin_live.selection_changed();
+                this.session_admin_live.state.selection.toggle_page(&entries);
+                cx.notify();
+            }));
+        let select_all_label = if admin.state.materializing_all { self.tr("admin.materializingAll").to_string() }
+            else if admin.state.selection.all_matching { self.tr("admin.allMatchingSelected").replace("{n}", &admin.state.selection.selected_ids.len().to_string()) }
+            else { self.tr("admin.selectAllMatching").replace("{total}", &admin.state.total.to_string()) };
+        selection_bar = selection_bar.child(self.session_admin_button("admin-select-matching", &select_all_label, can_act && !admin.state.selection.all_matching && admin.state.total > 0, th, cx, |this, _, cx| {
+            if let Some((request, query)) = this.session_admin_live.begin_ids() {
+                if let Err(error) = this.cmd_tx.send(UiCmd::SessionAdminSelectAll(request.clone(), query)) {
+                    this.session_admin_live.receive_ids(&request, Err(error.to_string()));
+                }
+            }
+            cx.notify();
+        }));
+        col = col.child(selection_bar);
+        if !admin.state.selection.selected_ids.is_empty() || admin.state.materializing_all {
+            col = col.child(div().flex().items_center().gap_1().flex_wrap()
+                .child(self.tr("admin.batchSelected").replace("{n}", &admin.state.selection.selected_ids.len().to_string()))
+                .child(self.session_admin_button("admin-clear-selection", self.tr("admin.clearSelection"), admin.running.is_none(), th, cx, |this, _, cx| {
+                    this.session_admin_live.selection_changed();
+                    this.session_admin_live.state.selection.clear();
+                    cx.notify();
+                }))
+                .child(self.session_admin_button("admin-archive-selection", &self.tr("admin.markDoneCount").replace("{n}", &selected_open.len().to_string()), can_act && !selected_open.is_empty(), th, cx, move |this, _, cx| {
+                    this.session_admin_live.confirm(true, selected_open.clone());
+                    cx.notify();
+                }))
+                .child(self.session_admin_button("admin-restore-selection", &self.tr("admin.reopenCount").replace("{n}", &selected_done.len().to_string()), can_act && !selected_done.is_empty(), th, cx, move |this, _, cx| {
+                    this.session_admin_live.confirm(false, selected_done.clone());
+                    cx.notify();
+                })));
+        }
+        if let Some(confirmation) = &admin.confirmation {
+            let label = self.tr(if confirmation.archived { "admin.confirmArchive" } else { "admin.confirmRestore" })
+                .replace("{n}", &confirmation.ids.len().to_string());
+            col = col.child(div().flex().items_center().gap_1().flex_wrap()
+                .child(div().text_color(th.danger).child(label))
+                .child(self.session_admin_button("admin-confirm-run", self.tr("admin.confirm"), can_act, th, cx, |this, _, cx| {
+                    if let Some((request, confirmation)) = this.session_admin_live.begin_action() {
+                        if let Err(error) = this.cmd_tx.send(UiCmd::SessionAdminRun(request.clone(), confirmation.archived, confirmation.ids)) {
+                            this.session_admin_live.receive_action(&request, Err(error.to_string()));
+                        }
+                    }
+                    cx.notify();
+                }))
+                .child(self.session_admin_button("admin-confirm-cancel", self.tr("admin.cancel"), admin.running.is_none(), th, cx, |this, _, cx| {
+                    this.session_admin_live.confirmation = None;
+                    cx.notify();
+                })));
+        }
+        if admin.running.is_some() {
+            col = col.child(div().text_color(th.muted).child(self.tr("admin.loading")));
+        }
+        if let Some((archived, outcome)) = &admin.receipt {
+            let mut receipt = self.tr(if *archived { "admin.batchDoneToast" } else { "admin.batchReopenedToast" })
+                .replace("{n}", &outcome.succeeded.to_string());
+            if outcome.failed > 0 { receipt.push_str(&self.tr("admin.batchFailedSuffix").replace("{n}", &outcome.failed.to_string())); }
+            col = col.child(div().text_size(px(12.)).text_color(if outcome.failed > 0 { th.danger } else { th.accent }).child(receipt));
+        }
+        if admin.state.loading {
+            col = col.child(div().text_color(th.muted).child(self.tr("admin.loading")));
+        } else if sessions.is_empty() && admin.error.is_none() {
+            col = col.child(div().text_color(th.muted).child(self.tr("admin.empty")));
+        }
+        for session in &sessions {
+            let sid = session.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            let archived = session.get("archived").and_then(Value::as_bool).unwrap_or(false);
+            let title = SessionAdminTable::title_of(session.get("title").and_then(Value::as_str).unwrap_or(""), session.get("last_prompt").and_then(Value::as_str), &sid);
+            let workspace_id = session.get("workspace_id").and_then(Value::as_str).unwrap_or("");
+            let workspace = SessionAdminTable::workspace_name(workspace_options.iter().find(|option| option.id == workspace_id).map(|option| option.name.as_str()), session.get("cwd").and_then(Value::as_str).unwrap_or(""));
+            let time = |key| {
+                let raw = session.get(key).and_then(Value::as_str).unwrap_or("");
+                crate::packages::app_core::src::lib::format_zoned_date_time::parse_iso_secs(raw)
+                    .map(|seconds| crate::packages::app_components::src::admin::format_admin_time::format_admin_time(seconds as f64 * 1000.))
+                    .unwrap_or_else(|| raw.to_string())
+            };
+            let checked = admin.state.selection.selected_ids.contains(&sid);
+            let toggle_id = sid.clone();
+            let open_id = sid.clone();
+            let row_id = sid.clone();
+            col = col.child(div().flex().items_center().gap_1().border_b(px(1.)).border_color(th.line).py(px(6.))
+                .child(self.session_admin_button("admin-toggle-row", if checked { "☑" } else { "☐" }, can_act, th, cx, move |this, _, cx| {
+                    this.session_admin_live.selection_changed();
+                    this.session_admin_live.state.selection.toggle(&toggle_id, archived);
+                    cx.notify();
+                }))
+                .child(div().flex_1().min_w_0().flex().flex_col().gap_1()
+                    .child(div().text_size(px(12.)).text_color(th.text).child(title))
+                    .child(div().text_size(px(11.)).text_color(th.muted).child(format!("{}: {workspace}", self.tr("admin.colWorkspace"))))
+                    .child(div().text_size(px(11.)).text_color(th.muted).child(format!("{}: {}", self.tr("admin.colUpdated"), time("updated_at"))))
+                    .when(archived, |row| row.child(div().text_size(px(11.)).text_color(th.muted).child(format!("{}: {}", self.tr("admin.colCompleted"), time("archived_at"))))))
+                .child(div().text_size(px(12.)).text_color(th.muted).child(self.tr(if archived { "admin.statusDone" } else { "admin.statusOpen" })))
+                .child(self.session_admin_button("admin-open-row", self.tr("admin.open"), true, th, cx, move |this, _, cx| {
+                    this.open_session(open_id.clone(), cx);
+                }))
+                .child(self.session_admin_button("admin-row-action", self.tr(if archived { "admin.reopen" } else { "admin.markDone" }), can_act, th, cx, move |this, _, cx| {
+                    this.session_admin_live.confirm(!archived, vec![row_id.clone()]);
+                    cx.notify();
+                })));
+        }
+        let max_page = SessionAdminPagination::total_pages(admin.state.total, admin.state.page_size);
+        let mut pagination = div().flex().items_center().flex_wrap().gap_1()
+            .child(self.tr("admin.total").replace("{n}", &admin.state.total.to_string()))
+            .child(self.session_admin_button("admin-page-prev", self.tr("admin.prevPage"), can_query && admin.state.page > 1, th, cx, |this, _, cx| {
+                this.session_admin_live.state.page = this.session_admin_live.state.page.saturating_sub(1).max(1);
+                this.session_admin_fetch(cx);
+            }));
+        for item in SessionAdminPagination::items(admin.state.page, admin.state.total, admin.state.page_size) {
+            match item {
+                PageItem::Ellipsis => pagination = pagination.child("…"),
+                PageItem::Page(page) => {
+                    let label = format!("{}{}", if page == admin.state.page { "● " } else { "" }, page);
+                    pagination = pagination.child(self.session_admin_button("admin-page-number", &label, can_query && page != admin.state.page, th, cx, move |this, _, cx| {
+                        this.session_admin_live.state.page = page;
+                        this.session_admin_fetch(cx);
+                    }));
+                }
+            }
+        }
+        pagination = pagination.child(self.session_admin_button("admin-page-next", self.tr("admin.nextPage"), can_query && admin.state.page < max_page, th, cx, |this, _, cx| {
+            this.session_admin_live.state.page += 1;
+            this.session_admin_fetch(cx);
+        }));
+        for &size in SessionAdminPagination::PAGE_SIZE_OPTIONS {
+            let label = self.tr("admin.pageSize").replace("{n}", &size.to_string());
+            pagination = pagination.child(self.session_admin_button("admin-page-size", &label, can_query && size != admin.state.page_size, th, cx, move |this, _, cx| {
+                this.session_admin_live.state.page_size = size;
+                this.session_admin_live.state.page = 1;
+                this.session_admin_fetch(cx);
+            }));
+        }
+        content.child(col.child(pagination))
     }
 
     pub fn settings_archived(
@@ -2546,33 +3255,15 @@ impl Desktop {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let ws_label = |key: &str| -> String {
-            for w in &workspaces {
-                let wid = w.get("id").and_then(Value::as_str).unwrap_or("");
-                if wid == key {
-                    let name = w.get("name").and_then(Value::as_str).unwrap_or("");
-                    if !name.is_empty() {
-                        return name.to_string();
-                    }
-                    let root = w.get("root").and_then(Value::as_str).unwrap_or("");
-                    return root.rsplit(['/', '\\']).next().unwrap_or(root).to_string();
-                }
-            }
-            key.rsplit(['/', '\\']).next().unwrap_or(key).to_string()
-        };
+        let hosts = data.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
+        let workspace_of = |session: &Value| super::settings_host::archived_workspace_of(session, &workspaces, &hosts);
+        let metadata = data.get("items").and_then(Value::as_array).into_iter().flatten().map(workspace_of).collect::<Vec<_>>();
+        let ws_label = |key: &str| metadata.iter().find(|entry| entry.0 == key).map(|entry| entry.1.clone()).unwrap_or_else(|| key.to_string());
         // workspace filter cycle button
         let mut ws_keys: Vec<String> = vec!["all".to_string()];
         if let Some(items) = data.get("items").and_then(Value::as_array) {
             for srec in items {
-                let wid = srec
-                    .get("workspace_id")
-                    .and_then(Value::as_str)
-                    .filter(|x| !x.is_empty())
-                    .map(|x| x.to_string());
-                let key = match wid {
-                    Some(k) => k,
-                    None => srec.get("cwd").and_then(Value::as_str).unwrap_or("").to_string(),
-                };
+                let key = workspace_of(srec).0;
                 if !key.is_empty() && !ws_keys.contains(&key) {
                     ws_keys.push(key);
                 }
@@ -2635,16 +3326,7 @@ impl Desktop {
                 }
             }
             if self.archive_ws_filter != "all" {
-                let key = s
-                    .get("workspace_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let key = if key.is_empty() {
-                    s.get("cwd").and_then(Value::as_str).unwrap_or("").to_string()
-                } else {
-                    key
-                };
+                let key = workspace_of(s).0;
                 if key != self.archive_ws_filter {
                     return false;
                 }
@@ -2684,16 +3366,7 @@ impl Desktop {
         // group by workspace key preserving sorted order
         let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
         for s in sessions {
-            let wid = s
-                .get("workspace_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let key = if wid.is_empty() {
-                s.get("cwd").and_then(Value::as_str).unwrap_or("").to_string()
-            } else {
-                wid
-            };
+            let key = workspace_of(&s).0;
             match groups.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, rows)) => rows.push(s),
                 None => groups.push((key, vec![s])),
@@ -2718,14 +3391,9 @@ impl Desktop {
                             .text_color(th.muted)
                             .child(format!("{} · {}", ws_label(gkey), rows.len())),
                     )
-                    .when(gkey.contains('/') || gkey.contains('\\'), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(th.faint)
-                                .child(gkey.clone()),
-                        )
-                    }),
+                    .children(metadata.iter().find(|entry| &entry.0 == gkey).and_then(|entry| entry.2.as_ref()).map(|path| {
+                        div().text_size(px(11.)).text_color(th.faint).child(path.clone())
+                    })),
             );
             for s in rows {
                 let sid = s.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -2739,7 +3407,6 @@ impl Desktop {
                     (Some(d), Some(t)) => format!("{d} {t}"),
                     _ => when_raw.to_string(),
                 };
-                let confirm_delete = self.archive_delete_confirm.as_deref() == Some(sid.as_str());
                 let mut row = div()
                     .flex()
                     .items_center()
@@ -2755,41 +3422,12 @@ impl Desktop {
                 if !sid.is_empty() {
                     let restore_id = sid.clone();
                     let btn = self.settings_btn("archive-restore", "恢复", th, cx, move |this, cx| {
-                        this.settings_act(
-                            "archived",
-                            "POST",
-                            format!("/api/v1/sessions/{}:restore", url_escape_segment(&restore_id)),
-                            Some(json!({})),
-                            cx,
-                        );
+                        this.settings_controller_action(SettingsAction::Restore(restore_id.clone()), cx);
                     });
                     row = row.child(btn);
                     let del_id = sid.clone();
-                    let archive_has_wt = s
-                        .get("worktree")
-                        .and_then(|w| w.get("path"))
-                        .and_then(Value::as_str)
-                        .is_some();
-                    let label = if confirm_delete { "确认删除?" } else { "删除" };
-                    let btn = self.settings_btn("archive-delete", label, th, cx, move |this, cx| {
-                        if this.archive_delete_confirm.as_deref() == Some(del_id.as_str()) {
-                            this.archive_delete_confirm = None;
-                            let del_body = if archive_has_wt {
-                                json!({ "remove_worktree": true, "delete_branch": false })
-                            } else {
-                                json!({})
-                            };
-                            this.settings_act(
-                                "archived",
-                                "POST",
-                                format!("/api/v1/sessions/{}:delete", url_escape_segment(&del_id)),
-                                Some(del_body),
-                                cx,
-                            );
-                        } else {
-                            this.archive_delete_confirm = Some(del_id.clone());
-                            cx.notify();
-                        }
+                    let btn = self.settings_btn("archive-delete", "删除", th, cx, move |this, cx| {
+                        this.settings_controller_action(SettingsAction::Delete(del_id.clone()), cx);
                     });
                     row = row.child(btn);
                 }
@@ -2844,18 +3482,11 @@ impl Desktop {
                                 this.version_clicks += 1;
                                 this.version_last_click = now;
                                 if this.version_clicks >= 10 {
-                                    this.runtime_env_open = true;
+                                    let (version, packaged) = crate::release::pr_preview_launcher::host_identity();
+                                    this.runtime_env_open = crate::apps::desktop::src::main::app::runtime_environment::runtime_environment_customization_enabled(&version, packaged);
                                     this.version_clicks = 0;
                                     this.runtime_env_invalid = None;
-                                    let ov = read_runtime_environment_overrides();
-                                    let seed = |entity: &Entity<TextareaState>, key: &str, w: &mut Window, cx: &mut Context<Self>| {
-                                        let v = ov.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-                                        entity.update(cx, |st, cx| st.set_value(&v, w, cx));
-                                    };
-                                    seed(&this.runtime_home_in, "KIMI_CODE_HOME", _w, cx);
-                                    seed(&this.runtime_oauth_in, "KIMI_CODE_OAUTH_HOST", _w, cx);
-                                    seed(&this.runtime_base_in, "KIMI_CODE_BASE_URL", _w, cx);
-                                    seed(&this.runtime_relay_in, "KIMI_CODE_REMOTE_CONTROL_RELAY_URL", _w, cx);
+                                    if !this.runtime_env_open { this.settings_error = Some(t(this.locale(), "settings.runtimeEnvironmentUnavailable").to_string()); }
                                 }
                                 cx.notify();
                             }),
@@ -2870,7 +3501,6 @@ impl Desktop {
                 .child(div().w(px(140.)).flex_none().text_color(th.muted).child("服务端版本"))
                 .child(div().flex_1().min_w_0().text_color(th.text).child(server_version.clone()))
                 .child({
-                    let v = server_version.clone();
                     div()
                         .id("advanced-copy-version")
                         .px(px(6.))
@@ -2884,9 +3514,7 @@ impl Desktop {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _ev, _w, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(v.clone()));
-                                this.status = "已复制".into();
-                                cx.notify();
+                                this.settings_controller_action(SettingsAction::CopyVersion, cx);
                             }),
                         )
                 }),
@@ -2900,7 +3528,6 @@ impl Desktop {
                     .child(div().w(px(140.)).flex_none().text_color(th.muted).child("服务端地址"))
                     .child(div().flex_1().min_w_0().text_color(th.text).child(endpoint.clone()))
                     .child({
-                        let v = endpoint.clone();
                         div()
                             .id("advanced-copy-endpoint")
                             .px(px(6.))
@@ -2914,113 +3541,38 @@ impl Desktop {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _ev, _w, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(v.clone()));
-                                    this.status = "已复制".into();
-                                    cx.notify();
+                                    this.settings_controller_action(SettingsAction::CopyAddress, cx);
                                 }),
                             )
                     }),
             );
         }
-                if self.runtime_env_open {
-            let invalid = self.runtime_env_invalid.clone();
-            let field_row = |label: &str, key: &str, entity: &Entity<TextareaState>, col: gpui_kit::Div| {
-                let mut wrap = div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .text_size(px(12.))
-                    .child(div().w(px(170.)).flex_none().text_color(th.muted).child(label.to_string()))
-                    .child(div().flex_1().min_w_0().child(self.settings_input_el(entity, th)));
-                if invalid.as_deref() == Some(key) {
-                    let hint = if key == "KIMI_CODE_HOME" {
-                        "必须是绝对路径"
-                    } else {
-                        "必须是 http/https 地址"
-                    };
-                    wrap = wrap.child(div().text_size(px(11.)).text_color(th.danger).child(hint));
-                }
-                col.child(wrap)
-            };
-            col = field_row("KIMI_CODE_HOME", "KIMI_CODE_HOME", &self.runtime_home_in.clone(), col);
-            col = field_row("KIMI_CODE_OAUTH_HOST *", "KIMI_CODE_OAUTH_HOST", &self.runtime_oauth_in.clone(), col);
-            col = field_row("KIMI_CODE_BASE_URL *", "KIMI_CODE_BASE_URL", &self.runtime_base_in.clone(), col);
-            col = field_row("KIMI_CODE_REMOTE_CONTROL_RELAY_URL *", "KIMI_CODE_REMOTE_CONTROL_RELAY_URL", &self.runtime_relay_in.clone(), col);
-            let btn_save_env = self.settings_btn("advanced-env-save", "保存并重启", th, cx, |this, cx| {
-                let mut obj = serde_json::Map::new();
-                let read = |entity: &Entity<TextareaState>, cx: &mut Context<Self>| -> String {
-                    entity.read(cx).value().trim().to_string()
-                };
-                for (key, entity) in [
-                    ("KIMI_CODE_HOME", &this.runtime_home_in),
-                    ("KIMI_CODE_OAUTH_HOST", &this.runtime_oauth_in),
-                    ("KIMI_CODE_BASE_URL", &this.runtime_base_in),
-                    ("KIMI_CODE_REMOTE_CONTROL_RELAY_URL", &this.runtime_relay_in),
-                ] {
-                    let v = read(entity, cx);
-                    if !v.is_empty() {
-                        obj.insert(key.to_string(), Value::String(v));
-                    }
-                }
-                match normalize_runtime_overrides(&Value::Object(obj), true) {
-                    Ok(normalized) => match write_runtime_environment_overrides(&normalized) {
-                        Ok(()) => relaunch_self(),
-                        Err(e) => {
-                            this.settings_error = Some(format!("保存运行时覆盖失败: {e}"));
-                            cx.notify();
-                        }
-                    },
-                    Err(field) => {
-                        this.runtime_env_invalid = if field.is_empty() {
-                            None
-                        } else {
-                            Some(field)
-                        };
-                        cx.notify();
-                    }
-                }
-            });
-            let btn_reset_env = self.settings_btn("advanced-env-reset", "重置", th, cx, |this, cx| {
-                match write_runtime_environment_overrides(&json!({})) {
-                    Ok(()) => relaunch_self(),
-                    Err(e) => {
-                        this.settings_error = Some(format!("重置运行时覆盖失败: {e}"));
-                        cx.notify();
-                    }
-                }
-            });
-            let btn_close_env = self.settings_btn("advanced-env-close", "关闭", th, cx, |this, cx| {
-                this.runtime_env_open = false;
-                this.runtime_env_invalid = None;
-                cx.notify();
-            });
-            col = col.child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(btn_reset_env)
-                    .child(btn_save_env)
-                    .child(btn_close_env),
-            );
+        col = col.child(self.settings_btn("advanced-pr-preview", t(self.locale(), "settings.prPreviewTitle"), th, cx, |this, cx| {
+            this.open_native_pr_preview(None, cx);
+        }));
+        let check_label = t(self.locale(), if self.update_check_pending { "settings.updateChecking" } else { "settings.checkUpdateBtn" });
+        col = col.child(self.settings_btn("advanced-check-updates", check_label, th, cx, |this, cx| {
+            this.settings_controller_action(SettingsAction::CheckUpdate, cx);
+        }));
+        if let Some(message) = &self.update_check_message {
+            col = col.child(div().text_size(px(12.)).text_color(th.muted).child(message.clone()));
         }
-        col = col.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(th.muted)
-                        .child("检查更新"),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(th.faint)
-                        .child("随安装包更新"),
-                ),
-        );
+        let auto_label = format!("{} {}", if self.update_auto_download { "☑" } else { "☐" }, t(self.locale(), "sidebar.updateAutoDownload"));
+        col = col.child(self.settings_btn("advanced-auto-download", &auto_label, th, cx, |this, cx| {
+            this.settings_controller_action(SettingsAction::AutoDownload(!this.update_auto_download), cx);
+        }));
+        if self.update_status.state != UpdateState::Idle {
+            let update_label = match self.update_status.state {
+                UpdateState::Downloaded => t(self.locale(), "sidebar.updateReady").replace("{version}", self.update_status.version.as_deref().unwrap_or("")),
+                UpdateState::Downloading => t(self.locale(), "sidebar.updateDownloadingButton").replace("{percent}", &self.update_status.percent.unwrap_or(0).to_string()),
+                UpdateState::Error => t(self.locale(), "sidebar.updateRetry").to_string(),
+                _ => t(self.locale(), "sidebar.updateDownloadNow").to_string(),
+            };
+            col = col.child(self.settings_btn("advanced-update-details", &update_label, th, cx, |this, cx| {
+                this.update_dialog_open = true;
+                cx.notify();
+            }));
+        }
         // GitHub token
         col = col.child(div().text_size(px(12.)).text_color(th.muted).child("GitHub Token"));
         col = col.child(self.settings_input_el(&self.github_token_in, th));
@@ -3031,13 +3583,7 @@ impl Desktop {
                 cx.notify();
                 return;
             }
-            this.settings_act(
-                "advanced",
-                "POST",
-                "/api/v1/config".into(),
-                Some(json!({ "github": { "token": token } })),
-                cx,
-            );
+            this.settings_controller_action(SettingsAction::GitHubToken(token), cx);
         });
         col = col.child(btn_token);
         // Local toggles via settings_local on desktop-prefs.json
@@ -3077,36 +3623,15 @@ impl Desktop {
             },
         );
         col = col.child(btn_sr);
-        let diag_endpoint = endpoint.clone();
-        let diag_version = server_version.clone();
-        let btn_log = self.settings_btn("advanced-export-log", "导出日志", th, cx, move |this, cx| {
-            match export_diagnostics_zip(
-                &diag_version,
-                &diag_endpoint,
-                &this.ui_locale.clone(),
-                &this.theme_scheme.clone(),
-                &this.prevent_sleep_mode.clone(),
-                this.sessions.len(),
-                this.selected.as_deref(),
-                this.shortcut_overrides.len(),
-            ) {
-                Ok(path) => {
-                    this.status = tr_fmt(this.locale(), "诊断日志已导出: {}", &[(path.to_string_lossy()).to_string()]);
-                }
-                Err(e) => {
-                    this.status = format!("导出日志失败: {e}");
-                }
-            }
-            cx.notify();
+        let btn_log = self.settings_btn("advanced-export-log", "导出日志", th, cx, |this, cx| {
+            this.settings_controller_action(SettingsAction::ExportLog, cx);
         });
         col = col.child(btn_log);
-        let btn_terms = self.settings_btn("advanced-terms", "用户协议", th, cx, |_this, cx| {
-            open_url("https://www.kimi.com/user/agreement/modelUse?version=v2");
-            cx.notify();
+        let btn_terms = self.settings_btn("advanced-terms", "用户协议", th, cx, |this, cx| {
+            this.settings_controller_action(SettingsAction::OpenExternal("https://www.kimi.com/user/agreement/modelUse?version=v2".into()), cx);
         });
-        let btn_privacy = self.settings_btn("advanced-privacy", "隐私政策", th, cx, |_this, cx| {
-            open_url("https://www.kimi.com/user/agreement/userPrivacy?version=v2");
-            cx.notify();
+        let btn_privacy = self.settings_btn("advanced-privacy", "隐私政策", th, cx, |this, cx| {
+            this.settings_controller_action(SettingsAction::OpenExternal("https://www.kimi.com/user/agreement/userPrivacy?version=v2".into()), cx);
         });
         col = col.child(div().flex().gap_1().child(btn_terms).child(btn_privacy));
         content.child(col)
@@ -3153,30 +3678,8 @@ impl Desktop {
         } else {
             "Beta 功能: 关".to_string()
         };
-        let profile_for_beta = profile.clone();
         let btn_beta = self.settings_btn("lab-beta-master", &master_label, th, cx, move |this, cx| {
-            if beta_locked {
-                return;
-            }
-            if beta_enabled {
-                let mut b = json!({});
-                if let Some(obj) = b.as_object_mut() {
-                    obj.insert(profile_for_beta.clone(), json!({ "beta": false }));
-                }
-                this.settings_act("lab", "POST", "/api/v1/config".into(), Some(json!({ "experimental": b })), cx);
-            } else if this.lab_beta_confirm {
-                this.lab_beta_confirm = false;
-                this.settings_act(
-                    "lab",
-                    "POST",
-                    "/api/v1/config".into(),
-                    Some(json!({ "experimental": { &profile_for_beta: { "beta": true } } })),
-                    cx,
-                );
-            } else {
-                this.lab_beta_confirm = true;
-                cx.notify();
-            }
+            if !beta_locked { this.settings_controller_action(SettingsAction::Beta(!beta_enabled), cx); }
         });
         col = col.child(btn_beta);
         // Feature rows: fixed names from TS + dynamic from meta
@@ -3231,71 +3734,23 @@ impl Desktop {
                 lab_prev_stage = stage.clone();
             }
             let source = f.get("source").and_then(Value::as_str).unwrap_or("").to_string();
-            let locked = matches!(source.as_str(), "env" | "master-env" | "beta-config")
-                || (stage == "beta" && beta_locked);
-            let is_restart = f.get("effectTiming").and_then(Value::as_str) == Some("restart");
-            let on = if is_restart {
-                f.get("active")
-                    .and_then(Value::as_bool)
-                    .or_else(|| f.get("enabled").and_then(Value::as_bool))
-                    .unwrap_or_else(|| feature_enabled(&fid))
-            } else {
-                f.get("enabled")
-                    .and_then(Value::as_bool)
-                    .unwrap_or_else(|| feature_enabled(&fid))
-            };
-            let effective_on = if stage == "beta" && beta_enabled {
-                bucket.get(&fid).and_then(Value::as_bool).unwrap_or(true)
-            } else {
-                on
-            };
-            let bucket_now = bucket.clone();
-            let features_now = features.clone();
-            let profile_now = profile.clone();
+            let locked = SettingsDialogController::experimental_toggle_locked(&fid, &source, beta_locked);
+            let is_restart = f.get("effect_timing").or_else(|| f.get("effectTiming")).and_then(Value::as_str) == Some("restart");
+            let effective_on = f.get("enabled").and_then(Value::as_bool)
+                .unwrap_or_else(|| (stage == "beta" && beta_enabled) || feature_enabled(&fid));
+            let title_key = format!("settings.lab.features.{fid}.title");
+            let translated_title = super::settings_host::settings_translation(self.locale(), &title_key, &[]);
+            let title = if translated_title == title_key { title } else { translated_title };
+            let description_key = format!("settings.lab.features.{fid}.description");
+            let translated_description = super::settings_host::settings_translation(self.locale(), &description_key, &[]);
+            let desc = if translated_description == description_key { desc } else { translated_description };
             let btn = self.settings_btn(
                 "lab-feature",
                 &format!("{}: {}", title, if effective_on { "开" } else { "关" }),
                 th,
                 cx,
                 move |this, cx| {
-                    if locked {
-                        return;
-                    }
-                    let turning_off_beta = stage == "beta" && beta_enabled && effective_on;
-                    let write_bucket: Value = if turning_off_beta {
-                        let mut obj = serde_json::Map::new();
-                        obj.insert("beta".to_string(), Value::Bool(false));
-                        obj.insert(fid.clone(), Value::Bool(false));
-                        for other in &features_now {
-                            let oid = other.get("id").and_then(Value::as_str).unwrap_or("");
-                            let ostage = other.get("stage").and_then(Value::as_str).unwrap_or("");
-                            if ostage == "beta" && oid != fid {
-                                let other_enabled = other
-                                    .get("enabled")
-                                    .and_then(Value::as_bool)
-                                    .unwrap_or(false);
-                                let other_source = other.get("source").and_then(Value::as_str).unwrap_or("");
-                                let other_on = other_enabled && other_source != "env";
-                                if other_on {
-                                    obj.insert(oid.to_string(), Value::Bool(true));
-                                }
-                            }
-                        }
-                        Value::Object(obj)
-                    } else {
-                        json!({ &fid: !effective_on })
-                    };
-                    let mut root_obj = serde_json::Map::new();
-                    let mut prof_obj = serde_json::Map::new();
-                    prof_obj.insert(profile_now.clone(), write_bucket);
-                    root_obj.insert("experimental".to_string(), Value::Object(prof_obj));
-                    this.settings_act(
-                        "lab",
-                        "POST",
-                        "/api/v1/config".into(),
-                        Some(Value::Object(root_obj)),
-                        cx,
-                    );
+                    if !locked { this.settings_controller_action(SettingsAction::Experimental(fid.clone(), !effective_on), cx); }
                 },
             );
             col = col.child(
@@ -3323,7 +3778,6 @@ impl Desktop {
                     )
                     .child(btn),
             );
-            let _ = on;
         }
         // Prompt optimizer
         let po = config.get("prompt_optimizer").cloned().unwrap_or(Value::Null);
@@ -3360,7 +3814,12 @@ impl Desktop {
             );
         });
         col = col.child(btn_po);
-        content.child(col)
+        content.child(
+            crate::packages::app_components::src::settings::edge_guard_panel::edge_guard_panel_el(
+                vec![col.into_any_element()],
+                th,
+            ),
+        )
     }
 
     pub fn local_toggle_row(
@@ -3405,13 +3864,36 @@ impl Desktop {
                     .when(disabled, |d| d.opacity(0.5))
                     .when(on, |d| d.bg(th.accent_soft).text_color(th.text))
                     .when(!on, |d| d.text_color(th.muted))
-                    .child(if on { "开" } else { "关" })
+                    .child(
+                        crate::packages::app_ui::src::components::ui::Switch::Props {
+                            modelValue: on,
+                            disabled,
+                            label: label.to_string(),
+                            size: "sm".to_string(),
+                            decorative: true,
+                        }
+                        .switch_el(
+                            crate::packages::app_ui::src::components::ui::Checkbox::Props {
+                                modelValue: on,
+                                disabled,
+                                indeterminate: false,
+                                label: String::new(),
+                                decorative: true,
+                            }
+                            .checkbox_el(None),
+                        ),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _w, cx| {
-                            if disabled {
-                                return;
-                            }
+                            if disabled { return; }
+                            let native = match key_owned.as_str() {
+                                "vibrancy" => Some(SettingsAction::Vibrancy(!on)),
+                                "preventLidSleep" => Some(SettingsAction::PreventLidSleep(!on)),
+                                "linuxNativeTitleBar" => Some(SettingsAction::NativeTitleBar(!on)),
+                                _ => None,
+                            };
+                            if let Some(action) = native { this.settings_controller_action(action, cx); return; }
                             let mut next = local_now.clone();
                             if let Some(obj) = next.as_object_mut() {
                                 obj.insert(key_owned.clone(), Value::Bool(!on));
@@ -3465,9 +3947,7 @@ impl Desktop {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _w, cx| {
-                            this.theme_scheme = scheme_owned.clone();
-                            this.save_ui_state();
-                            cx.notify();
+                            this.settings_controller_action(SettingsAction::ColorScheme(scheme_owned.clone()), cx);
                         }),
                     ),
             );
@@ -3489,7 +3969,24 @@ impl Desktop {
                     .text_color(th.muted)
                     .child(t(self.locale(), "settings.appIcon")),
             );
-            col = col.child(self.dock_icon_picker_el(th, cx));
+            col = col.child(super::native_dock_icon_picker::NativeDockIconPicker {
+                owner: cx.entity().downgrade(), value: self.dock_icon_choice.clone(), locale: self.locale(),
+            });
+            let vibrancy = crate::apps::desktop::src::main::app::ui_state::is_vibrancy_enabled(
+                &crate::apps::desktop::src::main::app::ui_state::default_ui_state_file(),
+            );
+            col = col.child(self.local_toggle_row(th, &super::settings_host::settings_translation(self.locale(), "settings.vibrancy", &[]), vibrancy,
+                &json!({"vibrancy": vibrancy}), "vibrancy", "general", "desktop-prefs.json", 2, self.settings_loading, cx));
+            col = col.child(div().text_size(px(11.)).text_color(th.muted).child(super::settings_host::settings_translation(self.locale(), "settings.vibrancyHint", &[])));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let native = crate::apps::desktop::src::main::app::ui_state::is_linux_native_title_bar(
+                &crate::apps::desktop::src::main::app::ui_state::default_ui_state_file(),
+            );
+            col = col.child(self.local_toggle_row(th, &super::settings_host::settings_translation(self.locale(), "settings.nativeTitleBar", &[]), native,
+                &json!({"linuxNativeTitleBar": native}), "linuxNativeTitleBar", "general", "desktop-prefs.json", 3, self.settings_loading, cx));
+            col = col.child(div().text_size(px(11.)).text_color(th.muted).child(super::settings_host::settings_translation(self.locale(), "settings.nativeTitleBarHint", &[])));
         }
         // Font scale + fonts JSON (local)
         let font_scale = local.get("fontScale").and_then(Value::as_str).unwrap_or("medium").to_string();
@@ -3755,21 +4252,10 @@ impl Desktop {
                         }
                     });
                 let sample_lines: Vec<String> = match preview_target.as_str() {
-                    "code" => [
-                        "float Q_rsqrt(float number) {",
-                        "  const float x2 = number * 0.5f;",
-                        "  // evil floating point bit level hacking",
-                        "  auto i = std::bit_cast<std::uint32_t>(number);",
-                        "  i = 0x5f3759df - (i >> 1);        // what the heck?",
-                        "  float y = std::bit_cast<float>(i);",
-                        "  y = y * (1.5f - (x2 * y * y));    // 1st iteration",
-                        "//y = y * (1.5f - (x2 * y * y));    // 2nd iteration, unnecessary",
-                        "  return y;",
-                        "}",
-                    ]
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect(),
+                    "code" => crate::packages::app_components::src::settings::FontSettingsPreview::INVERSE_SQUARE_ROOT
+                        .lines()
+                        .map(str::to_string)
+                        .collect(),
                     "terminal" => {
                         let heading = format!("{:<41}{}", "Kimi Code", "/help");
                         let top = format!("╭{}╮", "─".repeat(44));
@@ -3807,26 +4293,66 @@ impl Desktop {
                     .gap_1()
                     .px(px(10.))
                     .py(px(8.))
-                    .rounded(px(8.))
-                    .border(px(0.5))
+                    .rounded(px(12.))
+                    .border(px(1.))
                     .border_color(th.line)
-                    .bg(th.sunken);
-                for line_text in sample_lines {
-                    preview_box = preview_box.child(
-                        div()
-                            .font_family(preview_fam.clone())
-                            .text_size(px(12.))
-                            .text_color(th.text)
-                            .child(line_text),
+                    .bg(th.sunken)
+                    .child(
+                        crate::packages::app_components::src::settings::FontOptionPreview::font_option_preview_el(
+                            &preview_fam,
+                            crate::packages::app_components::src::settings::FontOptionPreview::DEFAULT_SAMPLE_TEXT,
+                            th,
+                        ),
                     );
+                if preview_target == "terminal" {
+                    preview_box = preview_box.child(
+                        crate::packages::app_components::src::settings::TerminalFontPreview::terminal_font_preview_el(
+                            &sample_lines,
+                            th,
+                        )
+                        .font_family(preview_fam.clone()),
+                    );
+                } else if preview_target == "ui" {
+                    let chrome = if cfg!(target_os = "windows") {
+                        "windows"
+                    } else if cfg!(target_os = "macos") {
+                        "mac"
+                    } else {
+                        "linux"
+                    };
+                    preview_box = preview_box.child(
+                        crate::packages::app_components::src::settings::FontUiPreview::font_ui_preview_el(
+                            chrome,
+                            &sample_lines.join("\n"),
+                            th,
+                        )
+                        .font_family(preview_fam.clone()),
+                    );
+                } else {
+                    for line_text in sample_lines {
+                        preview_box = preview_box.child(
+                            crate::packages::app_components::src::settings::FontSettingsPreview::font_settings_preview_el(
+                                &line_text,
+                                th,
+                            )
+                            .border(px(0.))
+                            .bg(rgba(0))
+                            .p(px(0.))
+                            .font_family(preview_fam.clone()),
+                        );
+                    }
                 }
-                col = col.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(th.faint)
-                        .child(self.tr_text("预览")),
+                let font_summary_row = crate::packages::app_components::src::settings::FontSettingsRow::font_settings_row_el(
+                    &preview_target,
+                    &preview_fam,
+                    th,
                 );
-                col = col.child(preview_box);
+                col = col.child(
+                    crate::packages::app_components::src::settings::FontSettingsPage::font_settings_page_el(
+                        vec![font_summary_row.into_any_element(), preview_box.into_any_element()],
+                        th,
+                    ),
+                );
             }
         }
         // Notifications (local; notify also gates the toast)
@@ -3838,7 +4364,6 @@ impl Desktop {
             th,
             cx,
             move |this, cx| {
-                this.notify_enabled = !notify_on;
                 let mut merged = local_for_notify.clone();
                 if let Some(obj) = merged.as_object_mut() {
                     obj.insert("notifyEnabled".to_string(), Value::Bool(!notify_on));
@@ -3909,13 +4434,11 @@ impl Desktop {
             if let Some(obj) = merged.as_object_mut() {
                 obj.insert("windowMode".to_string(), Value::String(next.to_string()));
             }
-            this.window_mode_pref = next.to_string();
             this.settings_local("general", "desktop-prefs.json", merged, cx);
         });
         col = col.child(btn_wm);
         {
             let sleep_cur = self.prevent_sleep_mode.clone();
-            let local_for_sleep = local.clone();
             let btn_sleep = self.settings_btn(
                 "general-prevent-sleep",
                 &tr_fmt_named(self.locale(), "防止睡眠: {sleep_cur}", &[("sleep_cur", (sleep_cur).to_string())]),
@@ -3927,19 +4450,25 @@ impl Desktop {
                         "prevent-app-suspension" => "prevent-display-sleep",
                         _ => "prevent-app-suspension",
                     };
-                    this.prevent_sleep_mode = next.to_string();
-                    apply_prevent_sleep(next);
-                    let mut merged = local_for_sleep.clone();
-                    if let Some(obj) = merged.as_object_mut() {
-                        obj.insert(
-                            "preventSleep".to_string(),
-                            Value::String(next.to_string()),
-                        );
-                    }
-                    this.settings_local("general", "desktop-prefs.json", merged, cx);
+                    this.settings_controller_action(SettingsAction::PreventSleep(next.into()), cx);
                 },
             );
             col = col.child(btn_sleep);
+            let sleep = crate::apps::desktop::src::main::system::prevent_lid_sleep::get_prevent_sleep_state();
+            if sleep.system != "allow-sleep" {
+                col = col.child(self.local_toggle_row(th, &super::settings_host::settings_translation(self.locale(), "settings.preventLidSleep", &[]), sleep.lid,
+                    &json!({"preventLidSleep": sleep.lid}), "preventLidSleep", "general", "desktop-prefs.json", 4,
+                    self.settings_loading || !sleep.lid_supported, cx));
+                col = col.child(div().text_size(px(11.)).text_color(th.muted).child(super::settings_host::settings_translation(self.locale(),
+                    if sleep.lid_supported { "settings.preventLidSleepDesc" } else { "settings.preventLidSleepUnsupported" }, &[],
+                )));
+                if sleep.lid_needs_repair {
+                    col = col.child(div().text_size(px(11.)).text_color(th.danger).child(super::settings_host::settings_translation(self.locale(), "settings.preventLidSleepNeedsRepair", &[])));
+                    col = col.child(self.settings_btn("general-lid-repair", &super::settings_host::settings_translation(self.locale(), "settings.preventLidSleepRepair", &[]), th, cx, |this, cx| {
+                        this.settings_controller_action(SettingsAction::RepairLidSleep, cx);
+                    }));
+                }
+            }
         }
         // Privacy config toggles
         let telemetry_on = config.get("telemetry").and_then(Value::as_bool).unwrap_or(true);
@@ -3980,6 +4509,224 @@ impl Desktop {
         );
         col = col.child(btn_survey);
         content.child(col)
+    }
+
+    fn secondary_model_option_el(&self, key: String, label: String, selected: bool, th: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.secondary_settings.as_ref().is_some_and(|state| state.active_key == key);
+        div().id(SharedString::from(format!("secondary-option:{key}")))
+            .px(px(8.)).py(px(5.)).rounded(px(6.)).flex().items_center().gap_2()
+            .cursor_pointer().when(active, |row| row.bg(th.hover)).hover(|row| row.bg(th.hover))
+            .child(div().text_color(if selected { th.accent } else { th.muted }).child(if selected { "☑" } else { "☐" }))
+            .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(th.text).child(label))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _ev, _window, cx| {
+                cx.stop_propagation();
+                if let Some(state) = this.secondary_settings.as_mut() { state.activate(&key); }
+                this.secondary_clear_pending = false;
+                cx.notify();
+            })).into_any_element()
+    }
+
+    fn settings_secondary_models(&mut self, config: &Value, models: &[Value], th: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let locale = self.locale();
+        let current = config.get("secondary_model");
+        if let Some(state) = self.secondary_settings.as_mut() {
+            state.sync(current, models, config.get("models"), locale);
+        } else {
+            self.secondary_settings = Some(SecondarySettingsUi::new(current, models, config.get("models"), locale));
+        }
+        if let Some(providers) = config.get("providers").and_then(Value::as_object) {
+            self.secondary_settings.as_mut().unwrap().settings.providers = providers.iter().map(|(id, value)| {
+                crate::packages::app_core::src::api::types::AppProvider {
+                    id: id.clone(),
+                    displayName: value.get("display_name").or_else(|| value.get("displayName")).and_then(Value::as_str).unwrap_or("").to_string(),
+                    ..Default::default()
+                }
+            }).collect();
+        }
+        let state = self.secondary_settings.as_ref().unwrap().clone();
+        let settings = &state.settings;
+        let mut section = div().id("agent-secondary-settings").flex().flex_col().gap_2()
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _ev, _window, cx| {
+                if let Some(state) = this.secondary_settings.as_mut() {
+                    if state.settings.picker_open { state.close_picker(); }
+                    state.effort_for = None;
+                }
+                cx.notify();
+            }))
+            .child(div().text_size(px(12.)).text_color(th.muted).child(t(locale, "settings.secondaryModelSection")))
+            .child(div().id("agent-secondary-picker").role(Role::ComboBox)
+                .aria_expanded(settings.picker_open).px(px(10.)).py(px(7.)).rounded(px(8.))
+                .border(px(1.)).border_color(if settings.is_empty_selection() { th.danger } else if settings.picker_open { th.accent } else { th.line })
+                .cursor_pointer().text_size(px(12.)).text_color(th.text).child(settings.summary_text(locale))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _ev, window, cx| {
+                    cx.stop_propagation();
+                    let mut focus = false;
+                    if let Some(state) = this.secondary_settings.as_mut() {
+                        if state.settings.picker_open { state.close_picker(); }
+                        else { state.settings.picker_open = true; focus = true; }
+                    }
+                    if focus {
+                        let input = this.secondary_search_in.clone();
+                        input.update(cx, |state, cx| { state.set_value("", window, cx); state.focus(window, cx); });
+                    }
+                    cx.notify();
+                })));
+        if settings.picker_open {
+            let query = self.secondary_search_in.read(cx).value().to_string();
+            let groups = state.filtered_groups(&query);
+            let mut menu = div().id("agent-secondary-options").flex().flex_col().gap_1().p(px(6.))
+                .rounded(px(8.)).border(px(1.)).border_color(th.line).bg(th.bg)
+                .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
+                    let query = this.secondary_search_in.read(cx).value().to_string();
+                    let Some(state) = this.secondary_settings.as_mut() else { return; };
+                    match ev.keystroke.key.to_ascii_lowercase().as_str() {
+                        "arrowdown" | "down" => state.move_active(&query, 1),
+                        "arrowup" | "up" => state.move_active(&query, -1),
+                        "home" => state.active_key = FOLLOW_ID.to_string(),
+                        "end" => { if let Some(key) = state.option_keys(&query).last() { state.active_key = key.clone(); } }
+                        "enter" => { let key = state.active_key.clone(); state.activate(&key); }
+                        "escape" => state.discard_empty(),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .child(self.settings_input_el(&self.secondary_search_in, th))
+                .child(self.secondary_model_option_el(FOLLOW_ID.to_string(), t(locale, "settings.secondaryModelFollowMain").to_string(), settings.follow_main, th, cx));
+            let mut options = div().id("secondary-options-scroll").max_h(px(260.)).overflow_y_scroll().flex().flex_col();
+            if groups.is_empty() {
+                options = options.child(div().px(px(8.)).py(px(6.)).text_size(px(12.)).text_color(th.muted).child(t(locale, "settings.secondaryModelProviderEmpty")));
+            }
+            for group in groups {
+                let provider_label = crate::packages::app_core::src::lib::model_display::provider_display_name(
+                    &group.provider, &|key| t(locale, key).to_string(), Some(&settings.providers),
+                );
+                options = options.child(div().px(px(8.)).pt(px(6.)).text_size(px(11.)).text_color(th.muted).child(provider_label));
+                if !group.provider.is_empty() {
+                    options = options.child(self.secondary_model_option_el(
+                        format!("{PROVIDER_PREFIX}{}", group.provider),
+                        format!("{} · {}", t(locale, "settings.secondaryModelAllProviderModels"), t(locale, "settings.secondaryModelAllProviderModelsHint")),
+                        settings.all_providers.contains(&group.provider), th, cx,
+                    ));
+                }
+                for option in group.options {
+                    let selected = settings.items.iter().any(|item| item.alias == option.id);
+                    options = options.child(self.secondary_model_option_el(option.id, option.label, selected, th, cx));
+                }
+            }
+            menu = menu.child(options).child(self.settings_btn("secondary-picker-close", t(locale, "common.close"), th, cx, |this, cx| {
+                if let Some(state) = this.secondary_settings.as_mut() { state.close_picker(); }
+                cx.notify();
+            }));
+            section = section.child(menu);
+        }
+        section = section.child(div().text_size(px(11.)).text_color(th.muted).child(settings.candidates_hint(locale)));
+        for item in &settings.items {
+            let alias = item.alias.clone();
+            let mut row = div().flex().flex_col().gap_1().p(px(8.)).rounded(px(8.)).border(px(1.)).border_color(th.line)
+                .child(div().text_size(px(12.)).text_color(th.text).child(settings.option_label(&alias)));
+            if !item.description.is_empty() {
+                row = row.child(div().text_size(px(11.)).text_color(th.muted).child(item.description.clone()));
+            }
+            if settings.is_known_model(&alias) && settings.supports_thinking(&alias) {
+                let selected_effort = if item.effort.is_empty() { t(locale, "settings.secondaryModelEffortAuto").to_string() }
+                    else { crate::packages::app_core::src::lib::model_thinking::effort_label(&item.effort) };
+                let toggle_alias = alias.clone();
+                row = row.child(self.settings_btn("secondary-effort-toggle", &format!("{}: {selected_effort}", t(locale, "settings.secondaryModelEffort")), th, cx, move |this, cx| {
+                    if let Some(state) = this.secondary_settings.as_mut() {
+                        state.effort_for = (state.effort_for.as_deref() != Some(toggle_alias.as_str())).then(|| toggle_alias.clone());
+                    }
+                    cx.notify();
+                }));
+                if state.effort_for.as_deref() == Some(alias.as_str()) {
+                    let mut efforts = vec![(String::new(), t(locale, "settings.secondaryModelEffortAuto").to_string())];
+                    efforts.extend(settings.effort_options_for(&alias));
+                    for (value, label) in efforts {
+                        let alias = alias.clone();
+                        let selected = if value.is_empty() { item.effort.is_empty() } else { item.effort == value };
+                        row = row.child(self.settings_btn("secondary-effort-option", &format!("{} {label}", if selected { "✓" } else { " " }), th, cx, move |this, cx| {
+                            if let Some(state) = this.secondary_settings.as_mut() { state.set_effort(&alias, &value); }
+                            cx.notify();
+                        }));
+                    }
+                }
+            } else {
+                row = row.child(div().text_size(px(11.)).text_color(th.muted).child(t(locale,
+                    if settings.is_known_model(&alias) { "settings.secondaryModelNoThinking" } else { "settings.secondaryModelUnavailable" },
+                )));
+            }
+            let remove_alias = alias.clone();
+            let confirm_release = item.provider_locked && settings.props.groups.iter().any(|group| {
+                group.options.len() > 1 && group.options.iter().any(|option| option.id == alias)
+            });
+            row = row.child(self.settings_btn("secondary-model-remove", t(locale, "settings.secondaryModelRemove"), th, cx, move |this, cx| {
+                if let Some(state) = this.secondary_settings.as_mut() {
+                    if confirm_release { state.remove_pending = Some(remove_alias.clone()); }
+                    else { state.activate(&remove_alias); }
+                }
+                cx.notify();
+            }));
+            if state.remove_pending.as_deref() == Some(alias.as_str()) {
+                row = row.child(div().text_size(px(11.)).text_color(th.muted)
+                    .child(t(locale, "settings.secondaryModelReleaseProviderMessage").replace("{model}", &settings.option_label(&alias))));
+                let remove_alias = alias.clone();
+                row = row.child(self.settings_btn("secondary-release-confirm", t(locale, "common.confirm"), th, cx, move |this, cx| {
+                    if let Some(state) = this.secondary_settings.as_mut() { state.activate(&remove_alias); }
+                    cx.notify();
+                })).child(self.settings_btn("secondary-release-cancel", t(locale, "common.cancel"), th, cx, |this, cx| {
+                    if let Some(state) = this.secondary_settings.as_mut() { state.remove_pending = None; }
+                    cx.notify();
+                }));
+            }
+            section = section.child(row);
+        }
+        if !settings.rule.is_empty() {
+            section = section.child(div().text_size(px(11.)).text_color(th.muted)
+                .child(format!("{}: {}", t(locale, "settings.secondaryModelRuleLabel"), settings.rule)));
+        }
+        section = section.child(self.settings_btn("agent-secondary-apply", t(locale, "settings.secondaryModelSave"), th, cx, |this, cx| {
+            if this.settings_loading { return; }
+            let Some(state) = this.secondary_settings.as_mut() else { return; };
+            if !state.close_picker() {
+                this.settings_error = Some(t(this.locale(), "settings.secondaryModelSelectAtLeastOne").to_string());
+                cx.notify();
+                return;
+            }
+            if let Some(patch) = state.config_patch() {
+                this.secondary_clear_pending = false;
+                this.settings_act("agent", "POST", "/api/v1/config".into(), Some(json!({ "secondary_model": patch })), cx);
+            }
+        }));
+        let clear_label = if self.secondary_clear_pending { t(locale, "common.confirm").to_string() } else { self.tr_text("清除辅助模型") };
+        section = section.child(self.settings_btn("agent-secondary-clear", &clear_label, th, cx, |this, cx| {
+            if this.settings_loading { return; }
+            let has_pool = this.secondary_settings.as_ref().is_some_and(|state| !state.settings.items.is_empty() || !state.settings.all_providers.is_empty());
+            if has_pool && !this.secondary_clear_pending {
+                this.secondary_clear_pending = true;
+                cx.notify();
+                return;
+            }
+            this.secondary_clear_pending = false;
+            if let Some(state) = this.secondary_settings.as_mut() {
+                state.settings.emit_config(None);
+                state.settings.follow_main = true;
+                state.settings.all_providers.clear();
+                state.settings.items.clear();
+                state.settings.rule.clear();
+                state.settings.picker_open = false;
+                state.effort_for = None;
+                state.remove_pending = None;
+                state.settings.take_emitted_patches();
+            }
+            this.settings_act("agent", "POST", "/api/v1/config".into(), Some(json!({ "secondary_model": Value::Null })), cx);
+        }));
+        if self.secondary_clear_pending {
+            section = section.child(self.settings_btn("agent-secondary-clear-cancel", t(locale, "common.cancel"), th, cx, |this, cx| {
+                this.secondary_clear_pending = false;
+                cx.notify();
+            }));
+        }
+        section.into_any_element()
     }
 
     pub fn settings_agent(
@@ -4129,8 +4876,6 @@ impl Desktop {
                     "yolo" => "auto",
                     _ => "manual",
                 };
-                let stamp_id = this.perm_note_daemon_default_write_initiated(next);
-                this.perm_settings_write_pending = Some(stamp_id);
                 this.settings_act(
                     "agent",
                     "POST",
@@ -4271,84 +5016,14 @@ impl Desktop {
             },
         );
         col = col.child(btn_plan);
-        // Secondary model
-        col = col.child(div().text_size(px(12.)).text_color(th.muted).child(self.tr_text("辅助模型")));
-        col = col.child(self.settings_input_el(&self.secondary_model_in, th));
-        col = col.child(self.settings_input_el(&self.secondary_effort_in, th));
-        let current_secondary = config.get("secondary_model").cloned().unwrap_or(Value::Null);
-        let secondary_pool_nonempty = current_secondary
-            .get("models")
-            .and_then(Value::as_object)
-            .map(|o| !o.is_empty())
-            .unwrap_or(false);
-        let btn_sec = self.settings_btn("agent-secondary-apply", "应用辅助模型", th, cx, move |this, cx| {
-            let model = this.secondary_model_in.read(cx).value().trim().to_string();
-            if model.is_empty() {
-                this.settings_error = Some(this.tr_text("辅助模型不能为空"));
-                cx.notify();
-                return;
-            }
-            let effort = this.secondary_effort_in.read(cx).value().trim().to_string();
-            let current_model = current_secondary
-                .get("defaultModel")
-                .or_else(|| current_secondary.get("model"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let current_effort = current_secondary
-                .get("defaultEffort")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if model == current_model && effort == current_effort {
-                return;
-            }
-            let mut patch = json!({ "defaultModel": model });
-            if let Some(existing_models) = current_secondary.get("models") {
-                if let Some(obj) = existing_models.as_object() {
-                    if !obj.contains_key(&model) {
-                        let mut merged = obj.clone();
-                        merged.insert(model.clone(), Value::String(String::new()));
-                        patch["models"] = Value::Object(merged);
-                    }
-                }
-            }
-            if !effort.is_empty() {
-                patch["defaultEffort"] = Value::String(effort);
-            }
-            this.settings_act(
-                "agent",
-                "POST",
-                "/api/v1/config".into(),
-                Some(json!({ "secondary_model": patch })),
-                cx,
-            );
-        });
-        col = col.child(btn_sec);
-        let btn_sec_clear = self.settings_btn(
-            "agent-secondary-clear",
-            if self.secondary_clear_pending {
-                "确认清除辅助模型?"
-            } else {
-                "清除辅助模型"
-            },
-            th,
-            cx,
-            move |this, cx| {
-                if secondary_pool_nonempty && !this.secondary_clear_pending {
-                    this.secondary_clear_pending = true;
-                    cx.notify();
-                    return;
-                }
-                this.secondary_clear_pending = false;
-                this.settings_act(
-                    "agent",
-                    "POST",
-                    "/api/v1/config".into(),
-                    Some(json!({ "secondary_model": Value::Null })),
-                    cx,
-                );
-            },
+        col = col.child(
+            crate::packages::app_components::src::settings::compaction_settings::compaction_settings_el(
+                config.get("loop_control"),
+                None,
+                self.locale(),
+            ),
         );
-        col = col.child(btn_sec_clear);
+        col = col.child(self.settings_secondary_models(&config, &models_items, th, cx));
         // Advisor
         let advisor = config.get("advisor").cloned().unwrap_or(Value::Null);
         let adv_on = advisor.get("enabled").and_then(Value::as_bool).unwrap_or(false);
@@ -4491,12 +5166,14 @@ impl Desktop {
                 .items_center()
                 .gap_2()
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(12.))
-                        .text_color(th.muted)
-                        .child(tr_fmt(self.locale(), "全局 AGENTS.md: {}", &[(agents_path.to_string_lossy()).to_string()])),
+                    crate::packages::app_components::src::settings::GlobalAgentsMdSetting::global_agents_md_setting_el(
+                        &self.tr_text("全局 AGENTS.md"),
+                        &agents_path.to_string_lossy(),
+                        self.agents_md_dirty,
+                        th,
+                    )
+                    .flex_1()
+                    .min_w_0(),
                 )
                 .child({
                     let p = agents_path.to_string_lossy().to_string();
@@ -4997,6 +5674,7 @@ impl Desktop {
         if let Some(card) = self.plan_usage_card_el(th, data, cx) {
             col = col.child(card);
         }
+        col = col.child(self.quota_reset_cards_live_el(th, data, cx));
         if let Some(region) = data.get("region") {
             let region_text = region.get("region").and_then(Value::as_str).unwrap_or("");
             if !region_text.is_empty() {
@@ -5070,6 +5748,18 @@ impl Desktop {
             ),
         );
         col = col.child(login_cards);
+        let login_opt_labels = vec![
+            t(locale, "login.region_cn_hint").replace("{domain}", "kimi.com"),
+            t(locale, "login.region_overseas_hint").replace("{domain}", "kimi.ai"),
+        ];
+        col = col.child(
+            crate::packages::app_components::src::auth::platform_login_options::platform_login_options_el(
+                &t(locale, "login.oauth_title"),
+                &login_opt_labels,
+                self.settings_error.as_deref().unwrap_or(""),
+                th,
+            ),
+        );
         let btn_poll = self.settings_btn("oauth-poll", "刷新登录状态", th, cx, |this, cx| {
             this.settings_act("account", "GET", "/api/v1/oauth/login".into(), None, cx);
         });
@@ -5139,5 +5829,660 @@ impl Desktop {
             }
         }
         content.child(col)
+    }
+
+    pub fn new_session_admin_batch(
+    ) -> crate::packages::app_components::src::admin::useSessionAdminBatch::SessionAdminBatch {
+        crate::packages::app_components::src::admin::useSessionAdminBatch::SessionAdminBatch::new()
+    }
+
+    pub fn clear_embedded_auth(
+        search: &str,
+        deps: &mut dyn crate::apps::desktop::src::renderer::lib::embeddedServerAuth::EmbeddedServerAuthDeps,
+    ) -> bool {
+        crate::apps::desktop::src::renderer::lib::embeddedServerAuth::clear_embedded_server_credential(
+            search,
+            deps,
+        )
+    }
+}
+
+pub trait SettingsDialogHost {
+    fn set_running_send_mode(&mut self, mode: &str);
+    fn set_experimental_flag(&mut self, id: &str, on: bool) -> bool;
+    fn set_beta_features_enabled(&mut self, on: bool) -> bool;
+    fn set_notify_user_enabled(&mut self, on: bool) -> bool;
+    fn show_auto_review_fallback_notice(&self) -> bool;
+    fn confirm_dialog(&mut self, title_key: &str, message_key: &str) -> bool;
+    fn emit_color_scheme(&mut self, scheme: &str);
+    fn emit_font_scale(&mut self, scale: &str);
+    fn set_vibrancy(&mut self, on: bool);
+    fn set_prevent_system_sleep(&mut self, mode: &str) -> Result<(), String>;
+    fn set_prevent_lid_sleep(&mut self, on: bool) -> Result<(), String>;
+    fn prevent_lid_sleep_current(&self) -> bool;
+    fn set_linux_native_title_bar(&mut self, on: bool) -> Result<String, String>;
+    fn emit_set_notify(&mut self, on: bool);
+    fn open_external(&mut self, url: &str);
+    fn save_default_open_in_target(&mut self, app_id: &str);
+    fn set_dock_icon_choice(&mut self, choice: &str);
+    fn download_trace_log(&mut self);
+    fn refresh_runtime_environment(&mut self) -> bool;
+    fn copy_text(&mut self, text: &str) -> bool;
+    fn set_auto_download(&mut self, on: bool);
+    fn check_and_open_update(&mut self) -> String;
+    fn emit_update_config(&mut self, patch: &Value);
+    fn confirm_global_agents_md_discard(&mut self) -> bool;
+    fn confirm_default_tools_discard(&mut self) -> bool;
+    fn emit_close(&mut self);
+    fn update_config_api(&mut self, patch: &Value) -> Result<(), String>;
+    fn load_archived_sessions(&mut self) -> Result<Vec<Value>, String>;
+    fn restore_session(&mut self, id: &str) -> bool;
+    fn delete_session_with_toast(&mut self, id: &str);
+    fn is_session_deleted(&self, id: &str) -> bool;
+    fn select_session(&mut self, id: &str);
+    fn notify(&mut self, severity: &str, key: &str);
+    fn track_setting_changed(&mut self, key: &str, value: &str);
+    fn translate_exists(&self, key: &str) -> bool;
+    fn translate(&self, key: &str) -> String;
+    fn workspace_of_session(&self, session: &Value) -> (String, String, Option<String>);
+    fn server_version(&self) -> Option<String>;
+    fn daemon_endpoint(&self) -> String;
+}
+
+pub use super::settings_host::DesktopSettingsDialogHost;
+use super::settings_host::SettingsAction;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SettingsDialogController {
+    pub active_tab: String,
+    pub highlighted_setting: Option<String>,
+    pub highlight_timer_active: bool,
+    pub body_scrolling: bool,
+    pub prevent_sleep_busy: bool,
+    pub prevent_system_sleep_failed: bool,
+    pub prevent_lid_sleep_failed: bool,
+    pub native_title_bar: bool,
+    pub runtime_environment_open: bool,
+    pub copied_server_version: bool,
+    pub copied_server_address: bool,
+    pub checking_update: bool,
+    pub check_result_outcome: Option<String>,
+    pub global_agents_md_open: bool,
+    pub default_tools_open: bool,
+    pub github_token: String,
+    pub github_saving: bool,
+    pub archived_items: Vec<Value>,
+    pub archived_loading: bool,
+    pub archived_loaded: bool,
+}
+
+impl SettingsDialogController {
+    pub fn on_running_send_mode_change(&self, host: &mut dyn SettingsDialogHost, mode: &str) {
+        host.set_running_send_mode(mode);
+        host.track_setting_changed("running-send-mode", mode);
+    }
+
+    pub fn find_experimental_feature<'a>(features: &'a [Value], id: &str) -> Option<&'a Value> {
+        features
+            .iter()
+            .find(|f| f.get("id").and_then(Value::as_str) == Some(id))
+    }
+
+    pub fn is_experimental_feature_locked(source: &str) -> bool {
+        matches!(source, "env" | "master-env" | "beta-config")
+    }
+
+    pub fn experimental_toggle_locked(id: &str, source: &str, beta_master_env: bool) -> bool {
+        match id {
+            "context_inspector" => source == "env" || beta_master_env,
+            "prompt_prediction" | "prompt_optimizer" | "associative_memory" | "notify_user" | "session_mentions" | "sidebar_multi_tab" | "tower" | "auto_review" => source == "env",
+            _ => Self::is_experimental_feature_locked(source),
+        }
+    }
+
+    pub fn experimental_feature_title(host: &dyn SettingsDialogHost, id: &str, title: &str) -> String {
+        let key = format!("settings.lab.features.{id}.title");
+        if host.translate_exists(&key) {
+            host.translate(&key)
+        } else if !title.is_empty() {
+            title.to_string()
+        } else {
+            id.to_string()
+        }
+    }
+
+    pub fn experimental_feature_description(host: &dyn SettingsDialogHost, id: &str, description: &str) -> String {
+        let key = format!("settings.lab.features.{id}.description");
+        if host.translate_exists(&key) {
+            host.translate(&key)
+        } else {
+            description.to_string()
+        }
+    }
+
+    pub fn on_other_experimental_feature_change(&self, host: &mut dyn SettingsDialogHost, id: &str, on: bool) {
+        let _ = host.set_experimental_flag(id, on);
+    }
+
+    pub fn on_beta_master_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        if on
+            && !host.confirm_dialog(
+                "settings.lab.enableAllBetaConfirmTitle",
+                "settings.lab.enableAllBetaConfirmMessage",
+            )
+        {
+            return;
+        }
+        if host.set_beta_features_enabled(on) {
+            host.track_setting_changed("beta-features", if on { "on" } else { "off" });
+        }
+    }
+
+    pub fn on_context_inspector_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        if host.set_experimental_flag("context_inspector", on) {
+            host.track_setting_changed("context-inspector", if on { "on" } else { "off" });
+        }
+    }
+
+    pub fn on_notify_user_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        if host.set_notify_user_enabled(on) {
+            host.track_setting_changed("notify-user", if on { "on" } else { "off" });
+        }
+    }
+
+    pub fn on_session_mentions_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        if host.set_experimental_flag("session_mentions", on) {
+            host.track_setting_changed("session-mentions", if on { "on" } else { "off" });
+        }
+    }
+
+    pub fn on_sidebar_tabs_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        if host.set_experimental_flag("sidebar_multi_tab", on) {
+            host.track_setting_changed("sidebar-multi-tab", if on { "on" } else { "off" });
+        }
+    }
+
+    pub fn on_tower_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        if host.set_experimental_flag("tower", on) {
+            host.track_setting_changed("tower", if on { "on" } else { "off" });
+        }
+    }
+
+    pub fn on_auto_review_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        if host.set_experimental_flag("auto_review", on) {
+            host.track_setting_changed("auto-review", if on { "on" } else { "off" });
+            if on && host.show_auto_review_fallback_notice() {
+                let _ = host.confirm_dialog(
+                    "settings.lab.autoReviewFallbackNoticeTitle",
+                    "settings.lab.autoReviewFallbackNoticeMessage",
+                );
+            }
+        }
+    }
+
+    pub fn on_color_scheme(&self, host: &mut dyn SettingsDialogHost, scheme: &str) {
+        host.emit_color_scheme(scheme);
+    }
+
+    pub fn on_font_scale(&self, host: &mut dyn SettingsDialogHost, scale: &str) {
+        host.emit_font_scale(scale);
+    }
+
+    pub fn on_vibrancy_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        host.set_vibrancy(on);
+        host.track_setting_changed("vibrancy", if on { "on" } else { "off" });
+    }
+
+    pub fn on_prevent_system_sleep_change(&mut self, host: &mut dyn SettingsDialogHost, mode: &str) {
+        if self.prevent_sleep_busy
+            || !matches!(mode, "allow-sleep" | "prevent-app-suspension" | "prevent-display-sleep")
+        {
+            return;
+        }
+        self.prevent_sleep_busy = true;
+        self.prevent_system_sleep_failed = false;
+        let ok = host.set_prevent_system_sleep(mode).is_ok();
+        self.prevent_sleep_busy = false;
+        if !ok {
+            self.prevent_system_sleep_failed = true;
+            return;
+        }
+        host.track_setting_changed("prevent-system-sleep", mode);
+    }
+
+    pub fn on_prevent_lid_sleep_change(&mut self, host: &mut dyn SettingsDialogHost, on: bool) {
+        if self.prevent_sleep_busy {
+            return;
+        }
+        self.prevent_sleep_busy = true;
+        self.prevent_lid_sleep_failed = false;
+        let ok = host.set_prevent_lid_sleep(on).is_ok();
+        self.prevent_sleep_busy = false;
+        if !ok {
+            self.prevent_lid_sleep_failed = true;
+            return;
+        }
+        host.track_setting_changed("prevent-lid-sleep", if on { "on" } else { "off" });
+    }
+
+    pub fn on_prevent_lid_sleep_repair(&mut self, host: &mut dyn SettingsDialogHost) {
+        if self.prevent_sleep_busy {
+            return;
+        }
+        self.prevent_sleep_busy = true;
+        self.prevent_lid_sleep_failed = false;
+        let current = host.prevent_lid_sleep_current();
+        if host.set_prevent_lid_sleep(current).is_err() {
+            self.prevent_lid_sleep_failed = true;
+        }
+        self.prevent_sleep_busy = false;
+    }
+
+    pub fn native_title_bar_bridge(&self, available: bool) -> bool {
+        available
+    }
+
+    pub fn on_native_title_bar_change(&mut self, host: &mut dyn SettingsDialogHost, on: bool) {
+        if on == self.native_title_bar {
+            return;
+        }
+        if !host.confirm_dialog(
+            "settings.nativeTitleBarRestartTitle",
+            "settings.nativeTitleBarRestartMessage",
+        ) {
+            return;
+        }
+        if host.set_linux_native_title_bar(on).ok().as_deref() == Some("relaunching") {
+            self.native_title_bar = on;
+            host.track_setting_changed("native-title-bar", if on { "on" } else { "off" });
+        }
+    }
+
+    pub fn on_notify_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        host.emit_set_notify(on);
+        host.track_setting_changed("notifications", if on { "on" } else { "off" });
+    }
+
+    pub fn clear_highlight_timer(&mut self) {
+        self.highlight_timer_active = false;
+    }
+
+    pub fn prefers_reduced_motion(reduced: bool) -> bool {
+        reduced
+    }
+
+    pub fn trigger_setting_highlight(&mut self, key: Option<&str>) {
+        self.clear_highlight_timer();
+        let Some(key) = key.filter(|k| !k.is_empty()) else {
+            self.highlighted_setting = None;
+            return;
+        };
+        if key == "running-send-mode" && self.active_tab != "agent" {
+            self.active_tab = "agent".to_string();
+        }
+        self.highlighted_setting = Some(key.to_string());
+        self.highlight_timer_active = true;
+    }
+
+    pub fn on_body_scroll(&mut self) {
+        self.body_scrolling = true;
+    }
+
+    pub fn open_agreement(&self, host: &mut dyn SettingsDialogHost, url: &str) {
+        host.open_external(url);
+    }
+
+    pub fn handle_keydown(
+        &mut self,
+        host: &mut dyn SettingsDialogHost,
+        key: &str,
+        confirm_open: bool,
+        conflict_open: bool,
+    ) -> bool {
+        if key == "Escape" && !confirm_open && !conflict_open && !self.runtime_environment_open {
+            self.request_close(host);
+            return true;
+        }
+        false
+    }
+
+    pub fn on_default_open_in_change(&self, host: &mut dyn SettingsDialogHost, app_id: &str) {
+        host.save_default_open_in_target(app_id);
+        host.track_setting_changed(
+            "open-in-default",
+            if app_id.is_empty() { "auto" } else { app_id },
+        );
+    }
+
+    pub fn on_dock_icon_change(&self, host: &mut dyn SettingsDialogHost, value: &str) {
+        host.set_dock_icon_choice(value);
+        host.track_setting_changed("dock-icon", value);
+    }
+
+    pub fn export_log(&self, host: &mut dyn SettingsDialogHost) {
+        host.download_trace_log();
+    }
+
+    pub fn open_runtime_environment(&mut self, host: &mut dyn SettingsDialogHost) {
+        if host.refresh_runtime_environment() {
+            self.runtime_environment_open = true;
+        }
+    }
+
+    pub fn copy_server_version(&mut self, host: &mut dyn SettingsDialogHost) {
+        if let Some(ver) = host.server_version() {
+            if host.copy_text(&ver) {
+                self.copied_server_version = true;
+            }
+        }
+    }
+
+    pub fn copy_server_address(&mut self, host: &mut dyn SettingsDialogHost) {
+        let ep = host.daemon_endpoint();
+        if host.copy_text(&ep) {
+            self.copied_server_address = true;
+        }
+    }
+
+    pub fn on_auto_download_change(&self, host: &mut dyn SettingsDialogHost, on: bool) {
+        host.set_auto_download(on);
+    }
+
+    pub fn on_check_update(&mut self, host: &mut dyn SettingsDialogHost) {
+        if self.checking_update {
+            return;
+        }
+        self.checking_update = true;
+        self.check_result_outcome = None;
+        let outcome = host.check_and_open_update();
+        self.check_result_outcome = Some(outcome);
+        self.checking_update = false;
+    }
+
+    pub fn extract_config_model_provider(raw: &Value) -> Option<String> {
+        raw.as_object()?
+            .get("provider")?
+            .as_str()
+            .map(str::to_string)
+    }
+
+    pub fn format_config_model_label(id: &str, raw: &Value, provider: Option<&str>) -> String {
+        let Some(obj) = raw.as_object() else {
+            return id.to_string();
+        };
+        let model = obj.get("model").and_then(Value::as_str);
+        let resolved_provider = provider
+            .map(str::to_string)
+            .or_else(|| Self::extract_config_model_provider(raw));
+        match (model, resolved_provider) {
+            (Some(m), Some(p)) => format!("{id} ({p}/{m})"),
+            (Some(m), None) => format!("{id} ({m})"),
+            _ => id.to_string(),
+        }
+    }
+
+    pub fn config_bool(value: Option<bool>) -> bool {
+        value == Some(true)
+    }
+
+    pub fn set_default_model(&self, host: &mut dyn SettingsDialogHost, value: &str, current: Option<&str>) {
+        if value.is_empty() || current == Some(value) {
+            return;
+        }
+        host.emit_update_config(&json!({ "defaultModel": value }));
+    }
+
+    pub fn set_default_permission_mode(&self, host: &mut dyn SettingsDialogHost, mode: &str, current: &str) {
+        if mode == current {
+            return;
+        }
+        host.emit_update_config(&json!({ "defaultPermissionMode": mode }));
+    }
+
+    pub fn update_secondary_model(&self, host: &mut dyn SettingsDialogHost, patch: &Value) {
+        host.emit_update_config(&json!({ "secondaryModel": patch }));
+    }
+
+    pub fn set_advisor_enabled(&self, host: &mut dyn SettingsDialogHost, enabled: bool, model: Option<&str>, effort: Option<&str>) {
+        host.emit_update_config(&json!({
+            "advisor": {
+                "enabled": enabled,
+                "model": model,
+                "effort": effort,
+            }
+        }));
+    }
+
+    pub fn set_advisor_selection(&self, host: &mut dyn SettingsDialogHost, model: Option<&str>, effort: Option<&str>) {
+        let trimmed = model.unwrap_or("").trim();
+        host.emit_update_config(&json!({
+            "advisor": {
+                "enabled": !trimmed.is_empty(),
+                "model": (!trimmed.is_empty()).then_some(trimmed),
+                "effort": effort.filter(|e| !e.is_empty()),
+            }
+        }));
+    }
+
+    pub fn update_completion_guard(&self, host: &mut dyn SettingsDialogHost, current: &Value, patch: &Value) {
+        let mut merged = current.as_object().cloned().unwrap_or_default();
+        if let Some(p) = patch.as_object() {
+            for (k, v) in p {
+                merged.insert(k.clone(), v.clone());
+            }
+        }
+        host.emit_update_config(&json!({ "completionGuard": Value::Object(merged) }));
+    }
+
+    pub fn set_completion_guard_max_attempts(&self, host: &mut dyn SettingsDialogHost, current: &Value, value: i64) {
+        let clamped = value.clamp(1, 10);
+        self.update_completion_guard(host, current, &json!({ "maxAttemptsPerItem": clamped }));
+    }
+
+    pub fn toggle_config_boolean(&self, host: &mut dyn SettingsDialogHost, key: &str, current: Option<bool>) {
+        host.emit_update_config(&json!({ key: !Self::config_bool(current) }));
+    }
+
+    pub fn default_thinking_level(configured: Option<&str>, fallback: &str) -> String {
+        configured.unwrap_or(fallback).to_string()
+    }
+
+    pub fn set_default_thinking_segment(&self, host: &mut dyn SettingsDialogHost, level: &str) {
+        host.emit_update_config(&json!({ "thinking": level }));
+    }
+
+    pub fn toggle_telemetry(&self, host: &mut dyn SettingsDialogHost, current_enabled: bool) {
+        let next = !current_enabled;
+        host.track_setting_changed("telemetry", if next { "on" } else { "off" });
+        host.emit_update_config(&json!({ "telemetry": next }));
+    }
+
+    pub fn set_session_rating_prompts(&self, host: &mut dyn SettingsDialogHost, enabled: bool) {
+        host.emit_update_config(&json!({ "disableFeedbackSurvey": !enabled }));
+    }
+
+    pub fn confirm_discard(&self, host: &mut dyn SettingsDialogHost) -> bool {
+        if self.global_agents_md_open && !host.confirm_global_agents_md_discard() {
+            return false;
+        }
+        if self.default_tools_open && !host.confirm_default_tools_discard() {
+            return false;
+        }
+        true
+    }
+
+    pub fn set_tab(&mut self, host: &mut dyn SettingsDialogHost, tab: &str) {
+        if tab != self.active_tab {
+            if !self.confirm_discard(host) {
+                return;
+            }
+            self.clear_highlight_timer();
+            self.highlighted_setting = None;
+        }
+        self.active_tab = tab.to_string();
+    }
+
+    pub fn request_close(&self, host: &mut dyn SettingsDialogHost) {
+        if self.confirm_discard(host) {
+            host.emit_close();
+        }
+    }
+
+    pub fn save_github_token(&mut self, host: &mut dyn SettingsDialogHost) {
+        let token = self.github_token.trim().to_string();
+        if token.is_empty() {
+            return;
+        }
+        self.github_saving = true;
+        match host.update_config_api(&json!({ "github": { "token": token } })) {
+            Ok(()) => {
+                self.github_token.clear();
+                host.notify("info", "settings.githubTokenSaved");
+            }
+            Err(_) => {
+                host.notify("warning", "settings.githubTokenFailed");
+            }
+        }
+        self.github_saving = false;
+    }
+
+    pub fn load_all_archived(&mut self, host: &mut dyn SettingsDialogHost) {
+        if self.archived_loading || self.archived_loaded {
+            return;
+        }
+        self.archived_loading = true;
+        if let Ok(items) = host.load_archived_sessions() {
+            self.archived_items = items;
+            self.archived_loaded = true;
+        }
+        self.archived_loading = false;
+    }
+
+    pub fn archive_workspace_of(host: &dyn SettingsDialogHost, session: &Value) -> (String, String, Option<String>) {
+        host.workspace_of_session(session)
+    }
+
+    pub fn on_restore(&mut self, host: &mut dyn SettingsDialogHost, id: &str) {
+        if host.restore_session(id) {
+            self.archived_items
+                .retain(|s| s.get("id").and_then(Value::as_str) != Some(id));
+        }
+    }
+
+    pub fn on_delete_archived(&mut self, host: &mut dyn SettingsDialogHost, id: &str) {
+        host.delete_session_with_toast(id);
+        if host.is_session_deleted(id) {
+            self.archived_items
+                .retain(|s| s.get("id").and_then(Value::as_str) != Some(id));
+        }
+    }
+
+    pub fn open_worktree_session(&self, host: &mut dyn SettingsDialogHost, session_id: &str) {
+        host.emit_close();
+        host.select_session(session_id);
+    }
+
+    pub fn archive_time(iso: &str) -> String {
+        if iso.len() >= 16 && iso.as_bytes().get(10) == Some(&b'T') {
+            format!("{} {}", &iso[..10], &iso[11..16])
+        } else {
+            iso.to_string()
+        }
+    }
+}
+
+#[cfg(test)]
+mod secondary_settings_ui_tests {
+    use super::*;
+
+    fn models() -> Vec<Value> {
+        vec![
+            json!({ "model": "a", "display_name": "Reasoner", "provider": "provider-a", "capabilities": ["thinking"], "support_efforts": ["low", "medium", "high"], "default_effort": "medium", "adaptive_thinking": false }),
+            json!({ "model": "b", "display_name": "Plain", "provider": "provider-b", "capabilities": [], "adaptive_thinking": false }),
+            json!({ "model": "c", "display_name": "Other", "provider": "provider-a", "capabilities": ["always_thinking"], "support_efforts": ["low", "high"], "adaptive_thinking": false }),
+        ]
+    }
+
+    #[core::prelude::v1::test]
+    fn secondary_search_uses_real_models_names_aliases_and_providers() {
+        let state = SecondarySettingsUi::new(None, &models(), None, Locale::En);
+        assert_eq!(state.filtered_groups("ReAsOnEr")[0].options[0].id, "a");
+        assert_eq!(state.filtered_groups("provider-b")[0].options[0].id, "b");
+        assert!(state.filtered_groups("missing").is_empty());
+        assert_eq!(state.option_keys("missing"), vec![FOLLOW_ID.to_string()]);
+        assert!(state.config_patch().is_none());
+    }
+
+    #[core::prelude::v1::test]
+    fn secondary_selection_and_effort_patch_preserve_models_pool_and_descriptions() {
+        let config = json!({ "models": { "a": { "description": "deep reasoning", "effort": "high" }, "b": "legacy description" }, "rule": "route by task" });
+        let mut state = SecondarySettingsUi::new(Some(&config), &models(), None, Locale::En);
+        state.settings.picker_open = true;
+        state.activate("c");
+        state.set_effort("a", "off");
+        let patch = state.config_patch().unwrap();
+        assert_eq!(patch["models"]["a"], json!({ "description": "deep reasoning", "effort": "off" }));
+        assert_eq!(patch["models"]["b"], "legacy description");
+        assert_eq!(patch["models"]["c"], "");
+        assert_eq!(patch["rule"], "route by task");
+        assert!(patch.get("defaultModel").is_none());
+        assert!(state.settings.emitted_patches.is_empty());
+    }
+
+    #[core::prelude::v1::test]
+    fn secondary_empty_picker_prevents_close_and_escape_restores_committed_selection() {
+        let mut state = SecondarySettingsUi::new(None, &models(), None, Locale::En);
+        state.settings.picker_open = true;
+        state.activate(FOLLOW_ID);
+        assert!(state.settings.is_empty_selection());
+        assert!(!state.close_picker());
+        assert!(state.config_patch().is_none());
+        state.discard_empty();
+        assert!(state.settings.follow_main);
+        assert!(!state.settings.picker_open);
+    }
+
+    #[core::prelude::v1::test]
+    fn secondary_effort_lists_use_capabilities_keep_old_effort_and_clear_defaults() {
+        let config = json!({ "models": { "a": { "effort": "legacy" }, "b": "" } });
+        let mut state = SecondarySettingsUi::new(Some(&config), &models(), None, Locale::En);
+        let values: Vec<_> = state.settings.effort_options_for("a").into_iter().map(|(value, _)| value).collect();
+        assert_eq!(values, vec!["legacy", "off", "low", "medium", "high"]);
+        assert!(!state.settings.supports_thinking("b"));
+        state.set_effort("b", "high");
+        assert!(state.config_patch().is_none());
+        state.set_effort("a", "medium");
+        assert_eq!(state.config_patch().unwrap()["models"]["a"], "");
+        state.set_effort("a", "unsupported");
+        assert_eq!(state.settings.effective_effort("a"), "medium");
+    }
+
+    #[core::prelude::v1::test]
+    fn secondary_removing_unavailable_model_emits_tombstone_and_keeps_other_candidates() {
+        let config = json!({ "models": { "retired": "old description", "a": "keep this" } });
+        let mut state = SecondarySettingsUi::new(Some(&config), &models(), None, Locale::En);
+        assert!(!state.settings.is_known_model("retired"));
+        state.activate("retired");
+        let patch = state.config_patch().unwrap();
+        assert_eq!(patch["models"].get("retired"), Some(&Value::Null));
+        assert_eq!(patch["models"]["a"], "keep this");
+    }
+
+    #[core::prelude::v1::test]
+    fn secondary_provider_selection_includes_future_models_and_keyboard_wraps() {
+        let mut state = SecondarySettingsUi::new(None, &models(), None, Locale::En);
+        state.settings.picker_open = true;
+        state.activate(&format!("{PROVIDER_PREFIX}provider-a"));
+        assert_eq!(state.settings.items.len(), 2);
+        let saved = state.settings.committed_config().unwrap();
+        let mut next_models = models();
+        next_models.push(json!({ "model": "future", "provider": "provider-a" }));
+        state.sync(Some(&saved), &next_models, None, Locale::En);
+        assert!(state.settings.items.iter().any(|item| item.alias == "future" && item.provider_locked));
+        state.active_key = FOLLOW_ID.to_string();
+        state.move_active("", -1);
+        assert_eq!(state.active_key, "b");
+        state.move_active("", 1);
+        assert_eq!(state.active_key, FOLLOW_ID);
     }
 }

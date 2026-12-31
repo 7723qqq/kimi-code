@@ -23,6 +23,27 @@ pub trait ColorSchemeHost: Send + Sync {
     fn on_media_change(&self, run: Arc<dyn Fn() + Send + Sync>) -> Unsubscribe;
 }
 
+#[derive(Default)]
+pub struct DesktopColorSchemeHost {
+    pub prefers_dark_flag: bool,
+}
+
+impl ColorSchemeHost for DesktopColorSchemeHost {
+    fn color_scheme(&self) -> Option<String> {
+        let path = crate::apps::desktop::src::main::app::ui_state::default_ui_state_file();
+        Some(crate::apps::desktop::src::main::app::ui_state::get_color_scheme(&path).to_string())
+    }
+    fn prefers_dark(&self) -> bool {
+        self.prefers_dark_flag
+    }
+    fn on_color_scheme_change(&self, _run: Arc<dyn Fn() + Send + Sync>) -> Unsubscribe {
+        Box::new(|| {})
+    }
+    fn on_media_change(&self, _run: Arc<dyn Fn() + Send + Sync>) -> Unsubscribe {
+        Box::new(|| {})
+    }
+}
+
 struct SharedIsDarkState {
     value: bool,
     started: bool,

@@ -19,6 +19,27 @@ pub trait VideoThumbnailHost {
     fn set_abort_listener(&mut self, on_error: bool);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopVideoThumbnailHost {
+    pub next_timer: u64,
+    pub active_timers: std::collections::BTreeSet<u64>,
+    pub aborted: bool,
+}
+
+impl VideoThumbnailHost for DesktopVideoThumbnailHost {
+    fn add_listener(&mut self, _event: VideoThumbnailEvent) {}
+    fn remove_listener(&mut self, _event: VideoThumbnailEvent) {}
+    fn set_error_listener(&mut self, _on_error: bool) {}
+    fn clear_timeout(&mut self, timer: u64) { self.active_timers.remove(&timer); }
+    fn set_timeout(&mut self, _delay_ms: u64) -> u64 {
+        self.next_timer += 1;
+        self.active_timers.insert(self.next_timer);
+        self.next_timer
+    }
+    fn is_aborted(&self) -> bool { self.aborted }
+    fn set_abort_listener(&mut self, _on_error: bool) {}
+}
+
 pub fn wait_for_video_event(host: &mut impl VideoThumbnailHost, event: VideoThumbnailEvent) -> Result<(), String> {
     let timer = host.set_timeout(THUMBNAIL_TIMEOUT_MS);
     let cleanup = |h: &mut dyn VideoThumbnailHost| {
@@ -55,6 +76,30 @@ pub trait VideoThumbnailDom {
     fn to_data_url(&self, mime: &str, quality: f64) -> String;
     fn cleanup(&mut self, object_url: &str);
     fn is_aborted(&self) -> bool;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopVideoThumbnailDom {
+    pub aborted: bool,
+    pub current_time: f64,
+}
+
+impl VideoThumbnailDom for DesktopVideoThumbnailDom {
+    fn has_document(&self) -> bool { false }
+    fn has_create_object_url(&self) -> bool { false }
+    fn create_object_url(&self) -> String { String::new() }
+    fn revoke_object_url(&self, _url: &str) {}
+    fn preload(&mut self, _url: &str) -> Result<(), String> { Err("video thumbnail requires DOM".to_string()) }
+    fn is_finite_duration(&self) -> bool { false }
+    fn duration(&self) -> f64 { 0.0 }
+    fn set_current_time(&mut self, time: f64) { self.current_time = time; }
+    fn video_width(&self) -> u32 { 0 }
+    fn video_height(&self) -> u32 { 0 }
+    fn create_canvas(&mut self, _width: u32, _height: u32) -> bool { false }
+    fn draw_image(&mut self) -> bool { false }
+    fn to_data_url(&self, _mime: &str, _quality: f64) -> String { String::new() }
+    fn cleanup(&mut self, _object_url: &str) {}
+    fn is_aborted(&self) -> bool { self.aborted }
 }
 
 pub fn thumbnail_dimensions(video_width: u32, video_height: u32) -> Option<(u32, u32)> {

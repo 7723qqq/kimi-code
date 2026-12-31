@@ -420,3 +420,94 @@ mod tests {
         assert!(match_segments(&adjacent, "").is_empty());
     }
 }
+
+pub const MAX_SEARCH_MATCHES: usize = 1000;
+
+pub fn is_block_level(tag_name: &str, display: &str) -> bool {
+    const BLOCK_TAGS: &[&str] = &[
+        "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BR", "DD", "DIV", "DL", "DT",
+        "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3", "H4",
+        "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION",
+        "TABLE", "TBODY", "TD", "TFOOT", "TH", "THEAD", "TR", "UL",
+    ];
+    const INLINE_DISPLAYS: &[&str] = &[
+        "inline", "inline-block", "inline-flex", "inline-grid", "inline-table",
+        "contents", "ruby",
+    ];
+    let upper = tag_name.to_ascii_uppercase();
+    BLOCK_TAGS.contains(&upper.as_str()) || !INLINE_DISPLAYS.contains(&display)
+}
+
+pub fn block_ancestor(chain: &[(&str, &str)]) -> usize {
+    for (idx, (tag, display)) in chain.iter().enumerate() {
+        if is_block_level(tag, display) {
+            return idx;
+        }
+    }
+    chain.len().saturating_sub(1)
+}
+
+pub fn locate(seg_starts: &[usize], pos: usize) -> usize {
+    if seg_starts.is_empty() {
+        return 0;
+    }
+    let mut lo = 0usize;
+    let mut hi = seg_starts.len() - 1;
+    let mut ans = 0usize;
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        if seg_starts[mid] <= pos {
+            ans = mid;
+            lo = mid + 1;
+        } else if mid == 0 {
+            break;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    ans
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchHighlightsRegistry {
+    pub active_ranges: Vec<SegmentMatch>,
+    pub current_index: Option<usize>,
+    pub supported: bool,
+}
+
+pub fn highlight_ctor(supported: bool) -> bool {
+    supported
+}
+
+pub fn highlights_registry(registry: &SearchHighlightsRegistry) -> Option<&[SegmentMatch]> {
+    registry.supported.then_some(registry.active_ranges.as_slice())
+}
+
+pub fn collect_match_ranges(segments: &[SegmentText], query: &str) -> (Vec<SegmentMatch>, bool) {
+    if query.is_empty() || segments.is_empty() {
+        return (Vec::new(), false);
+    }
+    let all = match_segments(segments, query);
+    if all.len() > MAX_SEARCH_MATCHES {
+        (all.into_iter().take(MAX_SEARCH_MATCHES).collect(), true)
+    } else {
+        (all, false)
+    }
+}
+
+pub fn clear_search_highlights(registry: &mut SearchHighlightsRegistry) {
+    registry.active_ranges.clear();
+    registry.current_index = None;
+}
+
+pub fn set_search_highlights(
+    registry: &mut SearchHighlightsRegistry,
+    ranges: Vec<SegmentMatch>,
+    current_index: Option<usize>,
+) {
+    if !registry.supported {
+        return;
+    }
+    registry.active_ranges = ranges;
+    registry.current_index = current_index.filter(|i| *i < registry.active_ranges.len());
+}

@@ -2,14 +2,34 @@
 #![allow(dead_code, unused_imports, non_snake_case, non_upper_case_globals)]
 
 use serde_json::{json, Value};
-use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/lib/browserOverlayDialog.ts";
 pub const TS_LINES: usize = 175;
 
-#[derive(Default)]
-struct GlobalOverlayState { open_app_dialogs: HashSet<String>, open_count: i64, app_dialog_open: bool, host_confirm_request: Option<u64>, host_confirm_open: bool }
+struct GlobalOverlayState {
+    open_app_dialogs: HashSet<String>,
+    open_count: i64,
+    app_dialog_open: bool,
+    host_confirm_request: Option<u64>,
+    host_confirm_open: bool,
+    host_confirm_listeners: BTreeMap<u64, Arc<dyn Fn(bool) + Send + Sync>>,
+}
+
+impl Default for GlobalOverlayState {
+    fn default() -> Self {
+        Self {
+            open_app_dialogs: HashSet::new(),
+            open_count: 0,
+            app_dialog_open: false,
+            host_confirm_request: None,
+            host_confirm_open: false,
+            host_confirm_listeners: BTreeMap::new(),
+        }
+    }
+}
 
 fn global_state() -> &'static Mutex<GlobalOverlayState> {
     static STATE: OnceLock<Mutex<GlobalOverlayState>> = OnceLock::new();
@@ -28,12 +48,88 @@ fn mark_app_dialog(token: &str, is_open: bool) {
 
 fn change_open_count(delta: i64) { global_state().lock().unwrap().open_count += delta; }
 
+pub fn adjust_open_browser_overlay_dialog_count(delta: i64) { change_open_count(delta); }
+
 pub fn app_ui_has_focus(focus_probe: &dyn Fn() -> bool) -> bool { focus_probe() }
+
+pub fn bridge_candidate(available: bool) -> Option<bool> {
+    available.then_some(true)
+}
+
+pub fn bridge(available: bool) -> bool {
+    can_use_browser_overlay_dialog(available)
+}
+
+pub fn register_browser_overlay_dialog(
+    id: &str,
+    available: bool,
+    callbacks: OverlayDialogCallbacks,
+) -> BrowserOverlayDialogHandle {
+    BrowserOverlayDialogHandle::register(id, available, callbacks)
+}
+
+pub fn can_use_browser_overlay_dialog(bridge_available: bool) -> bool { bridge_available }
+
+static NEXT_HOST_CONFIRM_LISTENER: AtomicU64 = AtomicU64::new(1);
+
+pub fn observe_browser_overlay_host_confirm(
+    callback: impl Fn(bool) + Send + Sync + 'static,
+) -> Box<dyn Fn()> {
+    let id = NEXT_HOST_CONFIRM_LISTENER.fetch_add(1, Ordering::SeqCst);
+    global_state()
+        .lock()
+        .unwrap()
+        .host_confirm_listeners
+        .insert(id, Arc::new(callback));
+    Box::new(move || {
+        let mut state = global_state().lock().unwrap();
+        state.host_confirm_listeners.remove(&id);
+        state.host_confirm_request = None;
+        state.host_confirm_open = false;
+    })
+}
+
+fn notify_host_confirm(listeners: Vec<Arc<dyn Fn(bool) + Send + Sync>>, open: bool) {
+    for listener in listeners {
+        listener(open);
+    }
+}
 
 pub trait BrowserOverlayDialogBridge {
     fn open_dialog(&mut self, request: Value);
     fn close_dialog(&mut self, dialog_id: &str);
     fn dismiss_dialog(&mut self, _dialog_id: &str) -> bool { false }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserOverlayDialogBridge {
+    pub open_dialogs: std::collections::BTreeMap<String, Value>,
+    pub dismissed: Vec<String>,
+}
+
+impl BrowserOverlayDialogBridge for DesktopBrowserOverlayDialogBridge {
+    fn open_dialog(&mut self, request: Value) {
+        let id = request
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if !id.is_empty() {
+            self.open_dialogs.insert(id, request);
+        }
+    }
+
+    fn close_dialog(&mut self, dialog_id: &str) {
+        self.open_dialogs.remove(dialog_id);
+    }
+
+    fn dismiss_dialog(&mut self, dialog_id: &str) -> bool {
+        let existed = self.open_dialogs.remove(dialog_id).is_some();
+        if existed {
+            self.dismissed.push(dialog_id.to_string());
+        }
+        existed
+    }
 }
 
 pub struct OverlayDialogCallbacks {
@@ -129,23 +225,31 @@ impl BrowserOverlayDialogHandle {
 }
 
 pub fn handle_host_confirm_payload(payload: Value) {
-    let mut state = global_state().lock().unwrap();
     let open = payload.get("open").and_then(Value::as_bool).unwrap_or(false);
-    let request_id = payload.get("requestId").and_then(Value::as_u64);
-    if !open {
-        if state.host_confirm_request != request_id { return; }
-        state.host_confirm_request = None;
-        state.host_confirm_open = false;
-        return;
-    }
-    state.host_confirm_request = request_id;
-    state.host_confirm_open = true;
+    let listeners = {
+        let mut state = global_state().lock().unwrap();
+        let request_id = payload.get("requestId").and_then(Value::as_u64);
+        if !open {
+            if state.host_confirm_request != request_id { return; }
+            state.host_confirm_request = None;
+            state.host_confirm_open = false;
+        } else {
+            state.host_confirm_request = request_id;
+            state.host_confirm_open = true;
+        }
+        state.host_confirm_listeners.values().cloned().collect::<Vec<_>>()
+    };
+    notify_host_confirm(listeners, open);
 }
 
 pub fn reset_host_confirm() {
-    let mut state = global_state().lock().unwrap();
-    state.host_confirm_request = None;
-    state.host_confirm_open = false;
+    let listeners = {
+        let mut state = global_state().lock().unwrap();
+        state.host_confirm_request = None;
+        state.host_confirm_open = false;
+        state.host_confirm_listeners.values().cloned().collect::<Vec<_>>()
+    };
+    notify_host_confirm(listeners, false);
 }
 
 pub fn resolve_browser_overlay_host_confirm(confirmed: bool) -> Option<(u64, bool)> {
@@ -206,11 +310,22 @@ mod tests {
         handle.dispose(&mut bridge);
         assert!(handle.is_disposed());
         assert_eq!(open_browser_overlay_dialog_count(), 0);
+        assert!(can_use_browser_overlay_dialog(true));
+        assert!(!can_use_browser_overlay_dialog(false));
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_cb = seen.clone();
+        let off = observe_browser_overlay_host_confirm(move |open| seen_cb.lock().unwrap().push(open));
         handle_host_confirm_payload(json!({"open": true, "requestId": 5}));
         assert!(browser_overlay_host_confirm_open());
+        assert_eq!(seen.lock().unwrap().as_slice(), &[true]);
         handle_host_confirm_payload(json!({"open": false, "requestId": 4}));
         assert!(browser_overlay_host_confirm_open());
+        assert_eq!(seen.lock().unwrap().as_slice(), &[true]);
         assert_eq!(resolve_browser_overlay_host_confirm(true), Some((5, true)));
         assert_eq!(resolve_browser_overlay_host_confirm(false), None);
+        handle_host_confirm_payload(json!({"open": true, "requestId": 6}));
+        off();
+        assert!(!browser_overlay_host_confirm_open());
+        assert_eq!(seen.lock().unwrap().as_slice(), &[true, true]);
     }
 }

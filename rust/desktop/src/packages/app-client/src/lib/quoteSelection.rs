@@ -203,7 +203,7 @@ pub fn rewrite_quote_links(text: &str) -> String {
     }
     let mut out = String::new();
     let mut cursor = 0usize;
-    let mut append_raw_text = |out: &mut String, segment: &str| {
+    let append_raw_text = |out: &mut String, segment: &str| {
         if !segment.chars().any(|ch| !ch.is_whitespace()) {
             out.push_str(segment);
             return;
@@ -347,6 +347,35 @@ pub trait QuoteSelectionDom {
     fn compare_point(&self, range: &QuoteRange, node: NodeId, offset: usize) -> i32;
     fn text_nodes(&self, root: NodeId) -> Vec<NodeId>;
     fn common_ancestor(&self, range: &QuoteRange) -> NodeId;
+}
+
+#[derive(Default)]
+pub struct EmptyQuoteSelectionDom;
+
+impl QuoteSelectionDom for EmptyQuoteSelectionDom {
+    fn node_type(&self, _node: NodeId) -> u8 { 0 }
+    fn parent_element(&self, _node: NodeId) -> Option<NodeId> { None }
+    fn parent_node(&self, _node: NodeId) -> Option<NodeId> { None }
+    fn root_node(&self, node: NodeId) -> NodeId { node }
+    fn shadow_host(&self, _node: NodeId) -> Option<NodeId> { None }
+    fn is_shadow_root(&self, _node: NodeId) -> bool { false }
+    fn closest(&self, _node: NodeId, _selector: &str) -> Option<NodeId> { None }
+    fn tag_name(&self, _node: NodeId) -> String { String::new() }
+    fn class_contains(&self, _node: NodeId, _class_name: &str) -> bool { false }
+    fn get_attribute(&self, _node: NodeId, _name: &str) -> Option<String> { None }
+    fn child_count(&self, _node: NodeId) -> usize { 0 }
+    fn prev_sibling(&self, _node: NodeId) -> Option<NodeId> { None }
+    fn next_sibling(&self, _node: NodeId) -> Option<NodeId> { None }
+    fn node_value(&self, _node: NodeId) -> String { String::new() }
+    fn computed_style(&self, _node: NodeId, _property: &str) -> String { String::new() }
+    fn range_rect(&self, _range: &QuoteRange) -> DomRect {
+        DomRect { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, width: 0.0, height: 0.0 }
+    }
+    fn range_client_rects(&self, _range: &QuoteRange) -> Vec<DomRect> { Vec::new() }
+    fn intersects_node(&self, _range: &QuoteRange, _node: NodeId) -> bool { false }
+    fn compare_point(&self, _range: &QuoteRange, _node: NodeId, _offset: usize) -> i32 { 0 }
+    fn text_nodes(&self, _root: NodeId) -> Vec<NodeId> { Vec::new() }
+    fn common_ancestor(&self, range: &QuoteRange) -> NodeId { range.start_container }
 }
 
 fn to_element(dom: &dyn QuoteSelectionDom, node: NodeId) -> Option<NodeId> {

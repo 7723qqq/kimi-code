@@ -162,9 +162,58 @@ where
     }
 }
 
+pub fn read_terminal_theme(dark: bool, css_vars: &std::collections::HashMap<String, String>) -> TerminalTheme {
+    resolve_terminal_theme(dark, |token| css_vars.get(token).cloned())
+}
+
+fn relative_luminance(color: u32) -> f64 {
+    let channel = |shift: u32| {
+        let value = ((color >> shift) & 0xffu32) as f64 / 255.;
+        if value <= 0.03928 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+    };
+    channel(16) * 0.2126 + channel(8) * 0.7152 + channel(0) * 0.0722
+}
+
+pub fn terminal_contrast_ratio(background: u32, foreground: u32) -> f64 {
+    let (background, foreground) = (relative_luminance(background), relative_luminance(foreground));
+    (background.max(foreground) + 0.05) / (background.min(foreground) + 0.05)
+}
+
+pub fn ensure_terminal_contrast(background: u32, foreground: u32, ratio: f64) -> u32 {
+    if terminal_contrast_ratio(background, foreground) >= ratio { return foreground; }
+    let adjust = |increase: bool| {
+        let mut channels = [(foreground >> 16) & 0xff, (foreground >> 8) & 0xff, foreground & 0xff];
+        let mut color = foreground;
+        while terminal_contrast_ratio(background, color) < ratio && channels.iter().any(|channel| *channel != if increase { 255 } else { 0 }) {
+            for channel in &mut channels {
+                if increase { *channel = (*channel + ((255 - *channel) as f64 * 0.1).ceil() as u32).min(255); }
+                else { *channel -= (*channel as f64 * 0.1).ceil() as u32; }
+            }
+            color = channels[0] << 16 | channels[1] << 8 | channels[2];
+        }
+        color
+    };
+    let increase = relative_luminance(foreground) >= relative_luminance(background);
+    let first = adjust(increase);
+    if terminal_contrast_ratio(background, first) >= ratio { return first; }
+    let second = adjust(!increase);
+    if terminal_contrast_ratio(background, first) > terminal_contrast_ratio(background, second) { first } else { second }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[core::prelude::v1::test]
+    fn raises_low_contrast_in_both_directions() {
+        for (background, foreground) in [(0x121212, 0x484f58), (0xffffff, 0xd9d9d9), (0x777777, 0x777777)] {
+            let adjusted = ensure_terminal_contrast(background, foreground, 4.5);
+            assert!(terminal_contrast_ratio(background, adjusted) >= 4.5);
+            assert_eq!(ensure_terminal_contrast(background, adjusted, 4.5), adjusted);
+        }
+        assert_eq!(ensure_terminal_contrast(0, 0xffffff, 4.5), 0xffffff);
+        assert_eq!(terminal_contrast_ratio(0, 0xffffff), 21.);
+    }
 
     #[core::prelude::v1::test]
     fn exposes_ansi_slots_and_tokens() {

@@ -12,6 +12,51 @@ pub trait StabilityProbeHandle {
     fn stop(&mut self);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopStabilityProbeHandle {
+    pub stopped: bool,
+}
+
+impl StabilityProbeHandle for DesktopStabilityProbeHandle {
+    fn stop(&mut self) { self.stopped = true; }
+}
+
+pub struct DesktopTranscriptStabilityHost {
+    pub is_dev: bool,
+    pub canary: bool,
+    pub active_element: Option<String>,
+}
+
+impl Default for DesktopTranscriptStabilityHost {
+    fn default() -> Self {
+        Self { is_dev: cfg!(debug_assertions), canary: false, active_element: None }
+    }
+}
+
+impl TranscriptStabilityHost for DesktopTranscriptStabilityHost {
+    type Probe = DesktopStabilityProbeHandle;
+    fn now_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+    fn is_dev(&self) -> bool { self.is_dev }
+    fn canary(&self) -> bool { self.canary }
+    fn log_warn(&mut self, label: &str, event: &Value) {
+        crate::apps::desktop::src::main::diagnostics::log::warn(&format!("{label}: {event}"));
+    }
+    fn create_probe(
+        &mut self,
+        element_id: &str,
+        _placeholder_selector: &str,
+        _on_event: Box<dyn Fn(Value)>,
+    ) -> Self::Probe {
+        self.active_element = Some(element_id.to_string());
+        DesktopStabilityProbeHandle { stopped: false }
+    }
+}
+
 pub trait TranscriptStabilityHost {
     type Probe: StabilityProbeHandle + 'static;
     fn now_ms(&self) -> u64;
@@ -34,6 +79,10 @@ pub struct TranscriptStabilityController {
 
 impl TranscriptStabilityController {
     pub fn new() -> Self { Self { probe: None, window_start: 0, logged: 0 } }
+
+    pub fn log(&mut self, host: &mut impl TranscriptStabilityHost, event: Value) {
+        self.log_event(host, event);
+    }
 
     pub fn log_event(&mut self, host: &mut impl TranscriptStabilityHost, event: Value) {
         let now = host.now_ms();
@@ -69,6 +118,10 @@ impl TranscriptStabilityController {
             probe.stop();
         }
     }
+}
+
+pub fn use_transcript_stability_probe() -> TranscriptStabilityController {
+    TranscriptStabilityController::new()
 }
 
 #[cfg(test)]

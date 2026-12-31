@@ -43,6 +43,28 @@ pub trait PanelApi {
     fn toggle_panel(&mut self);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopPanelApi {
+    pub visible: bool,
+    pub expanded: bool,
+    pub active_tab: Option<PanelTabType>,
+}
+
+impl PanelApi for DesktopPanelApi {
+    fn open_file(&mut self, _req: FilePreviewRequest) { self.visible = true; }
+    fn open_agent(&mut self, _id: &str) { self.visible = true; }
+    fn open_turn_diff(&mut self, _payload: PanelTurnDiffPayload) { self.visible = true; }
+    fn open_diff(&mut self) { self.visible = true; }
+    fn open_btw(&mut self) { self.visible = true; }
+    fn open_term(&mut self) { self.visible = true; }
+    fn is_visible(&self) -> bool { self.visible }
+    fn is_expanded(&self) -> bool { self.expanded }
+    fn active_tab_type(&self) -> Option<PanelTabType> { self.active_tab.clone() }
+    fn active_tab_pure_preview(&self) -> bool { false }
+    fn pfc_host(&self) -> Option<String> { None }
+    fn toggle_panel(&mut self) { self.visible = !self.visible; }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

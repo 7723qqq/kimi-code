@@ -255,6 +255,227 @@ pub mod link_tooltip_logic {
         }
     }
 
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct TooltipActionItem {
+        pub id: &'static str,
+        pub label: String,
+        pub icon: &'static str,
+    }
+
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct TooltipContent {
+        pub href: String,
+        pub leading: String,
+        pub domain: Option<String>,
+        pub trailing: String,
+        pub actions: Vec<TooltipActionItem>,
+    }
+
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct LinkTooltipState {
+        pub started: bool,
+        pub visible: bool,
+        pub show_timer_pending: bool,
+        pub hide_timer_pending: bool,
+        pub anchor_id: Option<String>,
+        pub hover_owner_id: Option<String>,
+        pub shown_href: Option<String>,
+        pub content: Option<TooltipContent>,
+        pub placement: Option<Placement>,
+        pub focused_button: Option<usize>,
+    }
+
+    impl LinkTooltipState {
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        pub fn clear_show_timer(&mut self) {
+            self.show_timer_pending = false;
+        }
+
+        pub fn clear_hide_timer(&mut self) {
+            self.hide_timer_pending = false;
+        }
+
+        pub fn build_content(
+            &mut self,
+            href: &str,
+            open_external_label: &str,
+            open_in_sidebar_label: Option<&str>,
+        ) -> TooltipContent {
+            let parts = crate::packages::app_markdown::src::lib::link_url::link_url_parts(href);
+            let (leading, domain, trailing) = match parts {
+                Some(p) => (p.leading, Some(p.domain), p.trailing),
+                None => (href.to_string(), None, String::new()),
+            };
+            let mut actions = vec![TooltipActionItem {
+                id: "open-external",
+                label: open_external_label.to_string(),
+                icon: "external-link",
+            }];
+            if let Some(sidebar_label) = open_in_sidebar_label {
+                actions.push(TooltipActionItem {
+                    id: "open-in-sidebar",
+                    label: sidebar_label.to_string(),
+                    icon: "browser",
+                });
+            }
+            let content = TooltipContent {
+                href: href.to_string(),
+                leading,
+                domain,
+                trailing,
+                actions,
+            };
+            self.content = Some(content.clone());
+            content
+        }
+
+        pub fn reveal(
+            &mut self,
+            anchor_id: &str,
+            href: &str,
+            anchor_connected: bool,
+            suppressed: bool,
+            anchor_rect: Rect,
+            bubble_size: (f64, f64),
+            viewport: (f64, f64),
+            open_external_label: &str,
+            open_in_sidebar_label: Option<&str>,
+        ) -> bool {
+            if self.anchor_id.as_deref() != Some(anchor_id) || !anchor_connected || suppressed {
+                return false;
+            }
+            self.shown_href = Some(href.to_string());
+            self.build_content(href, open_external_label, open_in_sidebar_label);
+            self.placement = Some(tooltip_placement(anchor_rect, bubble_size, viewport, GAP_FALLBACK, MARGIN_FALLBACK));
+            self.visible = true;
+            true
+        }
+
+        pub fn show(&mut self, anchor_id: &str, suppressed: bool) {
+            self.clear_hide_timer();
+            if self.anchor_id.as_deref() != Some(anchor_id) {
+                self.hide();
+            }
+            self.anchor_id = Some(anchor_id.to_string());
+            if suppressed {
+                return;
+            }
+            self.show_timer_pending = true;
+        }
+
+        pub fn hide(&mut self) {
+            self.clear_show_timer();
+            self.clear_hide_timer();
+            self.anchor_id = None;
+            self.hover_owner_id = None;
+            self.shown_href = None;
+            self.content = None;
+            self.placement = None;
+            self.visible = false;
+            self.focused_button = None;
+        }
+
+        pub fn schedule_hide(&mut self) {
+            self.clear_show_timer();
+            self.hide_timer_pending = true;
+        }
+
+        pub fn fire_hide_timer(&mut self, focus_in_bubble: bool, respect_pointer: bool, pointer_in_region: bool) -> HideDecision {
+            self.hide_timer_pending = false;
+            let decision = hide_after_grace(focus_in_bubble, respect_pointer, pointer_in_region);
+            if matches!(decision, HideDecision::Hide) {
+                self.hide();
+            }
+            decision
+        }
+
+        pub fn sync_with_anchor(
+            &mut self,
+            anchor_connected: bool,
+            anchor_still_valid: bool,
+            href: &str,
+            anchor_rect: Rect,
+            bubble_size: (f64, f64),
+            viewport: (f64, f64),
+            open_external_label: &str,
+            open_in_sidebar_label: Option<&str>,
+        ) -> SyncAction {
+            let href_changed = self.shown_href.as_deref() != Some(href);
+            let action = sync_action(self.anchor_id.is_some(), anchor_connected, anchor_still_valid, self.visible, href_changed);
+            match action {
+                SyncAction::Nothing => {}
+                SyncAction::Hide => self.hide(),
+                SyncAction::Rebuild => {
+                    self.shown_href = Some(href.to_string());
+                    self.build_content(href, open_external_label, open_in_sidebar_label);
+                    self.placement = Some(tooltip_placement(anchor_rect, bubble_size, viewport, GAP_FALLBACK, MARGIN_FALLBACK));
+                }
+                SyncAction::Reposition => {
+                    self.placement = Some(tooltip_placement(anchor_rect, bubble_size, viewport, GAP_FALLBACK, MARGIN_FALLBACK));
+                }
+            }
+            action
+        }
+
+        pub fn hide_if_anchor_within(&mut self, is_within: bool) -> bool {
+            if self.anchor_id.is_some() && is_within {
+                self.hide();
+                return true;
+            }
+            false
+        }
+
+        pub fn on_pointer_move(
+            &mut self,
+            owner_id: Option<&str>,
+            target_in_bubble: bool,
+            pointer_in_region: bool,
+            focus_in_bubble: bool,
+            suppressed: bool,
+        ) {
+            let Some(owner) = owner_id else {
+                self.hover_owner_id = None;
+                if target_in_bubble || pointer_in_region {
+                    self.clear_hide_timer();
+                } else if self.anchor_id.is_some() && self.visible && !self.hide_timer_pending {
+                    self.schedule_hide();
+                }
+                return;
+            };
+            if self.hover_owner_id.as_deref() == Some(owner) {
+                return;
+            }
+            self.hover_owner_id = Some(owner.to_string());
+            if self.anchor_id.as_deref() == Some(owner) && (self.visible || self.show_timer_pending) {
+                self.clear_hide_timer();
+                return;
+            }
+            if focus_in_bubble {
+                return;
+            }
+            self.clear_hide_timer();
+            self.hide();
+            self.show(owner, suppressed);
+        }
+
+        pub fn on_click_capture(&mut self, inside_bubble: bool) {
+            if !inside_bubble {
+                self.hide();
+            }
+        }
+
+        pub fn ensure_started(&mut self) -> bool {
+            if self.started {
+                return false;
+            }
+            self.started = true;
+            true
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -348,4 +569,132 @@ pub mod link_tooltip_logic {
             assert_eq!(token_px("-2", 99.0), -2.0);
         }
     }
+}
+
+pub fn link_tooltip_anchor_of(candidate: &link_tooltip_logic::AnchorCandidate) -> Option<&str> {
+    if link_tooltip_logic::is_tooltip_anchor(candidate) {
+        candidate.href.as_deref()
+    } else {
+        None
+    }
+}
+
+pub fn position(
+    anchor: link_tooltip_logic::Rect,
+    bubble_size: (f64, f64),
+    viewport: (f64, f64),
+) -> link_tooltip_logic::Placement {
+    link_tooltip_logic::tooltip_placement(
+        anchor,
+        bubble_size,
+        viewport,
+        link_tooltip_logic::GAP_FALLBACK,
+        link_tooltip_logic::MARGIN_FALLBACK,
+    )
+}
+
+pub fn suppressed(any_menu_open: bool) -> bool {
+    any_menu_open
+}
+
+pub fn build_action(id: &'static str, label: &str, icon: &'static str) -> link_tooltip_logic::TooltipActionItem {
+    link_tooltip_logic::TooltipActionItem {
+        id,
+        label: label.to_string(),
+        icon,
+    }
+}
+
+pub fn on_mouseout(
+    state: &mut link_tooltip_logic::LinkTooltipState,
+    target_in_anchor: bool,
+    related_in_anchor: bool,
+    related_in_bubble: bool,
+) {
+    if state.anchor_id.is_none() {
+        return;
+    }
+    if link_tooltip_logic::mouse_out_should_schedule(target_in_anchor, related_in_anchor, related_in_bubble) {
+        state.schedule_hide();
+    }
+}
+
+pub fn on_focusin(
+    state: &mut link_tooltip_logic::LinkTooltipState,
+    focus_visible: bool,
+    anchor_id: Option<&str>,
+    is_suppressed: bool,
+) {
+    if !focus_visible {
+        return;
+    }
+    if let Some(id) = anchor_id {
+        state.show(id, is_suppressed);
+    }
+}
+
+pub fn on_focusout(
+    state: &mut link_tooltip_logic::LinkTooltipState,
+    target_is_anchor: bool,
+    related_in_bubble: bool,
+) {
+    if !target_is_anchor {
+        return;
+    }
+    if link_tooltip_logic::focus_out_should_schedule(related_in_bubble) {
+        state.schedule_hide();
+    }
+}
+
+pub fn on_key_down(
+    state: &mut link_tooltip_logic::LinkTooltipState,
+    key: &str,
+    ime: bool,
+    target_is_anchor: bool,
+    shift: bool,
+    target_in_bubble: bool,
+    target_is_first_button: bool,
+    target_is_last_button: bool,
+    button_count: usize,
+) -> link_tooltip_logic::KeyAction {
+    let action = link_tooltip_logic::key_action(
+        key,
+        ime,
+        target_is_anchor,
+        shift,
+        state.visible,
+        target_in_bubble,
+        target_is_first_button,
+        target_is_last_button,
+        button_count,
+        state.show_timer_pending,
+    );
+    match action {
+        link_tooltip_logic::KeyAction::Escape { .. } | link_tooltip_logic::KeyAction::ReturnToAnchor => {
+            state.hide();
+        }
+        link_tooltip_logic::KeyAction::FocusFirst | link_tooltip_logic::KeyAction::RevealAndFocus => {
+            state.clear_show_timer();
+            state.focused_button = Some(0);
+        }
+        _ => {}
+    }
+    action
+}
+
+pub fn on_click_capture(state: &mut link_tooltip_logic::LinkTooltipState, inside_bubble: bool) {
+    state.on_click_capture(inside_bubble);
+}
+
+pub fn hide_link_tooltip_if_anchor_within(
+    state: &mut link_tooltip_logic::LinkTooltipState,
+    is_within: bool,
+) -> bool {
+    state.hide_if_anchor_within(is_within)
+}
+
+pub fn ensure_link_tooltip(
+    state: &mut link_tooltip_logic::LinkTooltipState,
+) -> bool {
+    state.ensure_started()
 }

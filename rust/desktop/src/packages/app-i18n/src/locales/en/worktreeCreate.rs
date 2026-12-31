@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/worktreeCreate.ts"
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "environment": {
     "label": "Environment",
     "local": "Local",
@@ -151,7 +151,7 @@ pub fn locale_tree() -> Value {
     "stoppedTitle": "Worktree recreation stopped",
     "stoppedBody": "No directory was retained."
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

@@ -37,6 +37,38 @@ pub trait LogSink {
     ) -> Result<(), ()>;
 }
 
+#[derive(Default)]
+pub struct DesktopLogSink;
+
+impl LogSink for DesktopLogSink {
+    fn console(&mut self, level: LogLevel, message: &str, _rest: &[Value]) {
+        match level {
+            LogLevel::Warn | LogLevel::Error => {
+                crate::apps::desktop::src::main::diagnostics::log::warn(message);
+            }
+            LogLevel::Info => {
+                crate::apps::desktop::src::main::diagnostics::log::log_info(message);
+            }
+        }
+    }
+    fn bridge(
+        &mut self,
+        level: LogLevel,
+        message: &str,
+        _detail: Option<&Value>,
+    ) -> Result<(), ()> {
+        match level {
+            LogLevel::Warn | LogLevel::Error => {
+                crate::apps::desktop::src::main::diagnostics::log::warn(message);
+            }
+            LogLevel::Info => {
+                crate::apps::desktop::src::main::diagnostics::log::log_info(message);
+            }
+        }
+        Ok(())
+    }
+}
+
 fn forward(
     sink: &mut dyn LogSink,
     level: LogLevel,

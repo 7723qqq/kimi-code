@@ -9,6 +9,14 @@ pub const KEY_TERMINAL_SCREEN_READER: &str = "kimi-web.terminal-screen-reader";
 
 static TERMINAL_SCREEN_READER: AtomicBool = AtomicBool::new(false);
 
+pub fn load_terminal_screen_reader(stored: Option<&str>) -> bool {
+    init_terminal_screen_reader(stored)
+}
+
+pub fn use_terminal_screen_reader() -> bool {
+    terminal_screen_reader_value()
+}
+
 pub fn terminal_screen_reader_value() -> bool {
     TERMINAL_SCREEN_READER.load(Ordering::SeqCst)
 }

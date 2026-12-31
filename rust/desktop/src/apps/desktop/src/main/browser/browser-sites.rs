@@ -212,9 +212,8 @@ pub fn configure_browser_sites_user_data_dir(directory: impl Into<PathBuf>) {
 }
 
 /// `getBrowserData()`: the history entries and the autoplay/sound preferences
-/// the site policy resolves against. The Rust `browser-data` twin is a stub, so
-/// the real module installs this provider. Defaults are `ui-state.ts`'s
-/// (`autoplay: 'block'`, `sound: 'muted'`).
+/// the site policy resolves against. Install via [`set_browser_sites_data_provider`].
+/// Defaults are `ui-state.ts`'s (`autoplay: 'block'`, `sound: 'muted'`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrowserSitesData {
     pub history: Vec<BrowserHistoryEntry>,
@@ -245,7 +244,7 @@ pub struct BrowserDialogEvent {
 }
 
 /// `pushAgentBrowserNotice` host: agent-control check, notice queue and event
-/// recorder from `browser-dialogs.ts` (a stub in Rust).
+/// recorder backed by `browser-dialogs.rs`.
 pub trait AgentBrowserNotices: Send {
     fn agent_controls(&mut self, browser_id: &str) -> bool;
     fn push_browser_notice(&mut self, browser_id: &str, message: &str);
@@ -471,6 +470,15 @@ impl BrowserSitesStore {
 
     // -- records ------------------------------------------------------------
 
+    fn is_file_url(url: &str) -> bool {
+        url.len() >= 5 && url[..5].eq_ignore_ascii_case("file:")
+    }
+
+    fn stored_sites(&mut self) -> &[(String, BrowserSiteRecord)] {
+        self.ensure_records_loaded();
+        self.records.as_deref().unwrap_or(&[])
+    }
+
     fn ensure_records_loaded(&mut self) {
         if self.records.is_some() {
             return;
@@ -613,6 +621,13 @@ impl BrowserSitesStore {
     }
 
     fn notify_user_answer(&self, browser_id: &str) {
+        let inbox = super::live::browser_control_input_inbox();
+        let mut events = inbox.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if events.len() >= 256 { events.remove(0); }
+        events.push(super::live::BrowserControlInputEvent {
+            tab_id: browser_id.to_string(), kind: "permission-answer".to_string(), pointer_kind: String::new(), input_type: String::new(), x: None, y: None, drag: None,
+        });
+        drop(events);
         let listeners: Vec<AnswerListener> =
             self.answer_listeners.iter().map(|(_, listener)| listener.clone()).collect();
         for listener in listeners {
@@ -1982,6 +1997,26 @@ mod tests {
         let mut blocked = FakeNotices { controls: false, log: log.clone() };
         push_agent_browser_notice(&mut blocked, Some("b1"), "no", None);
         assert_eq!(log.entries.lock().unwrap().len(), 3);
+    }
+
+    #[core::prelude::v1::test]
+    fn permission_answers_enqueue_browser_scoped_download_attribution() {
+        let mut store = BrowserSitesStore::new();
+        let browser_id = format!("permission-download-{}", uuid_v4_string());
+        let mut browser_id_for = |_: &mut dyn BrowserPermissionContents| Some(browser_id.clone());
+        let (contents_handle, _, _) = contents(6, "https://a.com/page");
+        store.handle_permission_request(
+            contents_handle, "fullscreen", &request_details(true), callback(Arc::new(Mutex::new(Vec::new()))), &mut browser_id_for,
+        );
+        let request_id = store.pending[0].0.clone();
+        assert!(store.resolve_permission_request(&request_id, BrowserPermissionDecision::AllowOnce));
+        assert!(!store.resolve_permission_request(&request_id, BrowserPermissionDecision::AllowOnce));
+        let inbox = super::super::live::browser_control_input_inbox();
+        let mut events = inbox.lock().unwrap();
+        let matching = events.iter().filter(|event| event.tab_id == browser_id).collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].kind, "permission-answer");
+        events.retain(|event| event.tab_id != browser_id);
     }
 
     #[core::prelude::v1::test]

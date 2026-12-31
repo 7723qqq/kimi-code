@@ -100,6 +100,29 @@ pub trait FaviconTitleHost {
     fn clear_timer(&mut self, timer: u64);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopFaviconTitleHost {
+    pub title: String,
+    pub link_href: String,
+    pub hidden_flag: bool,
+    pub reduced_motion_flag: bool,
+    pub next_timer: u64,
+    pub active_timers: std::collections::BTreeSet<u64>,
+}
+
+impl FaviconTitleHost for DesktopFaviconTitleHost {
+    fn set_document_title(&mut self, title: &str) { self.title = title.to_string(); }
+    fn set_link_href(&mut self, href: &str) { self.link_href = href.to_string(); }
+    fn hidden(&self) -> bool { self.hidden_flag }
+    fn reduced_motion(&self) -> bool { self.reduced_motion_flag }
+    fn set_timer(&mut self, _delay_ms: u64) -> u64 {
+        self.next_timer += 1;
+        self.active_timers.insert(self.next_timer);
+        self.next_timer
+    }
+    fn clear_timer(&mut self, timer: u64) { self.active_timers.remove(&timer); }
+}
+
 pub struct FaviconTitleController {
     frames: HashMap<FaviconId, String>,
     step_index: usize,

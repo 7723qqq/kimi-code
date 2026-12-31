@@ -648,7 +648,7 @@ pub fn merge_composer_snapshots(
         }
         let mut captures: HashMap<String, String> = HashMap::new();
         let mut refs: HashMap<String, String> = HashMap::new();
-        let mut fresh_id = |id: &str, taken: &mut HashSet<String>| -> String {
+        let fresh_id = |id: &str, taken: &mut HashSet<String>| -> String {
             let mut next = id.to_string();
             let mut suffix = index;
             while taken.contains(&next) {
@@ -852,7 +852,7 @@ mod tests {
             text: String::new(),
         };
         let entries = vec![entry("a1"), entry("a2")];
-        let mut capture = BrowserCapture {
+        let capture = BrowserCapture {
             version: json!(1),
             id: "c1".to_string(),
             label: "Shot".to_string(),

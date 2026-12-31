@@ -9,7 +9,14 @@ pub struct ToastTimer {
     remaining: Option<f64>,
 }
 
+pub fn use_toast_timer(duration_ms: f64, touch: bool, now: f64) -> ToastTimer {
+    ToastTimer::new(duration_ms, touch, now)
+}
+
 impl ToastTimer {
+    pub fn run(&mut self, duration_ms: f64, touch: bool, now: f64) {
+        *self = Self::new(duration_ms, touch, now);
+    }
     pub fn initial_delay_ms(duration_ms: f64, touch: bool) -> Option<f64> {
         if duration_ms > 0.0 {
             Some(duration_ms + if touch { TOUCH_DURATION_BONUS_MS } else { 0.0 })

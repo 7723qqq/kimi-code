@@ -356,8 +356,7 @@ impl BrowserFileStats {
         self.kind == FileStatKind::Symlink
     }
 
-    /// Build the TS `Stats` slice from `std::fs::Metadata`. `dev`/`ino` are
-    /// unix-only; elsewhere they stay 0 and `mode` is a 0o644/0o444 guess.
+    /// Build the TS `Stats` slice; Windows probes fill volume/file IDs from the open handle.
     pub fn from_metadata(metadata: &std::fs::Metadata) -> Self {
         let kind = if metadata.file_type().is_symlink() {
             FileStatKind::Symlink
@@ -535,18 +534,21 @@ pub trait BrowserDataHost {
     fn save_preferences(&self, preferences: &BrowserPreferences);
     fn records(&self) -> (Vec<BrowserHistoryEntry>, Vec<BrowserDownloadRecord>);
     fn save_records(&self, history: &[BrowserHistoryEntry], downloads: &[BrowserDownloadRecord]);
+    fn save_records_checked(&self, history: &[BrowserHistoryEntry], downloads: &[BrowserDownloadRecord]) -> Result<(), String> {
+        self.save_records(history, downloads);
+        Ok(())
+    }
     fn downloads_access(&self) -> BrowserDownloadsAccess;
     fn save_downloads_access(&self, access: BrowserDownloadsAccess);
 }
 
-/// `ui-state.ts` persistence over `desktop-ui-state.json` in `KIMI_CODE_HOME`,
-/// the file the other Rust ui-state carriers read and patch.
+/// `ui-state.ts` persistence shared with the native settings surface.
 #[derive(Clone, Debug, Default)]
 pub struct UiStateBrowserDataHost;
 
 impl UiStateBrowserDataHost {
     pub fn state_path() -> std::path::PathBuf {
-        kimi_home().join("desktop-ui-state.json")
+        crate::apps::desktop::src::main::app::ui_state::default_ui_state_file()
     }
 
     fn read_state(&self) -> Map<String, Value> {
@@ -569,6 +571,22 @@ impl UiStateBrowserDataHost {
         }
         let _ = crate::prelude::write_json_atomic(&Self::state_path(), &Value::Object(state));
     }
+
+    fn write_records(&self, history: &[BrowserHistoryEntry], downloads: &[BrowserDownloadRecord], durable: bool) -> Result<(), String> {
+        let mut state = self.read_state();
+        state.insert("browserHistory".to_string(), bounded_history_value(history, MAX_HISTORY, BROWSER_HISTORY_BYTES_MAX));
+        state.insert("browserDownloads".to_string(), bounded_downloads_value(downloads, MAX_DOWNLOADS, BROWSER_DOWNLOAD_BYTES_MAX));
+        let path = Self::state_path();
+        crate::prelude::write_json_atomic(&path, &Value::Object(state))?;
+        if durable {
+            std::fs::OpenOptions::new().write(true).open(&path).and_then(|file| file.sync_all()).map_err(|error| error.to_string())?;
+            #[cfg(unix)]
+            if let Some(directory) = path.parent() {
+                std::fs::File::open(directory).and_then(|file| file.sync_all()).map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl BrowserDataHost for UiStateBrowserDataHost {
@@ -585,10 +603,13 @@ impl BrowserDataHost for UiStateBrowserDataHost {
     }
 
     fn save_records(&self, history: &[BrowserHistoryEntry], downloads: &[BrowserDownloadRecord]) {
-        let mut patch = Map::new();
-        patch.insert("browserHistory".to_string(), bounded_history_value(history, MAX_HISTORY, BROWSER_HISTORY_BYTES_MAX));
-        patch.insert("browserDownloads".to_string(), bounded_downloads_value(downloads, MAX_DOWNLOADS, BROWSER_DOWNLOAD_BYTES_MAX));
-        self.write_state(patch, &[]);
+        if let Err(error) = self.write_records(history, downloads, false) {
+            crate::apps::desktop::src::main::diagnostics::log::warn(&format!("Could not persist browser records: {error}"));
+        }
+    }
+
+    fn save_records_checked(&self, history: &[BrowserHistoryEntry], downloads: &[BrowserDownloadRecord]) -> Result<(), String> {
+        self.write_records(history, downloads, true)
     }
 
     fn downloads_access(&self) -> BrowserDownloadsAccess {
@@ -922,9 +943,11 @@ pub trait DownloadItemHandle {
     fn isPaused(&self) -> bool;
     fn getCurrentBytesPerSecond(&self) -> f64;
     fn canResume(&self) -> bool;
-    fn pause(&mut self);
-    fn resume(&mut self);
-    fn cancel(&mut self);
+    fn canPause(&self) -> bool { self.getState() == "progressing" && !self.isPaused() }
+    fn pause(&mut self) -> bool;
+    fn resume(&mut self) -> bool;
+    fn cancel(&mut self) -> bool;
+    fn stop_for_shutdown(&mut self) { self.cancel(); }
     fn on_updated(&mut self, callback: Box<dyn FnMut(&str)>);
     fn once_done(&mut self, callback: Box<dyn FnOnce(&str)>);
 }
@@ -938,8 +961,9 @@ pub enum BrowserDownloadEvent {
 
 /// The `Session` slice retries use.
 pub trait BrowserDownloadSession {
-    fn createInterruptedDownload(&mut self, options: &InterruptedDownloadOptions);
-    fn downloadURL(&mut self, url: &str);
+    fn supports_interrupted_downloads(&self) -> bool;
+    fn createInterruptedDownload(&mut self, options: &InterruptedDownloadOptions) -> bool;
+    fn downloadURL(&mut self, url: &str) -> bool;
 }
 
 /// The `Shell` slice the dialogs use.
@@ -977,8 +1001,25 @@ impl BrowserDataClock for SystemBrowserDataClock {
     }
 }
 
+#[cfg(windows)]
+fn windows_file_stats(path: &str, follow: bool) -> Result<BrowserFileStats, FsError> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let flags = FILE_FLAG_BACKUP_SEMANTICS.0 | if follow { 0 } else { FILE_FLAG_OPEN_REPARSE_POINT.0 };
+    let file = std::fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES.0).share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0).custom_flags(flags).open(path).map_err(|error| FsError::from_io(&error))?;
+    let metadata = file.metadata().map_err(|error| FsError::from_io(&error))?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.map_err(|error| FsError::from_io(&std::io::Error::from_raw_os_error((error.code().0 & 0xffff) as i32)))?;
+    let mut stats = BrowserFileStats::from_metadata(&metadata);
+    stats.dev = info.dwVolumeSerialNumber as f64;
+    stats.ino = (((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64) as f64;
+    Ok(stats)
+}
+
 /// The `node:fs/promises` slice the probes and the access probe use.
 pub trait BrowserFileSystem {
+    fn uses_process_jobs(&self) -> bool { false }
     fn stat(&mut self, path: &str) -> Result<BrowserFileStats, FsError>;
     fn lstat(&mut self, path: &str) -> Result<BrowserFileStats, FsError>;
     fn realpath(&mut self, path: &str) -> Result<String, FsError>;
@@ -993,13 +1034,20 @@ pub trait BrowserFileSystem {
 pub struct RealBrowserFileSystem;
 
 impl BrowserFileSystem for RealBrowserFileSystem {
+    fn uses_process_jobs(&self) -> bool { true }
     fn stat(&mut self, path: &str) -> Result<BrowserFileStats, FsError> {
+        #[cfg(windows)]
+        return windows_file_stats(path, true);
+        #[cfg(not(windows))]
         std::fs::metadata(path)
             .map(|metadata| BrowserFileStats::from_metadata(&metadata))
             .map_err(|error| FsError::from_io(&error))
     }
 
     fn lstat(&mut self, path: &str) -> Result<BrowserFileStats, FsError> {
+        #[cfg(windows)]
+        return windows_file_stats(path, false);
+        #[cfg(not(windows))]
         std::fs::symlink_metadata(path)
             .map(|metadata| BrowserFileStats::from_metadata(&metadata))
             .map_err(|error| FsError::from_io(&error))
@@ -1219,7 +1267,7 @@ pub fn resume_metadata(url_chain: Vec<String>, mime_type: &str, e_tag: &str, las
 pub fn live_download_state(entry: &BrowserDownloadRecord, item: &dyn DownloadItemHandle) -> (Option<bool>, Option<bool>, Option<f64>) {
     if entry.state == "progressing" {
         if item.isPaused() {
-            return (Some(true), Some(true), None);
+            return (Some(true), item.canResume().then_some(true), None);
         }
     } else if item.canResume() {
         return (Some(true), Some(true), None);
@@ -1371,6 +1419,33 @@ impl FileCheckShared {
         self.waiters.lock().unwrap().len()
     }
 
+    pub fn counted_fs_call<R>(&self, background: bool, call: impl FnOnce() -> R) -> R {
+        let generation = self.begin_call(background);
+        let result = call();
+        self.settle_call(generation, background);
+        result
+    }
+
+    pub fn register_file_task(&self, key: &str) -> bool {
+        self.register_task(key)
+    }
+
+    pub fn acquire_background_slot(&self) -> bool {
+        if self.slots_in_use() >= BACKGROUND_FILE_CHECK_SLOTS {
+            return false;
+        }
+        self.slots_in_use.fetch_add(1, AtomicOrdering::SeqCst);
+        true
+    }
+
+    pub fn release_background_slot(&self) -> Option<String> {
+        let prev = self.slots_in_use.load(AtomicOrdering::SeqCst);
+        if prev > 0 {
+            self.slots_in_use.fetch_sub(1, AtomicOrdering::SeqCst);
+        }
+        self.waiters.lock().unwrap().pop_front()
+    }
+
     /// `registerFileTask`: install a key unless a pending task already owns it.
     pub fn register_task(&self, key: &str) -> bool {
         let generation = self.generation.load(AtomicOrdering::SeqCst);
@@ -1452,6 +1527,15 @@ pub struct BrowserDataState {
     pub download_sequence: u64,
 }
 
+struct PendingDownloadOpen {
+    entry: BrowserDownloadRecord,
+    action: String,
+    key: String,
+    before: Option<FileProbe>,
+    strings: BrowserDownloadDialogStrings,
+    platform: String,
+}
+
 /// Every module-level binding of the TS file, owned by one store.
 pub struct BrowserDataStore {
     pub host: Box<dyn BrowserDataHost>,
@@ -1472,6 +1556,10 @@ pub struct BrowserDataStore {
     pub pending_retries: Vec<PendingRetry>,
     pub electron_user_agent: String,
     pub logs: Vec<String>,
+    file_jobs: super::native_file_jobs::NativeFileJobs,
+    pending_opens: Vec<PendingDownloadOpen>,
+    open_sequence: u64,
+    background_check_due: HashMap<String, std::time::Instant>,
 }
 
 impl BrowserDataStore {
@@ -1500,6 +1588,10 @@ impl BrowserDataStore {
             pending_retries: Vec::new(),
             electron_user_agent: "Mozilla/5.0".to_string(),
             logs: Vec::new(),
+            file_jobs: Default::default(),
+            pending_opens: Vec::new(),
+            open_sequence: 0,
+            background_check_due: HashMap::new(),
         }
     }
 
@@ -1936,9 +2028,13 @@ impl BrowserDataStore {
         let events = self.download_events.clone();
         let updated_id = id.clone();
         self.active_downloads.get_mut(&id).unwrap().on_updated(Box::new(move |state| {
-            events
-                .borrow_mut()
-                .push_back((updated_id.clone(), BrowserDownloadEvent::Updated { state: state.to_string() }));
+            let mut events = events.borrow_mut();
+            let update = BrowserDownloadEvent::Updated { state: state.to_string() };
+            if let Some((_, pending)) = events.iter_mut().find(|(id, event)| id == &updated_id && matches!(event, BrowserDownloadEvent::Updated { .. })) {
+                *pending = update;
+            } else {
+                events.push_back((updated_id.clone(), update));
+            }
         }));
         let events = self.download_events.clone();
         let done_id = id.clone();
@@ -1977,6 +2073,7 @@ impl BrowserDataStore {
                 let started_at = self.started_at_by_id.get(id).copied();
                 let entry = self.snapshot_active(id, &normalized, Some(ended), started_at);
                 self.active_downloads.remove(id);
+                self.started_at_by_id.remove(id);
                 let Some(entry) = entry else { return };
                 self.replace_download(id, entry, true);
                 if normalized == "completed" {
@@ -2091,6 +2188,26 @@ impl BrowserDataStore {
         true
     }
 
+    pub fn complete_browser_download_publication(&mut self, id: &str, path: &str, bytes: f64) -> bool {
+        self.ensure_records_loaded();
+        if self.active_downloads.contains_key(id) || !bytes.is_finite() || bytes < 0.0 { return false; }
+        let Some(mut entry) = self.state.downloads.iter().find(|entry| entry.id == id).cloned() else { return false; };
+        if entry.save_path.as_deref() != Some(path) || entry.path_truncated == Some(true) { return false; }
+        if entry.state != "completed" { entry.ended_at = Some(self.now()); }
+        entry.state = "completed".to_string();
+        entry.received_bytes = bytes;
+        entry.total_bytes = bytes;
+        entry.resume = None;
+        entry.ended_at = entry.ended_at.or_else(|| Some(self.now()));
+        self.download_file_missing.remove(id);
+        self.replace_download(id, entry, true);
+        true
+    }
+
+    pub fn persist_download_transaction(&mut self) -> Result<(), String> {
+        self.host.save_records_checked(&self.state.history, &self.state.downloads)
+    }
+
     /// `clearBrowserHistory`.
     pub fn clear_browser_history(&mut self) -> BrowserDataSnapshot {
         self.ensure_records_loaded();
@@ -2169,25 +2286,37 @@ impl BrowserDataStore {
             let Some(item) = self.active_downloads.get_mut(&request.id) else { return false };
             match request.action.as_str() {
                 "pause" => {
-                    if item.getState() != "progressing" || item.isPaused() {
+                    if item.getState() != "progressing" || item.isPaused() || !item.canPause() {
                         return false;
                     }
-                    item.pause();
+                    item.pause()
                 }
                 "resume" => {
                     if !item.canResume() {
                         return false;
                     }
-                    item.resume();
+                    item.resume()
                 }
-                _ => item.cancel(),
+                "cancel" => item.cancel(),
+                _ => false,
             }
-            true
         };
         if changed {
             self.emit_downloads_changed();
         }
         changed
+    }
+
+    pub fn stop_browser_downloads(&mut self) {
+        self.pending_opens.clear();
+        self.background_check_due.clear();
+        self.file_jobs.shutdown();
+        self.drain_download_events();
+        for item in self.active_downloads.values_mut() { item.stop_for_shutdown(); }
+        self.drain_download_events();
+        let remaining: Vec<_> = self.active_downloads.keys().cloned().collect();
+        for id in remaining { self.handle_download_event(&id, BrowserDownloadEvent::Done { state: "interrupted".to_string() }); }
+        self.flush_browser_records();
     }
 
     // -- retry ----------------------------------------------------------------
@@ -2238,7 +2367,7 @@ impl BrowserDataStore {
                 if live.getState() != "interrupted" || !live.canResume() {
                     return false;
                 }
-                live.resume();
+                if !live.resume() { return false; }
                 true
             }
             None => false,
@@ -2266,7 +2395,11 @@ impl BrowserDataStore {
             (Some(path), _) => Some(path.clone()),
             (None, _) => None,
         };
-        let options = self.interrupted_download_options(&entry, save_path.as_deref(), is_allowed_url);
+        let options = if session.supports_interrupted_downloads() {
+            self.interrupted_download_options(&entry, save_path.as_deref(), is_allowed_url)
+        } else {
+            None
+        };
         // Re-check the record and the claim after the file probe. The TS compares
         // object identity; Rv records are values, so this compares by value.
         let still_current = self
@@ -2288,15 +2421,22 @@ impl BrowserDataStore {
             resume: options.is_some(),
             expires: now + DOWNLOAD_RETRY_CLAIM_MS as f64,
         });
-        match &options {
+        let started = match &options {
             None => session.downloadURL(&entry.url),
             Some(options) => session.createInterruptedDownload(options),
+        };
+        if !started {
+            self.pending_retries.retain(|pending| pending.id != id);
         }
-        true
+        started
     }
 
     /// `claimBrowserDownloadRetry`: pair a recreated item with its claim.
     pub fn claim_browser_download_retry(&mut self, item: &dyn DownloadItemHandle, from_page: bool) -> Option<BrowserDownloadRetry> {
+        self.claim_browser_download_retry_for(item, from_page, None)
+    }
+
+    pub fn claim_browser_download_retry_for(&mut self, item: &dyn DownloadItemHandle, from_page: bool, expected_id: Option<&str>) -> Option<BrowserDownloadRetry> {
         let now = self.now();
         self.pending_retries.retain(|pending| pending.expires > now);
         if from_page {
@@ -2307,7 +2447,7 @@ impl BrowserDataStore {
         let path = item.getSavePath();
         let recreated = item.getState() == "interrupted";
         let index = self.pending_retries.iter().position(|pending| {
-            pending.resume == recreated
+            expected_id.is_none_or(|id| pending.id == id) && pending.resume == recreated
                 && (!recreated || (!path.is_empty() && pending.save_path.as_deref() == Some(path.as_str())))
                 && urls.iter().any(|url| pending.urls.contains(url))
         })?;
@@ -2352,6 +2492,19 @@ impl BrowserDataStore {
     /// the slot/call limits. A task that must wait for a slot stays registered
     /// and runs from [`Self::pump_background_file_checks`] once one is free.
     pub fn background_file_stat(&mut self, path: &str) -> Option<FileStatResult> {
+        if self.fs.uses_process_jobs() {
+            let key = format!("background:{path}");
+            let now = std::time::Instant::now();
+            if let Some(result) = self.file_jobs.take(&key) {
+                let result = super::native_file_jobs::file_job_value(result).ok().and_then(|value| super::native_file_jobs::value_to_probe(&value).ok());
+                self.background_check_due.insert(path.to_string(), now + Duration::from_secs(if result.is_some() { 1 } else { 30 }));
+                return result;
+            }
+            self.background_check_due.retain(|_, due| *due > now);
+            if self.background_check_due.contains_key(path) || self.background_check_due.len() >= 256 { return None; }
+            self.file_jobs.request(&key, json!({ "operation": "probe", "path": path, "identity": false }), Duration::from_millis(DOWNLOAD_FILE_CHECK_TIMEOUT_MS as u64), true);
+            return None;
+        }
         self.pump_background_file_checks();
         if self.shared.tasks.lock().unwrap().contains_key(path) {
             return None;
@@ -2386,6 +2539,14 @@ impl BrowserDataStore {
     /// `interactiveFileStat`: one identity probe per path, capped by the
     /// outstanding-call budget.
     pub fn interactive_file_stat(&mut self, path: &str) -> Option<FileStatResult> {
+        if self.fs.uses_process_jobs() {
+            let key = identity_key(path);
+            if let Some(result) = self.file_jobs.take(&key) {
+                return super::native_file_jobs::file_job_value(result).ok().and_then(|value| super::native_file_jobs::value_to_probe(&value).ok());
+            }
+            self.file_jobs.request(&key, json!({ "operation": "probe", "path": path, "identity": true }), Duration::from_millis(DOWNLOAD_FILE_CHECK_TIMEOUT_MS as u64), false);
+            return None;
+        }
         let key = identity_key(path);
         if self.shared.tasks.lock().unwrap().contains_key(&key) {
             return None;
@@ -2463,113 +2624,90 @@ impl BrowserDataStore {
     ) -> bool {
         self.ensure_records_loaded();
         let Some(entry) = self.state.downloads.iter().find(|candidate| candidate.id == request.id).cloned() else { return false };
-        if entry.state != "completed" || entry.save_path.is_none() || entry.path_truncated == Some(true) {
-            return false;
+        if entry.state != "completed" || entry.save_path.is_none() || entry.path_truncated == Some(true) || !matches!(request.action.as_str(), "open" | "show") { return false; }
+        if self.pending_opens.iter().any(|pending| pending.entry.id == request.id) { return true; }
+        if self.pending_opens.len() >= 16 { return false; }
+        self.open_sequence = self.open_sequence.wrapping_add(1);
+        let mut pending = PendingDownloadOpen { entry, action: request.action.clone(), key: format!("open:{}:{}", request.id, self.open_sequence), before: None, strings: strings.clone(), platform: platform.to_string() };
+        match self.advance_download_open(&mut pending, shell, dialogs) {
+            Some(result) => result,
+            None => { self.pending_opens.push(pending); true }
         }
-        let path = entry.save_path.clone().unwrap();
+    }
+
+    pub fn pump_browser_download_opens(&mut self, shell: &mut dyn BrowserDownloadShell, dialogs: &mut dyn BrowserDownloadDialogs) {
+        let pending = std::mem::take(&mut self.pending_opens);
+        for mut pending in pending {
+            if self.advance_download_open(&mut pending, shell, dialogs).is_none() { self.pending_opens.push(pending); }
+        }
+    }
+
+    fn open_file_probe(&mut self, key: &str, path: &str) -> Option<Option<FileStatResult>> {
+        if !self.fs.uses_process_jobs() { return Some(self.interactive_file_stat(path)); }
+        if let Some(result) = self.file_jobs.take(key) {
+            return Some(super::native_file_jobs::file_job_value(result).ok().and_then(|value| super::native_file_jobs::value_to_probe(&value).ok()));
+        }
+        if !self.file_jobs.request(key, json!({ "operation": "probe", "path": path, "identity": true }), Duration::from_millis(DOWNLOAD_FILE_CHECK_TIMEOUT_MS as u64), false) { return Some(None); }
+        None
+    }
+
+    fn advance_download_open(&mut self, pending: &mut PendingDownloadOpen, shell: &mut dyn BrowserDownloadShell, dialogs: &mut dyn BrowserDownloadDialogs) -> Option<bool> {
+        let entry = &pending.entry;
+        let path = entry.save_path.clone()?;
+        if !self.state.downloads.iter().any(|current| current.id == entry.id && current.save_path == entry.save_path && current.state == "completed") { return Some(false); }
+        let result = self.open_file_probe(&pending.key, &path)?;
         let name = basename(&path);
-        let result = self.interactive_file_stat(&path);
-        let exists = file_exists(result.as_ref());
-        if exists == Some(false) {
-            if self.state.downloads.iter().any(|candidate| candidate.id == entry.id) {
-                self.download_file_missing.insert(entry.id.clone(), true);
-            }
-            return false;
-        }
+        let strings = &pending.strings;
         let show_failure = |dialogs: &mut dyn BrowserDownloadDialogs, detail: &str| -> bool {
             let failed = &strings.openFailedDialog;
-            let detail = match detail {
-                "unavailable" => failed.unavailable.clone(),
-                "changed" => failed.changed.clone(),
-                _ => failed.detail.clone(),
-            };
-            dialogs.showMessageBox(&MessageBoxOptions {
-                kind: "error".to_string(),
-                title: failed.title.clone(),
-                message: replace_name(&failed.message, &name),
-                detail,
-                buttons: vec![failed.ok.clone()],
-                defaultId: 0,
-                cancelId: 0,
-                noLink: true,
-            });
+            let detail = match detail { "unavailable" => &failed.unavailable, "changed" => &failed.changed, _ => &failed.detail };
+            dialogs.showMessageBox(&MessageBoxOptions { kind: "error".to_string(), title: failed.title.clone(), message: replace_name(&failed.message, &name), detail: detail.clone(), buttons: vec![failed.ok.clone()], defaultId: 0, cancelId: 0, noLink: true });
             true
         };
-        let Some(FileStatResult::Probe(probe)) = result.as_ref() else {
-            let detail = if result.is_none() { "unavailable" } else { "detail" };
-            return show_failure(dialogs, detail);
-        };
-        if request.action == "show" {
-            shell.showItemInFolder(&path);
-            return true;
+        if let Some(before) = &pending.before {
+            let Some(confirmed) = result else { return Some(show_failure(dialogs, "unavailable")); };
+            let FileStatResult::Probe(probe) = &confirmed else { return Some(show_failure(dialogs, "changed")); };
+            if !same_file(before, Some(&confirmed)) || isExecutableTarget(&path, probe, &pending.platform) { return Some(show_failure(dialogs, "changed")); }
+            let error = shell.openPath(&path);
+            if error.is_empty() { return Some(true); }
+            self.log_warn(&format!("[kimi-desktop] could not open download: {error}"));
+            let failed = &strings.openFailedDialog;
+            dialogs.showMessageBox(&MessageBoxOptions { kind: "error".to_string(), title: failed.title.clone(), message: replace_name(&failed.message, &name), detail: readable_open_error(&error).unwrap_or_else(|| failed.detail.clone()), buttons: vec![failed.ok.clone()], defaultId: 0, cancelId: 0, noLink: true });
+            return Some(true);
         }
-        if isExecutableTarget(&path, probe, platform) {
+        if file_exists(result.as_ref()) == Some(false) {
+            self.download_file_missing.insert(entry.id.clone(), true);
+            self.emit_downloads_changed();
+            return Some(false);
+        }
+        let probe = match result {
+            Some(FileStatResult::Probe(probe)) => probe,
+            Some(FileStatResult::Error(_)) => return Some(show_failure(dialogs, "detail")),
+            None => return Some(show_failure(dialogs, "unavailable")),
+        };
+        if pending.action == "show" { shell.showItemInFolder(&path); return Some(true); }
+        if isExecutableTarget(&path, &probe, &pending.platform) {
             let blocked = &strings.blockedDialog;
-            let choice = dialogs.showMessageBox(&MessageBoxOptions {
-                kind: "warning".to_string(),
-                title: blocked.title.clone(),
-                message: replace_name(&blocked.message, &name),
-                detail: blocked.detail.clone(),
-                buttons: vec![blocked.showInFolder.clone(), blocked.ok.clone()],
-                defaultId: 1,
-                cancelId: 1,
-                noLink: true,
-            });
-            if choice == 0 {
-                shell.showItemInFolder(&path);
-            }
-            return true;
+            let choice = dialogs.showMessageBox(&MessageBoxOptions { kind: "warning".to_string(), title: blocked.title.clone(), message: replace_name(&blocked.message, &name), detail: blocked.detail.clone(), buttons: vec![blocked.showInFolder.clone(), blocked.ok.clone()], defaultId: 1, cancelId: 1, noLink: true });
+            if choice == 0 { shell.showItemInFolder(&path); }
+            return Some(true);
         }
         let confirm = &strings.openDialog;
-        let choice = dialogs.showMessageBox(&MessageBoxOptions {
-            kind: "question".to_string(),
-            title: confirm.title.clone(),
-            message: replace_name(&confirm.message, &name),
-            detail: confirm.detail.clone(),
-            buttons: vec![confirm.open.clone(), confirm.cancel.clone()],
-            defaultId: 0,
-            cancelId: 1,
-            noLink: true,
-        });
-        if choice != 0 {
-            return true;
-        }
-        let confirmed = self.interactive_file_stat(&path);
-        let Some(confirmed) = confirmed else {
-            return show_failure(dialogs, "unavailable");
-        };
-        let confirmed_probe = match &confirmed {
-            FileStatResult::Probe(probe) => probe,
-            FileStatResult::Error(_) => {
-                return show_failure(dialogs, "changed");
-            }
-        };
-        if !same_file(probe, Some(&confirmed)) || isExecutableTarget(&path, confirmed_probe, platform) {
-            return show_failure(dialogs, "changed");
-        }
-        let error = shell.openPath(&path);
-        if error.is_empty() {
-            return true;
-        }
-        self.log_warn(&format!("[kimi-desktop] could not open download: {error}"));
-        let failed = &strings.openFailedDialog;
-        dialogs.showMessageBox(&MessageBoxOptions {
-            kind: "error".to_string(),
-            title: failed.title.clone(),
-            message: replace_name(&failed.message, &name),
-            detail: readable_open_error(&error).unwrap_or_else(|| failed.detail.clone()),
-            buttons: vec![failed.ok.clone()],
-            defaultId: 0,
-            cancelId: 0,
-            noLink: true,
-        });
-        true
+        let choice = dialogs.showMessageBox(&MessageBoxOptions { kind: "question".to_string(), title: confirm.title.clone(), message: replace_name(&confirm.message, &name), detail: confirm.detail.clone(), buttons: vec![confirm.open.clone(), confirm.cancel.clone()], defaultId: 0, cancelId: 1, noLink: true });
+        if choice != 0 { return Some(true); }
+        pending.before = Some(probe);
+        pending.key.push_str(":confirmed");
+        self.advance_download_open(pending, shell, dialogs)
     }
 
     // -- test hooks ------------------------------------------------------------
 
     /// `getBrowserFileCheckStateForTest`.
     pub fn get_browser_file_check_state_for_test(&self) -> FileCheckStateForTest {
+        if self.fs.uses_process_jobs() {
+            let (running, queued) = self.file_jobs.counts();
+            return FileCheckStateForTest { tasks: running + queued, queued, outstanding: running, hung: 0 };
+        }
         FileCheckStateForTest {
             tasks: self.shared.task_count(),
             queued: self.shared.queued_count(),
@@ -2588,6 +2726,9 @@ impl BrowserDataStore {
             self.timers.clear_timeout(handle);
         }
         self.download_listeners.clear();
+        self.pending_opens.clear();
+        self.file_jobs.shutdown();
+        self.background_check_due.clear();
         self.download_file_missing.clear();
         self.active_downloads.clear();
         self.started_at_by_id.clear();
@@ -2858,6 +2999,7 @@ mod tests {
         paused: bool,
         can_resume: Option<bool>,
         speed: f64,
+        control_fails: bool,
     }
 
     #[derive(Default)]
@@ -2911,21 +3053,27 @@ mod tests {
             let data = self.handles.data.borrow();
             data.can_resume.unwrap_or(data.paused || data.state == "interrupted")
         }
-        fn pause(&mut self) {
+        fn pause(&mut self) -> bool {
+            if self.handles.data.borrow().control_fails { return false; }
             self.handles.data.borrow_mut().paused = true;
             self.handles.pause_calls.set(self.handles.pause_calls.get() + 1);
+            true
         }
-        fn resume(&mut self) {
+        fn resume(&mut self) -> bool {
+            if self.handles.data.borrow().control_fails { return false; }
             {
                 let mut data = self.handles.data.borrow_mut();
                 data.paused = false;
                 data.state = "progressing".to_string();
             }
             self.handles.resume_calls.set(self.handles.resume_calls.get() + 1);
+            true
         }
-        fn cancel(&mut self) {
+        fn cancel(&mut self) -> bool {
+            if self.handles.data.borrow().control_fails { return false; }
             self.handles.data.borrow_mut().state = "cancelled".to_string();
             self.handles.cancel_calls.set(self.handles.cancel_calls.get() + 1);
+            true
         }
         fn on_updated(&mut self, callback: Box<dyn FnMut(&str)>) {
             *self.handles.updated.borrow_mut() = Some(callback);
@@ -2939,14 +3087,19 @@ mod tests {
     struct FakeSession {
         interrupted: Vec<InterruptedDownloadOptions>,
         urls: Vec<String>,
+        restart_only: bool,
+        fail: bool,
     }
 
     impl BrowserDownloadSession for FakeSession {
-        fn createInterruptedDownload(&mut self, options: &InterruptedDownloadOptions) {
+        fn supports_interrupted_downloads(&self) -> bool { !self.restart_only }
+        fn createInterruptedDownload(&mut self, options: &InterruptedDownloadOptions) -> bool {
             self.interrupted.push(options.clone());
+            !self.fail
         }
-        fn downloadURL(&mut self, url: &str) {
+        fn downloadURL(&mut self, url: &str) -> bool {
             self.urls.push(url.to_string());
+            !self.fail
         }
     }
 
@@ -3359,6 +3512,40 @@ mod tests {
     }
 
     #[core::prelude::v1::test]
+    fn publication_recovery_validates_record_identity_and_replays_idempotently() {
+        let (mut store, clock, host) = store_with_clock(FakeFs::default());
+        clock.now.set(1_000.0);
+        let path = "/downloads/published.bin";
+        let (item, _) = fake_download("https://example.test/published.bin", path);
+        let id = store.track_browser_download(Box::new(item), None);
+        assert!(!store.complete_browser_download_publication(&id, path, 128.0));
+        store.handle_download_event(&id, BrowserDownloadEvent::Done { state: "interrupted".into() });
+        assert!(store.state.downloads[0].resume.is_some());
+        assert!(!store.complete_browser_download_publication("unknown", path, 128.0));
+        assert!(!store.complete_browser_download_publication(&id, "/downloads/replaced.bin", 128.0));
+        for bytes in [-1.0, f64::NAN, f64::INFINITY] { assert!(!store.complete_browser_download_publication(&id, path, bytes)); }
+        store.state.downloads[0].path_truncated = Some(true);
+        assert!(!store.complete_browser_download_publication(&id, path, 128.0));
+        store.state.downloads[0].path_truncated = None;
+        assert_eq!(store.state.downloads[0].state, "interrupted");
+        clock.now.set(2_000.0);
+        assert!(store.complete_browser_download_publication(&id, path, 128.0));
+        store.persist_download_transaction().unwrap();
+        assert_eq!(store.state.downloads.len(), 1);
+        assert_eq!(store.state.downloads[0].id, id);
+        assert_eq!(store.state.downloads[0].state, "completed");
+        assert_eq!(store.state.downloads[0].received_bytes, 128.0);
+        assert_eq!(store.state.downloads[0].total_bytes, 128.0);
+        assert!(store.state.downloads[0].resume.is_none());
+        assert_eq!(store.state.downloads[0].ended_at, Some(2_000.0));
+        assert_eq!(host.downloads.borrow()[0].state, "completed");
+        clock.now.set(3_000.0);
+        assert!(store.complete_browser_download_publication(&id, path, 128.0));
+        assert_eq!(store.state.downloads[0].ended_at, Some(2_000.0));
+        assert_eq!(store.state.downloads.len(), 1);
+    }
+
+    #[core::prelude::v1::test]
     fn resume_metadata_keeps_valid_optional_fields() {
         let resume = resume_metadata(vec!["https://a.com/x".into()], "application/zip", "\"v1\"", "").unwrap();
         assert_eq!(resume.mime_type.as_deref(), Some("application/zip"));
@@ -3498,6 +3685,25 @@ mod tests {
         fs_data.borrow_mut().files.remove("/tmp/a.zip");
         assert!(store.refresh_browser_download_files(Some(&[id.clone()])));
         assert_eq!(store.get_browser_download_items()[0].file_missing, Some(true));
+        fs_data.borrow_mut().files.insert("/tmp/a.zip".to_string(), BrowserFileStats { kind: FileStatKind::File, ..Default::default() });
+        assert_eq!(store.read_browser_downloads()[0].file_missing, Some(false));
+    }
+
+    #[core::prelude::v1::test]
+    fn relocating_a_finished_download_persists_the_new_path_and_invalidates_missing_state() {
+        let (mut store, _, host) = store_with_clock(FakeFs::present("/tmp/original.zip"));
+        store.ensure_records_loaded();
+        let (item, _) = fake_download("https://example.test/download.zip", "/tmp/original.zip");
+        let id = store.track_browser_download(Box::new(item), None);
+        assert!(!store.relocate_browser_download(&id, "/tmp/moved.zip"));
+        store.handle_download_event(&id, BrowserDownloadEvent::Done { state: "completed".to_string() });
+        store.download_file_missing.insert(id.clone(), true);
+        assert!(store.relocate_browser_download(&id, "/tmp/moved.zip"));
+        assert!(!store.download_file_missing.contains_key(&id));
+        assert_eq!(store.state.downloads[0].save_path.as_deref(), Some("/tmp/moved.zip"));
+        assert_eq!(host.downloads.borrow()[0].save_path.as_deref(), Some("/tmp/moved.zip"));
+        assert_eq!(store.state.downloads[0].id, id);
+        assert!(!store.relocate_browser_download("unknown", "/tmp/moved.zip"));
     }
 
     #[core::prelude::v1::test]
@@ -3854,6 +4060,85 @@ mod tests {
         assert!(store.open_browser_download(&BrowserDownloadOpenRequest { id, action: "open".into() }, &mut shell, &mut dialogs, &strings(), "darwin"));
         assert_eq!(dialogs.options.last().unwrap().detail, "failed detail");
         assert!(shell.opened.is_empty());
+    }
+
+    #[core::prelude::v1::test]
+    fn download_control_propagates_host_failures_and_rejects_unknown_actions() {
+        let mut store = simple_store();
+        let (item, handles) = fake_download("https://example.com/a.zip", "/tmp/a.zip");
+        handles.data.borrow_mut().control_fails = true;
+        handles.data.borrow_mut().can_resume = Some(true);
+        let id = store.track_browser_download(Box::new(item), None);
+        for action in ["pause", "resume", "cancel", "unknown"] {
+            assert!(!store.control_browser_download(&BrowserDownloadControl { id: id.clone(), action: action.to_string() }));
+        }
+        assert_eq!(handles.pause_calls.get(), 0);
+        assert_eq!(handles.resume_calls.get(), 0);
+        assert_eq!(handles.cancel_calls.get(), 0);
+        handles.data.borrow_mut().control_fails = false;
+        assert!(store.control_browser_download(&BrowserDownloadControl { id: id.clone(), action: "pause".to_string() }));
+        assert!(store.control_browser_download(&BrowserDownloadControl { id, action: "resume".to_string() }));
+    }
+
+    #[core::prelude::v1::test]
+    fn download_progress_queue_coalesces_and_terminal_removes_live_state() {
+        let mut store = simple_store();
+        let (item, handles) = fake_download("https://example.com/a.zip", "/tmp/a.zip");
+        let id = store.track_browser_download(Box::new(item), None);
+        for received in 0..1000 {
+            handles.data.borrow_mut().received = received as f64;
+            handles.updated.borrow_mut().as_mut().unwrap()("progressing");
+        }
+        assert_eq!(store.download_events.borrow().len(), 1);
+        store.drain_download_events();
+        assert_eq!(store.state.downloads[0].received_bytes, 999.0);
+        handles.data.borrow_mut().state = "completed".to_string();
+        handles.done.borrow_mut().take().unwrap()("completed");
+        store.drain_download_events();
+        assert!(!store.active_downloads.contains_key(&id));
+        assert!(!store.started_at_by_id.contains_key(&id));
+        assert_eq!(store.state.downloads[0].state, "completed");
+    }
+
+    #[core::prelude::v1::test]
+    fn restart_only_retry_uses_browser_url_and_releases_failed_claims() {
+        let (mut store, path, _) = retry_store(json!({}), 43.0 * 1_048_576.0);
+        let mut session = FakeSession { restart_only: true, fail: true, ..Default::default() };
+        assert!(!store.retry_browser_download("download-old", &mut session, &allow_http));
+        assert!(store.pending_retries.is_empty());
+        assert!(session.interrupted.is_empty());
+        session.fail = false;
+        assert!(store.retry_browser_download("download-old", &mut session, &allow_http));
+        let (item, _) = fake_download("https://example.com/app.dmg", &path);
+        assert!(store.claim_browser_download_retry_for(&item, false, Some("other-record")).is_none());
+        assert_eq!(store.pending_retries.len(), 1);
+        let claim = store.claim_browser_download_retry_for(&item, false, Some("download-old")).unwrap();
+        assert!(!claim.resume);
+        assert_eq!(claim.savePath.as_deref(), Some(path.as_str()));
+        assert!(store.pending_retries.is_empty());
+    }
+
+    #[core::prelude::v1::test]
+    fn shutdown_persists_interrupted_downloads_and_reloads_retry_identity() {
+        let (mut store, clock, host) = store_with_clock(FakeFs::default());
+        let (item, handles) = fake_download("https://example.com/restart.zip", "/tmp/restart.zip");
+        let id = store.track_browser_download(Box::new(item), None);
+        store.stop_browser_downloads();
+        assert_eq!(handles.cancel_calls.get(), 1);
+        assert!(store.active_downloads.is_empty());
+        assert!(store.started_at_by_id.is_empty());
+        assert_eq!(host.downloads.borrow()[0].state, "interrupted");
+        let saved = host.saved_records.get();
+        store.stop_browser_downloads();
+        assert_eq!(host.saved_records.get(), saved);
+        let mut reloaded = BrowserDataStore::new(FakeHost { state: host.clone() }, FakeTimers::default(), FakeClockAdapter(clock), FakeFs::default());
+        let mut session = FakeSession { restart_only: true, ..Default::default() };
+        assert!(reloaded.retry_browser_download(&id, &mut session, &allow_http));
+        assert_eq!(session.urls, vec!["https://example.com/restart.zip"]);
+        let (item, _) = fake_download("https://example.com/restart.zip", "/tmp/restart.zip");
+        let claim = reloaded.claim_browser_download_retry_for(&item, false, Some(&id)).unwrap();
+        assert_eq!(claim.id, id);
+        assert_eq!(claim.savePath.as_deref(), Some("/tmp/restart.zip"));
     }
 
     // -- timers -----------------------------------------------------------

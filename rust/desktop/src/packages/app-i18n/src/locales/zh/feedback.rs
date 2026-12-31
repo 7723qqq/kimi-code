@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/feedback.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "menuLabel": "反馈",
   "send": "发送反馈",
   "category": "反馈类型",
@@ -80,7 +80,7 @@ pub fn locale_tree() -> Value {
     "slow": "速度慢或卡住",
     "other": "其他"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

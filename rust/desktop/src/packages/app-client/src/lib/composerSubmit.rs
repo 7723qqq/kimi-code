@@ -1,4 +1,4 @@
-//! Port of `packages/app-client/src/lib/composerSubmit.ts` (279 lines).
+//! Port of `packages/app-client/src/lib/composerSubmit.ts` (460 lines).
 //!
 //! Complete submit-plan classifier and composer submit decision builder,
 //! mirroring every slash/skill/plugin/builtin/prompt branch of the TS module.
@@ -13,14 +13,14 @@ use crate::packages::app_composer::src::model::inlineLinks::{
 };
 use crate::packages::app_composer::src::model::positionMapping::SkillMentionRef;
 use crate::packages::app_core::src::lib::slash_commands::{
-    build_slash_items, default_skill_path, match_slash_item, mode_command_for,
+    build_slash_items_with_modes, default_skill_path, match_slash_item, mode_command_for,
     normalize_slash_alias, parse_slash, skill_identity, skill_ref_matches, strip_skill_prefix,
     SlashBuildOptions, SlashCommand, SlashPluginCommand, SlashSkillInput, SkillRef,
     SKILL_COMMAND_PREFIX,
 };
 
 pub const TS_SOURCE: &str = "packages/app-client/src/lib/composerSubmit.ts";
-pub const TS_LINES: usize = 279;
+pub const TS_LINES: usize = 460;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SubmitAssembly {
@@ -65,8 +65,13 @@ pub struct SubmitKindInput {
     pub queue_length: f64,
     pub goal_mode: bool,
     pub tower_enabled: bool,
+    pub tower_available: Option<bool>,
+    pub tower_active: Option<bool>,
     pub extra_builtins: Vec<SlashCommand>,
     pub plugin_commands: Vec<SlashPluginCommand>,
+    pub plan_enabled: Option<bool>,
+    pub swarm_enabled: Option<bool>,
+    pub goal_enabled: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -84,6 +89,7 @@ pub enum SubmitKind {
     SkillCommand { cmd_token: String, matched: SlashCommand },
     PluginCommand { cmd_token: String, plugin_id: String, command_name: String },
     InvalidCommand { cmd_token: String },
+    DisabledCommand { cmd_token: String },
     BuiltinCommand { cmd_token: String, raw_length: Option<usize>, no_args: bool },
     PromptCommand { cmd_token: String, raw_length: Option<usize>, target: String },
     UnresolvedSkillCommand { cmd_token: String },
@@ -136,6 +142,9 @@ pub enum SubmitDecision {
         edit_text: Option<String>,
     },
     InvalidCommand {
+        cmd: String,
+    },
+    DisabledCommand {
         cmd: String,
     },
     UnresolvedSkillCommand {
@@ -232,7 +241,34 @@ pub fn decide_submit_kind(input: &SubmitKindInput) -> SubmitKind {
             .to_string(),
         None => String::new(),
     };
+    let plan_control_allowed =
+        command.as_deref() == Some("/plan") && matches!(control_arg.as_str(), "off" | "clear");
+    let swarm_control_allowed = command.as_deref() == Some("/swarm") && control_arg == "off";
+    let goal_control_allowed = command.as_deref() == Some("/goal")
+        && (matches!(control_arg.as_str(), "pause" | "cancel" | "status" | "replace" | "next")
+            || control_arg.starts_with("replace ")
+            || control_arg.starts_with("next "));
     let tower_exit_allowed = command.as_deref() == Some("/tower") && control_arg == "off";
+    let tower_command_allowed = tower_exit_allowed
+        || (command.as_deref() == Some("/tower")
+            && ((control_arg.is_empty() && input.tower_active == Some(true))
+                || matches!(control_arg.as_str(), "status" | "teardown")));
+    if (command.as_deref() == Some("/plan")
+        && input.plan_enabled == Some(false)
+        && !plan_control_allowed)
+        || (command.as_deref() == Some("/swarm")
+            && input.swarm_enabled == Some(false)
+            && !swarm_control_allowed)
+        || (command.as_deref() == Some("/goal")
+            && input.goal_enabled == Some(false)
+            && !goal_control_allowed)
+        || (command.as_deref() == Some("/tower")
+            && input.tower_enabled
+            && input.tower_available == Some(false)
+            && !tower_command_allowed)
+    {
+        return SubmitKind::DisabledCommand { cmd_token: command.unwrap() };
+    }
 
     if let Some(bare_mode) = mode_command_for(&bare_mode_command) {
         return SubmitKind::Mode {
@@ -262,13 +298,16 @@ pub fn decide_submit_kind(input: &SubmitKindInput) -> SubmitKind {
             cmd_token.as_deref().and_then(|cmd_token| {
                 let skills: Vec<SlashSkillInput> =
                     input.skills.iter().map(SubmitSkill::as_slash_skill).collect();
-                let items = build_slash_items(
+                let items = build_slash_items_with_modes(
                     &skills,
                     &SlashBuildOptions {
                         tower_enabled: input.tower_enabled || tower_exit_allowed,
                         extra_builtins: input.extra_builtins.clone(),
                         plugin_commands: input.plugin_commands.clone(),
                     },
+                    input.plan_enabled != Some(false) || plan_control_allowed,
+                    input.swarm_enabled != Some(false) || swarm_control_allowed,
+                    input.goal_enabled != Some(false) || goal_control_allowed,
                 );
                 match_slash_item(&items, cmd_token)
             })
@@ -506,6 +545,9 @@ pub fn decide_composer_submit(input: &SubmitDecisionInput) -> SubmitDecision {
         SubmitKind::InvalidCommand { cmd_token } => {
             SubmitDecision::InvalidCommand { cmd: cmd_token }
         }
+        SubmitKind::DisabledCommand { cmd_token } => {
+            SubmitDecision::DisabledCommand { cmd: cmd_token }
+        }
         SubmitKind::BuiltinCommand { cmd_token, raw_length, no_args } => {
             if no_args {
                 return SubmitDecision::BuiltinCommand {
@@ -636,5 +678,38 @@ mod tests {
         input.rewritten = "/btw something".to_string();
         let decision = decide_composer_submit(&input);
         assert!(matches!(decision, SubmitDecision::PromptCommand { ref cmd, ref target, .. } if cmd == "/btw something" && target == "side"));
+    }
+
+    #[core::prelude::v1::test]
+    fn classifies_disabled_commands_and_control_escapes() {
+        let mut plan_off = base("/plan");
+        plan_off.plan_enabled = Some(false);
+        assert_eq!(
+            decide_submit_kind(&plan_off),
+            SubmitKind::DisabledCommand { cmd_token: "/plan".to_string() }
+        );
+        let mut plan_exit = base("/plan off");
+        plan_exit.plan_enabled = Some(false);
+        assert!(matches!(decide_submit_kind(&plan_exit), SubmitKind::BuiltinCommand { ref cmd_token, .. } if cmd_token == "/plan"));
+
+        let mut goal_off = base("/goal ship it");
+        goal_off.goal_enabled = Some(false);
+        assert_eq!(
+            decide_submit_kind(&goal_off),
+            SubmitKind::DisabledCommand { cmd_token: "/goal".to_string() }
+        );
+        let mut goal_cancel = base("/goal cancel");
+        goal_cancel.goal_enabled = Some(false);
+        assert!(matches!(decide_submit_kind(&goal_cancel), SubmitKind::BuiltinCommand { ref cmd_token, .. } if cmd_token == "/goal"));
+
+        let mut tower_unavail = base("/tower");
+        tower_unavail.tower_enabled = true;
+        tower_unavail.tower_available = Some(false);
+        assert_eq!(
+            decide_submit_kind(&tower_unavail),
+            SubmitKind::DisabledCommand { cmd_token: "/tower".to_string() }
+        );
+        tower_unavail.tower_active = Some(true);
+        assert!(matches!(decide_submit_kind(&tower_unavail), SubmitKind::BuiltinCommand { ref cmd_token, .. } if cmd_token == "/tower"));
     }
 }

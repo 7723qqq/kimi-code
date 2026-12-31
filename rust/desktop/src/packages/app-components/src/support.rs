@@ -18,3 +18,25 @@ pub use super::composer::ContextSummaryBody::*;
 pub use super::composer::compact_phase::*;
 pub use super::WorkspaceIcon::*;
 pub use super::HostNotice::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::chatTurnRendering::*",
+    "super::chat::tool_calls::tool_args::*",
+    "super::chat::tool_calls::ask_user_tool_parse::*",
+    "super::admin::page_items::*",
+    "super::admin::format_admin_time::*",
+    "super::composables::useAnchoredMenu::*",
+    "super::lib::tool_meta::*",
+    "super::lib::activitySummary::*",
+    "super::composables::useDialogFocus::*",
+    "super::composer::ContextComposition::*",
+    "super::composer::ContextSummaryBody::*",
+    "super::composer::compact_phase::*",
+    "super::WorkspaceIcon::*",
+    "super::HostNotice::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

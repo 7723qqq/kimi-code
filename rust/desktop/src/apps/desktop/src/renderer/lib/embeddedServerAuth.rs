@@ -63,6 +63,30 @@ fn decode_component(raw: &str) -> String {
     out
 }
 
+pub struct DesktopEmbeddedServerAuthDeps {
+    pub origin: Option<String>,
+    pub cleared: bool,
+}
+
+impl Default for DesktopEmbeddedServerAuthDeps {
+    fn default() -> Self {
+        Self { origin: None, cleared: false }
+    }
+}
+
+impl EmbeddedServerAuthDeps for DesktopEmbeddedServerAuthDeps {
+    fn init_server_auth(&mut self) {
+        crate::apps::desktop::src::main::server::server_auth::set_embedded_server_origin(
+            self.origin.clone(),
+        );
+    }
+
+    fn clear_credential(&mut self) {
+        crate::apps::desktop::src::main::server::server_auth::set_embedded_server_origin(None);
+        self.cleared = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{clear_embedded_server_credential, EmbeddedServerAuthDeps};

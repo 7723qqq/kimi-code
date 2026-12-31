@@ -23,7 +23,8 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
 ];
 
 /// The KAP limit on a goal objective (`GOAL_OBJECTIVE_MAX_LENGTH`).
-pub const GOAL_OBJECTIVE_MAX_LENGTH: usize = 10_000;
+pub const GOAL_OBJECTIVE_MAX_LENGTH: usize =
+    crate::packages::app_core::src::api::types::GOAL_OBJECTIVE_MAX_LENGTH as usize;
 
 pub const GOAL_ERROR_KEYS: &[(i64, &str)] = &[
     (40913, "warnings.goal.alreadyExists"),
@@ -199,6 +200,47 @@ pub fn objective_text(snapshot_display: Option<&str>, trimmed: &str) -> String {
         Some(display) => display.to_string(),
         None => trimmed.to_string(),
     }
+}
+
+pub fn create_goal_objective(objective: &str, completion_criterion: Option<&str>) -> Option<Value> {
+    let trimmed = valid_goal_objective(objective)?;
+    Some(goal_objective_patch(&trimmed, completion_criterion))
+}
+
+pub fn control_goal(active_session_id: Option<&str>, action: &str) -> Option<Value> {
+    active_session_id?;
+    Some(goal_control_patch(action))
+}
+
+pub fn edit_goal_objective(active_session_id: Option<&str>, objective: &str) -> Option<Value> {
+    active_session_id?;
+    let trimmed = valid_goal_objective(objective)?;
+    Some(serde_json::json!({ "goalControl": "edit", "goalObjective": trimmed }))
+}
+
+pub fn create_goal(
+    objective: &str,
+    snapshot_display: Option<&str>,
+    permission_mode: Option<&str>,
+    delivery_option: Option<&str>,
+    active_session_is_target: bool,
+    busy: SessionBusy,
+) -> Option<(String, bool, GoalDelivery)> {
+    let trimmed = objective.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let text = objective_text(snapshot_display, trimmed);
+    let confirm = needs_goal_start_confirmation(permission_mode);
+    let delivery = goal_delivery(delivery_option, active_session_is_target, busy);
+    Some((text, confirm, delivery))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GoalActions;
+
+pub fn use_goal_actions() -> GoalActions {
+    GoalActions
 }
 
 #[cfg(test)]

@@ -146,6 +146,22 @@ pub fn reset_in_memory_settled_steer_turn_ids() {
     settled_by_session().lock().unwrap().clear();
 }
 
+pub fn session_set(session_id: &str) -> BTreeSet<String> {
+    let mut guard = settled_by_session().lock().unwrap();
+    if let Some(pos) = guard.iter().position(|(id, _)| id == session_id) {
+        let entry = guard.remove(pos);
+        let cloned = entry.1.clone();
+        guard.push(entry);
+        return cloned;
+    }
+    let set = BTreeSet::new();
+    guard.push((session_id.to_string(), set.clone()));
+    while guard.len() > MAX_TRACKED_SESSIONS {
+        guard.remove(0);
+    }
+    set
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

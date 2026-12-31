@@ -10,3 +10,18 @@ pub use super::registry::*;
 pub use super::clipboard::*;
 pub use super::pill::*;
 pub use super::target::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::adopt::*",
+    "super::entry::*",
+    "super::inventory::*",
+    "super::registry::*",
+    "super::clipboard::*",
+    "super::pill::*",
+    "super::target::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

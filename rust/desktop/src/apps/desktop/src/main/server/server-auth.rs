@@ -14,6 +14,14 @@ fn embedded_origin() -> &'static Mutex<Option<String>> {
     ORIGIN.get_or_init(|| Mutex::new(None))
 }
 
+pub fn register_app_web_contents(origin: Option<String>) {
+    set_embedded_server_origin(origin);
+}
+
+pub fn install_embedded_server_auth_injection(url: &str, origin: &str) -> bool {
+    is_embedded_server_url(url, origin)
+}
+
 /// server-auth.ts: desktopServerSecret — one base64url secret per launch.
 pub fn desktop_server_secret() -> String {
     let mut slot = launch_secret().lock().unwrap();

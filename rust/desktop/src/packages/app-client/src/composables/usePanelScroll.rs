@@ -144,3 +144,154 @@ mod tests {
         assert!(INPUT_EVENTS.contains(&"scrollend"));
     }
 }
+
+pub trait PanelScrollHost {
+    fn scroller_id(&self) -> Option<String>;
+    fn scroller_connected(&self) -> bool;
+    fn dock_id(&self) -> Option<String>;
+    fn first_content_id(&self) -> Option<String>;
+    fn bind_input_listeners(&mut self, el_id: &str);
+    fn unbind_input_listeners(&mut self, el_id: &str);
+    fn set_overflow_anchor(&mut self, el_id: &str, value: &str);
+    fn controller_observe_aux(&mut self, role: &str, el_id: Option<&str>);
+    fn controller_restore(&mut self, snapshot: Option<&Value>);
+    fn controller_snapshot(&self) -> Option<Value>;
+    fn controller_on_scroll(&mut self);
+    fn controller_on_input(&mut self, event: &str);
+    fn controller_follow(&mut self, smooth: bool);
+    fn controller_hold(&mut self, el_id: &str, ms: Option<u64>);
+    fn controller_dispose(&mut self);
+    fn apply_layout_callback(&mut self, layout: &Value);
+    fn schedule_frame(&mut self) -> u64;
+    fn cancel_frame(&mut self, frame_id: u64);
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PanelScrollController {
+    pub memory: PanelScrollMemory,
+    pub bound: Option<String>,
+    pub content: Option<String>,
+    pub identity: Option<String>,
+    pub parked: Option<Value>,
+    pub following: bool,
+    pub show_jump: bool,
+    pub published_following: bool,
+    pub published_show_jump: bool,
+    pub deactivated: bool,
+    pub in_layout: bool,
+    pub publish_frame: u64,
+}
+
+impl PanelScrollController {
+    pub fn new(initial_identity: Option<String>) -> Self {
+        let mut s = Self {
+            following: true,
+            published_following: true,
+            identity: initial_identity,
+            ..Self::default()
+        };
+        s.parked = s.memory.parked(s.identity.as_deref());
+        s
+    }
+
+    pub fn publish(&mut self, host: &mut dyn PanelScrollHost) {
+        if self.publish_frame != 0 {
+            host.cancel_frame(self.publish_frame);
+            self.publish_frame = 0;
+        }
+        self.following = self.published_following;
+        self.show_jump = self.published_show_jump;
+    }
+
+    pub fn on_change(
+        &mut self,
+        host: &mut dyn PanelScrollHost,
+        following: bool,
+        show_jump: bool,
+    ) {
+        self.published_following = following;
+        self.published_show_jump = show_jump;
+        if self.bound.is_some() && host.scroller_connected() {
+            self.parked = host.controller_snapshot();
+        }
+        if !self.in_layout {
+            self.publish(host);
+        } else if self.publish_frame == 0 {
+            self.publish_frame = host.schedule_frame();
+        }
+    }
+
+    pub fn apply_layout(&mut self, host: &mut dyn PanelScrollHost, layout: &Value) {
+        self.in_layout = true;
+        host.apply_layout_callback(layout);
+        self.in_layout = false;
+    }
+
+    pub fn on_input(&mut self, host: &mut dyn PanelScrollHost, event: &str) {
+        host.controller_on_input(event);
+    }
+
+    pub fn observe_content(&mut self, host: &mut dyn PanelScrollHost) {
+        let next = if self.bound.is_some() {
+            host.first_content_id()
+        } else {
+            None
+        };
+        if next == self.content {
+            return;
+        }
+        self.content = next.clone();
+        host.controller_observe_aux("content", next.as_deref());
+    }
+
+    pub fn unbind(&mut self, host: &mut dyn PanelScrollHost) {
+        host.controller_dispose();
+        self.content = None;
+        if let Some(el_id) = self.bound.take() {
+            host.unbind_input_listeners(&el_id);
+            host.set_overflow_anchor(&el_id, "");
+        }
+    }
+
+    pub fn connect(&mut self, host: &mut dyn PanelScrollHost) {
+        self.unbind(host);
+        if self.deactivated {
+            return;
+        }
+        let Some(el_id) = host.scroller_id() else {
+            return;
+        };
+        self.bound = Some(el_id.clone());
+        host.set_overflow_anchor(&el_id, "none");
+        host.bind_input_listeners(&el_id);
+        if let Some(dock) = host.dock_id() {
+            host.controller_observe_aux("dock", Some(&dock));
+        }
+        self.observe_content(host);
+        host.controller_restore(self.parked.as_ref());
+    }
+
+    pub fn live(&self, host: &dyn PanelScrollHost) -> Option<Value> {
+        if self.bound.is_some() && host.scroller_connected() {
+            host.controller_snapshot()
+        } else {
+            self.parked.clone()
+        }
+    }
+
+    pub fn on_scroll(&mut self, host: &mut dyn PanelScrollHost) {
+        host.controller_on_scroll();
+    }
+
+    pub fn follow(&mut self, host: &mut dyn PanelScrollHost, smooth: bool) {
+        host.controller_follow(smooth);
+    }
+
+    pub fn hold(&mut self, host: &mut dyn PanelScrollHost, el_id: &str, ms: Option<u64>) {
+        host.controller_hold(el_id, ms);
+    }
+}
+
+pub fn use_panel_scroll(initial_identity: Option<String>) -> PanelScrollController {
+    PanelScrollController::new(initial_identity)
+}

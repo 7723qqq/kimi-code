@@ -8,6 +8,22 @@ pub trait ClipboardBridge {
     fn write_clipboard_text(&self, text: &str) -> bool;
 }
 
+#[derive(Default)]
+pub struct DesktopClipboardBridge {
+    pub last_text: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl ClipboardBridge for DesktopClipboardBridge {
+    fn write_clipboard_text(&self, text: &str) -> bool {
+        if let Ok(mut slot) = self.last_text.lock() {
+            *slot = Some(text.to_string());
+            true
+        } else {
+            false
+        }
+    }
+}
+
 pub trait NavigatorClipboard {
     fn write_text(&self, text: &str) -> bool;
 }

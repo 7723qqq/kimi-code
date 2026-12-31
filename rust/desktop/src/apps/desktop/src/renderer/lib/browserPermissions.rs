@@ -5,6 +5,10 @@ use crate::apps::desktop::src::shared::browser_sites::{BrowserPermissionDecision
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use crate::apps::desktop::src::renderer::lib::browserOverlayDialog::{
+    adjust_open_browser_overlay_dialog_count as shared_adjust_open_dialog_count,
+    open_browser_overlay_dialog_count as shared_open_dialog_count,
+};
 
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/lib/browserPermissions.ts";
 pub const TS_LINES: usize = 83;
@@ -42,13 +46,8 @@ pub fn set_browser_permission_requests(requests: Vec<BrowserPermissionRequest>) 
     *requests_slot().lock().unwrap() = requests;
 }
 
-fn open_dialog_count() -> &'static AtomicI64 {
-    static COUNT: OnceLock<AtomicI64> = OnceLock::new();
-    COUNT.get_or_init(|| AtomicI64::new(0))
-}
-
-pub fn open_browser_overlay_dialog_count() -> i64 { open_dialog_count().load(Ordering::SeqCst) }
-pub fn adjust_open_browser_overlay_dialog_count(delta: i64) { open_dialog_count().fetch_add(delta, Ordering::SeqCst); }
+pub fn open_browser_overlay_dialog_count() -> i64 { shared_open_dialog_count() }
+pub fn adjust_open_browser_overlay_dialog_count(delta: i64) { shared_adjust_open_dialog_count(delta); }
 
 pub fn observe_browser_permissions() -> Box<dyn Fn()> {
     let Some(bridge) = bridge_slot().lock().unwrap().take() else {
@@ -77,9 +76,17 @@ pub fn observe_browser_permissions() -> Box<dyn Fn()> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverlayRect { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
 
+fn bridge(available: bool) -> bool {
+    available
+}
+
+pub fn use_browser_permission_dialog(browser_id: &str) -> PermissionDialogController {
+    PermissionDialogController::new(browser_id)
+}
+
 pub struct PermissionDialogController {
     browser_id: String,
-    open_id: Option<String>,
+    open_id: Arc<Mutex<Option<String>>>,
     disposed: bool,
     off_menu: Option<Box<dyn Fn()>>,
     off_dialog: Option<Box<dyn Fn()>>,
@@ -88,14 +95,19 @@ pub struct PermissionDialogController {
 
 impl PermissionDialogController {
     pub fn new(browser_id: &str) -> Self {
-        Self { browser_id: browser_id.to_string(), open_id: None, disposed: false, off_menu: None, off_dialog: None, off_action: None }
+        Self { browser_id: browser_id.to_string(), open_id: Arc::new(Mutex::new(None)), disposed: false, off_menu: None, off_dialog: None, off_action: None }
+    }
+
+    pub fn open_id(&self) -> Option<String> {
+        self.open_id.lock().unwrap().clone()
     }
 
     fn set_open_id(&mut self, next: Option<String>) {
-        if self.open_id.is_none() != next.is_none() {
+        let prev_none = self.open_id.lock().unwrap().is_none();
+        if prev_none != next.is_none() {
             adjust_open_browser_overlay_dialog_count(if next.is_none() { -1 } else { 1 });
         }
-        self.open_id = next;
+        *self.open_id.lock().unwrap() = next;
     }
 
     pub fn sync(&mut self, visible: bool, preempted: bool, app_dialog_open: bool, app_has_focus: bool,
@@ -109,7 +121,8 @@ impl PermissionDialogController {
         let rect = viewport.filter(|rect| rect.width > 0.0 && rect.height > 0.0);
         let show = bridge.is_some() && request.is_some() && !preempted && !app_dialog_open && visible && rect.is_some();
         if !show {
-            if let Some(open_id) = &self.open_id {
+            let current = self.open_id();
+            if let Some(open_id) = &current {
                 if let Some(bridge) = bridge { (bridge.close_dialog)(open_id); }
             }
             self.set_open_id(None);
@@ -118,7 +131,8 @@ impl PermissionDialogController {
         let Some(request) = request else { return; };
         let Some(rect) = rect else { return; };
         let Some(bridge) = bridge else { return; };
-        if let Some(open_id) = &self.open_id {
+        let current = self.open_id();
+        if let Some(open_id) = &current {
             if open_id != &request.request_id { (bridge.close_dialog)(open_id); }
         }
         self.set_open_id(Some(request.request_id.clone()));
@@ -145,12 +159,11 @@ impl PermissionDialogController {
     pub fn mount(&mut self) {
         let mut guard = bridge_slot().lock().unwrap();
         let Some(bridge) = guard.as_mut() else { return; };
-        let open_id = Arc::new(Mutex::new(self.open_id.clone()));
-        let open_for_close = open_id.clone();
+        let open_for_close = self.open_id.clone();
         self.off_menu = Some((bridge.on_overlay_closed)(Box::new(move || {
             let _ = &open_for_close;
         })));
-        let open_for_dialog = open_id.clone();
+        let open_for_dialog = self.open_id.clone();
         self.off_dialog = Some((bridge.on_dialog_closed)(Box::new(move |dialog_id, reason| {
             let mut current = open_for_dialog.lock().unwrap();
             if current.as_deref() == Some(dialog_id) {
@@ -158,7 +171,7 @@ impl PermissionDialogController {
                 if reason == "replaced" || reason == "window-blur" { return; }
             }
         })));
-        let open_for_action = open_id.clone();
+        let open_for_action = self.open_id.clone();
         self.off_action = Some((bridge.on_dialog_action)(Box::new(move |dialog_id, action| {
             if open_for_action.lock().unwrap().as_deref() != Some(dialog_id) { return; }
             let decision = match action { "confirm" => BrowserPermissionDecision::AllowOnce, "auxiliary" => BrowserPermissionDecision::AllowAlways, _ => BrowserPermissionDecision::Block };
@@ -170,7 +183,8 @@ impl PermissionDialogController {
         self.disposed = true;
         self.off_menu = None;
         self.off_dialog = None;
-        if let Some(open_id) = &self.open_id {
+        let current = self.open_id();
+        if let Some(open_id) = &current {
             if let Some(bridge) = bridge_slot().lock().unwrap().as_ref() { (bridge.close_dialog)(open_id); }
         }
         self.set_open_id(None);

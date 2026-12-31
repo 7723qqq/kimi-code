@@ -44,6 +44,14 @@ pub fn arg_fallback_text(arg: &str) -> String {
     }
 }
 
+pub fn str(v: &Value) -> Option<&str> {
+    str_value(v)
+}
+
+pub fn num(v: &Value) -> Option<f64> {
+    num_value(v)
+}
+
 pub fn str_value(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
 }

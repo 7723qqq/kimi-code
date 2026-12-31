@@ -52,6 +52,11 @@ pub use swarm_card_rows::*;
 pub mod swarm_groups;
 pub use swarm_groups::*;
 pub mod conversationToTurns;
+pub use conversationToTurns::{
+    conversation_to_turns, conversation_turn_error, conversation_turn_retry,
+    create_conversation_projector, pending_prompt_turn, session_plans_of, ConversationProjector,
+    ProjectionOptions,
+};
 pub mod index;
 pub mod toolCalls;
 pub mod types;

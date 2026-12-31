@@ -13,47 +13,57 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("ComposerEditorApi", "interface"),
 ];
 
-#[derive(Clone, Debug, Default, PartialEq)]
+use std::rc::Rc;
+use crate::packages::app_composer::src::features::attachment::entry::{AttachmentEntry, AttachmentEntryPatch};
+use crate::packages::app_composer::src::features::attachment::inventory::AttachmentInventoryState;
+use crate::packages::app_composer::src::features::pasted_text::pill::PastedTextMeta;
+use crate::packages::app_composer::src::model::snapshot::ComposerDocumentSnapshot;
+use crate::packages::app_core::src::lib::slash_commands::SlashCommand;
+
+pub type ComposerCallback = Rc<dyn Fn()>;
+pub type ComposerTextCallback = Rc<dyn Fn(&str)>;
+pub type ComposerTitleResolver = Rc<dyn Fn(&str) -> Option<String>>;
+
+#[derive(Default)]
+pub struct ComposerSessionLinks {
+    pub enabled: Option<Rc<dyn Fn() -> bool>>,
+    pub title: Option<ComposerTitleResolver>,
+    pub load_title: Option<ComposerTitleResolver>,
+}
+
+#[derive(Default)]
+pub struct ComposerAttachmentOptions {
+    pub initial_entries: Vec<AttachmentEntry>,
+    pub on_inventory_change: Option<Rc<dyn Fn(&AttachmentInventoryState)>>,
+    pub get_entries: Option<Rc<dyn Fn() -> Vec<AttachmentEntry>>>,
+    pub upsert_entry: Option<Rc<dyn Fn(AttachmentEntry)>>,
+    pub patch_entry: Option<Rc<dyn Fn(&str, AttachmentEntryPatch)>>,
+    pub reference_name: Option<Rc<dyn Fn(&AttachmentEntry) -> String>>,
+    pub subscribe: Option<Rc<dyn Fn(ComposerCallback) -> Box<dyn Fn()>>>,
+}
+
+#[derive(Default)]
 pub struct ComposerEditorOptions {
-    pub initialText: String,
-    pub initialSnapshot: Value,
-    pub onChange: Value,
-    pub onSnapshotChange: Value,
-    pub onBrowserReferenceOpen: Value,
-    pub onBrowserReferencesChange: Value,
-    pub handleKeyDown: Value,
-    pub onBlur: Value,
-    pub onWorkModeDismiss: Value,
-    pub onCompositionStart: Value,
-    pub onCompositionEnd: Value,
-    pub pastedTextMeta: Value,
-    pub resolveLinkTitle: Value,
-    pub sessionLinks: Value,
-    pub enabled: Value,
-    pub title: Value,
-    pub loadTitle: Value,
-    pub recognizeSlashCommands: bool,
-    pub slashCommands: Vec<Value>,
-    pub attachments: Value,
-    pub initialEntries: Vec<Value>,
-    pub onInventoryChange: Value,
-    pub getEntries: Value,
-    pub upsertEntry: Value,
-    pub patchEntry: Value,
-    pub attId: String,
-    pub patch: Value,
-    pub referenceName: Value,
-    pub subscribe: Value,
+    pub initial_text: String,
+    pub initial_snapshot: Option<ComposerDocumentSnapshot>,
+    pub on_change: Option<ComposerTextCallback>,
+    pub on_snapshot_change: Option<ComposerCallback>,
+    pub on_browser_reference_open: Option<Rc<dyn Fn(&str, u64)>>,
+    pub on_browser_references_change: Option<ComposerCallback>,
+    pub handle_key_down: Option<Rc<dyn Fn(&str) -> bool>>,
+    pub on_blur: Option<ComposerCallback>,
+    pub on_work_mode_dismiss: Option<ComposerCallback>,
+    pub on_composition_start: Option<ComposerCallback>,
+    pub on_composition_end: Option<ComposerCallback>,
+    pub pasted_text_meta: Option<PastedTextMeta>,
+    pub resolve_link_title: Option<ComposerTitleResolver>,
+    pub session_links: Option<ComposerSessionLinks>,
+    pub recognize_slash_commands: Option<bool>,
+    pub slash_commands: Vec<SlashCommand>,
+    pub attachments: ComposerAttachmentOptions,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ComposerEditorApi {
-    pub dom: Value,
-    pub items: Value,
-    pub attrs: Value,
-    pub pos: f64,
-    pub range: Value,
-    pub reference: bool,
-}
+
+pub type ComposerEditorApi = crate::packages::app_composer::src::runtime::createEditor::DesktopComposerEditor;
 
 /// A text range in the composer, used by every API method taking
 /// `{ start, end }`.

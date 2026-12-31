@@ -310,6 +310,34 @@ impl SessionTimeClock {
         self.clear_timers();
         self.visibility_listening = false;
     }
+
+    pub fn clear_session_time_clock_timer(&mut self) {
+        self.clear_timers();
+    }
+
+    pub fn start_session_time_clock_timer(&mut self) {
+        self.start_interval();
+    }
+
+    pub fn stop_session_time_clock(&mut self) {
+        self.stop();
+    }
+}
+
+/// `reloadUnread`: replaces automatic/manual unread sets from persisted storage.
+pub fn reload_unread(
+    state: &mut UnreadState,
+    automatic: impl IntoIterator<Item = String>,
+    manual: impl IntoIterator<Item = String>,
+) {
+    state.automatic.clear();
+    state.manual.clear();
+    for id in automatic {
+        state.automatic.insert(id, true);
+    }
+    for id in manual {
+        state.manual.insert(id, true);
+    }
 }
 
 /// `recentSessionsForWorkspace`: open then recently-done sessions of one
@@ -483,4 +511,77 @@ mod tests {
         frontier.set(Some(5));
         assert_eq!(frontier.value, Some(5));
     }
+}
+
+
+pub fn document_hidden(is_hidden: bool) -> bool {
+    is_hidden
+}
+
+pub fn documentHidden(is_hidden: bool) -> bool {
+    document_hidden(is_hidden)
+}
+
+pub fn format_time(now_ms: i64, iso_ms: i64, fallback_iso: &str, just_now_label: &str) -> String {
+    let diff_ms = now_ms - iso_ms;
+    if diff_ms < 60_000 {
+        return just_now_label.to_string();
+    }
+    let diff_h = diff_ms as f64 / 3_600_000.0;
+    if diff_h < 1.0 {
+        return format!("{}m", (diff_ms as f64 / 60_000.0).round() as i64);
+    }
+    if diff_h < 24.0 {
+        return format!("{}h", diff_h.round() as i64);
+    }
+    let diff_d = diff_ms as f64 / 86_400_000.0;
+    if diff_d < 7.0 {
+        return format!("{}d", diff_d.round() as i64);
+    }
+    if diff_d < 30.0 {
+        return format!("{}w", (diff_d / 7.0).round() as i64);
+    }
+    if diff_d < 365.0 {
+        return format!("{}mo", (diff_d / 30.0).round() as i64);
+    }
+    let _ = fallback_iso;
+    format!("{}y", (diff_d / 365.0).round() as i64)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionViewsStoreState {
+    pub unread: UnreadState,
+    pub clock: SessionTimeClock,
+    pub frontier: FlatSessionsFrontier,
+    pub local_approval_counts: BTreeMap<String, usize>,
+}
+
+impl SessionViewsStoreState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn tick_session_time_clock(&mut self, now: f64) {
+        self.clock.tick(now);
+    }
+
+    pub fn resume_session_time_clock(&mut self, now: f64) -> ClockTransition {
+        self.clock.resume(now)
+    }
+
+    pub fn on_session_time_clock_visibility_change(&mut self, hidden: bool, now: f64) -> ClockTransition {
+        self.clock.on_visibility_change(hidden, now)
+    }
+
+    pub fn ensure_session_time_clock(&mut self, now: f64) -> ClockTransition {
+        self.clock.ensure(now)
+    }
+
+    pub fn set_flat_sessions_frontier(&mut self, value: Option<i64>) {
+        self.frontier.set(value);
+    }
+}
+
+pub fn session_views_store() -> SessionViewsStoreState {
+    SessionViewsStoreState::new()
 }

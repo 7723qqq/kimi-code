@@ -31,6 +31,22 @@ pub struct Msys2Deps {
     pub run: Box<dyn Fn(&str, &[&str]) -> Option<i32>>,
 }
 
+fn run(command: &str, args: &[&str]) -> Option<i32> {
+    run_command(command, args)
+}
+
+pub fn create_msys2_deps(platform: String, env_shell_path: Option<String>, marker_path: String) -> Msys2Deps {
+    let marker = marker_path.clone();
+    Msys2Deps {
+        platform,
+        env_shell_path,
+        marker_path,
+        is_file: Box::new(default_is_file),
+        write_marker: Box::new(move || default_write_marker(&marker)),
+        run: Box::new(run),
+    }
+}
+
 /// system/msys2.ts: run (spawn + close code, null on spawn error).
 pub fn run_command(command: &str, args: &[&str]) -> Option<i32> {
     match std::process::Command::new(command)
@@ -47,7 +63,7 @@ pub fn run_command(command: &str, args: &[&str]) -> Option<i32> {
 
 /// system/msys2.ts: createMsys2Deps default `isFile` (fs.access).
 pub fn default_is_file(path: &str) -> bool {
-    std::fs::metadata(path).is_ok()
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
 /// system/msys2.ts: createMsys2Deps default `writeMarker`.

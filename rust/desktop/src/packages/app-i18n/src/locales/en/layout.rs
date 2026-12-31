@@ -7,11 +7,11 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/layout.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "resizeHandleAria": "Resize sidebar width",
   "resizePreviewAria": "Resize preview panel width",
   "detailPanelAria": "Detail panel"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

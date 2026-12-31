@@ -30,6 +30,38 @@ pub struct BrowserAgentDownloadLocation {
     pub access: BrowserDownloadsAccess,
 }
 
+fn write_probe_path(directory: &str) -> String {
+    format!(
+        "{}/.kimi-code-write-probe-{}",
+        directory.trim_end_matches(['/', '\\']),
+        random_hex16()
+    )
+}
+
+pub fn probe_downloads_access_sync(directory: &str) -> BrowserDownloadsAccess {
+    if std::fs::read_dir(directory).is_err() {
+        return BrowserDownloadsAccess::Denied;
+    }
+    let probe = write_probe_path(directory);
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            BrowserDownloadsAccess::Granted
+        }
+        Err(error) => {
+            let code = match error.kind() {
+                std::io::ErrorKind::PermissionDenied => Some("EACCES"),
+                _ => None,
+            };
+            downloads_access_from_error(code)
+        }
+    }
+}
+
+pub fn probe_downloads_access(directory: &str) -> BrowserDownloadsAccess {
+    probe_downloads_access_sync(directory)
+}
+
 /// browser-agent-downloads.ts: agentDownloadFallbackDirectory
 pub fn agent_download_fallback_directory(kimi_code_home: Option<&str>, home_dir: &str) -> String {
     let root = match kimi_code_home {

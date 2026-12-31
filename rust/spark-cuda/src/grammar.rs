@@ -179,8 +179,13 @@ fn expand_stacks(grammar: &Grammar, queue_in: Vec<Stack>, out: &mut Vec<Stack>) 
             }
             Sym::Rule(target_id) => {
                 let mut base = stack;
-                let top_mut = base.frames.last_mut().unwrap();
-                top_mut.sym += 1;
+                let parent = base.frames.last().unwrap();
+                let next_sym = parent.sym + 1;
+                if (next_sym as usize) >= grammar.rules[parent.rule as usize].alts[parent.alt as usize].len() {
+                    base.frames.pop();
+                } else {
+                    base.frames.last_mut().unwrap().sym = next_sym;
+                }
                 let target = &grammar.rules[*target_id];
                 for (alt_idx, t_alt) in target.alts.iter().enumerate() {
                     let mut next = base.clone();
@@ -905,5 +910,23 @@ integer ::= "-"? ([0-9] | [1-9] [0-9]*)
     fn rejects_missing_or_undefined_root() {
         assert!(Grammar::parse("a ::= \"x\"", "root").is_err());
         assert!(Grammar::parse("root ::= missing", "root").is_err());
+    }
+
+    #[test]
+    fn long_json_string_does_not_hit_stack_depth_limit() {
+        let g = Grammar::parse(
+            r#"root ::= "{\"rationale\":" string "}"
+string ::= "\"" ([^"\\] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\""
+"#,
+            "root",
+        )
+        .unwrap();
+        let long_text = "a".repeat(600);
+        let payload = format!(r#"{{"rationale":"{long_text}"}}"#);
+        let st = g
+            .initial_state()
+            .try_step_bytes(payload.as_bytes())
+            .expect("600-char JSON string must remain valid");
+        assert!(st.accepts_eos());
     }
 }

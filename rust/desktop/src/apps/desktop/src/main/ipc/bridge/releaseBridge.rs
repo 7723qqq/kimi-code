@@ -295,12 +295,33 @@ pub trait ReleaseIpcHost {
     fn remove_listener(&mut self, channel: &str, id: ReleaseListenerId) -> bool;
 }
 
+#[derive(Default)]
+pub struct DesktopReleaseIpcHost {
+    pub listeners: std::collections::HashMap<String, Vec<(ReleaseListenerId, ReleaseListener)>>,
+}
+
+impl ReleaseIpcHost for DesktopReleaseIpcHost {
+    fn invoke(&mut self, channel: &str, _args: Vec<Value>) -> Result<Value, String> {
+        Err(format!("release bridge channel not bound: {channel}"))
+    }
+    fn add_listener(&mut self, channel: &str, id: ReleaseListenerId, listener: ReleaseListener) {
+        self.listeners.entry(channel.to_string()).or_default().push((id, listener));
+    }
+    fn remove_listener(&mut self, channel: &str, id: ReleaseListenerId) -> bool {
+        let Some(list) = self.listeners.get_mut(channel) else { return false; };
+        let before = list.len();
+        list.retain(|(existing, _)| *existing != id);
+        list.len() != before
+    }
+}
+
 /// One registered event listener. Dispatching validates the payload exactly
 /// like the TS listener bodies do before notifying.
 pub enum ReleaseListener {
     UpdateStatus(Box<dyn Fn(UpdateStatus)>),
     RemoteControlRestoreFinished(Box<dyn Fn()>),
     PrPreviewProgress(Box<dyn Fn(PrPreviewProgress)>),
+    PrPreviewState(Box<dyn Fn(PrPreviewState)>),
 }
 
 impl ReleaseListener {
@@ -315,6 +336,11 @@ impl ReleaseListener {
             Self::PrPreviewProgress(callback) => {
                 if let Some(progress) = as_pr_preview_progress(payload) {
                     callback(progress);
+                }
+            }
+            Self::PrPreviewState(callback) => {
+                if let Some(state) = as_pr_preview_state(payload) {
+                    callback(state);
                 }
             }
         }
@@ -426,6 +452,18 @@ impl<H: ReleaseIpcHost> ReleaseBridge<H> {
             host_version: String::new(),
             active: None,
             last_rollback: None,
+            update: None,
+        }))
+    }
+
+    pub fn check_pr_preview_update(&mut self) -> Result<PrPreviewState, String> {
+        let state = as_pr_preview_state(&self.host.invoke(PRPREVIEWCHECKUPDATE, Vec::new())?);
+        Ok(state.unwrap_or(PrPreviewState {
+            available: false,
+            host_version: String::new(),
+            active: None,
+            last_rollback: None,
+            update: None,
         }))
     }
 
@@ -465,6 +503,10 @@ impl<H: ReleaseIpcHost> ReleaseBridge<H> {
 
     pub fn on_pr_preview_progress(&mut self, callback: impl Fn(PrPreviewProgress) + 'static) -> ReleaseSubscription {
         self.subscribe(PRPREVIEWPROGRESS, ReleaseListener::PrPreviewProgress(Box::new(callback)))
+    }
+
+    pub fn on_pr_preview_state(&mut self, callback: impl Fn(PrPreviewState) + 'static) -> ReleaseSubscription {
+        self.subscribe(PRPREVIEWSTATE, ReleaseListener::PrPreviewState(Box::new(callback)))
     }
 
     pub fn get_runtime_environment_state(&mut self) -> Result<RuntimeEnvironmentState, String> {
@@ -693,7 +735,23 @@ mod tests {
         );
         assert_eq!(
             bridge.get_pr_preview_state().unwrap(),
-            PrPreviewState { available: false, host_version: String::new(), active: None, last_rollback: None }
+            PrPreviewState {
+                available: false,
+                host_version: String::new(),
+                active: None,
+                last_rollback: None,
+                update: None,
+            }
+        );
+        assert_eq!(
+            bridge.check_pr_preview_update().unwrap(),
+            PrPreviewState {
+                available: false,
+                host_version: String::new(),
+                active: None,
+                last_rollback: None,
+                update: None,
+            }
         );
         assert_eq!(
             bridge.exit_pr_preview().unwrap(),
@@ -727,6 +785,7 @@ mod tests {
                 CANARYGETINFO,
                 CANARYIMPORTSTABLESETTINGS,
                 PRPREVIEWGETSTATE,
+                PRPREVIEWCHECKUPDATE,
                 PRPREVIEWEXIT,
                 RUNTIMEENVIRONMENTGETSTATE,
                 RUNTIMEENVIRONMENTSAVE,

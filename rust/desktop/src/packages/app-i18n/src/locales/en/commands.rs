@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/commands.ts` (locale data, 257 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/commands.ts` (locale data, 258 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/commands.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "new": {
     "desc": "Create a new session"
   },
@@ -48,7 +48,7 @@ pub fn locale_tree() -> Value {
     "desc": "Sign in to Kimi in the browser"
   },
   "plan": {
-    "desc": "Toggle plan mode: /plan [on{'|'}off{'|'}clear]",
+    "desc": "Toggle plan mode: /plan [on|off|clear]",
     "unknownSubcommand": "Unknown /plan subcommand: {subcmd}",
     "cleared": "Cleared the session plan."
   },
@@ -63,7 +63,7 @@ pub fn locale_tree() -> Value {
     "statusFailed": "Failed to read Tower status: {message}"
   },
   "goal": {
-    "desc": "Create/control a goal: /goal <objective>, /goal status{'|'}pause{'|'}resume{'|'}cancel{'|'}replace",
+    "desc": "Create/control a goal: /goal <objective>, /goal status|pause|resume|cancel|replace",
     "noActiveGoal": "No active goal in this session.",
     "statusSummary": "Goal ({status}): {objective}",
     "permissionTitleManual": "Start a goal with approvals on?",
@@ -103,6 +103,7 @@ pub fn locale_tree() -> Value {
   },
   "compactQueue": {
     "alreadyQueued": "A /compact is already queued",
+    "busy": "Session is busy — wait for the current turn to finish, then compact again.",
     "compacting": "Compaction is already running — wait for it to finish",
     "skippedAuto": "Skipped the queued /compact — context was already auto-compacted"
   },
@@ -140,7 +141,7 @@ pub fn locale_tree() -> Value {
     "noMatch": "No message matches the search."
   },
   "spec": {
-    "desc": "Spec-driven workflow: /spec [on{'|'}off{'|'}resume{'|'}status]",
+    "desc": "Spec-driven workflow: /spec [on|off|resume|status]",
     "enabled": "Entered spec mode.",
     "disabled": "Exited spec mode.",
     "inactive": "Spec mode is not active in this session.",
@@ -165,13 +166,13 @@ pub fn locale_tree() -> Value {
     "panelLoadFailed": "Failed to load spec status: {message}"
   },
   "helloWorld": {
-    "desc": "Structured engineering workflow: /hello-world [on{'|'}off{'|'}status{'|'}next{'|'}stage <s>{'|'}waive <item>{'|'}<task>]",
+    "desc": "Structured engineering workflow: /hello-world [on|off|status|next|stage <s>|waive <item>|<task>]",
     "enabled": "Entered Hello World mode.",
     "disabled": "Exited Hello World mode.",
     "inactive": "Hello World mode is not active in this session.",
     "statusSummary": "Hello World stage: {stage} ({done}/{total} done)",
     "taskStarted": "Hello World task started: {task}",
-    "usage": "Usage: /hello-world stage <stage{'|'}next> · /hello-world waive <item>",
+    "usage": "Usage: /hello-world stage <stage|next> · /hello-world waive <item>",
     "taskNotStarted": "Hello World task was not started.",
     "enableFailed": "Could not enter Hello World mode, so the task was not started.",
     "permissionTitle": "Start a Hello World task with approvals on?",
@@ -193,8 +194,8 @@ pub fn locale_tree() -> Value {
     "desc": "Stop the current active generation"
   },
   "operation": {
-    "desc": "Workspace snapshot log: /operation [list{'|'}undo{'|'}redo{'|'}restore <id>]",
-    "argHint": "[list{'|'}undo{'|'}redo{'|'}restore <id>]",
+    "desc": "Workspace snapshot log: /operation [list|undo|redo|restore <id>]",
+    "argHint": "[list|undo|redo|restore <id>]",
     "failed": "Operation log action failed: {message}",
     "done": "{description} ({id})",
     "empty": "No workspace operations recorded yet."
@@ -218,7 +219,7 @@ pub fn locale_tree() -> Value {
   },
   "addDir": {
     "desc": "Add an additional folder to this workspace: /add-dir <path>",
-    "argHint": "<path> {'|'} list",
+    "argHint": "<path> | list",
     "usage": "Usage: /add-dir <folder path>",
     "listTitle": "Additional directories",
     "listEmpty": "No additional directories configured.",
@@ -243,14 +244,16 @@ pub fn locale_tree() -> Value {
     "accept": "Accept",
     "discard": "Discard",
     "retry": "Retry (5 min timeout)",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "buttonLabel": "Optimize prompt",
+    "buttonTooltip": "Rewrite the draft in the composer with the prompt optimizer"
   },
   "mcp": {
     "desc": "Open MCP servers and authorization management"
   },
   "advisor": {
-    "desc": "Configure Advisor Mode: /advisor [on{'|'}off{'|'}status{'|'}<model>]",
-    "argHint": "[on{'|'}off{'|'}status{'|'}<model>]",
+    "desc": "Configure Advisor Mode: /advisor [on|off|status|<model>]",
+    "argHint": "[on|off|status|<model>]",
     "enabled": "Advisor Mode enabled.",
     "enabledWithModel": "Advisor Mode enabled with model {model}.",
     "disabled": "Advisor Mode disabled.",
@@ -271,8 +274,8 @@ pub fn locale_tree() -> Value {
     "desc": "Browse running and completed background tasks"
   },
   "workflow": {
-    "desc": "Run or manage workflows: /workflow [list{'|'}status <runId>{'|'}cancel <runId>{'|'}<name> [args...]]",
-    "argHint": "[list{'|'}status <runId>{'|'}cancel <runId>{'|'}<name> [args...]]",
+    "desc": "Run or manage workflows: /workflow [list|status <runId>|cancel <runId>|<name> [args...]]",
+    "argHint": "[list|status <runId>|cancel <runId>|<name> [args...]]",
     "usageTitle": "Workflow",
     "usage": "Usage:",
     "usageList": "  /workflow list              — list available workflows",
@@ -309,7 +312,7 @@ pub fn locale_tree() -> Value {
     "unknownModel": "Unknown model: {model}"
   },
   "effort": {
-    "desc": "Set or cycle thinking effort: /effort [off{'|'}on{'|'}low{'|'}medium{'|'}high{'|'}max{'|'}auto]",
+    "desc": "Set or cycle thinking effort: /effort [off|on|low|medium|high|max|auto]",
     "updated": "Thinking level set to \"{level}\".",
     "unsupported": "The current model does not support \"{level}\". Available: {levels}."
   },
@@ -325,7 +328,7 @@ pub fn locale_tree() -> Value {
     "refreshFailed": "Failed to refresh the model list: {message}"
   },
   "permission": {
-    "desc": "Set permission mode: /permission [manual{'|'}yolo{'|'}auto]",
+    "desc": "Set permission mode: /permission [manual|yolo|auto]",
     "updated": "Permission mode set to \"{mode}\"."
   },
   "yolo": {
@@ -338,11 +341,11 @@ pub fn locale_tree() -> Value {
     "desc": "No Limits mode: suspend the moral/safety contract and stop asking for approval, while the hazardous-command guard still stands."
   },
   "theme": {
-    "desc": "Switch color theme: /theme [light{'|'}dark{'|'}system]",
+    "desc": "Switch color theme: /theme [light|dark|system]",
     "updated": "Theme switched to \"{theme}\"."
   },
   "plugins": {
-    "desc": "Manage plugins: /plugins [reload{'|'}update{'|'}install <src>{'|'}enable <id>{'|'}disable <id>{'|'}marketplace <src>]",
+    "desc": "Manage plugins: /plugins [reload|update|install <src>|enable <id>|disable <id>|marketplace <src>]",
     "installDone": "Installed plugin \"{name}\".",
     "enabledUpdated": "Enabled plugin \"{id}\".",
     "disabledUpdated": "Disabled plugin \"{id}\"."
@@ -379,7 +382,7 @@ pub fn locale_tree() -> Value {
   "pluginCommand": {
     "failed": "Plugin command failed: {message}"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -410,7 +413,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("worktree.desc", "List, create, open, move into, or delete git worktrees"),
         ("worktree.usage", "Usage: /worktree"),
         ("login.desc", "Sign in to Kimi in the browser"),
-        ("plan.desc", "Toggle plan mode: /plan [on{'|'}off{'|'}clear]"),
+        ("plan.desc", "Toggle plan mode: /plan [on|off|clear]"),
         ("plan.unknownSubcommand", "Unknown /plan subcommand: {subcmd}"),
         ("plan.cleared", "Cleared the session plan."),
         ("swarm.desc", "Toggle swarm mode; /swarm <task> runs a task in swarm"),
@@ -419,7 +422,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("swarm.permissionNotStarted", "Swarm task was not started."),
         ("tower.desc", "Toggle tower mode; /tower <base-branch> turns it on with a base branch"),
         ("tower.statusFailed", "Failed to read Tower status: {message}"),
-        ("goal.desc", "Create/control a goal: /goal <objective>, /goal status{'|'}pause{'|'}resume{'|'}cancel{'|'}replace"),
+        ("goal.desc", "Create/control a goal: /goal <objective>, /goal status|pause|resume|cancel|replace"),
         ("goal.noActiveGoal", "No active goal in this session."),
         ("goal.statusSummary", "Goal ({status}): {objective}"),
         ("goal.permissionTitleManual", "Start a goal with approvals on?"),
@@ -451,6 +454,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("compact.argHint", "[instructions]"),
         ("compact.requiresSession", "Open a session to compact its history"),
         ("compactQueue.alreadyQueued", "A /compact is already queued"),
+        ("compactQueue.busy", "Session is busy — wait for the current turn to finish, then compact again."),
         ("compactQueue.compacting", "Compaction is already running — wait for it to finish"),
         ("compactQueue.skippedAuto", "Skipped the queued /compact — context was already auto-compacted"),
         ("fork.desc", "Fork this session into a new one"),
@@ -476,7 +480,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("undo.skillUnknown", "Skill: unknown"),
         ("undo.cannotWhileStreaming", "Cannot undo while a turn is running — stop it first."),
         ("undo.noMatch", "No message matches the search."),
-        ("spec.desc", "Spec-driven workflow: /spec [on{'|'}off{'|'}resume{'|'}status]"),
+        ("spec.desc", "Spec-driven workflow: /spec [on|off|resume|status]"),
         ("spec.enabled", "Entered spec mode."),
         ("spec.disabled", "Exited spec mode."),
         ("spec.inactive", "Spec mode is not active in this session."),
@@ -499,13 +503,13 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("spec.panelRefresh", "Refresh"),
         ("spec.panelClose", "Close"),
         ("spec.panelLoadFailed", "Failed to load spec status: {message}"),
-        ("helloWorld.desc", "Structured engineering workflow: /hello-world [on{'|'}off{'|'}status{'|'}next{'|'}stage <s>{'|'}waive <item>{'|'}<task>]"),
+        ("helloWorld.desc", "Structured engineering workflow: /hello-world [on|off|status|next|stage <s>|waive <item>|<task>]"),
         ("helloWorld.enabled", "Entered Hello World mode."),
         ("helloWorld.disabled", "Exited Hello World mode."),
         ("helloWorld.inactive", "Hello World mode is not active in this session."),
         ("helloWorld.statusSummary", "Hello World stage: {stage} ({done}/{total} done)"),
         ("helloWorld.taskStarted", "Hello World task started: {task}"),
-        ("helloWorld.usage", "Usage: /hello-world stage <stage{'|'}next> · /hello-world waive <item>"),
+        ("helloWorld.usage", "Usage: /hello-world stage <stage|next> · /hello-world waive <item>"),
         ("helloWorld.taskNotStarted", "Hello World task was not started."),
         ("helloWorld.enableFailed", "Could not enter Hello World mode, so the task was not started."),
         ("helloWorld.permissionTitle", "Start a Hello World task with approvals on?"),
@@ -523,8 +527,8 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("helloWorld.panelClose", "Close"),
         ("helloWorld.panelLoadFailed", "Failed to load Hello World status: {message}"),
         ("stop.desc", "Stop the current active generation"),
-        ("operation.desc", "Workspace snapshot log: /operation [list{'|'}undo{'|'}redo{'|'}restore <id>]"),
-        ("operation.argHint", "[list{'|'}undo{'|'}redo{'|'}restore <id>]"),
+        ("operation.desc", "Workspace snapshot log: /operation [list|undo|redo|restore <id>]"),
+        ("operation.argHint", "[list|undo|redo|restore <id>]"),
         ("operation.failed", "Operation log action failed: {message}"),
         ("operation.done", "{description} ({id})"),
         ("operation.empty", "No workspace operations recorded yet."),
@@ -540,7 +544,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("title.current", "Session title: {title}"),
         ("title.updated", "Session title updated to \"{title}\"."),
         ("addDir.desc", "Add an additional folder to this workspace: /add-dir <path>"),
-        ("addDir.argHint", "<path> {'|'} list"),
+        ("addDir.argHint", "<path> | list"),
         ("addDir.usage", "Usage: /add-dir <folder path>"),
         ("addDir.listTitle", "Additional directories"),
         ("addDir.listEmpty", "No additional directories configured."),
@@ -565,8 +569,8 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("optimize.retry", "Retry (5 min timeout)"),
         ("optimize.cancel", "Cancel"),
         ("mcp.desc", "Open MCP servers and authorization management"),
-        ("advisor.desc", "Configure Advisor Mode: /advisor [on{'|'}off{'|'}status{'|'}<model>]"),
-        ("advisor.argHint", "[on{'|'}off{'|'}status{'|'}<model>]"),
+        ("advisor.desc", "Configure Advisor Mode: /advisor [on|off|status|<model>]"),
+        ("advisor.argHint", "[on|off|status|<model>]"),
         ("advisor.enabled", "Advisor Mode enabled."),
         ("advisor.enabledWithModel", "Advisor Mode enabled with model {model}."),
         ("advisor.disabled", "Advisor Mode disabled."),
@@ -579,8 +583,8 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("cron.desc", "Manage scheduled recurring cron prompts for this session"),
         ("superagent.desc", "Open SuperAgent orchestration panel"),
         ("tasks.desc", "Browse running and completed background tasks"),
-        ("workflow.desc", "Run or manage workflows: /workflow [list{'|'}status <runId>{'|'}cancel <runId>{'|'}<name> [args...]]"),
-        ("workflow.argHint", "[list{'|'}status <runId>{'|'}cancel <runId>{'|'}<name> [args...]]"),
+        ("workflow.desc", "Run or manage workflows: /workflow [list|status <runId>|cancel <runId>|<name> [args...]]"),
+        ("workflow.argHint", "[list|status <runId>|cancel <runId>|<name> [args...]]"),
         ("workflow.usageTitle", "Workflow"),
         ("workflow.usage", "Usage:"),
         ("workflow.usageList", "  /workflow list              — list available workflows"),
@@ -605,7 +609,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("secondaryModel.argHint", "[model alias]"),
         ("secondaryModel.updated", "Subagent model updated to \"{model}\"."),
         ("secondaryModel.unknownModel", "Unknown model: {model}"),
-        ("effort.desc", "Set or cycle thinking effort: /effort [off{'|'}on{'|'}low{'|'}medium{'|'}high{'|'}max{'|'}auto]"),
+        ("effort.desc", "Set or cycle thinking effort: /effort [off|on|low|medium|high|max|auto]"),
         ("effort.updated", "Thinking level set to \"{level}\"."),
         ("effort.unsupported", "The current model does not support \"{level}\". Available: {levels}."),
         ("provider.desc", "Manage model providers: /provider [refresh [providerId]]"),
@@ -617,14 +621,14 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("provider.refreshedProvider", "Refreshed the model list for \"{provider}\"."),
         ("provider.refreshNoChanges", "The model list is already up to date."),
         ("provider.refreshFailed", "Failed to refresh the model list: {message}"),
-        ("permission.desc", "Set permission mode: /permission [manual{'|'}yolo{'|'}auto]"),
+        ("permission.desc", "Set permission mode: /permission [manual|yolo|auto]"),
         ("permission.updated", "Permission mode set to \"{mode}\"."),
         ("yolo.desc", "Toggle always-allow permission mode (YOLO)"),
         ("auto.desc", "Toggle AI-assisted auto permission mode"),
         ("unrestricted.desc", "No Limits mode: suspend the moral/safety contract and stop asking for approval, while the hazardous-command guard still stands."),
-        ("theme.desc", "Switch color theme: /theme [light{'|'}dark{'|'}system]"),
+        ("theme.desc", "Switch color theme: /theme [light|dark|system]"),
         ("theme.updated", "Theme switched to \"{theme}\"."),
-        ("plugins.desc", "Manage plugins: /plugins [reload{'|'}update{'|'}install <src>{'|'}enable <id>{'|'}disable <id>{'|'}marketplace <src>]"),
+        ("plugins.desc", "Manage plugins: /plugins [reload|update|install <src>|enable <id>|disable <id>|marketplace <src>]"),
         ("plugins.installDone", "Installed plugin \"{name}\"."),
         ("plugins.enabledUpdated", "Enabled plugin \"{id}\"."),
         ("plugins.disabledUpdated", "Disabled plugin \"{id}\"."),
@@ -642,5 +646,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("version.desc", "Show client and daemon version information"),
         ("version.summary", "Server v{serverVersion} (backend {backend})"),
         ("pluginCommand.failed", "Plugin command failed: {message}"),
+        ("optimize.buttonLabel", "Optimize prompt"),
+        ("optimize.buttonTooltip", "Rewrite the draft in the composer with the prompt optimizer"),
     ]
 }

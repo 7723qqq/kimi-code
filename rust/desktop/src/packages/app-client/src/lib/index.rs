@@ -33,3 +33,41 @@ pub use super::dock_pills::*;
 pub use super::app_viewport_vars::*;
 pub use super::session_references::*;
 pub use super::worktree_manage::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::composer_attachments::*",
+    "super::panel_tab_drag::*",
+    "super::wrap_reorder::*",
+    "super::composerAttachmentStore::*",
+    "super::composer_draft_lifecycle::*",
+    "super::draftRestore::*",
+    "super::composerSubmit::*",
+    "super::composerMessageSnapshot::*",
+    "super::chat_gate::*",
+    "super::imeComposition::*",
+    "super::model_capabilities::*",
+    "super::model_menu_search::*",
+    "super::model_quick_switch::*",
+    "super::open_file_attachment::*",
+    "super::media_preview::*",
+    "super::videoThumbnail::*",
+    "super::oauth_auto_open::*",
+    "super::oauthAuthWake::*",
+    "super::quoteSelection::*",
+    "super::browserScreenshotRecovery::*",
+    "super::session_execution_readiness::*",
+    "super::commandPrompt::*",
+    "super::workflow_command::*",
+    "super::hello_world_command::*",
+    "super::undoChoices::*",
+    "super::dock_metrics::*",
+    "super::dock_pills::*",
+    "super::app_viewport_vars::*",
+    "super::session_references::*",
+    "super::worktree_manage::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

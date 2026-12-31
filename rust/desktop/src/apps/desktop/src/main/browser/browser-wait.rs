@@ -34,6 +34,18 @@ const EVIDENCE_MAX_CHARS: usize = 512;
 const POLL_CAP_MS: f64 = 100.0;
 const DEFAULT_TIMEOUT_MS: f64 = 10_000.0;
 
+pub fn inspect_wait_condition(
+    condition: &Value,
+    texts: impl FnOnce() -> crate::apps::desktop::src::main::browser::browser_wait_script::BrowserTextSnapshotForWait,
+    elements: impl FnOnce() -> (Vec<crate::apps::desktop::src::main::browser::browser_wait_script::WaitElement>, bool),
+) -> crate::apps::desktop::src::main::browser::browser_wait_script::WaitInspection {
+    crate::apps::desktop::src::main::browser::browser_wait_script::inspect_browser_condition(
+        condition,
+        texts,
+        elements,
+    )
+}
+
 /// Subset of `BrowserRunRequest` with `operation: 'page.wait_for'`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Request {
@@ -379,6 +391,54 @@ pub trait BrowserWaitHost {
     );
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserWaitHost {
+    pub pages: std::collections::BTreeMap<String, BrowserWaitPage>,
+}
+
+impl BrowserWaitHost for DesktopBrowserWaitHost {
+    fn get_page(&mut self, browser_id: &str) -> Option<BrowserWaitPage> {
+        self.pages.get(browser_id).cloned()
+    }
+    fn inspect_condition(
+        &mut self,
+        browser_id: &str,
+        _page: &BrowserWaitPage,
+        _condition: &Value,
+    ) -> BrowserWaitInspectionResult {
+        Err(BrowserWaitFailure::Other(format!(
+            "browser wait inspection for '{}' requires live page DOM",
+            browser_id
+        )))
+    }
+    fn now_ms(&mut self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0)
+    }
+    fn delay(
+        &mut self,
+        delay_ms: f64,
+        external: Option<&dyn BrowserWaitAbortSignal>,
+        deadline_ms: f64,
+    ) {
+        let now = self.now_ms();
+        let remaining = (deadline_ms - now).max(0.0);
+        let target_ms = delay_ms.max(0.0).min(remaining);
+        let step_ms = 20.0_f64;
+        let mut waited = 0.0_f64;
+        while waited < target_ms {
+            if external.is_some_and(|sig| sig.aborted()) {
+                return;
+            }
+            let chunk = (target_ms - waited).min(step_ms);
+            std::thread::sleep(std::time::Duration::from_secs_f64(chunk / 1000.0));
+            waited += chunk;
+        }
+    }
+}
+
 pub type BrowserWaitValidator =
     Rc<dyn Fn(&dyn BrowserWaitAbortSignal) -> Result<(), BrowserWaitValidationError>>;
 
@@ -579,6 +639,10 @@ pub fn wait_for_browser_condition(
         "Browser wait finished.",
     )));
     outcome
+}
+
+fn is_inconclusive_validation(retryable: bool, code: &str) -> bool {
+    retryable && code == INCONCLUSIVE_VALIDATION_CODE
 }
 
 #[cfg(test)]

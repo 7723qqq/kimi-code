@@ -13,8 +13,30 @@ pub trait WorkspacesStore {
     fn active_workspace_id(&self) -> Option<String>;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopWorkspacesStore {
+    pub active_workspace: Option<String>,
+    pub workspace_ids: std::collections::BTreeSet<String>,
+}
+
+impl WorkspacesStore for DesktopWorkspacesStore {
+    fn merged_workspace_exists(&self, workspace_id: &str) -> bool {
+        self.workspace_ids.contains(workspace_id)
+    }
+    fn active_workspace_id(&self) -> Option<String> {
+        self.active_workspace.clone()
+    }
+}
+
 pub trait NewSessionEnvironmentStore {
     fn bind_host(&mut self, host: &dyn NewSessionEnvironmentHost);
+}
+
+#[derive(Default)]
+pub struct DesktopNewSessionEnvironmentStore;
+
+impl NewSessionEnvironmentStore for DesktopNewSessionEnvironmentStore {
+    fn bind_host(&mut self, _host: &dyn NewSessionEnvironmentHost) {}
 }
 
 pub trait NewSessionEnvironmentHost {

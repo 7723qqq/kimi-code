@@ -1,7 +1,47 @@
 //! Port of `packages/app-core/src/composables/useContextInspector.ts`.
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use crate::packages::app_core::src::lib::safe_storage::safe_get_json;
+use crate::packages::app_core::src::lib::storage::storage_key;
 use crate::prelude::*;
+
+pub const TS_SOURCE: &str = "packages/app-core/src/composables/useContextInspector.ts";
+pub const TS_LINES: usize = 17;
+
+pub const TS_EXPORTS: &[(&str, &str)] = &[
+    ("setContextInspectorEnabled", "function"),
+    ("useContextInspector", "function"),
+];
+
+static CONTEXT_INSPECTOR_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn init_context_inspector_from_storage(storage: &dyn crate::packages::app_core::src::lib::safe_storage::StringStorage) -> bool {
+    let enabled = safe_get_json(storage, storage_key("contextInspector").unwrap_or("kimi-web.context-inspector"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    CONTEXT_INSPECTOR_ENABLED.store(enabled, Ordering::Relaxed);
+    enabled
+}
+
+pub fn context_inspector_enabled() -> bool {
+    CONTEXT_INSPECTOR_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn set_context_inspector_enabled(enabled: bool) {
+    CONTEXT_INSPECTOR_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+pub struct ContextInspectorState {
+    pub contextInspectorEnabled: bool,
+}
+
+pub fn use_context_inspector() -> ContextInspectorState {
+    ContextInspectorState {
+        contextInspectorEnabled: context_inspector_enabled(),
+    }
+}
+
 
 pub fn inspector_role_label(locale: Locale, role: &str) -> String {
     match role {

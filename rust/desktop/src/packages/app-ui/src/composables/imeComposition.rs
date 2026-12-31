@@ -52,6 +52,14 @@ impl ImeCompositionState {
     }
 }
 
+fn install(installed: &mut bool) -> bool {
+    if *installed {
+        return false;
+    }
+    *installed = true;
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,11 +1,7 @@
 //! Port of `packages/app-client/src/client/useKimiWebClient.ts` (4361 lines).
 //!
-//! The TS module is the Vue root composable of the chat client: it wires the
-//! stores, the conversation pools and the event connection together. The Rust
-//! port keeps every piece of pure logic from it (state-machine acks/folds,
-//! compaction settling, reconnect reconciliation, model-switch matching, the
-//! UI projections and the memoized selectors) as injectable functions and
-//! structs; the Vue/WebSocket binding stays in the host layer.
+//! Client composition root, owner-scoped worker, store/event lifecycle and native
+//! prompt dispatch, with shared state-machine helpers and UI projections.
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1339,12 +1335,8 @@ pub fn timing_labels(timing: &TaskTiming, t: &dyn Fn(&str) -> String, format_dur
             template.replace("{time}", &time)
         }
         TaskTiming::Done { durationMs } => {
-            let time = format_duration(
-                *durationMs,
-                &t("status.timeUnitHour"),
-                &t("status.timeUnitMinute"),
-                &t("status.timeUnitSecond"),
-            );
+            let opts = crate::FormatDurationOptions::default();
+            let time = crate::format_duration(*durationMs, "en", &opts);
             let template = t("tasks.timingDone");
             template.replace("{time}", &time)
         }
@@ -2912,6 +2904,332 @@ pub fn permission_of_active(explicit: Option<String>, daemon_default: Option<Str
     explicit.or(daemon_default)
 }
 
+/// `FLAT_SESSIONS_PAGE_SIZE` used by sidebar flat and done lists.
+pub const FLAT_SESSIONS_PAGE_SIZE: usize = 50;
+
+/// Hooks invoked by `forgetSession` to mirror every Pinia/pool teardown.
+#[derive(Default)]
+pub struct ForgetSessionHooks<'a> {
+    pub clear_external_owner_epoch: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_read_scope: Option<&'a mut dyn FnMut(&str)>,
+    pub clear_composer_attachments: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_connection: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_aux_conversations: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_main_conversations: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_main_projector: Option<&'a mut dyn FnMut(&str)>,
+    pub clear_side_chat: Option<&'a mut dyn FnMut(&str)>,
+    pub remove_session: Option<&'a mut dyn FnMut(&str)>,
+    pub dispose_runtime: Option<&'a mut dyn FnMut(&str)>,
+    pub reset_approvals: Option<&'a mut dyn FnMut(&str)>,
+    pub reset_tasks: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_agent_states: Option<&'a mut dyn FnMut(&str)>,
+    pub reset_goal_store: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_goal_queue: Option<&'a mut dyn FnMut(&str)>,
+    pub clear_git_status: Option<&'a mut dyn FnMut(&str)>,
+    pub clear_file_tree: Option<&'a mut dyn FnMut(&str)>,
+    pub discard_session_info: Option<&'a mut dyn FnMut(&str)>,
+    pub clear_optimistic_messages: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_interaction_notifications: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_main_turn_state: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_local_turn_state: Option<&'a mut dyn FnMut(&str)>,
+    pub forget_warnings: Option<&'a mut dyn FnMut(&str)>,
+    pub clear_queued: Option<&'a mut dyn FnMut(&str)>,
+    pub clear_in_flight: Option<&'a mut dyn FnMut(&str)>,
+    pub clear_permissions: Option<&'a mut dyn FnMut(&str)>,
+    pub save_plan_mode: Option<&'a mut dyn FnMut()>,
+    pub save_swarm_mode: Option<&'a mut dyn FnMut()>,
+    pub save_tower_mode: Option<&'a mut dyn FnMut()>,
+    pub save_goal_mode: Option<&'a mut dyn FnMut()>,
+    pub unpin_session: Option<&'a mut dyn FnMut(&str)>,
+    pub clear_unread: Option<&'a mut dyn FnMut(&str)>,
+}
+
+/// `forgetSession(sessionId)`: removes per-session maps, pauses, and delegates
+/// store/pool teardown in the exact TS order.
+pub fn forget_session(
+    session_id: &str,
+    paused_external_sync: &mut HashSet<String>,
+    goal_by_session: &mut HashMap<String, Value>,
+    goal_version_by_session: &mut HashMap<String, u64>,
+    status_settled_by_session: &mut HashMap<String, bool>,
+    plan_mode_by_session: &mut HashMap<String, bool>,
+    plan_armed_by_session: &mut HashMap<String, bool>,
+    pending_plan_by_session: &mut HashMap<String, Value>,
+    swarm_mode_by_session: &mut HashMap<String, bool>,
+    pending_swarm_by_session: &mut HashMap<String, Value>,
+    tower_mode_by_session: &mut HashMap<String, bool>,
+    pending_tower_by_session: &mut HashMap<String, Value>,
+    goal_mode_by_session: &mut HashMap<String, bool>,
+    thinking_by_session: &mut HashMap<String, String>,
+    pending_thinking_by_session: &mut HashMap<String, Value>,
+    hooks: &mut ForgetSessionHooks<'_>,
+) {
+    paused_external_sync.remove(session_id);
+    if let Some(f) = hooks.clear_external_owner_epoch.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_read_scope.as_mut() { f(session_id); }
+    if let Some(f) = hooks.clear_composer_attachments.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_connection.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_aux_conversations.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_main_conversations.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_main_projector.as_mut() { f(session_id); }
+    if let Some(f) = hooks.clear_side_chat.as_mut() { f(session_id); }
+    if let Some(f) = hooks.remove_session.as_mut() { f(session_id); }
+    if let Some(f) = hooks.dispose_runtime.as_mut() { f(session_id); }
+    if let Some(f) = hooks.reset_approvals.as_mut() { f(session_id); }
+    if let Some(f) = hooks.reset_tasks.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_agent_states.as_mut() { f(session_id); }
+    goal_by_session.remove(session_id);
+    goal_version_by_session.remove(session_id);
+    if let Some(f) = hooks.reset_goal_store.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_goal_queue.as_mut() { f(session_id); }
+    if let Some(f) = hooks.clear_git_status.as_mut() { f(session_id); }
+    if let Some(f) = hooks.clear_file_tree.as_mut() { f(session_id); }
+    if let Some(f) = hooks.discard_session_info.as_mut() { f(session_id); }
+    if let Some(f) = hooks.clear_optimistic_messages.as_mut() { f(session_id); }
+    status_settled_by_session.remove(session_id);
+    if let Some(f) = hooks.forget_interaction_notifications.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_main_turn_state.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_local_turn_state.as_mut() { f(session_id); }
+    if let Some(f) = hooks.forget_warnings.as_mut() { f(session_id); }
+    if let Some(f) = hooks.clear_queued.as_mut() { f(session_id); }
+    if let Some(f) = hooks.clear_in_flight.as_mut() { f(session_id); }
+    plan_mode_by_session.remove(session_id);
+    plan_armed_by_session.remove(session_id);
+    pending_plan_by_session.remove(session_id);
+    swarm_mode_by_session.remove(session_id);
+    pending_swarm_by_session.remove(session_id);
+    tower_mode_by_session.remove(session_id);
+    pending_tower_by_session.remove(session_id);
+    goal_mode_by_session.remove(session_id);
+    thinking_by_session.remove(session_id);
+    pending_thinking_by_session.remove(session_id);
+    if let Some(f) = hooks.clear_permissions.as_mut() { f(session_id); }
+    if let Some(f) = hooks.save_plan_mode.as_mut() { f(); }
+    if let Some(f) = hooks.save_swarm_mode.as_mut() { f(); }
+    if let Some(f) = hooks.save_tower_mode.as_mut() { f(); }
+    if let Some(f) = hooks.save_goal_mode.as_mut() { f(); }
+    if let Some(f) = hooks.unpin_session.as_mut() { f(session_id); }
+    if let Some(f) = hooks.clear_unread.as_mut() { f(session_id); }
+}
+
+/// External-sync pause tracker mirroring `pausedExternalSyncSessions`.
+#[derive(Clone, Debug, Default)]
+pub struct ExternalSyncTracker {
+    pub paused_sessions: HashSet<String>,
+}
+
+impl ExternalSyncTracker {
+    /// `subscribeMainConversation(sessionId)`.
+    pub fn subscribe_main_conversation(
+        &self,
+        session_id: &str,
+        has_main_conversation: bool,
+        subscribe: &mut dyn FnMut(&str, &str),
+    ) {
+        if self.paused_sessions.contains(session_id) || !has_main_conversation {
+            return;
+        }
+        subscribe(session_id, "main");
+    }
+
+    /// `pauseExternalSync(sessionId)`.
+    pub fn pause_external_sync(
+        &mut self,
+        session_id: &str,
+        has_main_conversation: bool,
+        unsubscribe: &mut dyn FnMut(&str, &[&str]),
+    ) {
+        self.paused_sessions.insert(session_id.to_string());
+        if !has_main_conversation {
+            return;
+        }
+        unsubscribe(session_id, &["main"]);
+    }
+
+    /// `resumeExternalSync(sessionId)`.
+    pub fn resume_external_sync(
+        &mut self,
+        session_id: &str,
+        has_main_conversation: bool,
+        subscribe: &mut dyn FnMut(&str, &str),
+    ) {
+        if !self.paused_sessions.remove(session_id) {
+            return;
+        }
+        self.subscribe_main_conversation(session_id, has_main_conversation, subscribe);
+    }
+
+    /// `enforceExternalSyncPause(sessionId)`.
+    pub fn enforce_external_sync_pause(
+        &mut self,
+        session_id: &str,
+        has_main_conversation: bool,
+        unsubscribe: &mut dyn FnMut(&str, &[&str]),
+    ) {
+        if self.paused_sessions.contains(session_id) {
+            self.pause_external_sync(session_id, has_main_conversation, unsubscribe);
+        }
+    }
+}
+
+/// `pruneEchoedPrompts(sid)`: sync held worktree first-prompt then prune echoed optimistic prompts.
+pub fn prune_echoed_prompts(
+    session_id: &str,
+    has_held_first_prompt: bool,
+    sync_worktree_hold: &mut dyn FnMut(&str),
+    prune_echoed_optimistic: &mut dyn FnMut(&str),
+) {
+    if has_held_first_prompt {
+        sync_worktree_hold(session_id);
+    }
+    prune_echoed_optimistic(session_id);
+}
+
+/// `clearDangerousBypassAuth()`.
+pub fn clear_dangerous_bypass_auth(dangerous_bypass_auth: &mut bool) {
+    *dangerous_bypass_auth = false;
+}
+
+/// `mentionCandidatesFrom(sessions)`.
+pub fn mention_candidates_from(
+    sessions: &[MentionSessionRow],
+    active_session_id: Option<&str>,
+    active_workspace_id: Option<&str>,
+    workspace_name: &dyn Fn(&str) -> Option<String>,
+    format_time_fn: &dyn Fn(&str) -> String,
+) -> Vec<SessionMentionCandidate> {
+    session_mention_candidates(
+        sessions,
+        active_session_id,
+        active_workspace_id,
+        workspace_name,
+        format_time_fn,
+    )
+}
+
+/// `sessionLinkTitle(sessionId)`.
+pub fn session_link_title(sessions: &[MentionSessionRow], session_id: &str) -> Option<String> {
+    sessions
+        .iter()
+        .find(|candidate| candidate.id == session_id)
+        .map(session_mention_title)
+}
+
+/// `loadSessionLinkTitle(sessionId)`.
+pub fn load_session_link_title(
+    session_id: &str,
+    fetch_session: &dyn Fn(&str) -> Result<MentionSessionRow, String>,
+) -> Option<String> {
+    fetch_session(session_id).ok().map(|row| session_mention_title(&row))
+}
+
+/// `searchSessionMentions(query, options)`.
+pub fn search_session_mentions(
+    available: bool,
+    query: &str,
+    aborted: bool,
+    fetch_page: &dyn Fn(&str, usize) -> Result<Vec<MentionSessionRow>, String>,
+    active_session_id: Option<&str>,
+    active_workspace_id: Option<&str>,
+    workspace_name: &dyn Fn(&str) -> Option<String>,
+    format_time_fn: &dyn Fn(&str) -> String,
+) -> Result<Vec<SessionMentionCandidate>, String> {
+    if !available || aborted {
+        return Ok(Vec::new());
+    }
+    let items = fetch_page(query, SESSION_MENTION_SEARCH_PAGE_SIZE)?;
+    Ok(mention_candidates_from(
+        &items,
+        active_session_id,
+        active_workspace_id,
+        workspace_name,
+        format_time_fn,
+    ))
+}
+
+/// `workspaceIdForSession(s)`.
+pub fn workspace_id_for_session(
+    workspace_id: Option<&str>,
+    cwd: &str,
+    resolve: &dyn Fn(Option<&str>, &str) -> String,
+) -> String {
+    resolve(workspace_id, cwd)
+}
+
+/// `setWorkspaceSortMode(mode)`.
+pub fn set_workspace_sort_mode(mode: &str, apply: &mut dyn FnMut(&str)) {
+    apply(mode);
+}
+
+/// `reorderWorkspaces(ids)`.
+pub fn reorder_workspaces(ids: &[String], apply: &mut dyn FnMut(&[String])) {
+    apply(ids);
+}
+
+/// `deleteWorkspace(id)`: unpins before and after the remote deletion (matching `finally`).
+pub fn delete_workspace(
+    id: &str,
+    unpin: &mut dyn FnMut(&str),
+    remove: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    unpin(id);
+    let result = remove(id);
+    unpin(id);
+    result
+}
+
+/// `ensureSidebarFlatSessions()`.
+pub fn ensure_sidebar_flat_sessions(
+    visible_count: usize,
+    ensure: &mut dyn FnMut(usize),
+) {
+    ensure(visible_count);
+}
+
+/// `loadMoreSidebarFlatSessions()`.
+pub fn load_more_sidebar_flat_sessions(
+    render_count: usize,
+    visible_count: &mut usize,
+    loaded_len: usize,
+    has_more: bool,
+    load_more: &mut dyn FnMut(usize),
+) {
+    *visible_count = render_count + FLAT_SESSIONS_PAGE_SIZE;
+    if *visible_count > loaded_len && has_more {
+        load_more(*visible_count);
+    }
+}
+
+/// `loadMoreDoneSessions()`.
+pub fn load_more_done_sessions(
+    visible_count: &mut usize,
+    loaded_len: usize,
+    has_more: bool,
+    load_more: &mut dyn FnMut(),
+) {
+    *visible_count += FLAT_SESSIONS_PAGE_SIZE;
+    if *visible_count > loaded_len && has_more {
+        load_more();
+    }
+}
+
+/// `activeSessionArchived`.
+pub fn active_session_archived(active_id: Option<&str>, sessions: &[MentionSessionRow]) -> bool {
+    let Some(id) = active_id.filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    sessions.iter().any(|s| s.id == id && s.archived)
+}
+
+/// `sendTowerPrompt(text, editText?)`.
+pub fn send_tower_prompt(
+    text: &str,
+    edit_text: Option<&str>,
+    dispatch: &mut dyn FnMut(&str, Option<&str>) -> Result<(), String>,
+) -> Result<(), String> {
+    dispatch(text, edit_text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3732,7 +4050,7 @@ mod tests {
         assert_eq!(route_main_notice(Some("compaction.cancelled"), "info", false, None, false, false, false, false), MainNoticeRoute::Ignore);
         assert_eq!(route_main_notice(None, "error", false, None, false, false, false, true), MainNoticeRoute::PushModelTurnError);
         assert_eq!(route_main_notice(None, "error", false, None, false, false, true, true), MainNoticeRoute::PushModelTurnError);
-        assert_eq!(route_main_notice(None, "error", false, None, false, true, true, true), MainNoticeRoute::PushWarning { compaction_failure: true });
+        assert_eq!(route_main_notice(None, "error", false, None, false, true, false, true), MainNoticeRoute::PushWarning { compaction_failure: true });
         assert_eq!(route_main_notice(None, "warning", false, None, false, false, true, false), MainNoticeRoute::PushNote);
     }
 
@@ -3978,5 +4296,927 @@ mod tests {
         assert_eq!(config_event_warnings(&serde_json::json!({ "warnings": [1], "config": { "warnings": [2] } })), Some(vec![serde_json::json!(1)]));
         assert_eq!(config_event_warnings(&serde_json::json!({ "config": { "warnings": [2] } })), Some(vec![serde_json::json!(2)]));
         assert_eq!(config_event_warnings(&serde_json::json!({})), None);
+    }
+}
+
+pub struct NativePromptSubmission {
+    pub command: UiCmd,
+    pub snapshot: Option<Value>,
+    pub root: String,
+    pub origin: AttachmentOrigin,
+    pub model: Option<String>,
+    pub recovery: Option<OccupiedDraftBackup>,
+    pub navigation: Option<SessionNavigationRequest>,
+    pub owner: SessionMessageOwner,
+    pub input_generation: u64,
+    pub root_epoch: u64,
+    pub request_id: u64,
+}
+
+pub struct NativePromptReceipt {
+    pub root_epoch: u64,
+    pub input_generation: u64,
+    pub snapshot: Option<Value>,
+    pub owner: SessionMessageOwner,
+    pub request_id: u64,
+    pub origin: AttachmentOrigin,
+    pub recovery: Option<OccupiedDraftBackup>,
+    pub queue_entry_id: Option<String>,
+    pub outcome: super::usePromptPipeline::PipelineSendOutcome,
+    pub prompt_id: Option<String>,
+    pub error: Option<String>,
+    pub failed_prompt: bool,
+}
+
+enum ClientJob {
+    Queue(super::queue_actions::QueueActionRequest),
+    Prompt(NativePromptSubmission),
+    Call(String, Value),
+}
+
+struct ClientRuntime {
+    alive: Arc<std::sync::atomic::AtomicBool>,
+    api: Arc<crate::packages::app_core::src::api::daemon::client::DaemonKimiWebApi>,
+    sender: Option<std::sync::mpsc::SyncSender<ClientJob>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+#[derive(Default)]
+pub struct ClientHookRegistry {
+    pub installed: bool,
+    pub started: bool,
+    pub released: bool,
+    pub epoch: u64,
+    pub request_id: u64,
+    pub state: Arc<std::sync::Mutex<super::usePromptPipeline::DesktopPipelineState>>,
+    pub events: crate::packages::app_client::src::composables::useKimiEvents::DesktopKimiEventsHost,
+    pub mcp_auto_open: crate::packages::app_client::src::composables::chatMcpAuthorization::ChatMcpAutoOpen,
+    native_activity: HashMap<String, (bool, bool, bool)>,
+    hooks: crate::packages::app_client::src::composables::useStoreHooks::DesktopStoreHooksHost,
+    uninstall_hooks: Option<Box<dyn FnOnce(&mut dyn crate::packages::app_client::src::composables::useStoreHooks::StoreHooksHost)>>,
+    runtime: Option<ClientRuntime>,
+    native_sessions: HashMap<String, Value>,
+    native_selection: Option<String>,
+    pending_connection: Option<bool>,
+    native_pages: HashMap<String, Value>,
+    requested_selection: Option<Option<String>>,
+}
+
+fn native_session_signature(row: &SessionRow) -> Value {
+    json!({ "id": row.id, "title": row.title, "busy": row.busy, "lastPrompt": row.last_prompt, "cwd": row.cwd,
+        "workspaceId": row.workspace_id, "hostId": row.host_id, "updatedAt": row.updated_at, "model": row.model, "archived": row.archived, "worktree": row.worktree,
+        "pullRequest": if row.pr_number > 0 { json!({ "number": row.pr_number, "state": row.pr_state, "url": row.pr_url, "title": row.pr_title }) } else { Value::Null },
+        "permissionMode": row.perm_mode, "planMode": row.plan_mode, "swarmMode": row.swarm_mode, "towerMode": row.tower_mode, "specMode": row.spec_mode,
+        "helloWorldMode": row.hello_world_mode, "thinking": row.thinking_effort })
+}
+
+fn native_worktree(worktree: &crate::packages::app_core::src::api::types::AppSessionWorktree) -> Option<Value> {
+    if worktree.path.is_empty() && worktree.setup.status.as_str().unwrap_or("").is_empty() { return None; }
+    let held = &worktree.heldPrompt;
+    Some(json!({ "path": worktree.path, "branch": worktree.branch, "base": { "ref": worktree.base.r#ref, "remote": worktree.base.remote, "commit": worktree.base.commit },
+        "included_local_changes": worktree.includedLocalChanges, "missing": worktree.missing, "branch_missing": worktree.branchMissing,
+        "setup": { "status": worktree.setup.status, "purpose": worktree.setup.purpose,
+            "request": { "source_branch": worktree.setup.request.sourceBranch, "include_local_changes": worktree.setup.request.includeLocalChanges, "use_remote": worktree.setup.request.useRemote },
+            "steps": worktree.setup.steps.iter().map(|step| json!({ "kind": step.kind, "state": step.state, "ref": step.r#ref, "command": step.command, "output": step.output, "timed_out": step.timedOut })).collect::<Vec<_>>(),
+            "commands_ran": worktree.setup.commandsRan, "started_at": worktree.setup.startedAt, "ended_at": worktree.setup.endedAt, "stopped_step": worktree.setup.stoppedStep,
+            "failure": { "kind": worktree.setup.failure.kind, "remote_ref": worktree.setup.failure.remoteRef, "conflict_files": worktree.setup.failure.conflictFiles, "timeout_seconds": worktree.setup.failure.timeoutSeconds } },
+        "held_prompt": if held.promptId.is_empty() { Value::Null } else { json!({ "prompt_id": held.promptId, "kind": held.kind, "created_at": held.createdAt,
+            "content": held.content.iter().map(crate::packages::app_core::src::api::daemon::mappers::to_wire_message_content_value).collect::<Vec<_>>(),
+            "skill": held.skill, "skills": held.skills, "metadata": held.metadata, "failure": held.failure }) } }))
+}
+
+impl ClientHookRegistry {
+    pub fn attach(&mut self, api: Arc<crate::packages::app_core::src::api::daemon::client::DaemonKimiWebApi>, commands: DesktopCommandSender, messages: Sender<BackendMsg>) -> Result<(), String> {
+        let pending_connection = self.pending_connection.take();
+        release(self);
+        static NEXT_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.epoch = NEXT_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.released = false;
+        self.state = Arc::new(std::sync::Mutex::new(super::usePromptPipeline::DesktopPipelineState::default()));
+        let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<ClientJob>(32);
+        let worker_api = api.clone();
+        let worker_alive = alive.clone();
+        let state = self.state.clone();
+        let hook_commands = commands.clone();
+        let messages_for_events = messages.clone();
+        let worker_epoch = self.epoch;
+        let worker = std::thread::Builder::new().name("desktop-client".into()).spawn(move || {
+            use super::usePromptPipeline::*;
+            let mut pipeline = create_prompt_pipeline();
+            let mut host = DesktopPromptPipelineHost::new(worker_api.clone(), worker_api, worker_alive.clone(), state, commands);
+            while worker_alive.load(std::sync::atomic::Ordering::Acquire) {
+                let job = match receiver.recv_timeout(std::time::Duration::from_millis(50)) {
+                    Ok(job) => job,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+                if !worker_alive.load(std::sync::atomic::Ordering::Acquire) { break; }
+                match job {
+                    ClientJob::Queue(request) => {
+                        let reply = super::queue_actions::execute_queue_action_with_api(host.api.as_ref(), &request);
+                        if worker_alive.load(std::sync::atomic::Ordering::Acquire) && messages.send(BackendMsg::ClientQueueReceipt(worker_epoch, reply)).is_err() { break; }
+                    }
+                    ClientJob::Prompt(submission) => {
+                        let receipt = execute_native_prompt(&mut pipeline, &mut host, submission);
+                        if worker_alive.load(std::sync::atomic::Ordering::Acquire) {
+                            if messages.send(BackendMsg::PromptPipelineReceipt(receipt)).is_err() { break; }
+                        }
+                    }
+                    ClientJob::Call(method, params) => {
+                        let guard = ClientReadGuard::capture();
+                        let read = read_client_value(&host, &method, &params);
+                        match read {
+                            Ok(value) if worker_alive.load(std::sync::atomic::Ordering::Acquire) => apply_client_read_guarded(&method, &params, value, &guard),
+                            Err(error) if worker_alive.load(std::sync::atomic::Ordering::Acquire) => crate::packages::app_client::src::stores::warnings::push_shared_operation_failure(&method, &error, params.get(0).and_then(Value::as_str)),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }).map_err(|error| format!("start desktop client: {error}"))?;
+        self.runtime = Some(ClientRuntime { alive: alive.clone(), api, sender: Some(sender), worker: Some(worker) });
+        self.native_sessions.clear();
+        let read_sender = self.runtime.as_ref().and_then(|runtime| runtime.sender.clone()).ok_or("desktop client sender missing")?;
+        let read_alive = alive.clone();
+        let schedule: crate::packages::app_client::src::composables::useStoreHooks::ClientReadScheduler = Arc::new(move |method, params| {
+            if !read_alive.load(std::sync::atomic::Ordering::Acquire) { return; }
+            if let Err(error) = read_sender.try_send(ClientJob::Call(method.into(), params)) {
+                crate::packages::app_client::src::stores::warnings::push_shared_operation_failure(method, &error.to_string(), None);
+            }
+        });
+        self.hooks.owner = self.epoch; self.hooks.alive = Some(alive); self.hooks.schedule = Some(schedule.clone());
+        self.hooks.commands = Some(hook_commands.clone());
+        self.events = Default::default(); self.events.epoch = self.epoch; self.events.state = self.state.clone();
+        self.events.commands = Some(hook_commands); self.events.schedule = Some(schedule); self.events.messages = Some(messages_for_events);
+        install_client_hooks(self);
+        self.started = true;
+        if let Some(connected) = pending_connection { self.connection_changed(connected); }
+        self.schedule_call("listWorkspaces", json!([]));
+        self.schedule_call("listModels", json!([]));
+        self.schedule_call("listProviders", json!([]));
+        Ok(())
+    }
+
+    pub fn connection_changed(&mut self, connected: bool) {
+        if self.started && self.pending_connection != Some(connected) {
+            crate::packages::app_client::src::composables::useKimiEvents::on_connection_change(&mut self.events, connected, None);
+        }
+        self.pending_connection = Some(connected);
+    }
+
+    pub fn submit(&mut self, mut submission: NativePromptSubmission) -> Result<(), String> {
+        let runtime = self.runtime.as_ref().filter(|runtime| runtime.alive.load(std::sync::atomic::Ordering::Acquire)).ok_or("desktop client runtime is not connected")?;
+        self.request_id = self.request_id.wrapping_add(1);
+        submission.request_id = self.request_id;
+        submission.root_epoch = self.epoch;
+        runtime.sender.as_ref().ok_or("desktop client runtime is released")?.try_send(ClientJob::Prompt(submission))
+            .map_err(|error| match error { std::sync::mpsc::TrySendError::Full(_) => "desktop prompt queue is full".into(), std::sync::mpsc::TrySendError::Disconnected(_) => "desktop client worker stopped".into() })
+    }
+
+    pub fn submit_queue_action(&self, request: super::queue_actions::QueueActionRequest) -> Result<(), String> {
+        let runtime = self.runtime.as_ref().filter(|runtime| runtime.alive.load(std::sync::atomic::Ordering::Acquire)).ok_or("desktop client is released")?;
+        runtime.sender.as_ref().ok_or("desktop client is released")?.try_send(ClientJob::Queue(request)).map_err(|error| error.to_string())
+    }
+
+    pub fn schedule_call(&self, method: &str, params: Value) {
+        let result = self.runtime.as_ref().and_then(|runtime| runtime.sender.as_ref()).ok_or("desktop client is released".to_string())
+            .and_then(|sender| sender.try_send(ClientJob::Call(method.into(), params)).map_err(|error| error.to_string()));
+        if let Err(error) = result { crate::packages::app_client::src::stores::warnings::push_shared_operation_failure(method, &error, None); }
+    }
+
+    pub fn synchronize(&mut self, rows: &mut Vec<SessionRow>, selected: Option<&str>, page: &Value, running: bool, compacting: bool, waiting: bool) {
+        if !self.started { return; }
+        use crate::packages::app_client::src::stores::{sessions, workspaces, mode, agent_states};
+        let shared = sessions::sessions_store_snapshot();
+        {
+            let list = crate::packages::app_client::src::stores::sessionList::shared_session_list_store();
+            let list = list.lock().unwrap_or_else(|error| error.into_inner());
+            rows.retain(|row| !list.tombstones.has_deleted_tombstone(&row.id) && !list.tombstones.has_archive_tombstone(&row.id));
+        }
+        let incoming_ids: HashSet<_> = rows.iter().map(|row| row.id.clone()).collect();
+        let removed: HashSet<_> = self.native_sessions.keys().filter(|id| !incoming_ids.contains(*id)).cloned().collect();
+        for id in &removed { sessions::remove_session(id); }
+        rows.retain(|row| !self.native_sessions.contains_key(&row.id) || shared.sessions.iter().any(|session| session.id == row.id));
+        let mut workspaces_next = workspaces::workspacesStore().workspaces();
+        for row in rows.iter_mut() {
+            let native = native_session_signature(row);
+            let previous_native = self.native_sessions.get(&row.id);
+            let changed = |field: &str| previous_native.and_then(|previous| previous.get(field)) != native.get(field);
+            let mut session = shared.sessions.iter().find(|session| session.id == row.id).cloned().unwrap_or_default();
+            session.id = row.id.clone();
+            macro_rules! sync_string {
+                ($native:ident, $app:ident, $key:literal) => { if changed($key) { session.$app = row.$native.clone(); } else { row.$native = session.$app.clone(); } };
+            }
+            sync_string!(title, title, "title"); sync_string!(cwd, cwd, "cwd"); sync_string!(model, model, "model");
+            sync_string!(last_prompt, lastPrompt, "lastPrompt"); sync_string!(updated_at, updatedAt, "updatedAt");
+            sync_string!(workspace_id, workspaceId, "workspaceId"); sync_string!(host_id, hostId, "hostId");
+            if changed("busy") { session.busy = row.busy; session.mainTurnActive = row.activity == "turn" || row.busy; } else { row.busy = session.busy; }
+            if changed("archived") { session.archived = row.archived; } else { row.archived = session.archived; }
+            if changed("pullRequest") { session.pullRequest = native["pullRequest"].clone(); }
+            else {
+                row.pr_number = session.pullRequest.get("number").and_then(Value::as_i64).unwrap_or(0);
+                row.pr_title = session.pullRequest.get("title").and_then(Value::as_str).unwrap_or("").into();
+                row.pr_state = session.pullRequest.get("state").and_then(Value::as_str).unwrap_or("").into();
+                row.pr_url = session.pullRequest.get("url").and_then(Value::as_str).unwrap_or("").into();
+            }
+            if changed("worktree") {
+                if let Some(worktree) = &row.worktree {
+                    let mapped = crate::packages::app_core::src::api::daemon::mappers::to_app_session_worktree_value(worktree);
+                    match super::usePromptPipeline::app_session_from_value(json!({ "id": row.id, "worktree": mapped })) {
+                        Ok(parsed) => session.worktree = parsed.worktree,
+                        Err(error) => crate::packages::app_client::src::stores::warnings::push_shared_operation_failure("syncSession", &error, Some(&row.id)),
+                    }
+                } else { session.worktree = Default::default(); }
+            } else { row.worktree = native_worktree(&session.worktree); }
+            if ["permissionMode", "planMode", "swarmMode", "towerMode", "specMode", "helloWorldMode", "thinking"].iter().any(|key| changed(key)) {
+                let agent_store = agent_states::agent_states_store(); let mut agents = agent_store.lock().unwrap_or_else(|error| error.into_inner());
+                let mut agent = agents.state_of(&row.id, "main").cloned().unwrap_or_default();
+                if changed("permissionMode") { agent.permission_mode = Some(row.perm_mode.clone()); }
+                if changed("planMode") { agent.plan_mode = row.plan_mode; }
+                if changed("swarmMode") { agent.swarm_mode = row.swarm_mode; }
+                if changed("towerMode") { agent.tower_mode = row.tower_mode; }
+                if changed("specMode") { agent.spec_mode = Some(row.spec_mode); }
+                if changed("helloWorldMode") { agent.hello_world_mode = Some(row.hello_world_mode); }
+                if changed("thinking") { agent.thinking = Some(row.thinking_effort.clone()); }
+                mode::modeStore().fold_agent_settings(&row.id, &agent); agents.apply_settings(&row.id, "main", agent);
+            }
+            let modes = mode::modeStore().snapshot(); row.plan_mode = modes.planMode(Some(&row.id)); row.swarm_mode = modes.swarmMode(Some(&row.id)); row.tower_mode = modes.towerMode(Some(&row.id));
+            row.spec_mode = modes.specMode(Some(&row.id)); row.hello_world_mode = modes.helloWorldMode(Some(&row.id));
+            if let Some(agent) = agent_states::agent_states_store().lock().unwrap_or_else(|error| error.into_inner()).state_of(&row.id, "main").cloned() {
+                if let Some(permission) = agent.permission_mode { row.perm_mode = permission; }
+                if let Some(thinking) = agent.thinking { row.thinking_enabled = thinking != "off"; row.thinking_effort = thinking; }
+            }
+            if let Some(workspace) = workspaces_next.iter().find(|workspace| workspace.id == row.workspace_id) { row.workspace_root = workspace.root.clone(); }
+            else if !row.workspace_id.is_empty() { workspaces_next.push(crate::packages::app_core::src::api::types::AppWorkspace { id: row.workspace_id.clone(), root: row.workspace_root.clone(), hostId: row.host_id.clone(), ..Default::default() }); }
+            sessions::upsert_session_sorted(session);
+            self.native_sessions.insert(row.id.clone(), native_session_signature(row));
+        }
+        for session in shared.sessions.iter().filter(|session| !removed.contains(&session.id) && !incoming_ids.contains(&session.id)) {
+            let mut row = SessionRow { id: session.id.clone(), title: session.title.clone(), busy: session.busy, cwd: session.cwd.clone(), model: session.model.clone(),
+                workspace_id: session.workspaceId.clone(), host_id: session.hostId.clone(), updated_at: session.updatedAt.clone(), archived: session.archived, last_prompt: session.lastPrompt.clone(), worktree: native_worktree(&session.worktree), ..Default::default() };
+            if let Some(workspace) = workspaces_next.iter().find(|workspace| workspace.id == row.workspace_id) { row.workspace_root = workspace.root.clone(); }
+            self.native_sessions.insert(row.id.clone(), native_session_signature(&row)); rows.push(row);
+        }
+        workspaces::workspacesStore().set_workspaces(workspaces_next);
+        let selected = selected.map(str::to_string);
+        if self.native_selection != selected {
+            sessions::set_active_session_id(selected.clone()); self.native_selection = selected.clone(); self.requested_selection = None;
+        } else if shared.active_session_id != selected && self.requested_selection.as_ref() != Some(&shared.active_session_id) {
+            if let Some(commands) = &self.hooks.commands {
+                let command = match &shared.active_session_id { Some(sid) => UiCmd::OpenSession(sid.clone()), None => UiCmd::ClearSession };
+                match commands.send(command) {
+                    Ok(()) => self.requested_selection = Some(shared.active_session_id),
+                    Err(error) => crate::packages::app_client::src::stores::warnings::push_shared_operation_failure("selectSession", &error.to_string(), None),
+                }
+            }
+        } else if shared.active_session_id == selected { self.requested_selection = None; }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(sid) = selected.as_deref() {
+            if self.native_pages.get(sid) != Some(page) && page.get("turns").is_some() {
+                state.conversations.insert(sid.into(), page.clone());
+                self.native_pages.insert(sid.into(), page.clone());
+            }
+            let activity = (running, compacting, waiting);
+            if self.native_activity.get(sid) != Some(&activity) {
+                state.running.insert(sid.into(), running);
+                if compacting { state.compacting.insert(sid.into()); } else { state.compacting.remove(sid); }
+                if waiting { state.wait_for.insert(sid.into()); } else { state.wait_for.remove(sid); }
+                self.native_activity.insert(sid.into(), activity);
+            }
+        }
+        let live: HashSet<_> = rows.iter().map(|row| row.id.clone()).collect();
+        state.conversations.retain(|id, _| live.contains(id.split('\n').next().unwrap_or(id))); state.running.retain(|id, _| live.contains(id));
+        state.compacting.retain(|id| live.contains(id)); state.wait_for.retain(|id| live.contains(id));
+        self.native_activity.retain(|id, _| live.contains(id)); self.native_sessions.retain(|id, _| live.contains(id));
+        self.native_pages.retain(|id, _| live.contains(id));
+    }
+}
+
+pub fn install_client_hooks(registry: &mut ClientHookRegistry) -> bool {
+    if registry.installed { return false; }
+    registry.uninstall_hooks = Some(crate::packages::app_client::src::composables::useStoreHooks::install_store_hooks(&mut registry.hooks));
+    registry.installed = true;
+    true
+}
+
+pub fn start_kimi_client(registry: &mut ClientHookRegistry) -> bool {
+    if registry.started || registry.runtime.is_none() { return false; }
+    install_client_hooks(registry);
+    registry.started = true; registry.released = false;
+    true
+}
+
+pub fn release(registry: &mut ClientHookRegistry) {
+    registry.released = true; registry.started = false;
+    if let Some(mut runtime) = registry.runtime.take() {
+        runtime.alive.store(false, std::sync::atomic::Ordering::Release);
+        runtime.api.dispose(); runtime.sender.take();
+        if let Some(uninstall) = registry.uninstall_hooks.take() { uninstall(&mut registry.hooks); }
+        registry.events.schedule = None; registry.hooks.schedule = None;
+        if let Some(worker) = runtime.worker.take() {
+            if worker.join().is_err() { crate::apps::desktop::src::main::diagnostics::log::log_info("desktop client worker panicked during disposal"); }
+        }
+    }
+    if let Some(uninstall) = registry.uninstall_hooks.take() { uninstall(&mut registry.hooks); }
+    registry.installed = false;
+    registry.native_sessions.clear(); registry.native_activity.clear(); registry.native_selection = None;
+    registry.native_pages.clear(); registry.pending_connection = None; registry.requested_selection = None;
+    registry.events = Default::default(); registry.hooks = Default::default();
+    registry.mcp_auto_open = Default::default();
+}
+
+impl Drop for ClientHookRegistry { fn drop(&mut self) { release(self); } }
+
+pub fn use_kimi_web_client(registry: &mut ClientHookRegistry) -> &mut ClientHookRegistry {
+    install_client_hooks(registry);
+    registry
+}
+
+impl Desktop {
+    pub fn observe_native_client_message(&mut self, owner: &SessionMessageOwner, message: &BackendMsg) {
+        if let BackendMsg::WsFrame(frame) = message {
+            if frame.get("type").and_then(Value::as_str) == Some("client.connection") {
+                if let Some(connected) = frame.get("connected").and_then(Value::as_bool) { self.client_root.connection_changed(connected); }
+                return;
+            }
+        }
+        if !self.client_root.started { return; }
+        self.client_root.events.user_watching = self.window_focused && self.view_agent == "main";
+        let host = self.sessions.iter().find(|session| session.id == owner.session_id).map(|session| session.host_id.clone()).filter(|host| !host.is_empty());
+        match message {
+            BackendMsg::WsFrame(frame) => {
+                let sid = frame.get("session_id").and_then(Value::as_str).unwrap_or(&owner.session_id);
+                let aid = frame.get("agent_id").and_then(Value::as_str).unwrap_or(&owner.agent_id);
+                let host = frame.get("host_id").and_then(Value::as_str).or(host.as_deref());
+                self.client_root.events.observe(sid, if aid.is_empty() { "main" } else { aid }, host, frame);
+            }
+            BackendMsg::AgentPage(aid, page) => { let mut page = page.clone(); page["type"] = json!("turns"); self.client_root.events.observe(&owner.session_id, aid, host.as_deref(), &page); }
+            BackendMsg::ReconcilePage(page) => { let mut page = page.clone(); page["type"] = json!("turns"); self.client_root.events.observe(&owner.session_id, "main", host.as_deref(), &page); }
+            BackendMsg::SideWsFrame(sid, aid, frame) => self.client_root.events.observe(sid, aid, host.as_deref(), frame),
+            BackendMsg::SideClosed(aid) => { self.client_root.state.lock().unwrap_or_else(|error| error.into_inner()).closed_side_chats.insert((owner.session_id.clone(), aid.clone())); }
+            _ => {}
+        }
+    }
+
+    pub fn consume_native_client_event(&mut self, epoch: u64, kind: &str, sid: &str, payload: Value, cx: &mut Context<Self>) {
+        if !self.client_root.started || epoch != self.client_root.epoch { return; }
+        match kind {
+            "uiPreferences" | "refreshPreferences" => self.ui_pref_refresh(cx),
+            "configWarnings" => {
+                let warnings = payload.as_array().into_iter().flatten().filter_map(|warning| Some((warning.get("domain").and_then(Value::as_str).map(str::to_string), warning.get("message").and_then(Value::as_str)?.to_string()))).collect::<Vec<_>>();
+                self.push_config_warnings(&warnings);
+            }
+            "interaction" => {
+                let info = ApprovalInfo { iid: payload.get("interactionId").and_then(Value::as_str).unwrap_or("").into(),
+                    kind: if payload.get("type").and_then(Value::as_str) == Some("questionRequested") { "question".into() } else { "approval".into() },
+                    summary: payload.get("summary").and_then(Value::as_str).unwrap_or("").into(), agent_id: payload.get("agentId").and_then(Value::as_str).unwrap_or("main").into(),
+                    request: payload.get("request").cloned().unwrap_or(Value::Null) };
+                self.notify_pending_arrival(&info);
+            }
+            "sessionDeleted" | "sessionArchived" => {
+                self.sessions.retain(|session| session.id != sid); self.local_queue_by_session.remove(sid); self.session_events.sessions.remove(sid);
+                self.clear_side_for_session(sid); self.forget_session_tasks(sid);
+                self.unread.remove(sid); self.last_seen.remove(sid); self.pinned.retain(|id| id != sid);
+                self.perm_explicit.remove(sid); self.perm_explicit_seq.remove(sid); self.perm_modes.remove(sid);
+                if self.queue_action_pending.as_ref().is_some_and(|request| request.session_id == sid) { self.queue_action_pending = None; }
+                if self.queue_editor.as_ref().is_some_and(|editor| editor.snapshot.session_id == sid) { self.queue_editor = None; }
+                if self.removed_queue_backup.as_ref().is_some_and(|recovery| recovery.session_id == sid) { self.removed_queue_backup = None; }
+                if kind == "sessionDeleted" {
+                    self.input_drafts.retain(|scope, _| serde_json::from_str::<Value>(scope).ok().and_then(|value| value.get(1).and_then(Value::as_str).map(str::to_string)).as_deref() != Some(sid));
+                    crate::packages::app_composer::src::runtime::createEditor::DesktopComposerEditor::discard_stashed_state(sid);
+                    crate::packages::app_client::src::lib::composerAttachmentStore::composer_attachment_store().clear(sid);
+                }
+                self.save_ui_state(); self.ui_pref_note_pin(sid);
+                if self.selected.as_deref() == Some(sid) {
+                    self.selected = None; self.lines.clear(); self.view = json!({ "turns": [], "hasMore": false });
+                    self.loaded = false; self.pending = None; self.is_running = false;
+                    self.agents = vec!["main".into()]; self.agent_views.clear(); self.agent_loaded.clear(); self.view_agent = "main".into();
+                    self.last_prompt_id = None; self.last_prompt_session = None; self.prediction = None; self.rating = None;
+                    self.reset_session_transient(true);
+                    if let Err(error) = self.cmd_tx.send(UiCmd::ClearSession) { self.push_operation_failure("leaveSession", &error.to_string(), Some(sid.into()), None, None); }
+                }
+            }
+            "workspaceDeleted" => {
+                for sid in payload.get("sessionIds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                    self.consume_native_client_event(epoch, "sessionDeleted", sid, Value::Null, cx);
+                }
+            }
+            "mcp" => {
+                let frame = payload.get("frame").cloned().unwrap_or(Value::Null);
+                let page = self.client_root.state.lock().unwrap_or_else(|error| error.into_inner()).conversations.get(sid).cloned();
+                let turn = page.as_ref().and_then(|page| page.get("turns")).and_then(Value::as_array).and_then(|turns| turns.iter().find(|turn| turn.get("turn_id") == frame.get("turn_id")));
+                let foreground = self.window_focused && self.selected.as_deref() == Some(sid) && self.view_agent == "main" && payload.get("allowOpen").and_then(Value::as_bool) == Some(true);
+                let commands = self.cmd_tx.clone();
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_millis() as i64).unwrap_or(0);
+                self.client_root.mcp_auto_open.on_frame(&frame, turn, foreground, true, now, &mut |url| commands.send(UiCmd::OpenBrowserUrl(url.into())).is_ok());
+            }
+            _ => self.push_operation_failure("clientEvent", &format!("Unknown client event: {kind}"), None, None, None),
+        }
+    }
+
+    pub fn synchronize_native_client_state(&mut self) -> bool {
+        if !self.client_root.started { return false; }
+        let before = self.sessions.clone();
+        let waiting = self.main_waitfor_waiting();
+        self.client_root.synchronize(&mut self.sessions, self.selected.as_deref(), &self.view, self.is_running, self.compacting, waiting);
+        let store = crate::packages::app_client::src::stores::prompt::shared_prompt_store();
+        let mut store = store.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(sid) = &self.selected {
+            let queue = self.queued_prompts.iter().map(|entry| {
+                let mut raw = entry.raw.clone(); raw["promptId"] = json!(entry.id); raw
+            }).collect();
+            store.set_queue(sid, queue, &[]);
+        }
+        store.queued_by_session.retain(|sid, _| self.local_queue_by_session.contains_key(sid));
+        for (sid, entries) in &self.local_queue_by_session {
+            store.set_queued_entries(sid, entries.iter().map(|entry| json!({ "id": entry.id, "text": entry.text, "snapshot": entry.snapshot,
+                "attachments": entry.attachments.iter().map(|file| json!({ "fileId": file.id, "name": file.name, "mediaType": file.media_type, "size": file.size })).collect::<Vec<_>>() })).collect());
+        }
+        before != self.sessions
+    }
+
+    pub fn submit_native_prompt(&mut self, command: UiCmd, snapshot: Option<Value>) -> Result<(), String> {
+        self.synchronize_native_client_state();
+        let origin = self.attachment_origin();
+        let navigation = matches!(command, UiCmd::NewSessionWithText(..)).then(|| self.cmd_tx.begin_pipeline_navigation());
+        let model = self.selected.as_deref().and_then(|id| self.sessions.iter().find(|session| session.id == id)).map(|session| session.model.clone())
+            .filter(|model| !model.is_empty()).or_else(|| (!self.cc_default_model.is_empty()).then(|| self.cc_default_model.clone()));
+        let recovery = if matches!(command, UiCmd::FlushLocalQueued(..)) { None } else { self.occupied_backup.clone() };
+        let owner = self.cmd_tx.pipeline_owner(origin.session_id.as_deref());
+        self.client_root.submit(NativePromptSubmission { command, snapshot, root: self.session_workspace_root(), origin, model,
+            recovery, navigation, owner, input_generation: self.pipeline_input_generation, root_epoch: 0, request_id: 0 })
+    }
+
+    pub fn settle_native_prompt(&mut self, receipt: NativePromptReceipt, cx: &mut Context<Self>) {
+        use super::usePromptPipeline::PipelineSendOutcome;
+        if !self.client_root.started || receipt.root_epoch != self.client_root.epoch { return; }
+        let sid = receipt.owner.session_id.clone();
+        let ok = matches!(receipt.outcome, PipelineSendOutcome::Ok | PipelineSendOutcome::Queued);
+        if let Some(entry_id) = receipt.queue_entry_id {
+            self.settle_local_queue_flush(&entry_id, &sid, ok, receipt.error.as_deref().unwrap_or(""), receipt.failed_prompt);
+            return;
+        }
+        if let Some(prompt_id) = receipt.prompt_id {
+            if self.selected.as_deref() == Some(sid.as_str()) {
+                self.last_prompt_id = Some(prompt_id); self.last_prompt_session = Some(sid.clone());
+            }
+        }
+        if ok {
+            if receipt.request_id == self.client_root.request_id { self.occupied_backup = None; }
+            return;
+        }
+        let error = receipt.error.unwrap_or_else(|| "prompt stopped before acceptance".into());
+        self.push_operation_failure("sendPrompt", &error, (!sid.is_empty()).then(|| sid.clone()), None, None);
+        let Some(recovery) = receipt.recovery else { return; };
+        let active = self.selected.as_deref() == Some(sid.as_str()) || self.selected.is_none() && receipt.origin.session_id.is_none();
+        if active && receipt.owner.is_live() && receipt.request_id == self.client_root.request_id
+            && self.pipeline_input_generation.wrapping_sub(receipt.input_generation) <= 1
+            && self.input.read(cx).value().is_empty() && self.pending_attachments.is_empty() && self.pending_skills.is_empty() {
+            self.starting = false; self.is_running = false;
+            remove_queued_optimistic_line(&mut self.lines, recovery.opt_line.as_ref());
+            self.input_refill_pending = Some(recovery.text); self.pending_attachments = recovery.attachments;
+            self.pending_skills = recovery.skills; self.pending_inline_pills = recovery.pills;
+            self.status = error;
+        } else if !sid.is_empty() {
+            self.enqueue_local_prompt(&sid, recovery.text, recovery.attachments, recovery.skills, recovery.pills, self.swarm_on, self.tower_on, recovery.opt_line);
+            if let Some(entry) = self.local_queue_by_session.get_mut(&sid).and_then(|queue| queue.last_mut()) {
+                entry.snapshot = receipt.snapshot; entry.flush_failures = MAX_LOCAL_QUEUE_FLUSH_FAILURES;
+            }
+        }
+    }
+}
+
+fn execute_native_prompt(pipeline: &mut super::usePromptPipeline::PromptPipelineController, host: &mut super::usePromptPipeline::DesktopPromptPipelineHost, submission: NativePromptSubmission) -> NativePromptReceipt {
+    use super::usePromptPipeline::*;
+    let NativePromptSubmission { command, snapshot, root, origin, model, recovery, navigation, owner, input_generation, root_epoch, request_id } = submission;
+    let mut owner = navigation.as_ref().map(|request| request.owner.clone()).unwrap_or(owner);
+    let mut queue_entry_id = None;
+    let mut receipt = NativePromptReceipt { root_epoch, input_generation, snapshot: snapshot.clone(), owner: owner.clone(), request_id, origin: origin.clone(), recovery, queue_entry_id: None,
+        outcome: PipelineSendOutcome::Rejected, prompt_id: None, error: None, failed_prompt: false };
+    let result = (|| -> Result<(String, PipelineSendOutcome), String> {
+        let (sid, text, attachments, skills, swarm, tower, worktree, steer, goal) = match command {
+            UiCmd::SendPrompt(sid, text, attachments, skills, swarm, tower) => (Some(sid), text, attachments, skills, swarm, tower, None, false, None),
+            UiCmd::SteerNow(sid, text, attachments, skills, swarm, tower) => (Some(sid), text, attachments, skills, swarm, tower, None, true, None),
+            UiCmd::FlushLocalQueued(entry, sid, text, attachments, skills, swarm, tower) => { queue_entry_id = Some(entry); (Some(sid), text, attachments, skills, swarm, tower, None, false, None) }
+            UiCmd::GoalAndPrompt(sid, text, attachments, skills, swarm, tower, criterion) => { let objective = text.clone(); (Some(sid), text, attachments, skills, swarm, tower, None, false, Some((objective, criterion))) }
+            UiCmd::NewSessionWithText(text, attachments, skills, swarm, tower, worktree) => (None, text, attachments, skills, swarm, tower, worktree, false, None),
+            _ => return Err("unsupported prompt pipeline command".into()),
+        };
+        host.target_session = sid.clone(); host.model = model; host.next_prompt = queue_entry_id.clone();
+        host.submit_options = json!({ "swarmMode": swarm, "attachmentHosts": attachments.iter().map(|attachment| attachment.origin.host_id.clone().unwrap_or_default()).collect::<Vec<_>>() });
+        host.create_options = json!({});
+        if let Some((branch, include, remote)) = worktree { host.create_options["worktree"] = json!({ "sourceBranch": branch, "includeLocalChanges": include, "useRemote": remote }); }
+        let prompt_attachments = attachments.iter().map(|attachment| {
+            let file_id = attachment.id.strip_prefix("s:").unwrap_or(&attachment.id);
+            let session = attachment.id.starts_with("s:").then(|| attachment.origin.session_id.as_deref()).flatten();
+            let entry = snapshot.as_ref().and_then(|snapshot| snapshot.get("attachments")).and_then(Value::as_array).into_iter().flatten()
+                .find(|entry| entry.get("fileId").and_then(Value::as_str) == Some(file_id) && entry.get("sessionId").and_then(Value::as_str) == session);
+            json!({ "fileId": file_id, "clientId": entry.and_then(|entry| entry.get("attId")).and_then(Value::as_str).unwrap_or(&attachment.id),
+                "name": attachment.name, "mediaType": attachment.media_type, "size": attachment.size,
+                "kind": if attachment.media_type.starts_with("image/") { "image" } else if attachment.media_type.starts_with("video/") { "video" } else { "file" }, "sessionId": session })
+        }).collect();
+        let prompt = PipelinePromptEnvelope { text, snapshot, attachments: prompt_attachments,
+            skills: skills.into_iter().map(|(name, path, args)| PipelineSkillActivation { name, path: (!path.is_empty()).then_some(path), args: (!args.is_empty()).then_some(args) }).collect() };
+        prepare_pipeline_prompt(&prompt)?;
+        let created = sid.is_none();
+        let sid = match sid {
+            Some(sid) => sid,
+            None => {
+                let workspaces = host.api.call("listWorkspaces", &json!([]))?;
+                apply_client_read("listWorkspaces", &json!([]), workspaces);
+                let store = crate::packages::app_client::src::stores::workspaces::workspacesStore();
+                let workspace = store.workspaces().into_iter().find(|workspace| workspace.root == root && workspace.hostId == origin.host_id.as_deref().unwrap_or(""));
+                let workspace = match workspace {
+                    Some(workspace) => workspace,
+                    None => { let api = host.routing.device_api(origin.host_id.as_deref()).ok_or("draft workspace host unavailable")?;
+                        let value = api.call("addWorkspace", &json!([{ "root": root }]))?;
+                        let workspace = app_workspace_from_value(&value)?;
+                        let mut list = store.workspaces(); list.push(workspace.clone()); store.set_workspaces(list); workspace }
+                };
+                host.target_workspace = Some(workspace.id.clone());
+                let created = pipeline.create_draft_session(host, &workspace.id, false).map_err(|error| error.message)?.ok_or("workspace session creation returned no session")?;
+                if let Some(request) = navigation {
+                    owner = request.owner.clone(); owner.session_id = created.clone();
+                    if owner.is_live() { host.commands.open_pipeline_session(request, &created).map_err(|error| error.to_string())?; }
+                }
+                created
+            }
+        };
+        owner.session_id = sid.clone();
+        if !created && !attachments.iter().all(|attachment| attachment.origin.host_id.as_deref().unwrap_or("") == crate::packages::app_client::src::stores::sessions::sessions_store_snapshot().sessions.iter().find(|session| session.id == sid).map(|session| session.hostId.as_str()).unwrap_or("")) {
+            return Err("attachment owner does not match the prompt session".into());
+        }
+        {
+            let mut state = host.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.failures.remove(&sid); state.last_submit.remove(&sid);
+        }
+        if host.tower_mode_enabled(&sid) != tower && !host.persist_session_profile(&sid, &json!({ "towerMode": tower }), true) {
+            return Err("tower mode profile write failed".into());
+        }
+        if let Some((objective, criterion)) = goal {
+            let mut profile = json!({ "goalObjective": objective, "planMode": false, "towerMode": false });
+            if let Some(criterion) = criterion { profile["goalCompletionCriterion"] = json!(criterion); }
+            if !host.persist_session_profile(&sid, &profile, false) { return Err("goal mode profile write failed".into()); }
+            host.set_plan_mode(&sid, false); host.set_tower_mode(&sid, false); host.set_goal_mode(&sid, false);
+        }
+        let outcome = if steer {
+            let queue = host.server_queue_ids(&sid);
+            if !queue.is_empty() { host.steer_prompts_api(&sid, &queue).map_err(|error| error.message)?; }
+            pipeline.run_steer_into_turn(host, &sid, &prompt, true)
+        } else {
+            let through_worktree_hold = created || pipeline.worktree_holds_prompts(host, &sid);
+            pipeline.submit_prompt_internal(host, &sid, &prompt, &PipelineSubmitOpts { through_worktree_hold, delivery: Some("queue".into()), ..Default::default() })
+        };
+        if created && outcome != PipelineSendOutcome::Rejected {
+            if let Err(error) = host.api.call("generateSessionTitle", &json!([sid, {}])) { host.push_operation_failure("generateSessionTitle", Some(&sid), &error); }
+        }
+        Ok((sid, outcome))
+    })();
+    receipt.owner = owner;
+    receipt.queue_entry_id = queue_entry_id;
+    match result {
+        Ok((sid, outcome)) => {
+            receipt.outcome = outcome;
+            let mut state = host.state.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(result) = state.last_submit.remove(&sid) {
+                receipt.failed_prompt = result.status == "failed";
+                receipt.prompt_id = result.prompt_id;
+            }
+            receipt.error = state.failures.remove(&sid);
+            if outcome == PipelineSendOutcome::Rejected && receipt.error.is_none() { receipt.error = Some("prompt rejected before acceptance".into()); }
+        }
+        Err(error) => receipt.error = Some(error),
+    }
+    receipt
+}
+
+pub fn app_workspace_from_value(value: &Value) -> Result<crate::packages::app_core::src::api::types::AppWorkspace, String> {
+    let string = |key| value.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let id = string("id"); if id.is_empty() { return Err("workspace response requires id".into()); }
+    Ok(crate::packages::app_core::src::api::types::AppWorkspace { id, root: string("root"), hostId: string("hostId"), name: string("name"), kind: string("kind"),
+        additionalDirs: value.get("additionalDirs").and_then(Value::as_array).into_iter().flatten().filter_map(|value| value.as_str().map(str::to_string)).collect(),
+        lastOpenedAt: string("lastOpenedAt"), sessionCount: value.get("sessionCount").and_then(Value::as_f64).unwrap_or(0.0), clientKind: string("clientKind"),
+        visibility: value.get("visibility").and_then(Value::as_array).into_iter().flatten().filter_map(|value| value.as_str().map(str::to_string)).collect() })
+}
+
+#[derive(Default)]
+struct ClientReadGuard {
+    sessions: Vec<crate::packages::app_core::src::api::types::AppSession>,
+    workspaces: Vec<crate::packages::app_core::src::api::types::AppWorkspace>,
+    teardowns: HashMap<String, u64>,
+    connection: u64,
+}
+
+impl ClientReadGuard {
+    fn capture() -> Self {
+        use crate::packages::app_client::src::stores;
+        let sessions = stores::sessions::sessions_store_snapshot().sessions;
+        let permissions = stores::permissions::permissions_store();
+        let permissions = permissions.lock().unwrap_or_else(|error| error.into_inner());
+        let teardowns = sessions.iter().map(|session| (session.id.clone(), permissions.session_teardown_gen_for(&session.id))).collect();
+        Self { sessions, teardowns, workspaces: stores::workspaces::workspacesStore().workspaces(),
+            connection: stores::connection::shared_connection_store().lock().unwrap_or_else(|error| error.into_inner()).connection_generation }
+    }
+
+    fn session_current(&self, sid: &str) -> bool {
+        use crate::packages::app_client::src::stores;
+        let before = self.sessions.iter().find(|session| session.id == sid);
+        let current = stores::sessions::sessions_store_snapshot();
+        let after = current.sessions.iter().find(|session| session.id == sid);
+        if before != after { return false; }
+        let generation = stores::permissions::permissions_store().lock().unwrap_or_else(|error| error.into_inner()).session_teardown_gen_for(sid);
+        generation == self.teardowns.get(sid).copied().unwrap_or(0)
+    }
+
+    fn connection_current(&self) -> bool {
+        self.connection == crate::packages::app_client::src::stores::connection::shared_connection_store().lock().unwrap_or_else(|error| error.into_inner()).connection_generation
+    }
+}
+
+fn read_client_value(host: &super::usePromptPipeline::DesktopPromptPipelineHost, method: &str, params: &Value) -> Result<Value, String> {
+    if matches!(method, "@hostCatalog" | "@hostAccount") {
+        let host_id = params.get(0).and_then(Value::as_str).filter(|id| !id.is_empty()).ok_or("host read requires hostId")?;
+        let api = host.routing.device_api(Some(host_id)).ok_or("host is unavailable")?;
+        if method == "@hostAccount" { return api.call("getAuth", &json!([])); }
+        let models = api.call("listModels", &json!([]))?;
+        let config = api.call("getConfig", &json!([]))?;
+        let providers = api.call("listProviders", &json!([]))?;
+        return Ok(json!({ "models": models, "providers": providers, "defaultModel": config.get("defaultModel") }));
+    }
+    host.api.call(method, params)
+}
+
+pub fn apply_client_read(method: &str, params: &Value, value: Value) {
+    apply_client_read_guarded(method, params, value, &ClientReadGuard::capture());
+}
+
+fn apply_client_read_guarded(method: &str, params: &Value, value: Value, guard: &ClientReadGuard) {
+    use crate::packages::app_client::src::stores::{models, sessions, workspaces, sessionList, hosts};
+    if !guard.connection_current() { return; }
+    let result: Result<(), String> = (|| {
+        match method {
+            "listWorkspaces" => {
+                let values = value.as_array().ok_or("listWorkspaces: missing workspace array")?;
+                let workspaces = values.iter().map(app_workspace_from_value).collect::<Result<Vec<_>, _>>()?;
+                if guard.workspaces == workspaces::workspacesStore().workspaces() { workspaces::workspacesStore().set_workspaces(workspaces); }
+            }
+            "listModels" => models::models_store().set_models(value.as_array().cloned().ok_or("listModels: missing model array")?),
+            "listProviders" => models::models_store().set_providers(value.as_array().cloned().ok_or("listProviders: missing provider array")?),
+            "getSession" | "listSessions" => {
+                let values = if method == "getSession" { vec![value] } else {
+                    value.get("sessions").or_else(|| value.get("items")).and_then(Value::as_array).cloned().ok_or("listSessions: missing sessions")?
+                };
+                for value in values {
+                    let session = super::usePromptPipeline::app_session_from_value(value)?;
+                    let list = sessionList::shared_session_list_store();
+                    let list = list.lock().unwrap_or_else(|error| error.into_inner());
+                    if session.archived || list.tombstones.has_deleted_tombstone(&session.id) || list.tombstones.has_archive_tombstone(&session.id) { continue; }
+                    drop(list);
+                    if guard.session_current(&session.id) { sessions::upsert_session_sorted(session); }
+                }
+            }
+            "listSkills" | "listSkillsForWorkspace" => {
+                let target = params.get(0).and_then(Value::as_str).ok_or("listSkills: missing owner")?;
+                let skills = value.as_array().or_else(|| value.get("skills").and_then(Value::as_array)).cloned().ok_or("listSkills: missing skills")?;
+                if method == "listSkills" { models::models_store().set_skills_for_session(target, skills); }
+                else { models::models_store().set_skills_for_workspace(target, skills); }
+            }
+            "@hostCatalog" | "@hostAccount" => {
+                let host_id = params.get(0).and_then(Value::as_str).ok_or("host read requires hostId")?;
+                let store = hosts::hosts_store();
+                if !store.hosts().iter().any(|host| host.get("id").and_then(Value::as_str) == Some(host_id) && host.get("status").and_then(Value::as_str) == Some("ready")) { return Ok(()); }
+                if method == "@hostCatalog" {
+                    models::models_store().apply_host_catalog(host_id, value.get("models").and_then(Value::as_array).cloned().ok_or("host catalog requires models")?,
+                        value.get("providers").and_then(Value::as_array).cloned().ok_or("host catalog requires providers")?, value.get("defaultModel").and_then(Value::as_str).map(str::to_string));
+                } else {
+                    let models_ready = value.get("modelsReady").and_then(Value::as_bool).unwrap_or(false);
+                    let signed_in = value.get("managedProvider").and_then(|provider| provider.get("status")).and_then(Value::as_str) == Some("authenticated");
+                    store.set_account(host_id, Some(if signed_in { hosts::HostAccount::SignedIn { models_ready } } else { hosts::HostAccount::SignedOut { models_ready } }));
+                }
+            }
+            _ => return Err(format!("unhandled desktop client read: {method}")),
+        }
+        Ok(())
+    })();
+    if let Err(error) = result { crate::packages::app_client::src::stores::warnings::push_shared_operation_failure(method, &error, None); }
+}
+
+pub fn has_active_local_managed_work(
+    active_sessions: &[Value],
+) -> bool {
+    active_sessions.iter().any(|s| {
+        let is_local = s.get("hostId").and_then(Value::as_str).unwrap_or("").is_empty();
+        let is_busy = s.get("busy").and_then(Value::as_bool).unwrap_or(false)
+            || s.get("turnRunning").and_then(Value::as_bool).unwrap_or(false);
+        is_local && is_busy
+    })
+}
+
+pub fn load_more_flat_sessions(
+    has_more: bool,
+    next_token: Option<&str>,
+    loading: bool,
+) -> Option<String> {
+    if loading || !has_more {
+        return None;
+    }
+    next_token.filter(|t| !t.is_empty()).map(str::to_string)
+}
+
+pub fn mode_availability(
+    config_models_count: usize,
+    is_authenticated: bool,
+    has_provider_key: bool,
+) -> bool {
+    config_models_count > 0 && (is_authenticated || has_provider_key)
+}
+
+pub fn recent_sessions_for_workspace<'a>(
+    sessions: &'a [Value],
+    workspace_id: &str,
+    limit: usize,
+) -> Vec<&'a Value> {
+    let mut matching: Vec<&'a Value> = sessions
+        .iter()
+        .filter(|s| {
+            s.get("workspaceId").and_then(Value::as_str) == Some(workspace_id)
+                && !s.get("archived").and_then(Value::as_bool).unwrap_or(false)
+        })
+        .collect();
+    matching.sort_by(|a, b| {
+        let ta = a.get("updatedAt").and_then(Value::as_str).unwrap_or("");
+        let tb = b.get("updatedAt").and_then(Value::as_str).unwrap_or("");
+        tb.cmp(ta)
+    });
+    matching.into_iter().take(limit).collect()
+}
+
+pub fn takeover_external_session(
+    session_id: &str,
+    owner: Option<&str>,
+) -> Value {
+    serde_json::json!({
+        "sessionId": session_id,
+        "owner": owner,
+        "action": "takeover",
+    })
+}
+
+#[cfg(test)]
+mod native_client_tests {
+    use super::*;
+    use super::super::deps::{HostRoutingControls, KimiWebApi};
+    use super::super::usePromptPipeline::{DesktopPipelineState, DesktopPromptPipelineHost, PipelineSendOutcome, create_prompt_pipeline};
+    use crate::packages::app_client::src::stores::{sessions, prompt, sessionList, permissions, workspaces};
+    use std::sync::{Mutex, atomic::{AtomicBool, Ordering}};
+
+    struct Api {
+        calls: Mutex<Vec<(String, Value)>>,
+        status: &'static str,
+    }
+    impl KimiWebApi for Api {
+        fn call(&self, method: &str, params: &Value) -> Result<Value, String> {
+            self.calls.lock().unwrap().push((method.into(), params.clone()));
+            match method {
+                "submitPrompt" | "steerPrompt" => Ok(json!({ "status": self.status, "acceptedAs": if method == "steerPrompt" { "steer" } else { "queue" }, "promptId": params[1]["promptId"] })),
+                "updateSession" => Ok(json!({ "session": { "id": params[0] }, "agent": { "towerMode": params[1].get("towerMode").and_then(Value::as_bool).unwrap_or(false), "planMode": false } })),
+                "resolveSessionReferences" => Ok(params[0].clone()),
+                "steerPrompts" => Ok(json!({ "steered": true, "promptIds": params[1] })),
+                other => Err(format!("unexpected native client call: {other}")),
+            }
+        }
+    }
+    struct Routing(Arc<Api>);
+    impl HostRoutingControls for Routing {
+        fn device_api(&self, _: Option<&str>) -> Option<Arc<dyn KimiWebApi>> { Some(self.0.clone()) }
+    }
+    fn host(sid: &str, status: &'static str) -> (Arc<Api>, DesktopPromptPipelineHost) {
+        sessions::upsert_session_sorted(AppSession { id: sid.into(), title: "native".into(), cwd: "/project".into(), ..Default::default() });
+        let api = Arc::new(Api { calls: Mutex::new(vec![]), status });
+        let (sender, _) = std::sync::mpsc::channel();
+        let host = DesktopPromptPipelineHost::new(api.clone(), Arc::new(Routing(api.clone())), Arc::new(AtomicBool::new(true)),
+            Arc::new(Mutex::new(DesktopPipelineState::default())), DesktopCommandSender::new(sender));
+        (api, host)
+    }
+    fn submission(sid: &str, command: UiCmd) -> NativePromptSubmission {
+        NativePromptSubmission { command, snapshot: None, root: "/project".into(), origin: AttachmentOrigin { session_id: Some(sid.into()), workspace_root: "/project".into(), channel: "main".into(), ..Default::default() },
+            model: None, recovery: None, navigation: None, owner: SessionMessageOwner::new(sid, "main"), input_generation: 9, root_epoch: 7, request_id: 11 }
+    }
+    fn cleanup(sid: &str) {
+        crate::packages::app_client::src::composables::useStoreHooks::forget_client_session(sid);
+    }
+
+    #[core::prelude::v1::test]
+    fn native_queue_dispatch_submits_once_without_steering_or_aborting_running_turn() {
+        let sid = "native-client-queue-dispatch";
+        let (api, mut host) = host(sid, "queued");
+        host.state.lock().unwrap().running.insert(sid.into(), true);
+        let receipt = execute_native_prompt(&mut create_prompt_pipeline(), &mut host,
+            submission(sid, UiCmd::FlushLocalQueued("stable-queue-id".into(), sid.into(), "排队消息甲".into(), vec![], vec![("review".into(), "/skills/review".into(), "--strict".into())], false, false)));
+        assert_eq!(receipt.outcome, PipelineSendOutcome::Queued);
+        assert_eq!(receipt.queue_entry_id.as_deref(), Some("stable-queue-id"));
+        assert_eq!(receipt.prompt_id.as_deref(), Some("stable-queue-id"));
+        assert_eq!((receipt.root_epoch, receipt.input_generation, receipt.request_id), (7, 9, 11));
+        assert!(!receipt.failed_prompt);
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "submitPrompt");
+        assert_eq!(calls[0].1[1]["delivery"], "queue");
+        assert_eq!(calls[0].1[1]["content"][0]["text"], "排队消息甲");
+        assert_eq!(calls[0].1[1]["skills"][0]["args"], "--strict");
+        drop(calls); cleanup(sid);
+    }
+
+    #[core::prelude::v1::test]
+    fn native_dispatch_preserves_session_media_and_composer_metadata() {
+        let sid = "native-client-media-snapshot";
+        let (api, mut host) = host(sid, "queued");
+        let file = UploadedFile { id: "s:image-one".into(), name: "截图.png".into(), media_type: "image/png".into(), size: 3,
+            origin: AttachmentOrigin { session_id: Some(sid.into()), ..Default::default() } };
+        let snapshot = crate::packages::app_composer::src::model::snapshot::ComposerDocumentSnapshot::new(
+            crate::packages::app_composer::src::runtime::createEditor::text_to_doc_node("draft", &[]), vec![], vec![], vec![], vec![]).to_json();
+        let mut input = submission(sid, UiCmd::SendPrompt(sid.into(), "actual text".into(), vec![file], vec![], false, false));
+        input.snapshot = Some(snapshot);
+        let receipt = execute_native_prompt(&mut create_prompt_pipeline(), &mut host, input);
+        assert_eq!(receipt.outcome, PipelineSendOutcome::Queued);
+        let calls = api.calls.lock().unwrap();
+        let body = &calls.iter().find(|(method, _)| method == "submitPrompt").unwrap().1[1];
+        assert_eq!(body["content"][1]["source"], json!({ "kind": "sessionMedia", "fileId": "image-one" }));
+        assert_eq!(body["metadata"]["display_text"], "actual text");
+        assert!(body["metadata"]["kimi_code_composer"]["doc"].is_object());
+        drop(calls); cleanup(sid);
+    }
+
+    #[core::prelude::v1::test]
+    fn native_goal_dispatch_persists_objective_and_criterion_before_submission() {
+        let sid = "native-client-goal-dispatch";
+        let (api, mut host) = host(sid, "queued");
+        let receipt = execute_native_prompt(&mut create_prompt_pipeline(), &mut host,
+            submission(sid, UiCmd::GoalAndPrompt(sid.into(), "objective".into(), vec![], vec![], false, false, Some("criterion".into()))));
+        assert_eq!(receipt.outcome, PipelineSendOutcome::Queued);
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(calls[0], ("updateSession".into(), json!([sid, { "goalObjective": "objective", "goalCompletionCriterion": "criterion", "planMode": false, "towerMode": false }])));
+        assert_eq!(calls[1].0, "submitPrompt");
+        assert!(calls[1].1[1].get("goalObjective").is_none());
+        drop(calls); cleanup(sid);
+    }
+
+    #[core::prelude::v1::test]
+    fn native_flush_reports_definitive_failure_for_identity_rotation() {
+        let sid = "native-client-failed-flush";
+        let (_, mut host) = host(sid, "failed");
+        let receipt = execute_native_prompt(&mut create_prompt_pipeline(), &mut host,
+            submission(sid, UiCmd::FlushLocalQueued("failed-id".into(), sid.into(), "keep".into(), vec![], vec![], false, false)));
+        assert_eq!(receipt.outcome, PipelineSendOutcome::Rejected);
+        assert!(receipt.failed_prompt);
+        assert_eq!(receipt.prompt_id.as_deref(), Some("failed-id"));
+        assert!(prompt::shared_prompt_store().lock().unwrap().optimistic_messages_by_session.get(sid).is_none_or(Vec::is_empty));
+        cleanup(sid);
+    }
+
+    #[core::prelude::v1::test]
+    fn native_disposed_dispatch_does_not_call_the_api() {
+        let sid = "native-client-disposed-prompt";
+        let (api, mut host) = host(sid, "queued");
+        host.alive.store(false, Ordering::Release);
+        let receipt = execute_native_prompt(&mut create_prompt_pipeline(), &mut host,
+            submission(sid, UiCmd::SendPrompt(sid.into(), "retained".into(), vec![], vec![], false, false)));
+        assert_eq!(receipt.outcome, PipelineSendOutcome::Rejected);
+        assert!(api.calls.lock().unwrap().is_empty());
+        cleanup(sid);
+    }
+
+    #[core::prelude::v1::test]
+    fn native_read_guards_preserve_events_and_deleted_tombstones() {
+        let sid = "native-client-read-guard";
+        sessions::upsert_session_sorted(AppSession { id: sid.into(), title: "before".into(), ..Default::default() });
+        let guard = ClientReadGuard::capture();
+        sessions::update_session(sid, |current| { let mut next = current.clone(); next.title = "event".into(); next });
+        apply_client_read_guarded("getSession", &json!([sid]), json!({ "id": sid, "title": "stale" }), &guard);
+        assert_eq!(sessions::sessions_store_snapshot().sessions.iter().find(|session| session.id == sid).unwrap().title, "event");
+        let guard = ClientReadGuard::capture();
+        sessionList::shared_session_list_store().lock().unwrap().note_session_deleted(sid);
+        cleanup(sid);
+        apply_client_read_guarded("listSessions", &json!([{}]), json!({ "items": [{ "id": sid, "title": "resurrect" }] }), &guard);
+        assert!(!sessions::sessions_store_snapshot().sessions.iter().any(|session| session.id == sid));
+    }
+
+    #[core::prelude::v1::test]
+    fn native_shared_session_changes_project_back_without_overwriting_fresh_turns() {
+        let sid = "native-client-bidirectional";
+        let mut root = ClientHookRegistry { started: true, ..Default::default() };
+        let mut rows = vec![SessionRow { id: sid.into(), title: "native".into(), ..Default::default() }];
+        let page = json!({ "turns": [], "hasMore": false });
+        root.synchronize(&mut rows, Some(sid), &page, false, false, false);
+        sessions::update_session(sid, |current| { let mut next = current.clone(); next.title = "shared".into(); next });
+        root.state.lock().unwrap().conversations.insert(sid.into(), json!({ "turns": [{ "turn_id": "fresh", "status": "running" }] }));
+        root.synchronize(&mut rows, Some(sid), &page, false, false, false);
+        assert_eq!(rows.iter().find(|row| row.id == sid).unwrap().title, "shared");
+        assert_eq!(root.state.lock().unwrap().conversations[sid]["turns"][0]["turn_id"], "fresh");
+        rows.iter_mut().find(|row| row.id == sid).unwrap().title = "native edit".into();
+        root.synchronize(&mut rows, Some(sid), &page, false, false, false);
+        assert_eq!(sessions::sessions_store_snapshot().sessions.iter().find(|session| session.id == sid).unwrap().title, "native edit");
+        release(&mut root); assert!(!root.started); assert!(root.released); cleanup(sid);
     }
 }

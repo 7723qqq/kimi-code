@@ -12,10 +12,24 @@ pub fn is_browser_id(value: &str) -> bool {
 }
 
 pub fn is_browser_nonnegative_number(value: f64) -> bool { value >= 0.0 && value.is_finite() }
-pub fn is_browser_request_id(value: i64) -> bool { value >= 1 && value <= i64::MAX } // MAX_SAFE_INTEGER ~ 9e15, simplified
+pub fn is_browser_request_id(value: i64) -> bool {
+    (1..=9_007_199_254_740_991).contains(&value)
+}
 
 // ---------- browser-validator.ts (re-expressed) ----------
-pub fn browser_validator_schema_check(_validator: &str, _value: &Value) -> bool { true }
+pub fn browser_validator_schema_check(validator: &str, value: &Value) -> bool {
+    match validator {
+        "context" => browser_validators::context(value),
+        "referenceId" => value.as_str().map(browser_validators::reference_id).unwrap_or(false),
+        "retainedAssets" => browser_validators::retained_assets(value),
+        "completion" => browser_validators::completion(value),
+        "marker" => browser_validators::marker(value),
+        "captureAction" => value.as_str().map(browser_validators::capture_action).unwrap_or(false),
+        "pick" => browser_validators::pick(value),
+        "BrowserAnnotationPickOptionsSchema" => browser_validators::browser_annotation_pick_options_schema(value),
+        _ => false,
+    }
+}
 
 // ---------- browser-annotation.ts ----------
 const CONTEXT_TARGET_ID_RE: &str = r"^[A-Za-z0-9_-]{1,128}$";
@@ -26,10 +40,10 @@ fn is_context_target_id(value: &str) -> bool {
         && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-fn is_style_value(value: &str) -> bool { value.len() <= 512 }
+fn is_style_value(value: &str) -> bool { value.encode_utf16().count() <= 512 }
 
 // BrowserCapture / BrowserCaptureRect from @moonshot-ai/app-core/browser-reference (assumed shapes)
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BrowserCaptureRect { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
 
 #[derive(Clone, Debug, Default)]
@@ -50,6 +64,8 @@ pub struct BrowserAnnotationPickOptions {
     pub label_gap: String,
     pub label_max_width: String,
     pub region_label: String,
+    pub hint_label: Option<String>,
+    pub modifier_key: Option<String>,
     pub context_target_id: Option<String>,
     pub ordinal: Option<i64>,
 }
@@ -99,6 +115,12 @@ pub fn check_browser_annotation_pick_options(value: &Value) -> bool {
     for key in ["borderColor","ancestorColor","fillColor","borderRadius","transitionDuration","transitionTiming","labelColor","labelFont","labelFontSize","labelPadding","labelGap","labelMaxWidth","regionLabel"] {
         match obj.get(key) { Some(Value::String(s)) if is_style_value(s) => {}, _ => return false }
     }
+    if let Some(v) = obj.get("hintLabel") {
+        if !v.is_null() && !(v.is_string() && is_style_value(v.as_str().unwrap())) { return false; }
+    }
+    if let Some(v) = obj.get("modifierKey") {
+        if !v.is_null() && !matches!(v.as_str(), Some("Meta") | Some("Alt")) { return false; }
+    }
     if let Some(v) = obj.get("contextTargetId") {
         if !v.is_null() && !(v.is_string() && is_context_target_id(v.as_str().unwrap())) { return false; }
     }
@@ -128,6 +150,8 @@ pub fn parse_browser_annotation_pick_options(value: &Value) -> Option<BrowserAnn
         label_gap: get("labelGap"),
         label_max_width: get("labelMaxWidth"),
         region_label: get("regionLabel"),
+        hint_label: obj.get("hintLabel").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        modifier_key: obj.get("modifierKey").and_then(|v| v.as_str()).map(|s| s.to_string()),
         context_target_id: obj.get("contextTargetId").and_then(|v| v.as_str()).map(|s| s.to_string()),
         ordinal: obj.get("ordinal").and_then(|v| v.as_i64()),
     })
@@ -149,6 +173,46 @@ pub fn as_browser_annotation_pick_request(value: &Value) -> Option<BrowserAnnota
     let browser_id = obj.get("browserId").unwrap().as_str().unwrap().to_string();
     let options = parse_browser_annotation_pick_options(obj.get("options").unwrap())?;
     Some(BrowserAnnotationPickRequest { browser_id, options })
+}
+
+/// `asBrowserAnnotationPickOptions` as the JSON the bridge sends.
+pub fn browser_annotation_pick_options_to_value(options: &BrowserAnnotationPickOptions) -> Value {
+    let mut out = serde_json::Map::new();
+    out.insert("borderColor".into(), json!(options.border_color));
+    out.insert("ancestorColor".into(), json!(options.ancestor_color));
+    out.insert("fillColor".into(), json!(options.fill_color));
+    out.insert("borderRadius".into(), json!(options.border_radius));
+    out.insert("transitionDuration".into(), json!(options.transition_duration));
+    out.insert("transitionTiming".into(), json!(options.transition_timing));
+    out.insert("labelColor".into(), json!(options.label_color));
+    out.insert("labelFont".into(), json!(options.label_font));
+    out.insert("labelFontSize".into(), json!(options.label_font_size));
+    out.insert("labelPadding".into(), json!(options.label_padding));
+    out.insert("labelGap".into(), json!(options.label_gap));
+    out.insert("labelMaxWidth".into(), json!(options.label_max_width));
+    out.insert("regionLabel".into(), json!(options.region_label));
+    if let Some(hint_label) = &options.hint_label {
+        out.insert("hintLabel".into(), json!(hint_label));
+    }
+    if let Some(modifier_key) = &options.modifier_key {
+        out.insert("modifierKey".into(), json!(modifier_key));
+    }
+    if let Some(context_target_id) = &options.context_target_id {
+        out.insert("contextTargetId".into(), json!(context_target_id));
+    }
+    if let Some(ordinal) = options.ordinal {
+        out.insert("ordinal".into(), json!(ordinal));
+    }
+    Value::Object(out)
+}
+
+/// `asBrowserAnnotationPickRequest` as the JSON the bridge sends.
+pub fn as_browser_annotation_pick_request_value(value: &Value) -> Option<Value> {
+    let request = as_browser_annotation_pick_request(value)?;
+    Some(json!({
+        "browserId": request.browser_id,
+        "options": browser_annotation_pick_options_to_value(&request.options),
+    }))
 }
 
 // ---------- browserAnnotationCrop ----------
@@ -256,4 +320,8 @@ pub mod browser_validators {
     }
     pub fn pick(value: &Value) -> bool { super::check_browser_annotation_pick_request(value) }
     pub fn browser_annotation_pick_options_schema(value: &Value) -> bool { super::check_browser_annotation_pick_options(value) }
+}
+
+pub fn is_browser_annotation_capture_action(value: &str) -> bool {
+    browser_validators::capture_action(value)
 }

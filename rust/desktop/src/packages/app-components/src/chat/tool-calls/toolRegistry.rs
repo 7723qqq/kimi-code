@@ -72,6 +72,50 @@ pub fn resolve_tool_renderer(tool: &ToolCall, notify_user_enabled: Option<bool>)
     }
 }
 
+pub fn render_tool_call_el(
+    tool: &ToolCall,
+    open: bool,
+    notify_user_enabled: Option<bool>,
+    locale: crate::packages::app_i18n::src::i18n::Locale,
+    th: crate::prelude::Theme,
+    toggle_btn: Option<crate::prelude::AnyElement>,
+) -> crate::prelude::Div {
+    if !tool.media.path.is_empty() || !tool.media.url.is_empty() {
+        return super::MediaTool::media_tool_el(tool, open, th, toggle_btn);
+    }
+    match resolve_tool_renderer(tool, notify_user_enabled) {
+        ToolRenderer::Agent => super::AgentTool::agent_tool_el(tool, open, None, th, toggle_btn),
+        ToolRenderer::Advisor => super::AdvisorTool::advisor_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::AskUser => super::AskUserTool::ask_user_tool_el(tool, open, locale, th, toggle_btn),
+        ToolRenderer::Bash => super::BashTool::bash_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::Edit => super::EditTool::edit_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::Browser => super::BrowserTool::browser_tool_el(tool, open, None, th, toggle_btn),
+        ToolRenderer::Cron => super::CronTool::cron_tool_el(tool, open, locale, th, toggle_btn),
+        ToolRenderer::Glob => super::GlobTool::glob_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::Goal => super::GoalTool::goal_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::Grep => super::GrepTool::grep_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::McpAuthorization => {
+            let server = tool
+                .mcpAuth
+                .as_ref()
+                .map(|m| m.server_name())
+                .unwrap_or(tool.name.as_str());
+            super::McpAuthorizationTool::mcp_authorization_tool_el(tool, server, &tool.status, false, th, Vec::new())
+        }
+        ToolRenderer::NotifyUser => super::NotifyUserTool::notify_user_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::Plan => super::PlanTool::plan_tool_el(tool, open, locale, th, toggle_btn),
+        ToolRenderer::Read => super::ReadTool::read_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::Skill => super::SkillTool::skill_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::Swarm => super::SwarmTool::swarm_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::Todo => super::TodoTool::todo_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::WaitFor => super::WaitForTool::wait_for_tool_el(tool, open, locale, th, toggle_btn),
+        ToolRenderer::BackgroundTask => super::BackgroundTaskTool::background_task_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::WebFetch => super::WebFetchTool::web_fetch_tool_el(tool, open, th, toggle_btn),
+        ToolRenderer::SelectTools => super::SelectToolsTool::select_tools_tool_el(tool, open, locale, th, toggle_btn),
+        ToolRenderer::Generic => super::GenericTool::generic_tool_el(tool, open, locale, th, toggle_btn),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

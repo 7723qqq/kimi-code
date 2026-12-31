@@ -330,3 +330,50 @@ mod tests {
         assert_eq!(session_prefix("s1"), "s1:");
     }
 }
+
+pub fn cleanup(aborted: &mut bool) {
+    *aborted = true;
+}
+
+pub fn clear_turn_file_history_session<V: Clone + Default>(
+    cache: &mut PromiseMemo<V>,
+    settled: &mut PromiseMemo<V>,
+    content_cache: &mut PromiseMemo<Vec<u8>>,
+    budget: &mut ContentBudget,
+    session_id: &str,
+) -> usize {
+    cache.clear_session(session_id)
+        + settled.clear_session(session_id)
+        + budget.clear_session(session_id, content_cache)
+}
+
+pub fn evict<V: Clone + Default>(memo: &mut PromiseMemo<V>, key: &str, request: u64) {
+    memo.on_rejected(key, request);
+}
+
+pub fn memo_promise<V: Clone + Default>(
+    memo: &mut PromiseMemo<V>,
+    key: &str,
+    signal: Option<&Signal>,
+) -> MemoFetch {
+    memo.begin(key, signal)
+}
+
+pub fn turn_file_changes_fetcher<V: Clone + Default>(
+    settled: &PromiseMemo<V>,
+    session_id: Option<&str>,
+    turn_id: u64,
+) -> Option<V> {
+    peek_settled(settled, session_id, turn_id, true)
+}
+
+pub fn turn_file_content_fetcher(
+    cache: &mut PromiseMemo<Vec<u8>>,
+    session_id: &str,
+    turn_id: u64,
+    phase: &str,
+    path: &str,
+) -> MemoFetch {
+    let key = cache_key(&[session_id, &turn_id.to_string(), phase, path]);
+    cache.begin(&key, None)
+}

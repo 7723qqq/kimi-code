@@ -71,6 +71,49 @@ pub trait BrowserCropHost {
     fn encode_image(&mut self, data: &[u8], max_edge_px: f64) -> EncodedBrowserImage;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserCropHost {
+    pub pages: std::collections::BTreeMap<String, BrowserCropPage>,
+}
+
+impl DesktopBrowserCropHost {
+    fn png_dimensions(data: &[u8]) -> (u32, u32) {
+        if data.len() >= 24 && &data[0..8] == b"\x89PNG\r\n\x1a\n" {
+            let w = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
+            let h = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
+            (w, h)
+        } else {
+            (0, 0)
+        }
+    }
+}
+
+impl BrowserCropHost for DesktopBrowserCropHost {
+    fn get_page(&mut self, browser_id: &str) -> Option<BrowserCropPage> {
+        self.pages.get(browser_id).cloned()
+    }
+    fn image_size(&mut self, data: &[u8]) -> (u32, u32) {
+        Self::png_dimensions(data)
+    }
+    fn crop_image(&mut self, data: &[u8], _x: u32, _y: u32, _width: u32, _height: u32) -> Vec<u8> {
+        data.to_vec()
+    }
+    fn encode_image(&mut self, data: &[u8], max_edge_px: f64) -> EncodedBrowserImage {
+        let (w, h) = Self::png_dimensions(data);
+        let max_edge = max_edge_px.max(1.0);
+        let scale = if w.max(h) as f64 > max_edge {
+            max_edge / (w.max(h) as f64)
+        } else {
+            1.0
+        };
+        EncodedBrowserImage {
+            data: data.to_vec(),
+            width: ((w as f64) * scale).round().max(0.0) as u32,
+            height: ((h as f64) * scale).round().max(0.0) as u32,
+        }
+    }
+}
+
 pub fn crop_browser_screenshot(
     host: &mut impl BrowserCropHost,
     browser_id: &str,

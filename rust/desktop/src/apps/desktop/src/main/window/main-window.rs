@@ -970,6 +970,10 @@ pub fn focused_window_contents(focused: Option<(FocusedWindowKind, bool)>) -> Op
     }
 }
 
+pub fn focused_window_web_contents(focused: Option<(FocusedWindowKind, bool)>) -> Option<FocusedContents> {
+    focused_window_contents(focused)
+}
+
 /// focusMainRendererOnWindowFocus: `ownsFocus` - the focused contents is a
 /// visible child of this window other than the main renderer itself.
 pub fn main_renderer_owns_focus(focused_contents: Option<u64>, main_contents: u64, children: &[(u64, bool)]) -> bool {
@@ -1520,6 +1524,21 @@ pub trait ScreenApi {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct DesktopScreenApi {
+    pub work_area: WorkArea,
+}
+
+impl Default for DesktopScreenApi {
+    fn default() -> Self {
+        Self { work_area: WorkArea { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 } }
+    }
+}
+
+impl ScreenApi for DesktopScreenApi {
+    fn primary_work_area(&self) -> WorkArea { self.work_area }
+}
+
 /// The `app`/`nativeTheme`/`dialog` facts createWindow reads.
 pub trait ElectronAppLike {
     fn is_packaged(&self) -> bool {
@@ -1529,7 +1548,7 @@ pub trait ElectronAppLike {
         "win32"
     }
     fn version(&self) -> String {
-        env!("CARGO_PKG_VERSION").to_string()
+        crate::release::pr_preview_launcher::host_identity().0
     }
     fn resources_path(&self) -> String {
         String::new()
@@ -1743,6 +1762,9 @@ pub struct MainWindowState {
     pub startup_phases: StartupPhases,
     pub main_window_gone_listeners: Vec<Box<dyn FnMut()>>,
     pub main_window_close_interceptors: Vec<Box<dyn FnMut() -> bool>>,
+    pub renderer_unresponsive: bool,
+    pub manual_renderer_reload: bool,
+    pub renderer_unresponsive_listeners: Vec<Box<dyn FnMut()>>,
     pub screen_action_handler: Option<ScreenActionHandler>,
     pub stop_startup_screen: Option<StartupScreenStop>,
     /// Session-end reasons recorded by the listener, drained by
@@ -1879,6 +1901,40 @@ pub fn is_renderer_ready() -> bool {
     with_main_window_state(|state| state.actions.renderer_ready)
 }
 
+pub fn is_renderer_unresponsive() -> bool {
+    with_main_window_state(|state| state.renderer_unresponsive)
+}
+
+pub fn on_renderer_unresponsive(listener: Box<dyn FnMut()>) -> usize {
+    with_main_window_state(|state| {
+        let index = state.renderer_unresponsive_listeners.len();
+        state.renderer_unresponsive_listeners.push(listener);
+        index
+    })
+}
+
+pub fn reload_main_window(host: &mut dyn MainWindowHost) {
+    show_main_window(host);
+    if get_main_window().is_none() || host.is_destroyed() || host.is_contents_destroyed() {
+        return;
+    }
+    let unresponsive = is_renderer_unresponsive();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if unresponsive && !host.is_crashed() {
+            with_main_window_state(|state| state.manual_renderer_reload = true);
+        }
+        host.reload();
+    }));
+    if result.is_err() {
+        with_main_window_state(|state| state.manual_renderer_reload = false);
+        host.log_error("[proc] manual renderer reload failed", None);
+    }
+}
+
+pub fn state_file(user_data_path: &str) -> PathBuf {
+    PathBuf::from(join_path(user_data_path, WINDOW_STATE_FILE))
+}
+
 /// main-window.ts: flushRendererActions.
 pub fn flush_renderer_actions(host: &mut dyn MainWindowHost) {
     let window_live = !host.is_destroyed();
@@ -1950,7 +2006,7 @@ pub fn track_window_lifecycle(properties: &Value) {
 
 /// main-window.ts: saveBounds (the Electron bounds are host state).
 pub fn save_bounds(host: &mut dyn MainWindowHost) {
-    let state_path = PathBuf::from(join_path(&host.user_data_path(), WINDOW_STATE_FILE));
+    let state_path = state_file(&host.user_data_path());
     let bounds = bounds_to_save(host.is_maximized(), host.is_full_screen(), host.get_bounds(), host.get_normal_bounds());
     let _ = save_bounds_file(&state_path, bounds);
 }
@@ -3731,7 +3787,7 @@ mod tests {
         assert_eq!(h.loaded_urls.len(), 1);
         assert!(h.loaded_urls[0].starts_with("data:text/html"));
         // The first icon candidate (the dark dock icon) was embedded.
-        assert!(h.loaded_urls[0].contains("data:image/png;base64,DARK"));
+        assert!(h.loaded_urls[0].contains("data%3Aimage%2Fpng%3Bbase64%2CDARK"));
         assert!(with_main_window_state(|state| state.stop_startup_screen.is_some()));
         stop_startup_screen(&mut h);
         assert!(with_main_window_state(|state| state.stop_startup_screen.is_none()));

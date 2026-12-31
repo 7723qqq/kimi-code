@@ -42,6 +42,24 @@ pub struct StableImportOutcome {
     pub error: Option<String>,
 }
 
+pub fn is_stable_app_running(stable_running: bool) -> bool {
+    stable_running
+}
+
+pub fn consume_pending_stable_import(
+    version: &str,
+    platform: &str,
+    app_data_dir: &str,
+    user_data_dir: &Path,
+    stable_running: bool,
+) -> Option<StableImportOutcome> {
+    if stable_settings_precheck(version, platform, app_data_dir, stable_running) != StableImportPrecheck::Ok {
+        return None;
+    }
+    let marker = consume_import_marker(user_data_dir)?;
+    Some(perform_stable_settings_import(user_data_dir, &marker.source_dir))
+}
+
 /// stable-settings-import.ts: stableUserDataDir
 pub fn stable_user_data_dir(app_data_dir: &str) -> PathBuf {
     Path::new(app_data_dir).join(STABLE_USERDATA_NAME)

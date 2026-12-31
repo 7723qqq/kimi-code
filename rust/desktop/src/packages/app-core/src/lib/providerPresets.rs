@@ -172,10 +172,10 @@ pub fn matchProviderPreset(provider_id: &str, catalog_entries: Option<&[Value]>)
 
 fn host_of(url: &str) -> Option<String> {
     let lower = url.to_ascii_lowercase();
-    let rest = if lower.starts_with("http://") {
-        &url["http://".len()..]
+    let (default_port, rest) = if lower.starts_with("http://") {
+        (":80", &url["http://".len()..])
     } else if lower.starts_with("https://") {
-        &url["https://".len()..]
+        (":443", &url["https://".len()..])
     } else {
         return None;
     };
@@ -184,8 +184,8 @@ fn host_of(url: &str) -> Option<String> {
     if authority.is_empty() {
         return None;
     }
-    let host = authority.rsplit('@').next().unwrap_or(authority);
-    Some(host.to_ascii_lowercase())
+    let host = authority.rsplit('@').next().unwrap_or(authority).to_ascii_lowercase();
+    Some(host.strip_suffix(default_port).unwrap_or(&host).to_string())
 }
 
 pub fn matchProviderPresetByBaseUrl(

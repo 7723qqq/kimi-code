@@ -444,6 +444,7 @@ pub struct ToolCall {
     pub timing: String,
     pub output: Vec<String>,
     pub resultText: String,
+    pub note: String,
     pub media: ToolMedia,
     pub defaultExpanded: bool,
     pub planPath: String,
@@ -910,7 +911,91 @@ impl TaskNotification {
     }
 }
 
-pub const TURN_BLOCK_KIND_VALUES: &[&str] = &["text", "thinking", "tool", "notification"];
+pub const CONTEXT_CUE_KIND_VALUES: &[&str] =
+    &["reminder", "skill", "hook", "trigger", "tool_schema", "command", "note"];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContextCue {
+    pub id: String,
+    pub kind: String,
+    pub name: Option<String>,
+    pub path: Option<String>,
+    pub text: String,
+    pub tools: Option<Vec<crate::packages::app_core::src::conversation::types::ModelContextTool>>,
+}
+
+impl ContextCue {
+    pub fn to_value(&self) -> Value {
+        let mut object = Map::new();
+        object.insert("id".to_string(), Value::String(self.id.clone()));
+        object.insert("kind".to_string(), Value::String(self.kind.clone()));
+        if let Some(name) = &self.name {
+            object.insert("name".to_string(), Value::String(name.clone()));
+        }
+        if let Some(path) = &self.path {
+            object.insert("path".to_string(), Value::String(path.clone()));
+        }
+        object.insert("text".to_string(), Value::String(self.text.clone()));
+        if let Some(tools) = &self.tools {
+            let items: Vec<Value> = tools
+                .iter()
+                .map(|tool| {
+                    let mut map = Map::new();
+                    map.insert("name".to_string(), Value::String(tool.name.clone()));
+                    map.insert(
+                        "description".to_string(),
+                        Value::String(tool.description.clone()),
+                    );
+                    let params: Map<String, Value> = tool
+                        .parameters
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    map.insert("parameters".to_string(), Value::Object(params));
+                    Value::Object(map)
+                })
+                .collect();
+            object.insert("tools".to_string(), Value::Array(items));
+        }
+        Value::Object(object)
+    }
+
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let record = value.as_object()?;
+        let tools = record.get("tools").and_then(Value::as_array).map(|arr| {
+            arr.iter()
+                .filter_map(|entry| {
+                    let obj = entry.as_object()?;
+                    let parameters = obj
+                        .get("parameters")
+                        .and_then(Value::as_object)
+                        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                        .unwrap_or_default();
+                    Some(crate::packages::app_core::src::conversation::types::ModelContextTool {
+                        name: obj.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                        description: obj
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        parameters,
+                    })
+                })
+                .collect()
+        });
+        Some(ContextCue {
+            id: record.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+            kind: record.get("kind").and_then(Value::as_str).unwrap_or("").to_string(),
+            name: record.get("name").and_then(Value::as_str).map(str::to_string),
+            path: record.get("path").and_then(Value::as_str).map(str::to_string),
+            text: record.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+            tools,
+        })
+    }
+}
+
+pub const TURN_BLOCK_KIND_VALUES: &[&str] =
+    &["text", "thinking", "tool", "notification", "context"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TurnBlock {
@@ -922,6 +1007,7 @@ pub struct TurnBlock {
     pub durationMs: f64,
     pub tool: ToolCall,
     pub notification: TaskNotification,
+    pub cue: ContextCue,
     pub streaming: bool,
     pub debug: Vec<Value>,
 }
@@ -941,6 +1027,10 @@ impl TurnBlock {
 
     pub fn is_notification(&self) -> bool {
         self.kind == "notification"
+    }
+
+    pub fn is_context(&self) -> bool {
+        self.kind == "context"
     }
 
     pub fn duration_ms(&self) -> Option<f64> {
@@ -1033,6 +1123,9 @@ impl TurnBlock {
                 }
                 object.insert("notification".to_string(), Value::Object(notification));
             }
+            "context" => {
+                object.insert("cue".to_string(), self.cue.to_value());
+            }
             _ => {}
         }
         if self.streaming {
@@ -1108,6 +1201,10 @@ impl TurnBlock {
                 ..Default::default()
             })
             .unwrap_or_default();
+        let cue = record
+            .get("cue")
+            .and_then(ContextCue::from_value)
+            .unwrap_or_default();
         Some(TurnBlock {
             kind: field("kind"),
             text: field("text"),
@@ -1117,6 +1214,7 @@ impl TurnBlock {
             durationMs: record.get("durationMs").and_then(Value::as_f64).unwrap_or(0.0),
             tool,
             notification,
+            cue,
             streaming: record.get("streaming").and_then(Value::as_bool).unwrap_or(false),
             debug: record
                 .get("debug")
@@ -1229,6 +1327,8 @@ pub struct ChatTurn {
     pub pluginCommand: Value,
     pub cron: Option<CronTurnData>,
     pub goalContinuation: bool,
+    pub contextBefore: Vec<ContextCue>,
+    pub contextAfter: Vec<ContextCue>,
 }
 
 impl ChatTurn {
@@ -1610,7 +1710,7 @@ mod tests {
         assert_eq!(COMMAND_RISK_LEVEL_VALUES, &["high", "medium", "low"]);
         assert_eq!(APPROVAL_POLICY_REASON_KIND_VALUES.len(), 8);
         assert_eq!(APPROVAL_BLOCK_KIND_VALUES.len(), 11);
-        assert_eq!(TURN_BLOCK_KIND_VALUES, &["text", "thinking", "tool", "notification"]);
+        assert_eq!(TURN_BLOCK_KIND_VALUES, &["text", "thinking", "tool", "notification", "context"]);
         assert_eq!(TURN_ATTACHMENT_KIND_VALUES, &["image", "video", "file"]);
         assert_eq!(TOOL_MEDIA_KIND_VALUES, &["image", "video", "audio"]);
         assert_eq!(MCP_AUTH_PHASE_VALUES.len(), 9);
@@ -1848,6 +1948,26 @@ mod tests {
         let value = notification.to_value();
         assert_eq!(value["notification"]["id"], json!("n1"));
         assert_eq!(value["notification"]["title"], json!("done"));
+
+        let cue_block = TurnBlock {
+            kind: "context".to_string(),
+            cue: ContextCue {
+                id: "c1".to_string(),
+                kind: "skill".to_string(),
+                name: Some("review".to_string()),
+                path: Some("skills/review.md".to_string()),
+                text: "Review guidelines".to_string(),
+                tools: None,
+            },
+            ..Default::default()
+        };
+        assert!(cue_block.is_context());
+        let cue_value = cue_block.to_value();
+        assert_eq!(cue_value["kind"], json!("context"));
+        assert_eq!(cue_value["cue"]["id"], json!("c1"));
+        assert_eq!(cue_value["cue"]["kind"], json!("skill"));
+        assert_eq!(cue_value["cue"]["name"], json!("review"));
+        assert_eq!(TurnBlock::from_value(&cue_value).unwrap(), cue_block);
 
         assert_eq!(TurnBlock::from_value(&json!("nope")), None);
         let mut block = TurnBlock::default();

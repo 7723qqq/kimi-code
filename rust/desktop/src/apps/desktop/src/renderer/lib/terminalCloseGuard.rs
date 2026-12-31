@@ -104,6 +104,14 @@ impl TerminalCloseGuard {
     }
 }
 
+pub fn create_terminal_close_guard(
+    inspect: impl Fn(&[String]) -> Vec<TerminalActivity> + 'static,
+    confirm: impl Fn(&ConfirmOptions) -> bool + 'static,
+    t: impl Fn(&str) -> String + 'static,
+) -> TerminalCloseGuard {
+    TerminalCloseGuard::new(inspect, confirm, t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

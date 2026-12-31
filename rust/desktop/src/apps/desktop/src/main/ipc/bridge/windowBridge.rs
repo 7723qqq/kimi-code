@@ -439,6 +439,33 @@ pub trait WindowBridgeHost {
     fn remove_listener(&mut self, channel: &str, id: u64);
 }
 
+#[derive(Default)]
+pub struct DesktopWindowBridgeHost {
+    pub sent: Vec<(String, Value)>,
+    listeners: std::collections::HashMap<String, Vec<(u64, Box<dyn Fn(&[Value])>)>>,
+    next_id: u64,
+}
+
+impl WindowBridgeHost for DesktopWindowBridgeHost {
+    fn send(&mut self, channel: &str, payload: Value) {
+        self.sent.push((channel.to_string(), payload));
+    }
+    fn invoke(&mut self, _channel: &str, _payload: Value) -> Value {
+        Value::Null
+    }
+    fn on(&mut self, channel: &str, listener: Box<dyn Fn(&[Value])>) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.listeners.entry(channel.to_string()).or_default().push((id, listener));
+        id
+    }
+    fn remove_listener(&mut self, channel: &str, id: u64) {
+        if let Some(list) = self.listeners.get_mut(channel) {
+            list.retain(|(existing, _)| *existing != id);
+        }
+    }
+}
+
 /// The `windowBridge` object: every method's logic over a [`WindowBridgeHost`].
 pub struct WindowBridge<'a, H: WindowBridgeHost> {
     pub sessionLinksSupported: bool,

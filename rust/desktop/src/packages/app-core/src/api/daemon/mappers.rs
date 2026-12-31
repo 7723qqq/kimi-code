@@ -1,4 +1,4 @@
-//! Port of `packages/app-core/src/api/daemon/mappers.ts` (1430 lines).
+//! Port of `packages/app-core/src/api/daemon/mappers.ts` (1611 lines).
 //!
 //! Wire-to-app and app-to-wire mappers. The TS module carries no runtime type
 //! information, so the Rust port mirrors the shapes the TS literals actually
@@ -25,12 +25,12 @@ use crate::packages::app_core::src::api::types::{
     AppAgentState, AppCapabilityInstallProgress, AppCapabilityStatus, AppCatalogProvider, AppConfig,
     AppEvent, AppGoal, AppGoalJudge, AppHost, AppMcpAuthBeginResult, AppMcpAuthStatus, AppMessageContent,
     AppModel, AppPluginCapabilities, AppPluginInfo, AppPluginMarketplaceEntry, AppPluginSummary,
-    AppProvider, AppSession, AppSessionRatingOffer, AppSessionRatingReport, AppSessionUsage, AppUpcomingGoal,
-    AppWorktree, AppWorktreeHeldPrompt, AppWorktreeListing, AppWorktreeManaged, AppWorktreeRemovalCheck,
-    AppWorktreeRisk, AppWorktreeSessionRef, AppWorktreeSetupRequest, AppWorkspace, ApprovalResponse,
-    DeleteSessionResult, ExternalSessionOwner, FsEntry, GitStatusBatchResult, GitStatusEntry, PromptSubmission,
-    PullRequestBatchResult, PullRequestResult, QuestionItem, QuestionOption, QuestionResponse, SessionTask,
-    WorktreeInspection, WorktreeList, WorktreeLookup, WorkspaceGitBranches,
+    AppProvider, AppQueuedInput, AppSession, AppSessionRatingOffer, AppSessionRatingReport, AppSessionUsage,
+    AppSkillRef, AppUpcomingGoal, AppWorktree, AppWorktreeHeldPrompt, AppWorktreeListing, AppWorktreeManaged,
+    AppWorktreeRemovalCheck, AppWorktreeRisk, AppWorktreeSessionRef, AppWorktreeSetupRequest, AppWorkspace,
+    ApprovalResponse, DeleteSessionResult, ExternalSessionOwner, FsEntry, GitStatusBatchResult, GitStatusEntry,
+    PendingCompaction, PromptSubmission, PullRequestBatchResult, PullRequestResult, QuestionItem, QuestionOption,
+    QuestionResponse, SessionTask, WorktreeInspection, WorktreeList, WorktreeLookup, WorkspaceGitBranches,
 };
 use crate::packages::app_core::src::api::daemon::wire::{
     WireAgentState, WireApprovalResponse, WireCapabilityInstallProgress, WireCapabilityStatus,
@@ -40,17 +40,17 @@ use crate::packages::app_core::src::api::daemon::wire::{
     WireMcpAuthStatus, WireMcpServerLocator, WireMessageContent, WireModel, WirePluginCapabilities,
     WirePluginInfo, WirePluginMarketplaceEntry, WirePluginMcpServerInfo, WirePluginSkillInfo,
     WirePluginSummary, WirePromptSubmission, WireProvider, WirePullRequest, WirePullRequestBatchResult,
-    WireQuestionItem, WireQuestionOption, WireQuestionResponse, WireSession, WireSessionRatingReport,
-    WireSessionRatingResult, WireTaskState, WireWorktree, WireWorktreeHeldPrompt, WireWorktreeListing,
-    WireWorktreeManaged, WireWorktreeRemovalCheck, WireWorktreeRisk, WireWorktreeSessionRef,
+    WireQuestionItem, WireQuestionOption, WireQuestionResponse, WireQueuedInput, WireSession,
+    WireSessionRatingReport, WireSessionRatingResult, WireTaskState, WireWorktree, WireWorktreeHeldPrompt,
+    WireWorktreeListing, WireWorktreeManaged, WireWorktreeRemovalCheck, WireWorktreeRisk, WireWorktreeSessionRef,
     WireWorktreeSetupRequest, WireWorkspace, WireWorkspaceGitBranches,
 };
 use crate::packages::app_core::src::api::daemon::wire::WireSessionWorktree as WireSessionWorktreeFrame;
 
 pub const TS_SOURCE: &str = "packages/app-core/src/api/daemon/mappers.ts";
-pub const TS_LINES: usize = 1430;
+pub const TS_LINES: usize = 1611;
 
-pub const TS_FUNCTIONS: &[&str] = &["isPlaceholderSessionUsage", "toAppSession", "toAppWorktreeSetupRequest", "toWireWorktreeSetupRequest", "toAppSessionWorktree", "sessionWorktreeActionSegment", "toWireSessionWorktreeRetry", "toAppWorktree", "toWorktreeList", "toAppWorktreeRisk", "toWorktreeInspection", "toWorktreeLookup", "toWorkspaceGitBranches", "toDeleteSessionResult", "toGitStatusEntry", "toGitStatusBatchResult", "toPullRequestResult", "toPullRequestBatchResult", "toAppWorkspace", "toAppWorktreeManaged", "toAppWorktreeListing", "toAppCreatedWorktree", "toAppWorktreeRemovalCheck", "toAppPromptContent", "toAppWorktreeHeldPrompt", "toWireMessageContent", "toWirePromptSubmission", "toWireApprovalResponse", "toAppInteractionEvent", "toWireQuestionResponse", "toSessionTask", "toAppFsEntry", "toAppSessionRatingOffer", "toWireSessionRatingReport", "toAppAgentState", "toAppGoal", "toAppGoalJudge", "toAppUpcomingGoals", "toAppCapabilityInstallProgress", "toAppCapabilityStatus", "toAppPluginSummary", "toAppPluginCapabilities", "toAppPluginInfo", "toAppPluginMarketplaceEntry", "toAppMcpAuthStatus", "toWireMcpServerLocator", "toAppMcpAuthBeginResult", "toAppEvent", "toAppHost", "toAppModel", "toAppProvider", "toAppCatalogProvider", "toAppConfig", "wireEventSessionId"];
+pub const TS_FUNCTIONS: &[&str] = &["isPlaceholderSessionUsage", "toAppSession", "toAppWorktreeSetupRequest", "toWireWorktreeSetupRequest", "toAppSessionWorktree", "sessionWorktreeActionSegment", "toWireSessionWorktreeRetry", "toAppWorktree", "toWorktreeList", "toAppWorktreeRisk", "toWorktreeInspection", "toWorktreeLookup", "toWorkspaceGitBranches", "toDeleteSessionResult", "toGitStatusEntry", "toGitStatusBatchResult", "toPullRequestResult", "toPullRequestBatchResult", "toAppWorkspace", "toAppWorktreeManaged", "toAppWorktreeListing", "toAppCreatedWorktree", "toAppWorktreeRemovalCheck", "toAppPromptContent", "toAppWorktreeHeldPrompt", "toWireMessageContent", "toWirePromptSubmission", "toAppQueuedInput", "toWireApprovalResponse", "toAppInteractionEvent", "toWireQuestionResponse", "toSessionTask", "toAppFsEntry", "toAppSessionRatingOffer", "toWireSessionRatingReport", "toAppAgentState", "toAppGoal", "toAppGoalJudge", "toAppUpcomingGoals", "toAppCapabilityInstallProgress", "toAppCapabilityStatus", "toAppPluginSummary", "toAppPluginCapabilities", "toAppPluginInfo", "toAppPluginMarketplaceEntry", "toAppMcpAuthStatus", "toWireMcpServerLocator", "toAppMcpAuthBeginResult", "toAppEvent", "toAppHost", "toAppModel", "toAppProvider", "toAppCatalogProvider", "toAppConfig", "wireEventSessionId"];
 
 pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("isPlaceholderSessionUsage", "function"),
@@ -80,6 +80,7 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("toAppWorktreeHeldPrompt", "function"),
     ("toWireMessageContent", "function"),
     ("toWirePromptSubmission", "function"),
+    ("toAppQueuedInput", "function"),
     ("toWireApprovalResponse", "function"),
     ("toAppInteractionEvent", "function"),
     ("toWireQuestionResponse", "function"),
@@ -1032,6 +1033,7 @@ fn image_source_to_wire(source: Option<&Value>) -> WireImageSource {
     let string = |key: &str| {
         source
             .get(key)
+            .or_else(|| match key { "mediaType" => source.get("media_type"), "fileId" => source.get("file_id"), _ => None })
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string()
@@ -1039,7 +1041,7 @@ fn image_source_to_wire(source: Option<&Value>) -> WireImageSource {
     match source.get("kind").and_then(Value::as_str) {
         Some("base64") => WireImageSource::Base64 { media_type: string("mediaType"), data: string("data") },
         Some("file") => WireImageSource::File { file_id: string("fileId") },
-        Some("sessionMedia") => WireImageSource::SessionMedia { file_id: string("fileId") },
+        Some("sessionMedia" | "session_media") => WireImageSource::SessionMedia { file_id: string("fileId") },
         _ => WireImageSource::Url { url: string("url") },
     }
 }
@@ -1178,6 +1180,29 @@ pub fn to_wire_prompt_submission(input: &PromptSubmission) -> WirePromptSubmissi
             .then(|| input.goalCompletionCriterion.clone()),
         goal_control: (!input.goalControl.is_empty()).then(|| input.goalControl.clone()),
         skills: Some(skills),
+    }
+}
+
+pub fn to_app_queued_input(wire: &WireQueuedInput) -> AppQueuedInput {
+    AppQueuedInput {
+        promptId: wire.prompt_id.clone(),
+        content: wire
+            .content
+            .as_ref()
+            .map(|items| items.iter().map(to_app_prompt_content).collect())
+            .unwrap_or_default(),
+        skills: wire.skills.as_ref().map(|skills| {
+            skills
+                .iter()
+                .map(|skill| AppSkillRef {
+                    name: skill.name.clone(),
+                    path: skill.path.clone().unwrap_or_default(),
+                    args: skill.args.clone().unwrap_or_default(),
+                })
+                .collect()
+        }),
+        clientMetadata: wire.client_metadata.clone(),
+        createdAt: wire.created_at.clone(),
     }
 }
 
@@ -1481,10 +1506,15 @@ pub fn to_app_agent_state(state: &WireAgentState) -> AppAgentState {
             .as_ref()
             .map(|started_at| parse_iso_millis(started_at))
             .unwrap_or(0.0),
+        pendingCompaction: state.pending_compaction.as_ref().map(|pending| PendingCompaction {
+            promptId: pending.prompt_id.clone(),
+            instruction: pending.instruction.clone(),
+        }),
         model: state.model.clone().unwrap_or_default(),
         thinking: state.thinking.clone().unwrap_or_default(),
         permissionMode: state.permission_mode.clone().unwrap_or_default(),
         planMode: state.plan_mode,
+        planModeAvailable: state.plan_mode_available,
         specMode: state.spec_mode.unwrap_or(false),
         specGoal: match spec_goal {
             Some(spec_goal) => json!({ "phase": spec_goal.phase, "round": spec_goal.round }),
@@ -1493,8 +1523,11 @@ pub fn to_app_agent_state(state: &WireAgentState) -> AppAgentState {
         phase: spec_goal.map(|spec_goal| spec_goal.phase.clone()).unwrap_or_default(),
         round: spec_goal.map(|spec_goal| spec_goal.round).unwrap_or(0.0),
         swarmMode: state.swarm_mode,
+        swarmModeAvailable: state.swarm_mode_available,
         helloWorldMode: state.hello_world_mode.unwrap_or(false),
         towerMode: state.tower_mode,
+        towerModeAvailable: state.tower_mode_available,
+        goalModeAvailable: state.goal_mode_available,
         profileRevision: state.profile_revision.unwrap_or(0.0),
     }
 }
@@ -1791,7 +1824,32 @@ pub fn to_app_plugin_capabilities(wire: &WirePluginCapabilities) -> AppPluginCap
 }
 
 pub fn to_app_plugin_info(wire: &WirePluginInfo) -> AppPluginInfo {
+    let summary = to_app_plugin_summary(&wire.summary);
+    let capabilities = to_app_plugin_capabilities(&wire.capabilities);
     AppPluginInfo {
+        id: summary.id,
+        displayName: summary.displayName,
+        description: summary.description,
+        shortDescription: summary.shortDescription,
+        longDescription: summary.longDescription,
+        version: summary.version,
+        enabled: summary.enabled,
+        state: summary.state,
+        skillCount: summary.skillCount,
+        mcpServerCount: summary.mcpServerCount,
+        enabledMcpServerCount: summary.enabledMcpServerCount,
+        hookCount: summary.hookCount,
+        commandCount: summary.commandCount,
+        hasErrors: summary.hasErrors,
+        managed: summary.managed,
+        source: summary.source,
+        originalSource: summary.originalSource,
+        origin: summary.origin,
+        installedAt: summary.installedAt,
+        catalogId: summary.catalogId,
+        github: summary.github,
+        skills: capabilities.skills,
+        mcpServers: capabilities.mcpServers,
         root: wire.root.clone(),
         updatedAt: wire.updatedAt.clone().unwrap_or_default(),
         manifestKind: wire.manifestKind.clone().unwrap_or_default(),
@@ -2601,6 +2659,8 @@ fn wire_config_from_record(record: &Map<String, Value>) -> WireConfig {
         default_provider: opt_string("default_provider"),
         default_model: opt_string("default_model"),
         secondary_model: record.get("secondary_model").cloned(),
+        auto_review: record.get("auto_review").cloned(),
+        tools: record.get("tools").cloned(),
         models: record.get("models").cloned(),
         thinking: record.get("thinking").cloned(),
         plan_mode: opt_bool("plan_mode"),
@@ -2646,6 +2706,9 @@ fn wire_config_from_record(record: &Map<String, Value>) -> WireConfig {
                 timeout_ms: entry.get("timeout_ms").and_then(Value::as_f64),
             }
         }),
+        edge: record.get("edge").cloned(),
+        draft_review: record.get("draft_review").cloned(),
+        completion_guard: record.get("completion_guard").cloned(),
         telemetry: opt_bool("telemetry"),
         disable_feedback_survey: opt_bool("disable_feedback_survey"),
         update_channel: opt_string("update_channel"),
@@ -2707,6 +2770,11 @@ fn install_progress_json_from_record(record: &Map<String, Value>) -> Value {
 
 pub fn to_app_host(wire: &WireHost) -> AppHost {
     AppHost {
+        host: wire.definition.host.clone(),
+        identityFile: wire.definition.identity_file.clone().unwrap_or_default(),
+        remoteBin: wire.definition.remote_bin.clone().unwrap_or_default(),
+        name: wire.definition.name.clone().unwrap_or_default(),
+        enabled: wire.definition.enabled,
         id: wire.id.clone(),
         status: wire.status.clone(),
         remoteVersion: wire.remote_version.clone().unwrap_or_default(),
@@ -2720,6 +2788,13 @@ pub fn to_app_host(wire: &WireHost) -> AppHost {
 
 fn app_host_json(host: &AppHost) -> Value {
     let mut object = Map::new();
+    object.insert("host".to_string(), Value::String(host.host.clone()));
+    object.insert("identityFile".to_string(), Value::String(host.identityFile.clone()));
+    object.insert("remoteBin".to_string(), Value::String(host.remoteBin.clone()));
+    object.insert("name".to_string(), Value::String(host.name.clone()));
+    if let Some(enabled) = host.enabled {
+        object.insert("enabled".to_string(), Value::Bool(enabled));
+    }
     object.insert("id".to_string(), Value::String(host.id.clone()));
     object.insert("status".to_string(), Value::String(host.status.clone()));
     insert_optional(
@@ -2860,6 +2935,8 @@ pub fn to_app_config(wire: &WireConfig) -> AppConfig {
         defaultProvider: wire.default_provider.clone().unwrap_or_default(),
         defaultModel: wire.default_model.clone().unwrap_or_default(),
         secondaryModel: wire.secondary_model.clone().unwrap_or(Value::Null),
+        autoReview: is_plain_auto_review(wire.auto_review.as_ref()),
+        tools: wire.tools.clone().unwrap_or(Value::Null),
         models: wire.models.clone().unwrap_or(Value::Null),
         force: false,
         followMain: false,
@@ -2907,7 +2984,69 @@ pub fn to_app_config(wire: &WireConfig) -> AppConfig {
             }),
             None => Value::Null,
         },
-        completionGuard: Value::Null,
+        edge: wire
+            .edge
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(|edge| {
+                json!({
+                    "enabled": edge.get("enabled").cloned().unwrap_or(Value::Null),
+                    "mode": edge.get("mode").cloned().unwrap_or(Value::Null),
+                    "quant": edge.get("quant").cloned().unwrap_or(Value::Null),
+                    "idleUnloadMs": edge.get("idle_unload_ms").cloned().unwrap_or(Value::Null),
+                    "guardMode": edge.get("guard_mode").cloned().unwrap_or(Value::Null),
+                    "factCardDistill": edge.get("fact_card_distill").cloned().unwrap_or(Value::Null),
+                    "interferenceThreshold": edge.get("interference_threshold").cloned().unwrap_or(Value::Null),
+                    "guardian": edge.get("guardian").cloned().unwrap_or(Value::Null),
+                    "goalJudge": edge.get("goal_judge").cloned().unwrap_or(Value::Null),
+                    "visionDigest": edge.get("vision_digest").cloned().unwrap_or(Value::Null),
+                    "toolSelect": edge.get("tool_select").cloned().unwrap_or(Value::Null),
+                    "knowledgeLearner": edge.get("knowledge_learner").cloned().unwrap_or(Value::Null),
+                    "contextProjector": edge.get("context_projector").cloned().unwrap_or(Value::Null),
+                    "localRefiner": edge.get("local_refiner").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .unwrap_or(Value::Null),
+        draftReview: wire
+            .draft_review
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(|draft_review| {
+                let timeout_ms = draft_review
+                    .get("timeout_ms")
+                    .and_then(Value::as_f64)
+                    .or_else(|| draft_review.get("timeoutMs").and_then(Value::as_f64));
+                json!({ "timeoutMs": timeout_ms })
+            })
+            .unwrap_or(Value::Null),
+        completionGuard: wire
+            .completion_guard
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(|cg| {
+                json!({
+                    "enabled": cg.get("enabled").cloned().unwrap_or(Value::Null),
+                    "mode": cg.get("mode").cloned().unwrap_or(Value::Null),
+                    "activationTier": cg.get("activation_tier").cloned().unwrap_or(Value::Null),
+                    "maxStopsWithoutProgress": cg.get("max_stops_without_progress").cloned().unwrap_or(Value::Null),
+                    "maxAttemptsPerItem": cg.get("max_attempts_per_item").cloned().unwrap_or(Value::Null),
+                    "stripPrematureText": cg.get("strip_premature_text").cloned().unwrap_or(Value::Null),
+                    "proactiveCheckpoints": cg.get("proactive_checkpoints").cloned().unwrap_or(Value::Null),
+                    "proactiveEditThreshold": cg.get("proactive_edit_threshold").cloned().unwrap_or(Value::Null),
+                    "proactiveLineThreshold": cg.get("proactive_line_threshold").cloned().unwrap_or(Value::Null),
+                    "detectBlindWrite": cg.get("detect_blind_write").cloned().unwrap_or(Value::Null),
+                    "repeatActionThreshold": cg.get("repeat_action_threshold").cloned().unwrap_or(Value::Null),
+                    "rehydrateAfterCompaction": cg.get("rehydrate_after_compaction").cloned().unwrap_or(Value::Null),
+                    "injectHostVerifyResult": cg.get("inject_host_verify_result").cloned().unwrap_or(Value::Null),
+                    "refinerEnabled": cg.get("refiner_enabled").cloned().unwrap_or(Value::Null),
+                    "refinerModel": cg.get("refiner_model").cloned().unwrap_or(Value::Null),
+                    "auditLog": cg.get("audit_log").cloned().unwrap_or(Value::Null),
+                    "stateFile": cg.get("state_file").cloned().unwrap_or(Value::Null),
+                    "checks": cg.get("checks").cloned().unwrap_or(Value::Null),
+                    "providers": cg.get("providers").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .unwrap_or(Value::Null),
         enabled: false,
         mode: String::new(),
         maxStopsWithoutProgress: 0.0,
@@ -2938,12 +3077,44 @@ pub fn to_app_config(wire: &WireConfig) -> AppConfig {
     }
 }
 
+fn is_plain_auto_review(raw: Option<&Value>) -> Value {
+    let Some(record) = raw.and_then(Value::as_object) else {
+        return Value::Null;
+    };
+    let model = record.get("model").and_then(Value::as_str);
+    let effort = record.get("effort").and_then(Value::as_str);
+    let reviewer = record
+        .get("reviewer")
+        .and_then(Value::as_str)
+        .filter(|value| matches!(*value, "llm" | "edge_necessary"));
+    let timeout_ms = record
+        .get("timeoutMs")
+        .or_else(|| record.get("timeout_ms"))
+        .and_then(Value::as_f64);
+    let mut out = Map::new();
+    if let Some(model) = model {
+        out.insert("model".to_string(), Value::String(model.to_string()));
+    }
+    if let Some(effort) = effort {
+        out.insert("effort".to_string(), Value::String(effort.to_string()));
+    }
+    if let Some(reviewer) = reviewer {
+        out.insert("reviewer".to_string(), Value::String(reviewer.to_string()));
+    }
+    if let Some(timeout_ms) = timeout_ms {
+        out.insert("timeoutMs".to_string(), json!(timeout_ms));
+    }
+    Value::Object(out)
+}
+
 fn app_config_json(config: &AppConfig) -> Value {
     json!({
         "providers": config.providers,
         "defaultProvider": config.defaultProvider,
         "defaultModel": config.defaultModel,
         "secondaryModel": config.secondaryModel,
+        "autoReview": config.autoReview,
+        "tools": config.tools,
         "models": config.models,
         "thinking": config.thinking,
         "planMode": config.planMode,
@@ -2964,6 +3135,9 @@ fn app_config_json(config: &AppConfig) -> Value {
         },
         "promptOptimizer": config.promptOptimizer,
         "advisor": config.advisor,
+        "edge": config.edge,
+        "draftReview": config.draftReview,
+        "completionGuard": config.completionGuard,
         "telemetry": config.telemetry,
         "disableFeedbackSurvey": config.disableFeedbackSurvey,
         "updateChannel": config.updateChannel,
@@ -2986,6 +3160,262 @@ pub fn wire_event_session_id(wire: &WireEvent) -> String {
         .and_then(Value::as_str)
         .map(str::to_string)
         .unwrap_or_else(|| "__global__".to_string())
+}
+
+fn as_record(value: &Value) -> Option<&Map<String, Value>> {
+    value.as_object()
+}
+
+pub fn map_record_fields(input: &Value, fields: &[(&str, &str)]) -> Value {
+    Value::Object(fields.iter().filter_map(|(source, target)| {
+        input.get(*source).map(|value| ((*target).to_string(), value.clone()))
+    }).collect())
+}
+
+fn copy_named_fields(input: &Value, fields: &[&str]) -> Value {
+    Value::Object(fields.iter().filter_map(|field| input.get(*field).map(|value| ((*field).to_string(), value.clone()))).collect())
+}
+
+pub fn to_app_capability_status_value(input: &Value) -> Value {
+    let mut result = copy_named_fields(input, &["id", "pluginId", "displayName", "description", "supported", "state", "version", "steps"]);
+    result["install"] = copy_named_fields(&input["install"], &["running", "step", "percent", "error", "note", "confirmationRequired"]);
+    result
+}
+
+pub fn to_app_plugin_summary_value(input: &Value) -> Value {
+    copy_named_fields(input, &["id", "displayName", "description", "shortDescription", "longDescription", "version", "enabled", "state",
+        "skillCount", "mcpServerCount", "enabledMcpServerCount", "hookCount", "commandCount", "hasErrors", "managed", "source",
+        "originalSource", "origin", "installedAt", "catalogId", "github"])
+}
+
+pub fn to_app_plugin_capabilities_value(input: &Value) -> Value {
+    let skills: Vec<_> = input.get("skills").and_then(Value::as_array).into_iter().flatten()
+        .map(|skill| copy_named_fields(skill, &["name", "displayName", "description"])).collect();
+    let servers: Vec<_> = input.get("mcpServers").and_then(Value::as_array).into_iter().flatten()
+        .map(|server| copy_named_fields(server, &["name", "displayName", "description", "iconUrl", "runtimeName", "enabled", "transport",
+            "command", "args", "cwd", "url", "envKeys", "headerKeys"])).collect();
+    json!({ "skills": skills, "mcpServers": servers })
+}
+
+pub fn to_app_plugin_info_value(input: &Value) -> Value {
+    let mut result = to_app_plugin_summary_value(input);
+    let fields = copy_named_fields(input, &["root", "updatedAt", "manifestKind", "manifestPath", "shadowedManifestPath", "diagnostics",
+        "hooks", "agents", "author", "license", "homepage"]);
+    if let Some(fields) = fields.as_object() { result.as_object_mut().unwrap().extend(fields.clone()); }
+    if let Some(capabilities) = to_app_plugin_capabilities_value(input).as_object() { result.as_object_mut().unwrap().extend(capabilities.clone()); }
+    result
+}
+
+pub fn to_app_plugin_marketplace_entry_value(input: &Value) -> Value {
+    let mut result = copy_named_fields(input, &["id", "tier", "displayName", "description", "shortDescription", "longDescription", "cliDescription",
+        "homepage", "keywords", "version", "sha256sum", "source", "capabilityId", "installed", "updateAvailable", "iconUrl", "defaultLocale",
+        "platforms", "billing"]);
+    if let Some(locale) = input.get("locale").and_then(Value::as_object) {
+        let mut output = Map::new();
+        for (key, value) in locale {
+            if key == "default_locale" { output.insert("defaultLocale".into(), value.clone()); }
+            else if let Some(block) = value.as_object() {
+                let mut fields = Map::new();
+                for (camel, snake) in [("displayName", "display_name"), ("shortDescription", "short_description"),
+                    ("longDescription", "long_description"), ("cliDescription", "cli_description")] {
+                    if let Some(value) = block.get(camel).filter(|value| !value.is_null()).or_else(|| block.get(snake)) { fields.insert(camel.into(), value.clone()); }
+                }
+                output.insert(key.clone(), Value::Object(fields));
+            } else { output.insert(key.clone(), value.clone()); }
+        }
+        result["locale"] = Value::Object(output);
+    }
+    if let Some(distribution) = input.get("distribution") {
+        result["distribution"] = copy_named_fields(distribution, &["category", "region", "defaultInstall", "weight", "userLevel"]);
+    }
+    result
+}
+
+pub fn to_wire_mcp_server_locator_value(input: &Value) -> Result<Value, String> {
+    let required = |key: &str| input.get(key).and_then(Value::as_str).ok_or_else(|| format!("MCP locator requires {key}"));
+    match required("source")? {
+        "global" => Ok(json!({ "source": "global", "name": required("name")? })),
+        "plugin" => Ok(json!({ "source": "plugin", "pluginId": required("pluginId")?, "serverName": required("serverName")? })),
+        source => Err(format!("Unknown MCP locator source: {source}")),
+    }
+}
+
+pub fn to_app_fs_entry_value(input: &Value) -> Value {
+    map_record_fields(input, &[("path", "path"), ("name", "name"), ("kind", "kind"), ("size", "size"), ("modified_at", "modifiedAt"),
+        ("etag", "etag"), ("mime", "mime"), ("language_id", "languageId"), ("is_binary", "isBinary"), ("is_directory", "isDirectory"),
+        ("is_symlink_to", "isSymlinkTo"), ("git_status", "gitStatus"), ("child_count", "childCount")])
+}
+
+pub fn to_git_status_entry_value(input: &Value) -> Value {
+    let mut result = map_record_fields(input, &[("branch", "branch"), ("ahead", "ahead"), ("behind", "behind"), ("entries", "entries"),
+        ("additions", "additions"), ("deletions", "deletions"), ("upstream", "upstream"), ("head", "head"), ("detached", "detached"),
+        ("stats_error", "statsError"), ("pull_request_status", "pullRequestStatus"), ("pull_request_error", "pullRequestError")]);
+    result["pullRequest"] = input.get("pullRequest").cloned().unwrap_or(Value::Null);
+    result
+}
+
+pub fn app_git_status_from_value(input: &Value) -> GitStatusEntry {
+    let string = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let number = |key: &str| input.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    GitStatusEntry { branch: string("branch"), ahead: number("ahead"), behind: number("behind"),
+        entries: input.get("entries").cloned().unwrap_or(json!([])), additions: number("additions"), deletions: number("deletions"),
+        pullRequest: input.get("pullRequest").cloned().unwrap_or(Value::Null), upstream: string("upstream"), head: string("head"),
+        detached: input.get("detached").and_then(Value::as_bool).unwrap_or(false), statsError: string("statsError"),
+        pullRequestStatus: string("pullRequestStatus"), pullRequestError: string("pullRequestError") }
+}
+
+pub fn to_git_status_batch_value(input: &Value) -> Value {
+    let results: Map<String, Value> = input.get("results").and_then(Value::as_object).into_iter().flatten()
+        .map(|(root, value)| (root.clone(), to_git_status_entry_value(value))).collect();
+    json!({ "results": results, "errors": input.get("errors").filter(|value| !value.is_null()).cloned().unwrap_or(json!({})) })
+}
+
+pub fn to_app_upcoming_goals_value(input: &Value) -> Value {
+    Value::Array(input.get("goals").and_then(Value::as_array).into_iter().flatten().filter_map(|goal| {
+        let source = goal.as_object()?;
+        let mut result = json!({ "id": record_string(source, "id")?, "objective": record_string(source, "objective")?,
+            "createdAt": record_string(source, "createdAt").or_else(|| record_string(source, "created_at")).unwrap_or_default(),
+            "updatedAt": record_string(source, "updatedAt").or_else(|| record_string(source, "updated_at")).unwrap_or_default() });
+        if let Some(criterion) = record_string(source, "completionCriterion").or_else(|| record_string(source, "completion_criterion")) { result["completionCriterion"] = json!(criterion); }
+        Some(result)
+    }).collect())
+}
+
+pub fn to_app_goal_value(input: &Value) -> Value {
+    let Some(goal) = to_app_goal(input) else { return Value::Null; };
+    let mut result = json!({ "goalId": goal.goalId, "objective": goal.objective, "status": goal.status,
+        "turnsUsed": goal.turnsUsed, "tokensUsed": goal.tokensUsed, "wallClockMs": goal.wallClockMs,
+        "budget": { "tokenBudget": goal.tokenBudget, "remainingTokens": goal.remainingTokens, "turnBudget": goal.turnBudget,
+            "remainingTurns": goal.remainingTurns, "wallClockBudgetMs": goal.wallClockBudgetMs,
+            "remainingWallClockMs": goal.remainingWallClockMs, "overBudget": goal.overBudget } });
+    let source = input.as_object().unwrap();
+    for (camel, snake) in [("completionCriterion", "completion_criterion"), ("terminalReason", "terminal_reason")] {
+        if let Some(value) = record_string(source, camel).or_else(|| record_string(source, snake)) { result[camel] = json!(value); }
+    }
+    result
+}
+
+pub fn to_app_session_value(input: &Value) -> Result<Value, String> {
+    let record = input.as_object().ok_or("expected session object")?;
+    let mut result = session_json(&to_app_session(&wire_session_from_record(record)));
+    if let Some(worktree) = input.get("worktree") { result["worktree"] = to_app_session_worktree_value(worktree); }
+    Ok(result)
+}
+
+pub fn to_app_prompt_content_value(input: &Value) -> Value {
+    match input.get("type").and_then(Value::as_str) {
+        Some("text") => map_record_fields(input, &[("type", "type"), ("text", "text")]),
+        Some("file") => map_record_fields(input, &[("type", "type"), ("file_id", "fileId"), ("name", "name"), ("media_type", "mediaType"), ("size", "size")]),
+        Some("image" | "video") => {
+            let mut result = map_record_fields(input, &[("type", "type"), ("name", "name")]);
+            let source = &input["source"];
+            result["source"] = map_record_fields(source, &[("kind", "kind"), ("file_id", "fileId"), ("media_type", "mediaType"), ("data", "data"), ("url", "url")]);
+            if source.get("kind").and_then(Value::as_str) == Some("session_media") { result["source"]["kind"] = json!("sessionMedia"); }
+            result
+        }
+        _ => json!({ "type": "unknown", "raw": input }),
+    }
+}
+
+pub fn to_wire_message_content_value(input: &Value) -> Value {
+    match input.get("type").and_then(Value::as_str) {
+        Some("unknown") => input.get("raw").cloned().unwrap_or(Value::Null),
+        Some("text" | "thinking") => map_record_fields(input, &[("type", "type"), ("text", "text"), ("thinking", "thinking"), ("signature", "signature")]),
+        Some("file") => map_record_fields(input, &[("type", "type"), ("fileId", "file_id"), ("name", "name"), ("mediaType", "media_type"), ("size", "size")]),
+        Some("image" | "video") => {
+            let mut result = map_record_fields(input, &[("type", "type"), ("name", "name")]);
+            let source = &input["source"];
+            result["source"] = map_record_fields(source, &[("kind", "kind"), ("fileId", "file_id"), ("mediaType", "media_type"), ("data", "data"), ("url", "url")]);
+            if source.get("kind").and_then(Value::as_str) == Some("sessionMedia") { result["source"]["kind"] = json!("session_media"); }
+            result
+        }
+        Some("toolUse") => {
+            let mut result = map_record_fields(input, &[("toolCallId", "tool_call_id"), ("toolName", "tool_name"), ("input", "input")]);
+            result["type"] = json!("tool_use"); result
+        }
+        Some("toolResult") => {
+            let mut result = map_record_fields(input, &[("toolCallId", "tool_call_id"), ("output", "output"), ("isError", "is_error")]);
+            result["type"] = json!("tool_result"); result
+        }
+        _ => input.clone(),
+    }
+}
+
+pub fn to_wire_prompt_submission_value(input: &Value) -> Result<Value, String> {
+    let content = input.get("content").and_then(Value::as_array).ok_or("prompt submission content must be an array")?;
+    let mut result = map_record_fields(input, &[("delivery", "delivery"), ("metadata", "metadata"), ("agentId", "agent_id"),
+        ("model", "model"), ("thinking", "thinking"), ("permissionMode", "permission_mode"), ("planMode", "plan_mode"),
+        ("swarmMode", "swarm_mode"), ("goalObjective", "goal_objective"), ("goalCompletionCriterion", "goal_completion_criterion"),
+        ("goalControl", "goal_control"), ("skills", "skills")]);
+    if input.get("goalControl").and_then(Value::as_str) == Some("edit") { result.as_object_mut().unwrap().remove("goal_control"); }
+    result["content"] = Value::Array(content.iter().map(to_wire_message_content_value).collect());
+    Ok(result)
+}
+
+pub fn to_app_session_worktree_value(input: &Value) -> Value {
+    let mut result = map_record_fields(input, &[("path", "path"), ("branch", "branch"), ("base", "base"),
+        ("included_local_changes", "includedLocalChanges"), ("missing", "missing"), ("branch_missing", "branchMissing")]);
+    if let Some(setup) = input.get("setup") {
+        let mut output = map_record_fields(setup, &[("status", "status"), ("purpose", "purpose"), ("commands_ran", "commandsRan"),
+            ("started_at", "startedAt"), ("ended_at", "endedAt"), ("stopped_step", "stoppedStep")]);
+        output["request"] = map_record_fields(&setup["request"], &[("source_branch", "sourceBranch"), ("include_local_changes", "includeLocalChanges"), ("use_remote", "useRemote")]);
+        output["steps"] = Value::Array(setup.get("steps").and_then(Value::as_array).into_iter().flatten().map(|step| map_record_fields(step,
+            &[("kind", "kind"), ("state", "state"), ("ref", "ref"), ("command", "command"), ("output", "output"), ("timed_out", "timedOut")])).collect());
+        if let Some(failure) = setup.get("failure") { output["failure"] = map_record_fields(failure, &[("kind", "kind"), ("remote_ref", "remoteRef"), ("conflict_files", "conflictFiles"), ("timeout_seconds", "timeoutSeconds")]); }
+        result["setup"] = output;
+    }
+    if let Some(held) = input.get("held_prompt") {
+        let mut output = map_record_fields(held, &[("prompt_id", "promptId"), ("kind", "kind"), ("created_at", "createdAt"),
+            ("skill", "skill"), ("skills", "skills"), ("metadata", "metadata"), ("failure", "failure")]);
+        output["content"] = Value::Array(held.get("content").and_then(Value::as_array).into_iter().flatten().map(to_app_prompt_content_value).collect());
+        result["heldPrompt"] = output;
+    }
+    result
+}
+
+pub fn to_app_workspace_value(input: &Value) -> Result<Value, String> {
+    let record = input.as_object().ok_or("expected workspace object")?;
+    Ok(workspace_json(&to_app_workspace(&wire_workspace_from_record(record))))
+}
+
+pub fn to_app_host_value(input: &Value) -> Value {
+    map_record_fields(input, &[("id", "id"), ("host", "host"), ("identity_file", "identityFile"),
+        ("remote_bin", "remoteBin"), ("name", "name"), ("enabled", "enabled"), ("status", "status"),
+        ("remote_version", "remoteVersion"), ("connect_error", "connectError"), ("connect_failure", "connectFailure")])
+}
+
+pub fn to_app_model_value(input: &Value) -> Value {
+    let mut result = map_record_fields(input, &[("model", "id"), ("model", "model"),
+        ("provider", "provider"), ("display_name", "displayName"), ("max_context_size", "maxContextSize"),
+        ("capabilities", "capabilities"), ("support_efforts", "supportEfforts"), ("default_effort", "defaultEffort")]);
+    if let Some(upgrade) = input.get("upgrade") {
+        result["upgrade"] = map_record_fields(upgrade, &[("model", "model"),
+            ("migration_markdown", "migrationMarkdown"), ("retirement_at", "retirementAt")]);
+    }
+    result
+}
+
+pub fn to_app_provider_value(input: &Value) -> Value {
+    map_record_fields(input, &[("id", "id"), ("display_name", "displayName"), ("type", "type"),
+        ("base_url", "baseUrl"), ("default_model", "defaultModel"), ("api_key_env", "apiKeyEnv"),
+        ("custom_headers", "customHeaders"), ("env", "env"), ("has_api_key", "hasApiKey"),
+        ("status", "status"), ("models", "models"), ("registry", "registry")])
+}
+
+pub fn to_app_catalog_provider_value(input: &Value) -> Value {
+    let mut result = map_record_fields(input, &[("id", "id"), ("name", "name"), ("wire_type", "wireType"),
+        ("base_url", "baseUrl"), ("guessed", "guessed"), ("needs_base_url", "needsBaseUrl"),
+        ("rejected", "rejected"), ("reject_reason", "rejectReason"), ("env_key", "envKey")]);
+    result["models"] = Value::Array(input.get("models").and_then(Value::as_array).into_iter().flatten()
+        .map(|model| map_record_fields(model, &[("id", "id"), ("name", "name"),
+            ("max_context_size", "maxContextSize"), ("capabilities", "capabilities"), ("reasoning", "reasoning"),
+            ("max_output_size", "maxOutputSize"), ("support_efforts", "supportEfforts"), ("off_effort", "offEffort")])).collect());
+    result
+}
+
+pub fn to_app_config_value(input: &Value) -> Result<Value, String> {
+    let record = input.as_object().ok_or("expected config object")?;
+    Ok(app_config_json(&to_app_config(&wire_config_from_record(record))))
 }
 
 #[cfg(test)]
@@ -3018,10 +3448,27 @@ mod tests {
     #[core::prelude::v1::test]
     fn manifest_points_at_the_ts_source() {
         assert_eq!(TS_SOURCE, "packages/app-core/src/api/daemon/mappers.ts");
-        assert_eq!(TS_LINES, 1430);
-        assert_eq!(TS_FUNCTIONS.len(), 54);
+        assert_eq!(TS_LINES, 1611);
+        assert_eq!(TS_FUNCTIONS.len(), 55);
         assert!(TS_EXPORTS.iter().any(|(name, kind)| *name == "toAppEvent" && *kind == "function"));
         assert!(TS_EXPORTS.iter().any(|(name, kind)| *name == "wireEventSessionId" && *kind == "function"));
+    }
+
+    #[core::prelude::v1::test]
+    fn maps_new_json_protocol_boundaries_without_optional_defaults() {
+        let capability = to_app_capability_status_value(&json!({ "id": "native", "install": { "running": false } }));
+        assert_eq!(capability, json!({ "id": "native", "install": { "running": false } }));
+        let plugin = to_app_plugin_info_value(&json!({ "id": "p1", "skills": [{ "name": "review" }], "mcpServers": [{ "name": "tools", "enabled": true }] }));
+        assert_eq!(plugin["skills"], json!([{ "name": "review" }]));
+        assert!(plugin.get("author").is_none());
+        assert!(to_wire_mcp_server_locator_value(&json!({ "source": "plugin", "pluginId": "p1" })).is_err());
+        assert_eq!(to_wire_mcp_server_locator_value(&json!({ "source": "global", "name": "tools", "extra": true })).unwrap(), json!({ "source": "global", "name": "tools" }));
+        let goals = to_app_upcoming_goals_value(&json!({ "goals": [null, { "id": "missing" }, { "id": "g1", "objective": "ship", "created_at": "now" }] }));
+        assert_eq!(goals, json!([{ "id": "g1", "objective": "ship", "createdAt": "now", "updatedAt": "" }]));
+        let goal = to_app_goal_value(&json!({ "status": "active", "budget": { "remaining_tokens": 0, "over_budget": true } }));
+        assert_eq!(goal["budget"]["remainingTokens"], json!(0.0));
+        assert_eq!(goal["budget"]["overBudget"], json!(true));
+        assert!(goal.get("completionCriterion").is_none());
     }
 
     #[core::prelude::v1::test]
@@ -3610,5 +4057,61 @@ mod tests {
         assert_eq!(locale["en"]["shortDescription"], "Short");
         assert_eq!(locale["en"]["longDescription"], Value::Null);
         assert_eq!(locale["flag"], true);
+    }
+
+    #[core::prelude::v1::test]
+    fn maps_queued_input_agent_availability_and_new_config_sections() {
+        let queued = to_app_queued_input(&WireQueuedInput {
+            prompt_id: "p1".to_string(),
+            user_message_id: Some("m1".to_string()),
+            content: Some(vec![WireMessageContent::Text { text: "hello".to_string() }]),
+            skills: Some(vec![crate::packages::app_core::src::api::daemon::wire::WireQueuedInputSkill {
+                name: "review".to_string(),
+                path: Some("/skills/review".to_string()),
+                args: None,
+            }]),
+            client_metadata: Some(json!({ "source": "desktop" })),
+            created_at: "2026-12-28T00:00:00Z".to_string(),
+        });
+        assert_eq!(queued.promptId, "p1");
+        assert_eq!(queued.content.len(), 1);
+        assert_eq!(queued.skills.as_ref().unwrap()[0].name, "review");
+        assert_eq!(queued.skills.as_ref().unwrap()[0].path, "/skills/review");
+        assert_eq!(queued.createdAt, "2026-12-28T00:00:00Z");
+
+        let agent = to_app_agent_state(&WireAgentState {
+            status: "running".to_string(),
+            pending_compaction: Some(crate::packages::app_core::src::api::daemon::wire::WirePendingCompaction {
+                prompt_id: "p2".to_string(),
+                instruction: Some("keep tests".to_string()),
+            }),
+            plan_mode_available: true,
+            swarm_mode_available: true,
+            tower_mode_available: false,
+            goal_mode_available: true,
+            ..Default::default()
+        });
+        assert_eq!(agent.pendingCompaction.as_ref().unwrap().promptId, "p2");
+        assert_eq!(agent.pendingCompaction.as_ref().unwrap().instruction.as_deref(), Some("keep tests"));
+        assert!(agent.planModeAvailable);
+        assert!(agent.swarmModeAvailable);
+        assert!(!agent.towerModeAvailable);
+        assert!(agent.goalModeAvailable);
+
+        let config = to_app_config(&WireConfig {
+            auto_review: Some(json!({ "model": "k2", "reviewer": "edge_necessary", "timeout_ms": 1500.0 })),
+            tools: Some(json!({ "web": true })),
+            edge: Some(json!({ "enabled": true, "idle_unload_ms": 30000.0, "local_refiner": true })),
+            draft_review: Some(json!({ "timeout_ms": 5000.0 })),
+            completion_guard: Some(json!({ "enabled": true, "activation_tier": "strict", "refiner_enabled": true })),
+            ..Default::default()
+        });
+        assert_eq!(config.autoReview, json!({ "model": "k2", "reviewer": "edge_necessary", "timeoutMs": 1500.0 }));
+        assert_eq!(config.tools, json!({ "web": true }));
+        assert_eq!(config.edge["idleUnloadMs"], json!(30000.0));
+        assert_eq!(config.edge["localRefiner"], json!(true));
+        assert_eq!(config.draftReview, json!({ "timeoutMs": 5000.0 }));
+        assert_eq!(config.completionGuard["activationTier"], json!("strict"));
+        assert_eq!(config.completionGuard["refinerEnabled"], json!(true));
     }
 }

@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/cliSessionImport.t
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "noticeTitle": "New Kimi Code CLI sessions are hidden from Desktop by default",
   "noticeMessage": "Sessions created in Kimi Code CLI (including VS Code / ACP) after this update no longer appear in Desktop automatically. Your existing sessions remain visible.\nTo use Kimi Code CLI sessions in Desktop, import them from the sidebar via \"Projects - List options - Import Sessions\".",
   "noticeConfirm": "Got it",
@@ -25,7 +25,7 @@ pub fn locale_tree() -> Value {
   "importPartialFailed": "Imported {succeeded} session(s); {failed} failed",
   "importFailedToast": "Import failed. Please try again later.",
   "loadFailed": "Failed to load sessions. Please try again later."
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

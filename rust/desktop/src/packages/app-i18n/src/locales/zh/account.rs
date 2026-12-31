@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/account.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "我的",
   "subtitle": "管理当前登录账号",
   "devices": "设备",
@@ -33,7 +33,7 @@ pub fn locale_tree() -> Value {
   "membershipRevokedTitle": "已被移出企业空间",
   "membershipRevokedBody": "你已被移出该企业空间，当前账号将无法访问该空间，请重新登录。如有疑问，请联系企业管理员。",
   "membershipRevokedConfirm": "确认"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

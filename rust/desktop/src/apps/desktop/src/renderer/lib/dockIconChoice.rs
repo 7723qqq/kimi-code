@@ -27,6 +27,14 @@ pub fn can_set_dock_icon_choice(bridge: Option<&dyn DockIconBridge>) -> bool {
     bridge.is_some()
 }
 
+fn bridge(available: bool) -> bool {
+    available
+}
+
+fn push(choice: &str, bridge: Option<&dyn DockIconBridge>) -> bool {
+    push_dock_icon_choice(choice, bridge)
+}
+
 pub fn push_dock_icon_choice(choice: &str, bridge: Option<&dyn DockIconBridge>) -> bool {
     match bridge {
         Some(b) => b.set_dock_icon_choice(choice),
@@ -43,6 +51,47 @@ pub fn set_dock_icon_choice(choice: &str, bridge: Option<&dyn DockIconBridge>) -
     *state().lock().unwrap() = value.clone();
     push_dock_icon_choice(&value, bridge);
     value
+}
+
+pub struct DesktopDockIconBridge {
+    pub platform: String,
+    pub state_file: std::path::PathBuf,
+}
+
+impl Default for DesktopDockIconBridge {
+    fn default() -> Self {
+        Self {
+            platform: if cfg!(target_os = "macos") {
+                "darwin"
+            } else if cfg!(windows) {
+                "win32"
+            } else {
+                "linux"
+            }
+            .to_string(),
+            state_file: crate::apps::desktop::src::main::app::ui_state::default_ui_state_file(),
+        }
+    }
+}
+
+impl DockIconBridge for DesktopDockIconBridge {
+    fn set_dock_icon_choice(&self, choice: &str) -> bool {
+        use crate::apps::desktop::src::main::shell::dock_icon;
+        let parsed = if choice == "dark" {
+            dock_icon::DockIconChoice::Dark
+        } else if choice == "light" {
+            dock_icon::DockIconChoice::Light
+        } else {
+            return false;
+        };
+        dock_icon::set_dock_icon_choice(parsed, &self.platform, |saved| {
+            crate::apps::desktop::src::main::app::ui_state::save_dock_icon_choice(
+                saved.as_str(),
+                &self.state_file,
+            );
+        });
+        true
+    }
 }
 
 #[cfg(test)]

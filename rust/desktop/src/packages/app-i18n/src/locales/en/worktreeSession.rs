@@ -7,14 +7,14 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/worktreeSession.ts
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "mainDirectory": "Main Directory",
   "createdFrom": "Created from {ref}",
   "remoteBase": "Created from the latest remote code",
   "worktreeMissing": "Worktree directory does not exist",
   "directoryMissing": "Directory does not exist",
   "notPushed": "Not pushed",
-  "detachedHead": "HEAD {'@'} {sha}",
+  "detachedHead": "HEAD @ {sha}",
   "detachedTooltip": "You are not on a branch. New commits may be lost.",
   "loadFailed": "Failed to load information.",
   "statsErrorTitle": "Unable to Count Changes",
@@ -39,7 +39,7 @@ pub fn locale_tree() -> Value {
     "draft": "Draft",
     "unknown": "Unknown"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -51,7 +51,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("worktreeMissing", "Worktree directory does not exist"),
         ("directoryMissing", "Directory does not exist"),
         ("notPushed", "Not pushed"),
-        ("detachedHead", "HEAD {'@'} {sha}"),
+        ("detachedHead", "HEAD @ {sha}"),
         ("detachedTooltip", "You are not on a branch. New commits may be lost."),
         ("loadFailed", "Failed to load information."),
         ("statsErrorTitle", "Unable to Count Changes"),

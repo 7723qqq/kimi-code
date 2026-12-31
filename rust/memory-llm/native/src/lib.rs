@@ -111,6 +111,9 @@ enum Request {
         draft_model: String,
         tokenizer: String,
         context_size: Option<u32>,
+        merge_lora: Option<String>,
+        merge_lora_scale: Option<f32>,
+        imp_path: Option<String>,
     },
     SparkStop,
     SparkClearCache,
@@ -539,6 +542,9 @@ impl EdgeRequest {
                 draft_model,
                 tokenizer,
                 context_size,
+                merge_lora,
+                merge_lora_scale,
+                imp_path,
             } => {
                 let gpu = self
                     .gpu
@@ -552,17 +558,43 @@ impl EdgeRequest {
                 drop(gpu);
                 if spark.is_none() {
                     let ctx_sz = context_size.unwrap_or(32768) as usize;
-                    *spark = Some(SparkEngine::load(
-                        Path::new(&model),
-                        Path::new(&draft_model),
-                        Path::new(&tokenizer),
-                        ctx_sz,
-                    )?);
+                    let model_path = Path::new(&model);
+                    let engine = if model_path.is_dir() {
+                        let lora_buf = merge_lora
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| (std::path::PathBuf::from(s.trim()), merge_lora_scale.unwrap_or(1.0)));
+                        let imp_buf = imp_path
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| std::path::PathBuf::from(s.trim()));
+                        SparkEngine::load_nvfp4(
+                            model_path,
+                            Path::new(&draft_model),
+                            Path::new(&tokenizer),
+                            ctx_sz,
+                            lora_buf.as_ref().map(|(p, sc)| (p.as_path(), *sc)),
+                            imp_buf.as_deref(),
+                        )?
+                    } else {
+                        SparkEngine::load(
+                            model_path,
+                            Path::new(&draft_model),
+                            Path::new(&tokenizer),
+                            ctx_sz,
+                        )?
+                    };
+                    *spark = Some(engine);
                 }
                 let s = spark.as_ref().ok_or("spark-cuda failed to initialize")?;
                 json!({
                     "pid": std::process::id(),
-                    "spark": { "running": true, "maxCtx": s.max_ctx, "calls": s.calls }
+                    "spark": {
+                        "running": true,
+                        "maxCtx": s.max_ctx,
+                        "calls": s.calls,
+                        "quant": if s.tgt.nv.is_some() { "nvfp4" } else { "gguf" }
+                    }
                 })
             }
             Request::SparkStop => {

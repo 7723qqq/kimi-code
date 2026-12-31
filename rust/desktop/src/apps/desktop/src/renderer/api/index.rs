@@ -9,3 +9,12 @@ use crate::prelude::*;
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/api/index.ts";
 
 pub use super::bootstrap::{api, get_kimi_web_api as getKimiWebApi};
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::bootstrap::{api, get_kimi_web_api as getKimiWebApi}"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

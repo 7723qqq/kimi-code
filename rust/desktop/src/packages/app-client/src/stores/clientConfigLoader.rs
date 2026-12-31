@@ -14,7 +14,7 @@ struct RefreshFlight {
     background: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientConfigLoader<T> {
     value: Option<T>,
     load_state: ConfigLoadState,
@@ -46,6 +46,13 @@ impl<T> ClientConfigLoader<T> {
 
     pub fn load_state(&self) -> ConfigLoadState {
         self.load_state
+    }
+
+    pub fn accept_value(&mut self, value: Option<T>) {
+        self.value = value;
+        self.load_state = ConfigLoadState::Settled;
+        self.latest_request = None;
+        self.refresh_flight = None;
     }
 
     pub fn start_refresh(
@@ -92,6 +99,28 @@ impl<T> ClientConfigLoader<T> {
 
     pub fn needs_load(&self) -> bool {
         self.value.is_none() && self.load_state != ConfigLoadState::Settled
+    }
+
+    pub fn refresh(
+        &mut self,
+        name: &str,
+        parse: impl FnOnce(&serde_json::Value) -> T,
+        signal: Option<u64>,
+        background: bool,
+        signal_aborted: bool,
+    ) -> Result<(), String> {
+        let Some(request_id) = self.start_refresh(signal, background, signal_aborted) else { return Ok(()); };
+        let result = if signal_aborted {
+            Err("client config request aborted".to_string())
+        } else {
+            crate::packages::app_client::src::client::deps::get_kimi_web_api().and_then(|api| {
+                api.call("getClientConfig", &serde_json::json!([name, { "background": background }]))
+            }).map(|raw| if raw.is_null() { None } else { Some(parse(&raw)) })
+        };
+        match result {
+            Ok(value) => { self.complete(request_id, Ok(value)); Ok(()) }
+            Err(error) => { self.complete(request_id, Err(())); Err(error) }
+        }
     }
 
     pub fn reset(&mut self) {
@@ -143,4 +172,13 @@ mod tests {
         assert_eq!(loader.load_state(), ConfigLoadState::Idle);
         assert!(loader.needs_load());
     }
+}
+
+
+pub fn create_client_config_loader<T>() -> ClientConfigLoader<T> {
+    ClientConfigLoader::new()
+}
+
+pub fn createClientConfigLoader<T>() -> ClientConfigLoader<T> {
+    create_client_config_loader()
 }

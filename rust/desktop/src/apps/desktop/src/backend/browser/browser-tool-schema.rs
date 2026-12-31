@@ -8,7 +8,7 @@
 
 use serde_json::{json, Map, Value};
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-tool-schema.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/browser-tool-schema.ts";
 pub const TS_LINES: usize = 217;
 
 pub const TS_FUNCTIONS: &[&str] = &["merge", "flatten"];

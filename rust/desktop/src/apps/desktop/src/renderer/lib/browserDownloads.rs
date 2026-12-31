@@ -30,6 +30,9 @@ pub struct BrowserDownloadItem {
     pub file_missing: Option<bool>,
     pub active: Option<bool>,
     pub resumable: Option<bool>,
+    pub pausable: Option<bool>,
+    pub retryable: Option<bool>,
+    pub retry_mode: Option<String>,
     pub speed: Option<f64>,
 }
 
@@ -38,7 +41,7 @@ pub fn is_paused_download(entry: &BrowserDownloadItem) -> bool {
 }
 
 pub fn can_pause_download(entry: &BrowserDownloadItem) -> bool {
-    entry.active == Some(true) && entry.state == "progressing" && entry.resumable != Some(true)
+    entry.active == Some(true) && entry.state == "progressing" && entry.resumable != Some(true) && entry.pausable != Some(false)
 }
 
 pub fn can_resume_download(entry: &BrowserDownloadItem) -> bool {
@@ -69,8 +72,8 @@ pub fn can_copy_download_link(entry: &BrowserDownloadItem) -> bool {
 pub fn can_retry_download(entry: &BrowserDownloadItem) -> bool {
     entry.state == "interrupted"
         && entry.active != Some(true)
-        && can_copy_download_link(entry)
-        && is_web_url(&entry.url)
+        && entry.retryable != Some(false)
+        && (entry.retry_mode.as_deref() == Some("resume") || can_copy_download_link(entry) && is_web_url(&entry.url))
 }
 
 pub fn can_open_download(entry: &BrowserDownloadItem) -> bool {
@@ -400,6 +403,340 @@ impl BrowserDownloadsWatch {
     }
 }
 
+pub trait BrowserDownloadsBridge: Send {
+    fn browser_watch_downloads(&mut self, watch: bool);
+    fn browser_get_downloads(&mut self) -> Result<Vec<BrowserDownloadItem>, String>;
+    fn on_browser_downloads(
+        &mut self,
+        callback: Box<dyn Fn(Vec<BrowserDownloadItem>) + Send>,
+    ) -> Box<dyn Fn() + Send>;
+}
+
+pub struct DesktopBrowserDownloadsBridge {
+    items: std::sync::Arc<std::sync::Mutex<Vec<BrowserDownloadItem>>>,
+    listeners: std::sync::Arc<std::sync::Mutex<Vec<(u64, Box<dyn Fn(Vec<BrowserDownloadItem>) + Send>)>>>,
+    next_id: std::sync::atomic::AtomicU64,
+    pub watching: bool,
+}
+
+impl Default for DesktopBrowserDownloadsBridge {
+    fn default() -> Self {
+        Self {
+            items: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            listeners: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            next_id: std::sync::atomic::AtomicU64::new(1),
+            watching: false,
+        }
+    }
+}
+
+impl DesktopBrowserDownloadsBridge {
+    pub fn set_items(&self, next: Vec<BrowserDownloadItem>) {
+        if let Ok(mut items) = self.items.lock() {
+            *items = next.clone();
+        }
+        if let Ok(list) = self.listeners.lock() {
+            for (_, cb) in list.iter() {
+                cb(next.clone());
+            }
+        }
+    }
+}
+
+impl BrowserDownloadsBridge for DesktopBrowserDownloadsBridge {
+    fn browser_watch_downloads(&mut self, watch: bool) {
+        self.watching = watch;
+    }
+
+    fn browser_get_downloads(&mut self) -> Result<Vec<BrowserDownloadItem>, String> {
+        Ok(self.items.lock().map(|g| g.clone()).unwrap_or_default())
+    }
+
+    fn on_browser_downloads(
+        &mut self,
+        callback: Box<dyn Fn(Vec<BrowserDownloadItem>) + Send>,
+    ) -> Box<dyn Fn() + Send> {
+        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut list) = self.listeners.lock() {
+            list.push((id, callback));
+        }
+        let listeners = self.listeners.clone();
+        Box::new(move || {
+            if let Ok(mut list) = listeners.lock() {
+                list.retain(|(existing, _)| *existing != id);
+            }
+        })
+    }
+}
+
+fn bridge_slot() -> &'static std::sync::Mutex<Option<Box<dyn BrowserDownloadsBridge + Send>>> {
+    static BRIDGE: std::sync::OnceLock<std::sync::Mutex<Option<Box<dyn BrowserDownloadsBridge + Send>>>> =
+        std::sync::OnceLock::new();
+    BRIDGE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub fn set_browser_downloads_bridge(bridge: Option<Box<dyn BrowserDownloadsBridge + Send>>) {
+    *bridge_slot().lock().unwrap() = bridge;
+}
+
+fn watch_owners() -> &'static std::sync::Mutex<BTreeSet<u64>> {
+    static OWNERS: std::sync::OnceLock<std::sync::Mutex<BTreeSet<u64>>> = std::sync::OnceLock::new();
+    OWNERS.get_or_init(|| std::sync::Mutex::new(BTreeSet::new()))
+}
+
+pub fn browser_downloads_watch_active() -> bool {
+    !watch_owners().lock().unwrap().is_empty()
+}
+
+pub fn set_browser_downloads_watch(owner: u64, watch: bool) -> bool {
+    {
+        let mut owners = watch_owners().lock().unwrap();
+        if watch {
+            owners.insert(owner);
+        } else {
+            owners.remove(&owner);
+        }
+    }
+    let active = browser_downloads_watch_active();
+    if let Some(bridge) = bridge_slot().lock().unwrap().as_mut() {
+        bridge.browser_watch_downloads(active);
+    }
+    active
+}
+
+fn downloads_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0)
+}
+
+#[derive(Default)]
+pub struct SharedDownloads {
+    pub items: Vec<BrowserDownloadItem>,
+    pub ended_at: HashMap<String, f64>,
+    pub seen_at: f64,
+    pub now: f64,
+    pub completion: u64,
+    pub users: i64,
+    pub owner: u64,
+    pub revision: u64,
+    pub off: Option<Box<dyn Fn() + Send>>,
+    pub timer_due: Option<f64>,
+}
+
+impl SharedDownloads {
+    pub fn new(now: f64) -> Self {
+        Self { seen_at: now, now, ..Default::default() }
+    }
+
+    pub fn adopt(&mut self, next: Vec<BrowserDownloadItem>, now: f64) {
+        let finished = finished_browser_downloads(&self.items, &next);
+        let known: BTreeSet<String> = next.iter().map(|entry| entry.id.clone()).collect();
+        let mut ended_at: HashMap<String, f64> = self
+            .ended_at
+            .iter()
+            .filter(|(id, _)| known.contains(*id))
+            .map(|(id, at)| (id.clone(), *at))
+            .collect();
+        for entry in &finished {
+            ended_at.insert(entry.id.clone(), now);
+        }
+        let previous: BTreeSet<String> = self.items.iter().map(|entry| entry.id.clone()).collect();
+        for entry in started_browser_downloads(&self.items, &next) {
+            if previous.contains(&entry.id) {
+                ended_at.insert(entry.id.clone(), now);
+            } else {
+                ended_at.remove(&entry.id);
+            }
+        }
+        self.ended_at = ended_at;
+        self.items = next;
+        if finished.iter().any(|entry| entry.state == "completed") {
+            self.completion += 1;
+        }
+        self.schedule_expiry(now);
+    }
+
+    pub fn schedule_expiry(&mut self, now: f64) {
+        self.now = now;
+        let next = next_browser_download_expiry(&self.items, &self.ended_at, now, None);
+        self.timer_due = next.map(|next| now + 1_000.0_f64.max(next - now + 50.0));
+    }
+
+    pub fn recent(&self) -> Vec<BrowserDownloadItem> {
+        recent_browser_downloads(&self.items, &self.ended_at, self.now, None)
+    }
+
+    pub fn progress(&self) -> BrowserDownloadAggregate {
+        aggregate_browser_download_progress(&self.items)
+    }
+
+    pub fn unseen(&self) -> bool {
+        has_unseen_browser_downloads(&self.recent(), &self.ended_at, self.seen_at)
+    }
+
+    pub fn visible(&self) -> bool {
+        !self.recent().is_empty()
+    }
+
+    pub fn mark_seen(&mut self, now: f64) {
+        self.seen_at = now;
+    }
+
+    pub fn refresh_done(&mut self, revision: u64, next: Option<Vec<BrowserDownloadItem>>, now: f64) -> bool {
+        if self.revision == revision {
+            if let Some(next) = next {
+                self.adopt(next, now);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn shared_slot() -> &'static std::sync::Mutex<Option<std::sync::Arc<std::sync::Mutex<SharedDownloads>>>> {
+    static SHARED: std::sync::OnceLock<std::sync::Mutex<Option<std::sync::Arc<std::sync::Mutex<SharedDownloads>>>>> =
+        std::sync::OnceLock::new();
+    SHARED.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn shared_state() -> Option<std::sync::Arc<std::sync::Mutex<SharedDownloads>>> {
+    shared_slot().lock().unwrap().clone()
+}
+
+static NEXT_DOWNLOADS_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub struct BrowserDownloadsLease {
+    owner: u64,
+    released: bool,
+}
+
+impl BrowserDownloadsLease {
+    pub fn items(&self) -> Vec<BrowserDownloadItem> {
+        shared_state().map(|s| s.lock().unwrap().items.clone()).unwrap_or_default()
+    }
+
+    pub fn recent(&self) -> Vec<BrowserDownloadItem> {
+        shared_state().map(|s| s.lock().unwrap().recent()).unwrap_or_default()
+    }
+
+    pub fn progress(&self) -> BrowserDownloadAggregate {
+        shared_state()
+            .map(|s| s.lock().unwrap().progress())
+            .unwrap_or(BrowserDownloadAggregate { active: false, value: None })
+    }
+
+    pub fn unseen(&self) -> bool {
+        shared_state().map(|s| s.lock().unwrap().unseen()).unwrap_or(false)
+    }
+
+    pub fn visible(&self) -> bool {
+        shared_state().map(|s| s.lock().unwrap().visible()).unwrap_or(false)
+    }
+
+    pub fn completion(&self) -> u64 {
+        shared_state().map(|s| s.lock().unwrap().completion).unwrap_or(0)
+    }
+
+    pub fn mark_seen(&self) {
+        if let Some(state) = shared_state() {
+            let mut guard = state.lock().unwrap();
+            guard.mark_seen(downloads_now());
+        }
+    }
+
+    pub fn refresh(&self) -> bool {
+        let Some(state) = shared_state() else { return false; };
+        let revision = state.lock().unwrap().revision;
+        let next = {
+            let mut guard = bridge_slot().lock().unwrap();
+            guard.as_mut().and_then(|bridge| bridge.browser_get_downloads().ok())
+        };
+        let changed = {
+            let mut guard = state.lock().unwrap();
+            guard.refresh_done(revision, next, downloads_now())
+        };
+        changed
+    }
+
+    pub fn release(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        let mut slot = shared_slot().lock().unwrap();
+        let Some(state) = slot.clone() else { return; };
+        let teardown = {
+            let mut shared = state.lock().unwrap();
+            shared.users -= 1;
+            if shared.users > 0 {
+                return;
+            }
+            let off = shared.off.take();
+            let owner = shared.owner;
+            shared.timer_due = None;
+            Some((off, owner))
+        };
+        if let Some((off, owner)) = teardown {
+            *slot = None;
+            drop(slot);
+            if let Some(off) = off {
+                off();
+            }
+            set_browser_downloads_watch(owner, false);
+        }
+    }
+}
+
+impl Drop for BrowserDownloadsLease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+pub fn use_browser_downloads() -> BrowserDownloadsLease {
+    let (state, created) = {
+        let mut slot = shared_slot().lock().unwrap();
+        match slot.clone() {
+            Some(state) => (state, false),
+            None => {
+                let owner = NEXT_DOWNLOADS_OWNER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut shared = SharedDownloads::new(downloads_now());
+                shared.owner = owner;
+                shared.users = 1;
+                let state = std::sync::Arc::new(std::sync::Mutex::new(shared));
+                *slot = Some(state.clone());
+                (state, true)
+            }
+        }
+    };
+    if created {
+        let owner = state.lock().unwrap().owner;
+        let mut registered = false;
+        {
+            let mut guard = bridge_slot().lock().unwrap();
+            if let Some(bridge) = guard.as_mut() {
+                let callback_state = state.clone();
+                let off = bridge.on_browser_downloads(Box::new(move |next| {
+                    let mut shared = callback_state.lock().unwrap();
+                    shared.revision += 1;
+                    shared.adopt(next, downloads_now());
+                }));
+                state.lock().unwrap().off = Some(off);
+                registered = true;
+            }
+        }
+        if registered {
+            set_browser_downloads_watch(owner, true);
+        }
+    } else {
+        state.lock().unwrap().users += 1;
+    }
+    let owner = state.lock().unwrap().owner;
+    BrowserDownloadsLease { owner, released: false }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -421,6 +758,9 @@ mod tests {
             file_missing: None,
             active: None,
             resumable: None,
+            pausable: None,
+            retryable: None,
+            retry_mode: None,
             speed: Some(100.0),
         }
     }
@@ -510,5 +850,157 @@ mod tests {
         assert!(watch.set(1, true));
         assert_eq!(watch.watcher_count(), 1);
         assert!(!watch.set(1, false));
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn entry(id: &str, state: &str) -> BrowserDownloadItem {
+        BrowserDownloadItem {
+            id: id.to_string(),
+            url: "https://example.com/file.zip".to_string(),
+            url_truncated: None,
+            filename: "file.zip".to_string(),
+            save_path: Some("/tmp/file.zip".to_string()),
+            path_truncated: None,
+            state: state.to_string(),
+            started_at: 1000.0,
+            ended_at: None,
+            received_bytes: 500.0,
+            total_bytes: 1000.0,
+            file_missing: None,
+            active: None,
+            resumable: None,
+            pausable: None,
+            retryable: None,
+            retry_mode: None,
+            speed: Some(100.0),
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn shared_store_adopts_tracks_completion_and_expiry() {
+        let now = 1_000_000.0;
+        let mut shared = SharedDownloads::new(now);
+        shared.mark_seen(now - 10.0);
+        assert!(!shared.visible());
+        let mut running = entry("a", "progressing");
+        running.started_at = now;
+        shared.adopt(vec![running.clone()], now);
+        assert!(shared.visible());
+        assert!(shared.progress().active);
+        assert!(shared.unseen());
+        shared.mark_seen(now + 10.0);
+        assert!(!shared.unseen());
+        let completed = entry("a", "completed");
+        shared.adopt(vec![completed], now + 100.0);
+        assert_eq!(shared.completion, 1);
+        assert_eq!(shared.ended_at.get("a"), Some(&(now + 100.0)));
+        let due = shared.timer_due.unwrap();
+        assert_eq!(due, now + 100.0 + BROWSER_DOWNLOAD_RETENTION_MS + 50.0);
+        shared.schedule_expiry(now + 100.0 + BROWSER_DOWNLOAD_RETENTION_MS + 1.0);
+        assert!(!shared.visible());
+        assert!(shared.timer_due.is_none());
+
+        let mut shared2 = SharedDownloads::new(now);
+        let mut active = entry("b", "progressing");
+        active.active = Some(true);
+        shared2.adopt(vec![active], now);
+        shared2.adopt(vec![entry("b", "progressing")], now + 5.0);
+        assert!(!shared2.ended_at.contains_key("b"));
+        assert!(shared2.timer_due.is_none());
+        let revision = shared2.revision;
+        assert!(shared2.refresh_done(revision, Some(vec![entry("b", "completed")]), now + 10.0));
+        assert_eq!(shared2.completion, 1);
+        assert!(!shared2.refresh_done(revision + 1, Some(vec![]), now + 10.0));
+        assert!(!shared2.refresh_done(shared2.revision, None, now + 10.0));
+    }
+
+    struct MockBridge {
+        items: Arc<Mutex<Vec<BrowserDownloadItem>>>,
+        watch_calls: Arc<Mutex<Vec<bool>>>,
+        get_calls: Arc<AtomicU64>,
+        callback: Arc<Mutex<Option<Box<dyn Fn(Vec<BrowserDownloadItem>) + Send>>>>,
+        off_called: Arc<AtomicBool>,
+    }
+
+    impl BrowserDownloadsBridge for MockBridge {
+        fn browser_watch_downloads(&mut self, watch: bool) {
+            self.watch_calls.lock().unwrap().push(watch);
+        }
+        fn browser_get_downloads(&mut self) -> Result<Vec<BrowserDownloadItem>, String> {
+            self.get_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.items.lock().unwrap().clone())
+        }
+        fn on_browser_downloads(
+            &mut self,
+            callback: Box<dyn Fn(Vec<BrowserDownloadItem>) + Send>,
+        ) -> Box<dyn Fn() + Send> {
+            *self.callback.lock().unwrap() = Some(callback);
+            let off = self.off_called.clone();
+            Box::new(move || {
+                off.store(true, Ordering::SeqCst);
+            })
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn lease_shares_state_watches_and_releases() {
+        let _serial = SERIAL.lock().unwrap();
+        let items = Arc::new(Mutex::new(Vec::new()));
+        let watch_calls = Arc::new(Mutex::new(Vec::new()));
+        let get_calls = Arc::new(AtomicU64::new(0));
+        let callback: Arc<Mutex<Option<Box<dyn Fn(Vec<BrowserDownloadItem>) + Send>>>> =
+            Arc::new(Mutex::new(None));
+        let off_called = Arc::new(AtomicBool::new(false));
+        set_browser_downloads_bridge(Some(Box::new(MockBridge {
+            items: items.clone(),
+            watch_calls: watch_calls.clone(),
+            get_calls: get_calls.clone(),
+            callback: callback.clone(),
+            off_called: off_called.clone(),
+        })));
+
+        let first = use_browser_downloads();
+        assert!(browser_downloads_watch_active());
+        assert_eq!(*watch_calls.lock().unwrap(), vec![true]);
+        let second = use_browser_downloads();
+        assert_eq!(*watch_calls.lock().unwrap(), vec![true]);
+
+        let mut live = entry("a", "progressing");
+        live.started_at = super::downloads_now() - 1_000.0;
+        items.lock().unwrap().push(live.clone());
+        shared_state().unwrap().lock().unwrap().seen_at = 0.0;
+        callback.lock().unwrap().as_ref().unwrap()(vec![live]);
+        assert_eq!(first.items().len(), 1);
+        assert!(first.visible());
+        assert!(first.unseen());
+        first.mark_seen();
+        assert!(!second.unseen());
+        assert!(first.refresh());
+        assert_eq!(get_calls.load(Ordering::SeqCst), 1);
+
+        drop(first);
+        assert!(browser_downloads_watch_active());
+        drop(second);
+        assert!(!browser_downloads_watch_active());
+        assert!(off_called.load(Ordering::SeqCst));
+        assert_eq!(*watch_calls.lock().unwrap(), vec![true, false]);
+        set_browser_downloads_bridge(None);
+    }
+
+    #[core::prelude::v1::test]
+    fn watch_without_bridge_still_tracks_owners() {
+        let _serial = SERIAL.lock().unwrap();
+        set_browser_downloads_bridge(None);
+        assert!(!set_browser_downloads_watch(99, false));
+        assert!(set_browser_downloads_watch(99, true));
+        assert!(!set_browser_downloads_watch(99, false));
     }
 }

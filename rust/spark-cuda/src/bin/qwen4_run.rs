@@ -32,10 +32,23 @@ fn run() -> Result<(), String> {
     let top_k: usize = arg_value(&args, "--top-k").and_then(|s| s.parse().ok()).unwrap_or(20);
     let top_p: f32 = arg_value(&args, "--top-p").and_then(|s| s.parse().ok()).unwrap_or(0.95);
     let raw_ids: Option<String> = arg_value(&args, "--ids");
+    let use_chat = args.iter().any(|a| a == "--chat");
+    let use_think = args.iter().any(|a| a == "--think");
+    let prewarm_ram = args.iter().any(|a| a == "--prewarm-ram");
+    let show_stats = args.iter().any(|a| a == "--stats");
+    let use_seq_prefill = args.iter().any(|a| a == "--seq-prefill");
     let add_special = !args.iter().any(|a| a == "--no-special");
 
     let tok_path = model_dir.join("tokenizer-compat").join("tokenizer.json");
     let tokenizer = Tokenizer::from_file(&tok_path).map_err(|e| format!("load tokenizer: {e}"))?;
+
+    let formatted_prompt = if use_think {
+        format!("<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n<think>\n")
+    } else if use_chat {
+        format!("<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n\n")
+    } else {
+        prompt
+    };
 
     let ids: Vec<i32> = if let Some(s) = raw_ids {
         s.split(',')
@@ -43,12 +56,12 @@ fn run() -> Result<(), String> {
             .collect()
     } else if args.iter().any(|a| a == "--add-bos") {
         let mut v = vec![248044];
-        let enc = tokenizer.encode(prompt.as_str(), false).map_err(|e| format!("encode: {e}"))?;
+        let enc = tokenizer.encode(formatted_prompt.as_str(), false).map_err(|e| format!("encode: {e}"))?;
         v.extend(enc.get_ids().iter().map(|&x| x as i32));
         v
     } else {
         let enc = tokenizer
-            .encode(prompt.as_str(), add_special)
+            .encode(formatted_prompt.as_str(), if use_chat || use_think { false } else { add_special })
             .map_err(|e| format!("encode: {e}"))?;
         enc.get_ids().iter().map(|&x| x as i32).collect()
     };
@@ -57,18 +70,39 @@ fn run() -> Result<(), String> {
     let spec_k: usize = arg_value(&args, "--spec-k").and_then(|s| s.parse().ok()).unwrap_or(0);
     let t0 = Instant::now();
     let engine = Qwen4Engine::load_spec(&model_dir, max_ctx, spec_k > 0 && temperature <= 0.0)?;
-    eprintln!("loaded engine in {:.2}s", t0.elapsed().as_secs_f32());
+    let st0 = engine.stats();
+    eprintln!(
+        "loaded engine in {:.2}s (vram_slots={} ram_cap={} [{:.2} GiB])",
+        t0.elapsed().as_secs_f32(),
+        st0.vram_slots,
+        st0.ram_slots_cap,
+        (st0.ram_slots_cap as f64 * 1_769_472.0) / (1024.0 * 1024.0 * 1024.0)
+    );
+    if prewarm_ram {
+        let (n_warm, secs) = engine.prewarm_ram_experts()?;
+        eprintln!(
+            "prewarmed {} experts into RAM in {:.2}s ({:.2} GB/s)",
+            n_warm,
+            secs,
+            (n_warm as f64 * 1_769_472.0 / 1e9) / secs.max(1e-6) as f64
+        );
+    }
     engine.reset()?;
 
     let t1 = Instant::now();
-    for (i, &id) in ids.iter().enumerate() {
-        engine.forward_step_opts(id, i + 1 == ids.len())?;
+    if use_seq_prefill {
+        for (i, &id) in ids.iter().enumerate() {
+            engine.forward_step_opts(id, i + 1 == ids.len())?;
+        }
+    } else {
+        engine.prefill_tokens(&ids)?;
     }
     eprintln!(
-        "prefill {} tokens in {:.2}s ({:.2} tok/s)",
+        "prefill {} tokens in {:.2}s ({:.2} tok/s) [{}]",
         ids.len(),
         t1.elapsed().as_secs_f32(),
-        ids.len() as f32 / t1.elapsed().as_secs_f32()
+        ids.len() as f32 / t1.elapsed().as_secs_f32(),
+        if use_seq_prefill { "seq" } else { "batch" }
     );
 
     let use_spec = spec_k > 0 && temperature <= 0.0 && engine.has_mtp();
@@ -139,6 +173,25 @@ fn run() -> Result<(), String> {
     }
     }
     eprintln!("gen_tokens={} gen_time={:.3}s tok/s={:.1}", generated.len(), t_gen.elapsed().as_secs_f32(), generated.len() as f32 / t_gen.elapsed().as_secs_f32());
+    if show_stats {
+        let st = engine.stats();
+        let total = (st.vram_hits + st.vram_misses).max(1) as f64;
+        eprintln!(
+            "stats: vram_slots={} hit={}/{} ({:.1}%) ram_used={}/{} ram_hits={} disk_reads={} ram_copy={:.1}ms io={:.1}ms htod={:.1}ms miss_events={}",
+            st.vram_slots,
+            st.vram_hits,
+            st.vram_hits + st.vram_misses,
+            100.0 * st.vram_hits as f64 / total,
+            st.ram_slots_used,
+            st.ram_slots_cap,
+            st.ram_hits,
+            st.disk_reads,
+            st.ram_copy_ms,
+            st.io_ms,
+            st.htod_ms,
+            st.miss_events,
+        );
+    }
     println!();
     eprintln!("generated tokens: {:?}", generated);
     Ok(())

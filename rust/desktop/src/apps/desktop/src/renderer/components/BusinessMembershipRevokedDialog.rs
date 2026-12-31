@@ -77,10 +77,10 @@ impl Desktop {
             div()
                 .mx(px(16.))
                 .mt(px(8.))
-                .rounded(px(10.))
-                .border(px(0.5))
+                .rounded(px(18.))
+                .border(px(1.))
                 .border_color(th.danger)
-                .bg(th.raised)
+                .bg(th.bg)
                 .shadow_sm()
                 .px(px(16.))
                 .py(px(12.))
@@ -88,4 +88,14 @@ impl Desktop {
                 .into_any_element(),
         )
     }
+}
+
+fn on_confirm(acknowledging: &mut bool, acknowledge: &mut dyn FnMut() -> bool) -> bool {
+    if *acknowledging {
+        return false;
+    }
+    *acknowledging = true;
+    let cleared = acknowledge();
+    *acknowledging = false;
+    cleared
 }

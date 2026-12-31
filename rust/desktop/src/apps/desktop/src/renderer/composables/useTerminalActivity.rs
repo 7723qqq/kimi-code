@@ -15,6 +15,20 @@ pub trait NativeTerminalStore {
     fn inspect(&mut self, ids: &[String]) -> bool;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopNativeTerminalStore {
+    pub tabs: Vec<TerminalTab>,
+    pub last_inspected: Vec<String>,
+}
+
+impl NativeTerminalStore for DesktopNativeTerminalStore {
+    fn all_tabs(&self) -> Vec<TerminalTab> { self.tabs.clone() }
+    fn inspect(&mut self, ids: &[String]) -> bool {
+        self.last_inspected = ids.to_vec();
+        !ids.is_empty()
+    }
+}
+
 pub trait TimerScheduler {
     fn set_timeout(&mut self, delay_ms: u64) -> u64;
     fn clear_timeout(&mut self, handle: u64);

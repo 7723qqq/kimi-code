@@ -70,6 +70,23 @@ pub fn is_empty_composer_doc(child_count: usize, first_child_content_size: usize
     child_count == 1 && first_child_content_size == 0
 }
 
+pub fn build_composer_placeholder_overlay(
+    anchor: ComposerPlaceholderRect,
+    host: ComposerPlaceholderRect,
+    scroll: ComposerPlaceholderRect,
+    client_width: f64,
+    text: &str,
+) -> (ComposerPlaceholderLayout, String) {
+    (
+        composer_placeholder_layout(anchor, host, scroll, client_width),
+        text.to_string(),
+    )
+}
+
+pub fn set_composer_placeholder_overlay_text(overlay: &mut (ComposerPlaceholderLayout, String), text: &str) {
+    overlay.1 = text.to_string();
+}
+
 pub fn composer_placeholder_layout(
     anchor: ComposerPlaceholderRect,
     host: ComposerPlaceholderRect,

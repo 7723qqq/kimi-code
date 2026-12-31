@@ -1,0 +1,462 @@
+{
+  "count": 75,
+  "copied": 72,
+  "referencedInPlace": 3,
+  "totalBytes": 218888278,
+  "copiedBytes": 1589694,
+  "files": [
+    {
+      "path": "apps/desktop/build/backend/entry.js",
+      "bytes": 20362904,
+      "sha256": "e1f4d64c11111a9cacc9b7f7699c2b933a60f2ca73cfbc5a8db4a6e3ccd98bd1",
+      "mode": "referenced-in-place",
+      "reason": "Prebuilt KAP backend artifact discovered directly by kimi-desktop at runtime from apps/desktop/build/backend/"
+    },
+    {
+      "path": "apps/desktop/build/backend/kimi_edge_native.node",
+      "bytes": 6764544,
+      "sha256": "449df4208fdeed666ac218896350f487a9bae4a3f859dbef81111b7eade21f06",
+      "mode": "referenced-in-place",
+      "reason": "Prebuilt KAP backend artifact discovered directly by kimi-desktop at runtime from apps/desktop/build/backend/"
+    },
+    {
+      "path": "apps/desktop/build/backend/kimi-desktop-backend.exe",
+      "bytes": 190171136,
+      "sha256": "b756e9e61311a494b99e1cf0e7bf712425e1f974b7de97f509c133b68fd87647",
+      "mode": "referenced-in-place",
+      "reason": "Prebuilt KAP backend artifact discovered directly by kimi-desktop at runtime from apps/desktop/build/backend/"
+    },
+    {
+      "path": "apps/desktop/build/entitlements.mac.plist",
+      "bytes": 905,
+      "sha256": "43c1f670742e6a89bf66f94c60cd65c7a2aed65ab7f8ff6825df302a72901f9c",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon-canary-dark.png",
+      "bytes": 37663,
+      "sha256": "efe2d632e17e4d5b702c8f6c3369c1d8015720a9fa65be2ee4860c4c2dce7b2a",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon-canary.icns",
+      "bytes": 300043,
+      "sha256": "87c97826819e76e271a7fa3064ab4015e19e8d71b8a491c150c4a5fc7f53c351",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon-canary.ico",
+      "bytes": 37254,
+      "sha256": "8b962836cf83c167889e96272eca091006ec80d0af08ee2edd03ecea0e42006b",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon-canary.png",
+      "bytes": 35340,
+      "sha256": "1d750af925ac85e86289f56eb1eaa7c5f1c1a55b1eb965e0a6a099b10ef43c11",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon-dark.png",
+      "bytes": 37466,
+      "sha256": "33461e63f5052f12228d5b3e7ab613fea50f106f507893f98847ba26fbb974db",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon-preview-dark.png",
+      "bytes": 41939,
+      "sha256": "bf07157b739d8f0b69bfe056fa9fda89d6904284b1d7368908a42a82277028ca",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon-preview.icns",
+      "bytes": 328113,
+      "sha256": "de355e243f8921f10a22ba65c41e1f2a7e2bfff8d03572e203335074f7848d4f",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon-preview.ico",
+      "bytes": 41340,
+      "sha256": "d74a69919da8ce217a8ed63f13cdb28eff7e76e3cfa477841b0bf9dbd705a862",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon-preview.png",
+      "bytes": 40797,
+      "sha256": "ad43bbc22261aff9b126cf6bf3e74f665ba79ff08a70f7f957f17ccc12460bf9",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon.icns",
+      "bytes": 299983,
+      "sha256": "6245571637babe9976444a83011a433ae0510b7ea4f28659426d2491221e78a3",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon.ico",
+      "bytes": 36517,
+      "sha256": "f458251986756227af48875000242b1e694c720c7733f39fb996c5596887884b",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/icon.png",
+      "bytes": 35231,
+      "sha256": "cbe393b54eab267cec2a0b7bb663c4f93c77d375cab7784c342c62cc1135f278",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/installer-canary.nsh",
+      "bytes": 229,
+      "sha256": "76c14246007b33a6873053c4a94934798a9b61963c8f0403ea5654521afbd89f",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/installer-stable.nsh",
+      "bytes": 92,
+      "sha256": "058f1529ffceef334fc61a73683ed0d071a4b7a2c44b2daa498af80e7832de3a",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/installer.nsh",
+      "bytes": 654,
+      "sha256": "866cd6744a821b34cbe14de2340b11dbb56321c4a2646393bb9ba0c5cf28f6e4",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/linux/com.kimi.code.desktop.metainfo.xml",
+      "bytes": 973,
+      "sha256": "e634006a48d2c5ba1eb2efc78dad10201538653b0d90ee35b551e7cf6c83e49e",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/lproj/zh_CN.lproj/InfoPlist.strings",
+      "bytes": 1161,
+      "sha256": "a1ad129f38ad5f00ecf968439c72f57cfacc66b795100bc0847aed7b1d16b6f7",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/protocol-registration.nsh",
+      "bytes": 1389,
+      "sha256": "54763a16db9e0689c53371da107e830275266e32a5fdbc05f35e49c8f293135c",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/tray.ico",
+      "bytes": 6175,
+      "sha256": "4a988c7079bf49cce0baea4eea3e40e16c4cef1bf9b1c42ac83563b19f20d9dc",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/tray.png",
+      "bytes": 413,
+      "sha256": "c0d2d8ceca1238edd9d101d570cd3c9ebc66a68131e2e4206655cd6836a07fea",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/tray@2x.png",
+      "bytes": 853,
+      "sha256": "fbbacf691762de145a47cecf2908716d07b635ad6c69f94bdab8be6a7c194bff",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/trayTemplate.png",
+      "bytes": 413,
+      "sha256": "c0d2d8ceca1238edd9d101d570cd3c9ebc66a68131e2e4206655cd6836a07fea",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/trayTemplate@2x.png",
+      "bytes": 853,
+      "sha256": "fbbacf691762de145a47cecf2908716d07b635ad6c69f94bdab8be6a7c194bff",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/BSD-3-Clause.txt",
+      "bytes": 1459,
+      "sha256": "3cf06aba3588c41c514f6946bb2d757b413ff6491647d474800f55edca75dcb4",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/bzip2-1.0.8-LICENSE.txt",
+      "bytes": 1896,
+      "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/GFDL-1.3-or-later.txt",
+      "bytes": 22791,
+      "sha256": "d024962f1f4966c102b40d9fd9cc834a3f0b3c1397b41444b7cd7925640dc929",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/GPL-2.0-or-later.txt",
+      "bytes": 17337,
+      "sha256": "aaf135472f81c5b4a0dca9367e5bb5e9750032b5bebe5442b36e4c0a47430df3",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/GPL-3.0-or-later.txt",
+      "bytes": 34674,
+      "sha256": "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/LGPL-2.1-or-later.txt",
+      "bytes": 26001,
+      "sha256": "5749785c8bdefafcb5d798270ed0a967036fe2ca63dcedade1627565dfef81d2",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/LGPL-3.0-or-later.txt",
+      "bytes": 42098,
+      "sha256": "996af0513df21f7496288951c41428a03c174e9e4a9d63665c57d670f845ccb1",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/MIT.txt",
+      "bytes": 1078,
+      "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/PCRE-8.45-LICENCE.txt",
+      "bytes": 3190,
+      "sha256": "51b3dea44f63338b84b9c97b3d793826a8397309068cf9379a423216ab8ea5b2",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/PCRE2-10.49-LICENCE.txt",
+      "bytes": 4011,
+      "sha256": "197d8a73ffee0d6b09adba2f9c677b5f5aede24edf89258a68e48248d010d811",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-licenses/SOURCE.json",
+      "bytes": 1630,
+      "sha256": "d45d93e782ca7f2527ff9cd4abf458e9521f10fee15a942eb9cb28fdb5aa5cee",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/build/windows-bash-packages.lock.json",
+      "bytes": 24916,
+      "sha256": "c95823b1ce75d7710a4c31b2a2ecb7fb2ae75fd8ba462ae167aed0f67837264b",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/native/clamshell-tool/build.mjs",
+      "bytes": 1063,
+      "sha256": "4c39d4af03a0b8535d42ded2d630ce347a8d345f7765d269192ca2a2de69b40b",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/native/clamshell-tool/main.c",
+      "bytes": 1293,
+      "sha256": "1c8c426809e6efb340b3ce0ed285c45962f400528c16eab1d0bca9ac0023aff4",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/native/screenshot-window-list/build.mjs",
+      "bytes": 2809,
+      "sha256": "b51dd90356a47c1220a6db58e4835da6aacbee974203794bcd947448d61dee6f",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/native/screenshot-window-list/macos/capture.mm",
+      "bytes": 6831,
+      "sha256": "a45647c151ab4f543082c2b5c51a29a704d9a7fc7af8bf6b28fde85ac604c87f",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/native/screenshot-window-list/macos/main.swift",
+      "bytes": 1614,
+      "sha256": "8bf24dc8ffddf949351c3d4fb3c59fd0eb3142681c99fd96d9ec6a3a29a4669c",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/native/screenshot-window-list/macos/overlay.mm",
+      "bytes": 3632,
+      "sha256": "1360c5ec401d25b93b89579bc5412a6ac630bf9889565c7db692187170ae12ee",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/native/screenshot-window-list/windows/json-escape.h",
+      "bytes": 928,
+      "sha256": "730ed2bde3a2431f1e3ecb28ac8c4068baa1b5fdbfd015db1e5cec2fd503cba3",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/native/screenshot-window-list/windows/main.cpp",
+      "bytes": 7213,
+      "sha256": "dbeef24371dcc2822bf8af8a14b2343a21f8705ddb24655613ebba3a8c8b1005",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/browser-aot-plugin.d.mts",
+      "bytes": 203,
+      "sha256": "171e40416b875e9edbe6ced32ea28429913cec41c4315d1ecbdab39f552b30fa",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/browser-aot-plugin.mjs",
+      "bytes": 16390,
+      "sha256": "58d0713d0941817da08db65ba937c8d769a77dda4001b5593567ca1e15299896",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/browser-aot-registry.ts",
+      "bytes": 2604,
+      "sha256": "575b725fcaddb2208d58f29f070060cf0019b04cc7ccc6ac15074779bc1971cc",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/build-backend.mjs",
+      "bytes": 2244,
+      "sha256": "d39b9764c7f2a8124e953b78546d93140254619389bb55b5391f02ad6e0548bf",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/check-prevent-sleep.mjs",
+      "bytes": 3910,
+      "sha256": "4a870a372e46d7bcfb50018c55186e75b752b8f7e0a9fd1dbbf6d23063c126c4",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/check-screenshot-editor.mjs",
+      "bytes": 1422,
+      "sha256": "ceb308dc627ec9b27fbaa65c92f9351d16e3aa27d198b4c5ff1171037fb63c6e",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/check-screenshot-pin.mjs",
+      "bytes": 1166,
+      "sha256": "bd85a43c7573f4919e80c8b4e393579aff46c090bfb9456d6f3c3fc626280745",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/ci/macos-sign-cleanup.sh",
+      "bytes": 2053,
+      "sha256": "47697caa0090e5c28c74c89c3bb74f1c9f449ec93f4f7ab2f2e88929a9b64f63",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/ci/macos-sign-setup.sh",
+      "bytes": 6182,
+      "sha256": "c2db585f7db53933b6642f2042917f3ce4641407948660783f06dfb34607b586",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/ci/select-e2e-specs.d.mts",
+      "bytes": 430,
+      "sha256": "64985b585841a4052e4bef513120a6630b141580f2e467480b2a51f3e7d47b65",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/ci/select-e2e-specs.mjs",
+      "bytes": 2138,
+      "sha256": "6707077e4fe6e9e452d75a7d8451da6389b47f961c467b765edbfc9cd3851187",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/dev-shutdown.d.mts",
+      "bytes": 135,
+      "sha256": "0c2f6101dc7cfd10a598823be573da9712603e00b880b23009c3c666ae7a2856",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/dev-shutdown.mjs",
+      "bytes": 320,
+      "sha256": "f45a364eb34f79fbd11445938dd4ea6743225bbb2a4a60d8559597667160b812",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/dev.mjs",
+      "bytes": 3638,
+      "sha256": "f5250207c53d86aa54c5e72a282d2253cabf6f41bcffd2567e8364781af4ac99",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/e2e-lint-plugin.mjs",
+      "bytes": 1757,
+      "sha256": "c49e5d3db461dcdc7cd0943c0526b09eca8345f48c3be906ace7ffb407f604fb",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/kimi-core-version.mjs",
+      "bytes": 616,
+      "sha256": "05b013b401c7481d9d074ba59dfe729c66502d22843f70bd57f27a94b7df955a",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/package-local-macos.sh",
+      "bytes": 7545,
+      "sha256": "63531c4cd58cb9d3afd5e6f45269c6a684f6953f06a851420af887f1b8a1d6c4",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/pr-preview-compat.d.mts",
+      "bytes": 485,
+      "sha256": "fd02554e914646bdfb6c6ee0b4655b93fe60f0a95acd726da10eca276e9887d1",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/pr-preview-compat.mjs",
+      "bytes": 3913,
+      "sha256": "6aa60d9a8e14a3c5bd188979f49410d84ed3c2ff5ae4046c7aa58e212474ab8d",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/prepare-windows-bash.mjs",
+      "bytes": 21199,
+      "sha256": "e746f9316f6f616a5a200eef66314a603a9e674e1d39620a1b1d3186de4abc19",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/raw-text-plugin.mjs",
+      "bytes": 798,
+      "sha256": "6c9947c63e1893c7109b3a6eca2f005771ec107957d7b31ce7025b1ca3767f48",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/rebuild-native.mjs",
+      "bytes": 827,
+      "sha256": "09dc657635efdd0a1966d2432a4d1f599d3e4eb96a5f76171c99e1425dd43258",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/stage-pr-preview-package.d.mts",
+      "bytes": 608,
+      "sha256": "87dfb1c9ddeeff58cae4b50ab1d1400927982075b226f7d1221fd754699e4b09",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/stage-pr-preview-package.mjs",
+      "bytes": 7946,
+      "sha256": "6cf7b366ec47af5be09c92ac13840d1c7059a30fc876b2e4225570299ecaa7f9",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/test-plan.d.mts",
+      "bytes": 225,
+      "sha256": "d8e285ec61a35528d393e89af68af2c87186c690c5029629156b8bb3d02f30b1",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/test-plan.mjs",
+      "bytes": 556,
+      "sha256": "6fa0af9ed9a409f1e9e9f52337703b9e4ca13c1178e450f6daf655674f5713b7",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/test.mjs",
+      "bytes": 6522,
+      "sha256": "bb429b33283b7c3b20c1cc20542db3af4594d9f7f93bfc7fe62e9cbf96664669",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/scripts/verify-windows-bash.sh",
+      "bytes": 1602,
+      "sha256": "9ab06607ebcfb76bba0c62d4e26a25ee7623b083b0b6b8a4536250a9fba424c6",
+      "mode": "copied"
+    }
+  ]
+}

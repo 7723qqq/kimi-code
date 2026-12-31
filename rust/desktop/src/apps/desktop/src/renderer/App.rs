@@ -3,6 +3,7 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
+use std::collections::{HashMap, HashSet};
 use crate::conversation;
 use crate::formatTokens;
 use crate::i18n;
@@ -12,13 +13,17 @@ use crate::prelude::*;
 use crate::prelude::*;
 use crate::prelude::*;
 use crate::pathEncoding::*;
+use crate::apps::desktop::src::renderer::components::browser::BrowserControlBridge::BrowserControlRuntime;
+use crate::apps::desktop::src::renderer::composables::useDesktopAnnouncement::DesktopAnnouncementController;
+use crate::packages::app_composer::src::transcript::mentionTooltip::LinkCardMode;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
 use crate::prelude::*;
 
 #[allow(dead_code)]
 pub struct Desktop {
-    pub cmd_tx: Sender<UiCmd>,
+    pub cmd_tx: DesktopCommandSender,
+    pub backend_process: Arc<DesktopBackendProcessHandle>,
     pub msg_rx: Receiver<BackendMsg>,
     pub input: Entity<TextareaState>,
     pub _input_sub: Subscription,
@@ -34,6 +39,8 @@ pub struct Desktop {
     pub _help_sub: Subscription,
     pub sessions: Vec<SessionRow>,
     pub selected: Option<String>,
+    pub session_events: SessionEventStore,
+    pub session_event_selection: Option<(String, String)>,
     pub lines: Vec<TurnLine>,
     pub status: String,
     pub backend: String,
@@ -133,6 +140,8 @@ pub struct Desktop {
     pub wl_pending: Option<WlPending>,
     pub fu_pending: Option<(String, std::time::Instant)>,
     pub update_status: UpdateStatus,
+    pub update_check_pending: bool,
+    pub update_check_message: Option<String>,
     pub update_dialog_open: bool,
     pub update_install_confirm: bool,
     pub update_auto_download: bool,
@@ -251,6 +260,11 @@ pub struct Desktop {
     pub quit_dont_ask: bool,
     pub pending_deep_link: Option<String>,
     pub pending_launch: Option<(bool, Option<String>)>,
+    pub native_launch_ready: bool,
+    pub pr_preview_modal: crate::apps::desktop::src::renderer::components::PrPreviewModal::PrPreviewModalState,
+    pub pr_preview_bridge: crate::apps::desktop::src::renderer::composables::usePrPreview::DesktopPrPreviewBridge,
+    pub pr_preview_input: Entity<TextareaState>,
+    pub _pr_preview_input_sub: Subscription,
     pub auth_is_free: bool,
     pub auth_nickname: String,
     pub auth_level_name: String,
@@ -268,19 +282,76 @@ pub struct Desktop {
     pub ws_mobile_search: Entity<TextareaState>,
     pub _ws_mobile_search_sub: Subscription,
     pub show_user_menu: bool,
+    pub show_session_info: bool,
+    pub side_quote: Option<String>,
+    pub terminal_dock_right: bool,
+    pub settings_search_in: Entity<TextareaState>,
+    pub model_search_in: Entity<TextareaState>,
+    pub _model_search_sub: Subscription,
+    pub model_menu_state: ComposerModelMenuState,
+    pub model_menu_scroll: ScrollHandle,
+    pub model_recent_ids: Vec<String>,
+    pub _model_menu_sub: Subscription,
+    pub preview_search_in: Entity<TextareaState>,
+    pub _preview_search_sub: Subscription,
+    pub preview_match_ix: usize,
+    pub context_search_in: Entity<TextareaState>,
+    pub _context_search_sub: Subscription,
+    pub context_trace: crate::apps::desktop::src::renderer::inspector::context_panel::ContextTraceState,
+    pub _context_trace_sub: Subscription,
+    pub preview_goline_in: Entity<TextareaState>,
+    pub _preview_goline_sub: Subscription,
+    pub removed_queue_backup: Option<QueueRecovery>,
+    pub queue_action_seq: u64,
+    pub queue_action_pending: Option<QueueActionRequest>,
+    pub queue_editor: Option<QueueEditor>,
+    pub activity_follow: bool,
+    pub recent_models: Vec<String>,
+    pub peek_quote: Option<String>,
+    pub peek_replies: Vec<(String, String)>,
+    pub peek_input: Entity<TextareaState>,
+    pub _peek_input_sub: Subscription,
+    pub browser_vp_width: Option<f32>,
+    pub browser_vp_dragging: bool,
+    pub browser_vp_drag_origin: Option<(f32, f32)>,
+    pub user_menu_submenu: bool,
+    pub user_menu_usage: crate::apps::desktop::src::renderer::components::UserMenu::UserMenuState,
+    pub _settings_search_sub: Subscription,
     pub composer_expanded: bool,
     pub clear_input_pending: bool,
     pub loading_older: bool,
     pub older_anchor: Option<(f32, f32, u32)>,
     pub transcript_line_child: Vec<Option<usize>>,
+    pub transcript: crate::packages::app_components::src::chat::TranscriptList::NativeTranscriptState,
+    pub transcript_selection: crate::packages::app_components::src::chat::SelectionActionBubble::SharedNativeSelection,
+    pub transcript_selection_focus: FocusHandle,
+    pub transcript_comment_input: Entity<TextareaState>,
+    pub _transcript_comment_sub: Subscription,
     pub transcript_fold_hidden: std::collections::HashSet<usize>,
     pub transcript_pending_scroll: Option<usize>,
     pub browser_input: Entity<TextareaState>,
     pub _browser_input_sub: Subscription,
+    pub browser_device_width_in: Entity<TextareaState>,
+    pub _browser_device_width_sub: Subscription,
+    pub browser_device_height_in: Entity<TextareaState>,
+    pub _browser_device_height_sub: Subscription,
+    pub browser_device_background: String,
+    pub browser_device_last_responsive_width: i64,
+    pub browser_device_last_responsive_height: i64,
+    pub browser_device_last_responsive_orientation: String,
+    pub browser_host_bounds: (f64, f64),
+    pub browser_address_selected: i64,
+    pub browser_input_pending_value: Option<String>,
+    pub browser_device_dims_pending: Option<(String, String)>,
+    pub browser_downloads_seen: bool,
+    pub browser_site_error: String,
+    pub browser_site_clear_pending_origin: Option<String>,
+    pub browser_site_clear_origin: Option<String>,
     pub browser_rename_input: Entity<TextareaState>,
     pub _browser_rename_sub: Subscription,
     pub browser_ctx_menu: Option<usize>,
     pub browser_rename_for: Option<usize>,
+    pub _browser_native_lifecycle: NativeBrowserLifecycle,
     pub browser_view: Option<Entity<WebView>>,
     pub browser_tabs: Vec<BrowserTabState>,
     pub browser_active_tab: usize,
@@ -293,6 +364,9 @@ pub struct Desktop {
     pub input_undo_stack: Vec<String>,
     pub input_redo_stack: Vec<String>,
     pub input_last_value: String,
+    pub composer_editor: crate::packages::app_composer::src::runtime::createEditor::DesktopComposerEditor,
+    pub composer_editor_scope: String,
+    pub composer_editor_input: String,
     pub bridge_visual_snaps:
         std::collections::HashMap<String, (String, f32, f32, f32, f32, f32, u64, i64, f32, f32, i64, i64)>,
     pub bridge_win_origin: (f32, f32, f32),
@@ -305,6 +379,18 @@ pub struct Desktop {
     pub browser_url: String,
     pub browser_error: Option<String>,
     pub browser_overlay_rx: Receiver<BrowserOverlayActionMsg>,
+    pub browser_control: BrowserControlRuntime,
+    pub announcement: DesktopAnnouncementController,
+    pub announcement_evaluated: bool,
+    pub announcement_fetch_pending: bool,
+    pub announcement_muted: bool,
+    pub link_card_entry_id: Option<u64>,
+    pub link_card_hidden_id: Option<u64>,
+    pub link_card_mode: LinkCardMode,
+    pub link_card_label_in: Entity<TextareaState>,
+    pub link_card_href_in: Entity<TextareaState>,
+    pub _link_card_label_sub: Subscription,
+    pub _link_card_href_sub: Subscription,
     pub browser_overlay_handle: Option<AnyWindowHandle>,
     pub browser_overlay_main_handle: Option<AnyWindowHandle>,
     pub browser_overlay_was_active: bool,
@@ -323,6 +409,8 @@ pub struct Desktop {
     pub browser_references: Vec<BrowserReferenceData>,
     pub browser_capture_uploads: std::collections::HashMap<String, String>,
     pub browser_annotation_marked: Vec<String>,
+    pub browser_annotation_draft_base: Option<String>,
+    pub browser_annotation_discard_pending: Option<BrowserAnnotationDiscardPending>,
     pub changes: Vec<ChangeRow>,
     pub changes_root: String,
     pub changes_loading: bool,
@@ -337,6 +425,9 @@ pub struct Desktop {
     pub change_diff_scroll: ScrollHandle,
     pub pending_attachments: Vec<UploadedFile>,
     pub uploads_in_flight: usize,
+    pub attachment_scope_key: String,
+    pub attachment_generation: u64,
+    pub screenshot_upload_origin: Option<AttachmentOrigin>,
     pub dock_panel: Option<String>,
     pub tasks_by_session: std::collections::HashMap<String, std::collections::HashMap<String, Vec<TaskRow>>>,
     pub task_outputs: std::collections::HashMap<(String, String, String), TaskOutputEntry>,
@@ -345,12 +436,17 @@ pub struct Desktop {
     pub dock_task_open: Option<String>,
     pub agent_panel_watched: Option<(String, String)>,
     pub goal_status: Option<String>,
+    pub goal_criterion: Option<String>,
+    pub goal_optimize: crate::packages::app_components::src::chat::dock::GoalOptimizeDialog::GoalOptimizeState,
     pub goal_active_since: Option<std::time::Instant>,
     pub goal_editing: bool,
     pub dock_goal_confirm: bool,
     pub dock_scroll: ScrollHandle,
     pub goal_edit_in: Entity<TextareaState>,
     pub _goal_edit_sub: Subscription,
+    pub goal_opt_other_in: Entity<TextareaState>,
+    pub _goal_opt_other_sub: Subscription,
+    pub goal_opt_active_other_qid: Option<String>,
     pub last_prompt_id: Option<String>,
     pub last_prompt_session: Option<String>,
     pub input_refill_pending: Option<String>,
@@ -384,6 +480,12 @@ pub struct Desktop {
     pub agent_loaded: std::collections::HashSet<String>,
     pub view_agent: String,
     pub context_session: Option<String>,
+    pub sidebar_multi: bool,
+    pub sidebar_selected: std::collections::HashSet<String>,
+    pub sidebar_delete_pending: Vec<String>,
+    pub preview_wrap: bool,
+    pub preview_image_fit: bool,
+    pub context_page: usize,
     pub context_loading: bool,
     pub context_error: Option<String>,
     pub context_summary: Option<Value>,
@@ -521,11 +623,7 @@ pub struct Desktop {
     pub operations_session: Option<String>,
     pub prediction: Option<String>,
     pub prediction_for: Option<i64>,
-    pub optimize_open: bool,
-    pub optimize_phase: String,
-    pub optimize_session_id: String,
-    pub optimize_original: String,
-    pub optimize_rewritten: String,
+    pub prompt_optimize: crate::packages::app_components::src::composer::prompt_optimize_dialog::PromptOptimizeState,
     pub input_history: Vec<String>,
     pub input_history_idx: Option<usize>,
     pub input_history_draft: Option<String>,
@@ -549,11 +647,8 @@ pub struct Desktop {
     pub goal_armed: bool,
     pub logout_pending: bool,
     pub mode_confirm: Option<ModeConfirm>,
-    pub trust_by_root: std::collections::HashMap<String, bool>,
-    pub trust_error_by_root: std::collections::HashMap<String, String>,
-    pub trust_loading_roots: std::collections::HashSet<String>,
+    pub workspace_trust: WorkspaceTrustState,
     pub trust_gate_open: bool,
-    pub trust_rejected_roots: Vec<String>,
     pub slash_keep_draft: bool,
     pub preview_memory: std::collections::HashMap<String, (std::path::PathBuf, PreviewKind)>,
     pub thinking_started_at: Option<std::time::Instant>,
@@ -730,7 +825,7 @@ pub struct Desktop {
     pub last_feedback_id: Option<i64>,
     pub feedback_include_session: bool,
     pub feedback_category: String,
-    pub last_turn_feedback: Option<(String, String, i64)>,
+    pub native_feedback: NativeFeedbackState,
     pub active_prediction_id: Option<String>,
     pub active_prediction_session: Option<String>,
     pub prediction_accept_pending: bool,
@@ -752,6 +847,9 @@ pub struct Desktop {
     pub _secondary_model_sub: Subscription,
     pub secondary_effort_in: Entity<TextareaState>,
     pub _secondary_effort_sub: Subscription,
+    pub secondary_settings: Option<crate::apps::desktop::src::renderer::components::settings::settings_dialog::SecondarySettingsUi>,
+    pub secondary_search_in: Entity<TextareaState>,
+    pub _secondary_search_sub: Subscription,
     pub advisor_model_in: Entity<TextareaState>,
     pub _advisor_model_sub: Subscription,
     pub advisor_effort_in: Entity<TextareaState>,
@@ -759,6 +857,7 @@ pub struct Desktop {
     pub _advisor_effort_sub: Subscription,
     pub browser_ua_in: Entity<TextareaState>,
     pub _browser_ua_sub: Subscription,
+    pub browser_ua_mode: String,
     pub browser_section: String,
     pub shortcut_search_in: Entity<TextareaState>,
     pub _shortcut_search_sub: Subscription,
@@ -814,7 +913,6 @@ pub struct Desktop {
     pub running_send_steer: bool,
     pub running_tip_seen: bool,
     pub running_tip_visible: bool,
-    pub send_force_steer: Option<bool>,
     pub window_mode_pref: String,
     pub window_mode_applied: Option<String>,
     pub prevent_sleep_mode: String,
@@ -840,6 +938,13 @@ pub struct Desktop {
     pub session_admin_selected: Vec<String>,
     pub session_admin_confirm: Option<String>,
     pub session_admin_receipt: Option<String>,
+    pub session_admin_live: crate::packages::app_client::src::client::useSessionAdmin::SessionAdminLiveState,
+    pub session_admin_workspace_query: Entity<TextareaState>,
+    pub _session_admin_workspace_query_sub: Subscription,
+    pub session_admin_from: Entity<TextareaState>,
+    pub _session_admin_from_sub: Subscription,
+    pub session_admin_to: Entity<TextareaState>,
+    pub _session_admin_to_sub: Subscription,
     pub github_token_in: Entity<TextareaState>,
     pub _github_token_sub: Subscription,
     pub runtime_home_in: Entity<TextareaState>,
@@ -858,6 +963,10 @@ pub struct Desktop {
     pub lab_beta_confirm: bool,
     pub theme_scheme: String,
     pub ui_locale: String,
+    pub client_locale: Arc<std::sync::RwLock<String>>,
+    pub client_api: Option<Arc<crate::packages::app_core::src::api::daemon::client::DaemonKimiWebApi>>,
+    pub client_root: crate::packages::app_client::src::client::useKimiWebClient::ClientHookRegistry,
+    pub pipeline_input_generation: u64,
     pub dock_icon_choice: String,
     pub pending_compact: Option<PendingCompact>,
     pub local_queue_by_session: std::collections::HashMap<String, Vec<LocalQueuedPrompt>>,
@@ -900,7 +1009,133 @@ pub struct Desktop {
     pub plugin_preview: Option<Value>,
 }
 
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        self.composer_editor.destroy();
+        crate::packages::app_client::src::client::useKimiWebClient::release(&mut self.client_root);
+        if let Some(api) = self.client_api.take() { crate::packages::app_client::src::client::api::release_desktop_client_api(&api); }
+    }
+}
+
 impl Desktop {
+    fn feedback_host_for(&self, session_id: Option<&str>) -> Option<String> {
+        session_id.and_then(|session_id| self.sessions.iter().find(|session| session.id == session_id))
+            .map(|session| session.host_id.clone()).filter(|host| !host.is_empty())
+    }
+
+    pub fn native_turn_feedback_target(&self, turn_id: &str, reply_id: &str) -> Option<NativeFeedbackTarget> {
+        Some(NativeFeedbackTarget::Turn { session_id: self.selected.clone()?, turn_id: turn_id.into(), reply_id: reply_id.into() })
+    }
+
+    fn native_feedback_failed(&mut self, request: &NativeFeedbackRequest, previous_cancelled: bool, error: String) {
+        let stale_receipt = matches!(error.as_str(), "Feedback update context has expired" | "Feedback account changed" | "Feedback session owner changed");
+        if self.native_feedback.failed(request, previous_cancelled || stale_receipt, error.clone()) {
+            let restored_different_rating = self.native_feedback.entry(&request.target).and_then(|entry| entry.active_rating.as_deref())
+                .is_some_and(|rating| rating != request.rating);
+            if restored_different_rating && self.native_feedback.popover.as_ref() == Some(&request.target) {
+                self.native_feedback.popover = None;
+                self.fb_popover = None;
+            }
+            self.push_operation_failure("submitFeedback", &error, request.target.session_id().map(str::to_string), None, None);
+        }
+    }
+
+    pub fn submit_native_global_feedback(&mut self, content: String, include_session: bool, category: String) {
+        let session = self.selected.clone();
+        let host = self.feedback_host_for(session.as_deref());
+        let Some(request) = self.native_feedback.begin_global(session, host) else { return; };
+        self.last_feedback_id = None;
+        if let Err(error) = self.cmd_tx.send(UiCmd::SubmitFeedback(request.clone(), content, include_session, category)) {
+            self.native_feedback_failed(&request, false, error.to_string());
+        }
+    }
+
+    pub fn submit_native_turn_feedback(&mut self, turn_id: String, reply_id: String, rating: &str) {
+        let Some(target) = self.native_turn_feedback_target(&turn_id, &reply_id) else { return; };
+        let retry = self.native_feedback.popover.as_ref() == Some(&target)
+            && self.native_feedback.entry(&target).is_some_and(|entry| entry.error.is_some() && entry.feedback_id.is_none());
+        let host = self.feedback_host_for(target.session_id());
+        let Some(request) = self.native_feedback.begin_turn(target.clone(), rating, host) else { return; };
+        let cancel_only = matches!(request.action, NativeFeedbackAction::Rating { cancel_only: true, .. });
+        if rating == "down" && !cancel_only {
+            self.native_feedback.popover = Some(target);
+            self.fb_popover = Some((turn_id, reply_id));
+            if !retry {
+                self.fb_reasons.clear();
+                self.fb_include_session = false;
+                self.agent_prefill_pending.push((self.fb_detail_in.clone(), String::new()));
+            }
+        } else {
+            self.native_feedback.popover = None;
+            self.fb_popover = None;
+            self.fb_reasons.clear();
+        }
+        if let Err(error) = self.cmd_tx.send(UiCmd::TurnFeedback(request.clone())) {
+            self.native_feedback_failed(&request, false, error.to_string());
+        }
+    }
+
+    pub fn submit_native_feedback_details(&mut self, body: Value) {
+        let Some(target) = self.native_feedback.popover.clone().filter(|target| target.session_id() == self.selected.as_deref()) else { return; };
+        let Some(request) = self.native_feedback.begin_details(&target, body) else { return; };
+        if let Err(error) = self.cmd_tx.send(UiCmd::TurnFeedback(request.clone())) {
+            self.native_feedback_failed(&request, false, error.to_string());
+        }
+    }
+
+    pub fn synchronize_native_composer(&mut self, input: &str) -> Result<(), String> {
+        use crate::packages::app_composer::src::features::attachment::entry::{AttachmentEntry, AttachmentKind};
+        use crate::packages::app_composer::src::model::snapshot::ComposerDocumentSnapshot;
+        use crate::packages::app_composer::src::runtime::createEditor::text_to_doc_node;
+        let origin = self.upload_origin();
+        let scope = origin.scope_key();
+        let scope_changed = self.composer_editor_scope != scope;
+        let wire = crate::packages::app_composer::src::model::wire_codec::expand_inline_pills(input, &self.pending_inline_pills);
+        let entries: Vec<_> = self.pending_attachments.iter().map(|file| {
+            let kind = if file.media_type.starts_with("image/") { AttachmentKind::Image } else if file.media_type.starts_with("video/") { AttachmentKind::Video } else { AttachmentKind::File };
+            let mut entry = AttachmentEntry::new(&file.id, &file.origin.media_key(&file.id), kind, &file.name);
+            entry.file_id = Some(file.id.strip_prefix("s:").unwrap_or(&file.id).to_string());
+            entry.session_id = file.id.starts_with("s:").then(|| file.origin.session_id.clone()).flatten();
+            entry.media_type = Some(file.media_type.clone());
+            entry.size = Some(file.size as f64);
+            if self.browser_captures.iter().any(|capture| capture.screenshot.as_ref().is_some_and(|screenshot| screenshot.attachment_id == file.id)) { entry.purpose = Some("browser-screenshot".into()); }
+            entry
+        }).collect();
+        let mut references = Vec::new();
+        for reference in &self.browser_references {
+            let mut value = json!({ "id": reference.id, "captureId": reference.capture_id });
+            if let Some(comment) = &reference.comment { value["comment"] = json!(comment); }
+            if let Some(include) = reference.include_screenshot { value["includeScreenshot"] = json!(include); }
+            references.push(crate::packages::app_core::src::browserReference::parseBrowserReference(&value).ok_or_else(|| format!("Invalid browser reference {}", reference.id))?);
+        }
+        let mut captures = Vec::new();
+        for capture in &self.browser_captures {
+            captures.push(crate::packages::app_core::src::browserReference::parseBrowserCapture(&capture.to_wire_json()).ok_or_else(|| format!("Invalid browser capture {}", capture.id))?);
+        }
+        let order = entries.iter().map(|entry| entry.att_id.clone()).collect();
+        let snapshot = ComposerDocumentSnapshot::new(text_to_doc_node(&wire, &entries), entries, order, references, captures);
+        let signature = snapshot.to_json().to_string();
+        if scope_changed {
+            if !self.composer_editor_scope.is_empty() { self.composer_editor.stash_state(&self.composer_editor_scope); }
+            let restored = self.composer_editor.restore_state(&scope);
+            if !restored || self.composer_editor.get_snapshot().to_json() != snapshot.to_json() {
+                self.composer_editor.set_snapshot(&snapshot).map_err(str::to_string)?;
+            }
+            self.composer_editor_scope = scope;
+            self.composer_editor_input = signature;
+        } else if signature != self.composer_editor_input {
+            self.composer_editor.synchronize_native_snapshot(&snapshot).map_err(str::to_string)?;
+            self.composer_editor_input = signature;
+        }
+        Ok(())
+    }
+
+    pub fn native_composer_snapshot(&mut self, cx: &mut Context<Self>) -> Result<crate::packages::app_composer::src::model::snapshot::ComposerDocumentSnapshot, String> {
+        let input = self.input.read(cx).value().to_string();
+        self.synchronize_native_composer(&input)?;
+        Ok(self.composer_editor.get_snapshot())
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         #[cfg(windows)]
         spawn_global_hotkeys_once();
@@ -965,15 +1200,19 @@ impl Desktop {
         let ui_state_snapshot = read_ui_state_value();
         let init_locale = initial_locale_with(&ui_state_snapshot);
         let (cmd_tx, cmd_rx) = channel::<UiCmd>();
+        let cmd_tx = DesktopCommandSender::new(cmd_tx);
         let (msg_tx, msg_rx) = channel::<BackendMsg>();
         let (bridge_req_tx, bridge_req_rx) = channel::<BridgeReq>();
         let (bridge_eval_tx, bridge_eval_rx) = channel::<(u64, String)>();
         let (browser_overlay_tx, browser_overlay_rx) =
             channel::<BrowserOverlayActionMsg>();
         let _ = BROWSER_OVERLAY_SENDER.set(browser_overlay_tx);
+        if let Some(dir) = electron_ui_state_path().and_then(|path| path.parent().map(Path::to_path_buf)) {
+            crate::apps::desktop::src::main::browser::browser_sites::configure_browser_sites_user_data_dir(dir);
+        }
         start_browser_bridge(bridge_req_tx);
         let term_tx = msg_tx.clone();
-        std::thread::spawn(move || backend_thread(cmd_rx, msg_tx));
+        let backend_process = start_desktop_backend_process(cmd_rx, msg_tx);
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(t(init_locale, "ph.composer"))
@@ -982,9 +1221,6 @@ impl Desktop {
         });
         let input_sub = cx.subscribe(&input, |this, _input, event, cx| {
             match event {
-                InputEvent::PressEnter { shift: false, .. } => {
-                    this.do_send(cx);
-                }
                 InputEvent::Change => {
                     let mut value = this.input.read(cx).value().to_string();
                     if this.pasted_rewrite_guard {
@@ -1020,6 +1256,7 @@ impl Desktop {
                         this.input_history_draft = None;
                     }
                     if value != this.input_last_value {
+                        this.pipeline_input_generation = this.pipeline_input_generation.wrapping_add(1);
                         if !this.input_last_value.is_empty() || !this.input_undo_stack.is_empty() {
                             this.input_undo_stack.push(this.input_last_value.clone());
                             if this.input_undo_stack.len() > 100 {
@@ -1107,6 +1344,7 @@ impl Desktop {
                             this.mention_query = None;
                         }
                     }
+                    if let Err(error) = this.synchronize_native_composer(&value) { this.status = error; }
                     cx.notify();
                 }
                 InputEvent::Focus => {
@@ -1239,6 +1477,89 @@ impl Desktop {
                 cx.notify();
             }
         });
+        let settings_search_in = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(t(init_locale, "hdr.search"))
+                .auto_grow(1, 1)
+        });
+        let settings_search_sub = cx.subscribe(&settings_search_in, |_this, _input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let model_search_in = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(t(init_locale, "status.searchModels"))
+                .auto_grow(1, 1)
+        });
+        let model_search_sub = cx.subscribe(&model_search_in, |this, _input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.model_menu_state.active_key.clear();
+                this.model_menu_state.detail_model_id = None;
+                this.model_menu_state.providers_open = false;
+                this.model_menu_state.efforts_open = false;
+                this.model_menu_scroll.scroll_to_top_of_item(0);
+                cx.notify();
+            }
+        });
+        let model_menu_sub = cx.observe_in(&cx.entity(), window, |this, _entity, window, cx| {
+            this.model_menu_sync(window, cx);
+        });
+        let preview_search_in = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(t(init_locale, "hdr.search"))
+                .auto_grow(1, 1)
+        });
+        let preview_search_sub = cx.subscribe(&preview_search_in, |this, _input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.preview_match_ix = 0;
+                cx.notify();
+            }
+        });
+        let context_search_in = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(t(init_locale, "hdr.search"))
+                .auto_grow(1, 1)
+        });
+        let context_search_sub = cx.subscribe(&context_search_in, |this, _input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.context_search_changed(cx);
+            }
+        });
+        let context_trace_sub = cx.observe_in(&cx.entity(), window, |this, _entity, window, cx| {
+            this.context_trace_sync(window, cx);
+        });
+        let preview_goline_in = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(t(init_locale, "filePreview.goToLine"))
+                .auto_grow(1, 1)
+        });
+        let preview_goline_sub = cx.subscribe(&preview_goline_in, |_this, _input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let transcript_comment_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(t(init_locale, "selection.commentPlaceholder"))
+                .auto_grow(1, 4)
+        });
+        let transcript_comment_sub = cx.subscribe(&transcript_comment_input, |this, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                this.submit_transcript_comment(cx);
+            }
+            cx.notify();
+        });
+        let peek_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(if init_locale == Locale::Zh { "针对引用继续追问…" } else { "Ask a follow-up…" })
+                .auto_grow(1, 3)
+        });
+        let peek_input_sub = cx.subscribe(&peek_input, |_this, _input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let ws_mobile_search = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(t(init_locale, "account.search_workspaces"))
@@ -1269,8 +1590,33 @@ impl Desktop {
                 .auto_grow(1, 1)
         });
         let browser_input_sub = cx.subscribe(&browser_input, |this, _input, event, cx| {
+            match event {
+                InputEvent::PressEnter { shift: false, .. } => this.browser_address_submit(cx),
+                InputEvent::Change => {
+                    this.browser_address_selected = -1;
+                    cx.notify();
+                }
+                _ => {}
+            }
+        });
+        let browser_device_width_in = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("393")
+                .auto_grow(1, 1)
+        });
+        let browser_device_width_sub = cx.subscribe(&browser_device_width_in, |this, _input, event, cx| {
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
-                this.browser_go(cx);
+                this.browser_device_commit_dimensions(cx);
+            }
+        });
+        let browser_device_height_in = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("852")
+                .auto_grow(1, 1)
+        });
+        let browser_device_height_sub = cx.subscribe(&browser_device_height_in, |this, _input, event, cx| {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                this.browser_device_commit_dimensions(cx);
             }
         });
         let browser_rename_input = cx.new(|cx| {
@@ -1289,8 +1635,13 @@ impl Desktop {
                 .auto_grow(1, 4)
         });
         let side_input_sub = cx.subscribe(&side_input, |this, _input, event, cx| {
-            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
-                this.side_send(cx);
+            match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus => {
+                    this.terminal_focused = false;
+                    cx.notify();
+                }
+                _ => {}
             }
         });
         let goal_input = cx.new(|cx| {
@@ -1734,6 +2085,20 @@ impl Desktop {
         let secondary_effort_sub = cx.subscribe(&secondary_effort_in, |_this, _input, event, _cx| {
             if matches!(event, InputEvent::Change) {}
         });
+        let secondary_search_in = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder(t(init_locale, "status.searchModels")).auto_grow(1, 1)
+        });
+        let secondary_search_sub = cx.subscribe(&secondary_search_in, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let query = input.read(cx).value().to_string();
+                if let Some(state) = this.secondary_settings.as_mut() {
+                    state.active_key = state.filtered_groups(&query).iter()
+                        .flat_map(|group| &group.options).next().map(|option| option.id.clone())
+                        .unwrap_or_else(|| crate::packages::app_components::src::settings::SecondaryModelPicker::FOLLOW_ID.to_string());
+                }
+                cx.notify();
+            }
+        });
         let advisor_model_in = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("Advisor 模型别名…")
@@ -1836,6 +2201,38 @@ impl Desktop {
                 let _ = this;
             }
         });
+        let session_admin_workspace_query = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder(t(init_locale, "admin.searchWorkspace")).auto_grow(1, 1)
+        });
+        let session_admin_workspace_query_sub = cx.subscribe(&session_admin_workspace_query, |_this, _input, event, cx| {
+            if matches!(event, InputEvent::Change) { cx.notify(); }
+        });
+        let session_admin_from = cx.new(|cx| TextareaState::new(window, cx).placeholder("YYYY-MM-DD").auto_grow(1, 1));
+        let session_admin_from_sub = cx.subscribe(&session_admin_from, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value().trim().to_string();
+                if this.session_admin_live.draft.updatedFrom != value {
+                    this.session_admin_live.draft.updatedFrom = value;
+                    this.session_admin_live.time_preset = String::new();
+                }
+                cx.notify();
+            } else if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                this.session_admin_submit_on_enter(cx);
+            }
+        });
+        let session_admin_to = cx.new(|cx| TextareaState::new(window, cx).placeholder("YYYY-MM-DD").auto_grow(1, 1));
+        let session_admin_to_sub = cx.subscribe(&session_admin_to, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value().trim().to_string();
+                if this.session_admin_live.draft.updatedTo != value {
+                    this.session_admin_live.draft.updatedTo = value;
+                    this.session_admin_live.time_preset = String::new();
+                }
+                cx.notify();
+            } else if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                this.session_admin_submit_on_enter(cx);
+            }
+        });
         let github_token_in = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("GitHub Token…")
@@ -1851,6 +2248,34 @@ impl Desktop {
         });
         let goal_edit_sub = cx.subscribe(&goal_edit_in, |_this, _input, event, _cx| {
             if matches!(event, InputEvent::Change) {}
+        });
+        let goal_opt_other_in = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(t(init_locale, "question.otherPlaceholder"))
+                .auto_grow(1, 3)
+        });
+        let goal_opt_other_sub = cx.subscribe(&goal_opt_other_in, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = input.read(cx).value().to_string();
+                let target_qid = this.goal_opt_active_other_qid.clone().or_else(|| {
+                    this.goal_optimize
+                        .question
+                        .as_ref()
+                        .and_then(|q| q.get("questions"))
+                        .and_then(Value::as_array)
+                        .and_then(|arr| {
+                            arr.iter()
+                                .find(|item| item.get("allowOther").and_then(Value::as_bool).unwrap_or(true))
+                        })
+                        .and_then(|item| item.get("id"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+                if let Some(qid) = target_qid {
+                    this.goal_optimize.set_other_text(&qid, text);
+                    cx.notify();
+                }
+            }
         });
         let goal_queue_objective_in = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -1961,7 +2386,7 @@ impl Desktop {
         // Build the webview here, not lazily in render: creating entities
         // while the window holds the App borrow panics in gpui-pre.
         let (browser_view, browser_error) =
-            match WebView::build(browser_webview_builder("tab-1"), window, cx) {
+            match build_browser_webview("tab-1", window, cx) {
                 Ok(wv) => (Some(cx.new(|_| wv)), None),
                 Err(e) => (None, Some(tr_fmt_named(initial_locale(), "浏览器初始化失败: {e}", &[("e", (e).to_string())]))),
             };
@@ -1978,17 +2403,20 @@ impl Desktop {
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or_else(|| json!({}));
-        let theme_scheme0 = if ["light", "dark", "system"].contains(&scheme0.as_str()) {
+        let env_theme = match std::env::var("KIMI_DESKTOP_THEME") {
+            Ok(v) if v.trim().eq_ignore_ascii_case("dark") => Some("dark".to_string()),
+            Ok(v) if v.trim().eq_ignore_ascii_case("light") => Some("light".to_string()),
+            _ => None,
+        };
+        let theme_scheme0 = if let Some(forced) = env_theme {
+            forced
+        } else if ["light", "dark", "system"].contains(&scheme0.as_str()) {
             scheme0.clone()
         } else {
             match electron_ui_snapshot.get("colorScheme").and_then(Value::as_str) {
                 Some("light") => "light".to_string(),
                 Some("dark") => "dark".to_string(),
-                _ => match std::env::var("KIMI_DESKTOP_THEME") {
-                    Ok(v) if v.trim().eq_ignore_ascii_case("dark") => "dark".to_string(),
-                    Ok(v) if v.trim().eq_ignore_ascii_case("light") => "light".to_string(),
-                    _ => "system".to_string(),
-                },
+                _ => "system".to_string(),
             }
         };
         let prefs0 = read_local_json_for_init();
@@ -2106,6 +2534,7 @@ impl Desktop {
                 .unwrap_or_default();
         let view_weak = cx.entity().downgrade();
         let tray_weak = cx.entity().downgrade();
+        let instance_window = window.window_handle();
         let async_cx = cx.to_async();
         async_cx.spawn(async move |cx: &mut AsyncApp| {
             loop {
@@ -2116,6 +2545,18 @@ impl Desktop {
                     this.drain(cx);
                 });
                 if updated.is_err() {
+                    break;
+                }
+                if instance_window.update(cx, |_, window, cx| {
+                    match crate::app::lifecycle::take_native_instance_focus() {
+                        Ok(true) => {
+                            window.activate_window();
+                            cx.activate(true);
+                        }
+                        Ok(false) => {}
+                        Err(error) => crate::diagnostics::log::warn(&error),
+                    }
+                }).is_err() {
                     break;
                 }
             }
@@ -2139,8 +2580,36 @@ impl Desktop {
                 }
             })
             .detach();
+        let pr_preview_input = cx.new(|cx| TextareaState::new(window, cx)
+            .placeholder(t(init_locale, "settings.prPreviewInputPlaceholder")).auto_grow(1, 1));
+        let pr_preview_input_sub = cx.subscribe(&pr_preview_input, |this, input, event, cx| {
+            match event {
+                InputEvent::Change => {
+                    let value = input.read(cx).value().to_string();
+                    this.pr_preview_modal.set_pr_input(&value);
+                    cx.notify();
+                }
+                InputEvent::PressEnter { shift: false, .. } => this.submit_native_pr_preview(cx),
+                _ => {}
+            }
+        });
+        let mut pr_preview_bridge = crate::apps::desktop::src::renderer::composables::usePrPreview::DesktopPrPreviewBridge::default();
+        let pr_preview_initial_error = pr_preview_bridge.refresh_async().err();
+        let link_card_label_in = cx.new(|cx| TextareaState::new(window, cx));
+        let link_card_href_in = cx.new(|cx| TextareaState::new(window, cx));
+        let _link_card_label_sub = cx.subscribe(&link_card_label_in, |_this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let _link_card_href_sub = cx.subscribe(&link_card_href_in, |_this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         Desktop {
             cmd_tx,
+            backend_process,
             msg_rx,
             input,
             _input_sub: input_sub,
@@ -2156,6 +2625,8 @@ impl Desktop {
             _help_sub: help_sub,
             sessions: Vec::new(),
             selected: None,
+            session_events: SessionEventStore::default(),
+            session_event_selection: None,
             lines: Vec::new(),
             status: "启动后端…".into(),
             backend: String::new(),
@@ -2181,7 +2652,13 @@ impl Desktop {
             mobile_ws_input,
             _mobile_ws_sub: mobile_ws_sub,
             dragging_sidebar: false,
-            panel_open: false,
+            panel_open: fixture_enabled("KIMI_DESKTOP_FIXTURE_TERMINAL")
+                || fixture_enabled("KIMI_DESKTOP_FIXTURE_FILES")
+                || fixture_enabled("KIMI_DESKTOP_FIXTURE_BROWSER")
+                || fixture_enabled("KIMI_DESKTOP_FIXTURE_CHANGES")
+                || fixture_enabled("KIMI_DESKTOP_FIXTURE_CONTEXT")
+                || fixture_enabled("KIMI_DESKTOP_FIXTURE_SETTINGS")
+                || fixture_enabled("KIMI_DESKTOP_FIXTURE_SUPERAGENT"),
             panel_expanded: false,
             preview_width: preview_width0,
             dragging_panel: false,
@@ -2258,6 +2735,8 @@ impl Desktop {
             wl_pending: None,
             fu_pending: None,
             update_status: UpdateStatus::idle(),
+            update_check_pending: false,
+            update_check_message: None,
             update_dialog_open: false,
             update_install_confirm: false,
             update_auto_download: update_auto_download_enabled(),
@@ -2281,7 +2760,23 @@ impl Desktop {
             help_reset_pending: false,
             find_pos: None,
             show_openin_menu: false,
-            panel_page: PanelPage::Launcher,
+            panel_page: if fixture_enabled("KIMI_DESKTOP_FIXTURE_SUPERAGENT")
+                || fixture_enabled("KIMI_DESKTOP_FIXTURE_SETTINGS")
+            {
+                PanelPage::Settings
+            } else if fixture_enabled("KIMI_DESKTOP_FIXTURE_CONTEXT") {
+                PanelPage::Context
+            } else if fixture_enabled("KIMI_DESKTOP_FIXTURE_CHANGES") {
+                PanelPage::Changes
+            } else if fixture_enabled("KIMI_DESKTOP_FIXTURE_BROWSER") {
+                PanelPage::Browser
+            } else if fixture_enabled("KIMI_DESKTOP_FIXTURE_FILES") {
+                PanelPage::Files
+            } else if fixture_enabled("KIMI_DESKTOP_FIXTURE_TERMINAL") {
+                PanelPage::Terminal
+            } else {
+                PanelPage::Launcher
+            },
             panel_tabs: Vec::new(),
             panel_active_tab: None,
             panel_file_payloads: std::collections::HashMap::new(),
@@ -2389,6 +2884,14 @@ impl Desktop {
                 .ok()
                 .and_then(|mut g| g.take())
                 .filter(|(new_chat, workspace)| *new_chat || workspace.is_some()),
+            native_launch_ready: false,
+            pr_preview_modal: crate::apps::desktop::src::renderer::components::PrPreviewModal::PrPreviewModalState {
+                error_message: pr_preview_initial_error,
+                ..Default::default()
+            },
+            pr_preview_bridge,
+            pr_preview_input,
+            _pr_preview_input_sub: pr_preview_input_sub,
             auth_is_free: false,
             auth_nickname: String::new(),
             auth_level_name: String::new(),
@@ -2406,19 +2909,80 @@ impl Desktop {
             ws_mobile_search,
             _ws_mobile_search_sub: ws_mobile_search_sub,
             show_user_menu: false,
+            show_session_info: false,
+            side_quote: None,
+            terminal_dock_right: false,
+            settings_search_in,
+            model_search_in,
+            _model_search_sub: model_search_sub,
+            model_menu_state: ComposerModelMenuState::default(),
+            model_menu_scroll: ScrollHandle::new(),
+            model_recent_ids: composer_model_recent_ids(
+                prefs0.get("recentModels")
+                    .or_else(|| prefs0.get("kimi-web.recent-models"))
+                    .unwrap_or(&Value::Null),
+            ),
+            _model_menu_sub: model_menu_sub,
+            preview_search_in,
+            _preview_search_sub: preview_search_sub,
+            preview_match_ix: 0,
+            context_search_in,
+            _context_search_sub: context_search_sub,
+            context_trace: Default::default(),
+            _context_trace_sub: context_trace_sub,
+            preview_goline_in,
+            _preview_goline_sub: preview_goline_sub,
+            removed_queue_backup: None,
+            queue_action_seq: 0,
+            queue_action_pending: None,
+            queue_editor: None,
+            activity_follow: true,
+            recent_models: Vec::new(),
+            peek_quote: None,
+            peek_replies: Vec::new(),
+            peek_input,
+            _peek_input_sub: peek_input_sub,
+            browser_vp_width: None,
+            browser_vp_dragging: false,
+            browser_vp_drag_origin: None,
+            user_menu_submenu: false,
+            user_menu_usage: Default::default(),
+            _settings_search_sub: settings_search_sub,
             composer_expanded: false,
             clear_input_pending: false,
             loading_older: false,
             older_anchor: None,
             transcript_line_child: Vec::new(),
+            transcript: Default::default(),
+            transcript_selection: Default::default(),
+            transcript_selection_focus: cx.focus_handle(),
+            transcript_comment_input,
+            _transcript_comment_sub: transcript_comment_sub,
             transcript_fold_hidden: std::collections::HashSet::new(),
             transcript_pending_scroll: None,
             browser_input,
             _browser_input_sub: browser_input_sub,
+            browser_device_width_in,
+            _browser_device_width_sub: browser_device_width_sub,
+            browser_device_height_in,
+            _browser_device_height_sub: browser_device_height_sub,
+            browser_device_background: "auto".to_string(),
+            browser_device_last_responsive_width: 393,
+            browser_device_last_responsive_height: 852,
+            browser_device_last_responsive_orientation: "portrait".to_string(),
+            browser_host_bounds: (900.0, 700.0),
+            browser_address_selected: -1,
+            browser_input_pending_value: None,
+            browser_device_dims_pending: None,
+            browser_downloads_seen: false,
+            browser_site_error: String::new(),
+            browser_site_clear_pending_origin: None,
+            browser_site_clear_origin: None,
             browser_rename_input,
             _browser_rename_sub: browser_rename_sub,
             browser_ctx_menu: None,
             browser_rename_for: None,
+            _browser_native_lifecycle: NativeBrowserLifecycle,
             browser_tabs: vec![BrowserTabState {
                 view: init_browser_view,
                 url: String::new(),
@@ -2430,6 +2994,9 @@ impl Desktop {
                 loading: false,
                 muted: false,
                 zoom_factor: 1.0,
+                device: None,
+                emulate_focus: false,
+                controlled: None,
             }],
             browser_active_tab: 0,
             browser_next_tab_seq: 2,
@@ -2437,6 +3004,18 @@ impl Desktop {
             bridge_eval_tx,
             bridge_eval_rx,
             browser_overlay_rx,
+            browser_control: BrowserControlRuntime::default(),
+            announcement: DesktopAnnouncementController::new(),
+            announcement_evaluated: false,
+            announcement_fetch_pending: false,
+            announcement_muted: true,
+            link_card_entry_id: None,
+            link_card_hidden_id: None,
+            link_card_mode: LinkCardMode::View,
+            link_card_label_in,
+            link_card_href_in,
+            _link_card_label_sub,
+            _link_card_href_sub,
             browser_overlay_handle: None,
             browser_overlay_main_handle: None,
             browser_overlay_was_active: false,
@@ -2455,11 +3034,16 @@ impl Desktop {
             browser_references: Vec::new(),
             browser_capture_uploads: std::collections::HashMap::new(),
             browser_annotation_marked: Vec::new(),
+            browser_annotation_draft_base: None,
+            browser_annotation_discard_pending: None,
             bridge_seq: 0,
             bridge_pending: Vec::new(),
             input_undo_stack: Vec::new(),
             input_redo_stack: Vec::new(),
             input_last_value: String::new(),
+            composer_editor: crate::packages::app_composer::src::runtime::createEditor::DesktopComposerEditor::empty(1),
+            composer_editor_scope: String::new(),
+            composer_editor_input: String::new(),
             bridge_visual_snaps: std::collections::HashMap::new(),
             bridge_win_origin: (0.0, 0.0, 1.0),
             bridge_controlled_tab: None,
@@ -2478,12 +3062,21 @@ impl Desktop {
             change_diff_text: String::new(),
             change_diff_loading: false,
             diff_wrap: false,
+            preview_wrap: false,
+            preview_image_fit: true,
+            sidebar_multi: false,
+            sidebar_selected: std::collections::HashSet::new(),
+            sidebar_delete_pending: Vec::new(),
+            context_page: 0,
             changes_tree_mode: false,
             changes_collapsed_dirs: std::collections::HashSet::new(),
             changes_scroll: ScrollHandle::default(),
             change_diff_scroll: ScrollHandle::default(),
             pending_attachments: Vec::new(),
             uploads_in_flight: 0,
+            attachment_scope_key: String::new(),
+            attachment_generation: 0,
+            screenshot_upload_origin: None,
             dock_panel: None,
             tasks_by_session: std::collections::HashMap::new(),
             task_outputs: std::collections::HashMap::new(),
@@ -2492,12 +3085,17 @@ impl Desktop {
             dock_task_open: None,
             agent_panel_watched: None,
             goal_status: None,
+            goal_criterion: None,
+            goal_optimize: crate::packages::app_components::src::chat::dock::GoalOptimizeDialog::GoalOptimizeState::default(),
             goal_active_since: None,
             goal_editing: false,
             dock_goal_confirm: false,
             dock_scroll: ScrollHandle::default(),
             goal_edit_in,
             _goal_edit_sub: goal_edit_sub,
+            goal_opt_other_in,
+            _goal_opt_other_sub: goal_opt_other_sub,
+            goal_opt_active_other_qid: None,
             last_prompt_id: None,
             last_prompt_session: None,
             input_refill_pending: None,
@@ -2555,7 +3153,13 @@ impl Desktop {
             compact_input,
             _compact_input_sub: compact_input_sub,
             context_scroll: ScrollHandle::default(),
-            settings_section: "account".to_string(),
+            settings_section: if fixture_enabled("KIMI_DESKTOP_FIXTURE_SUPERAGENT") {
+                "superagent".to_string()
+            } else if fixture_enabled("KIMI_DESKTOP_FIXTURE_SETTINGS") {
+                "general".to_string()
+            } else {
+                "account".to_string()
+            },
             settings_data: std::collections::HashMap::new(),
             settings_loading: false,
             settings_fetch_failed: Vec::new(),
@@ -2668,11 +3272,7 @@ impl Desktop {
             operations_session: None,
             prediction: None,
             prediction_for: None,
-            optimize_open: false,
-            optimize_phase: String::new(),
-            optimize_session_id: String::new(),
-            optimize_original: String::new(),
-            optimize_rewritten: String::new(),
+            prompt_optimize: Default::default(),
             input_history: Vec::new(),
             input_history_idx: None,
             input_history_draft: None,
@@ -2696,11 +3296,8 @@ impl Desktop {
             goal_armed: false,
             logout_pending: false,
             mode_confirm: None,
-            trust_by_root: std::collections::HashMap::new(),
-            trust_error_by_root: std::collections::HashMap::new(),
-            trust_loading_roots: std::collections::HashSet::new(),
+            workspace_trust: WorkspaceTrustState::default(),
             trust_gate_open: false,
-            trust_rejected_roots: Vec::new(),
             slash_keep_draft: false,
             preview_memory: std::collections::HashMap::new(),
             thinking_started_at: None,
@@ -2877,7 +3474,7 @@ impl Desktop {
             last_feedback_id: None,
             feedback_include_session: false,
             feedback_category: "bug".to_string(),
-            last_turn_feedback: None,
+            native_feedback: NativeFeedbackState::default(),
             active_prediction_id: None,
             active_prediction_session: None,
             prediction_accept_pending: false,
@@ -2900,6 +3497,9 @@ impl Desktop {
             _secondary_model_sub: secondary_model_sub,
             secondary_effort_in,
             _secondary_effort_sub: secondary_effort_sub,
+            secondary_settings: None,
+            secondary_search_in,
+            _secondary_search_sub: secondary_search_sub,
             advisor_model_in,
             _advisor_model_sub: advisor_model_sub,
             advisor_effort_in,
@@ -2907,6 +3507,7 @@ impl Desktop {
             secondary_clear_pending: false,
             browser_ua_in,
             _browser_ua_sub: browser_ua_sub,
+            browser_ua_mode: "default".to_string(),
             browser_section: "settings".to_string(),
             shortcut_search_in,
             _shortcut_search_sub: shortcut_search_sub,
@@ -2962,7 +3563,6 @@ impl Desktop {
             running_send_steer: running_steer0,
             running_tip_seen: running_tip_seen0,
             running_tip_visible: false,
-            send_force_steer: None,
             window_mode_pref: window_mode0,
             window_mode_applied: None,
             prevent_sleep_mode: prevent_sleep0.clone(),
@@ -2988,6 +3588,13 @@ impl Desktop {
             session_admin_selected: Vec::new(),
             session_admin_confirm: None,
             session_admin_receipt: None,
+            session_admin_live: Default::default(),
+            session_admin_workspace_query,
+            _session_admin_workspace_query_sub: session_admin_workspace_query_sub,
+            session_admin_from,
+            _session_admin_from_sub: session_admin_from_sub,
+            session_admin_to,
+            _session_admin_to_sub: session_admin_to_sub,
             github_token_in,
             _github_token_sub: github_token_sub,
             runtime_home_in,
@@ -3005,7 +3612,11 @@ impl Desktop {
             _optimizer_effort_sub: optimizer_effort_sub,
             lab_beta_confirm: false,
             theme_scheme: theme_scheme0,
+            client_locale: Arc::new(std::sync::RwLock::new(ui_locale0.clone())),
             ui_locale: ui_locale0,
+            client_api: None,
+            client_root: Default::default(),
+            pipeline_input_generation: 0,
             dock_icon_choice: dock_icon0,
             pending_compact: None,
             local_queue_by_session: std::collections::HashMap::new(),
@@ -3046,6 +3657,48 @@ impl Desktop {
             mcp_flow_id: None,
             plugin_preview: None,
         }
+    }
+
+    pub fn attachment_origin(&self) -> AttachmentOrigin {
+        let side = self.panel_open && self.panel_page == PanelPage::SideChat;
+        let session_id = if side { self.side_session.clone() } else { self.selected.clone() };
+        let row = session_id.as_ref().and_then(|id| self.sessions.iter().find(|row| &row.id == id));
+        AttachmentOrigin {
+            session_id,
+            workspace_root: row.map(|row| if row.workspace_root.is_empty() { row.cwd.clone() } else { row.workspace_root.clone() }).unwrap_or_else(workspace_root),
+            host_id: row.map(|row| row.host_id.clone()).filter(|host| !host.is_empty()),
+            channel: if side { format!("side:{}", self.side_agent.as_deref().unwrap_or_default()) } else { format!("main:{}", self.view_agent) },
+            generation: self.attachment_generation,
+        }
+    }
+
+    pub fn upload_origin(&mut self) -> AttachmentOrigin {
+        let key = self.attachment_origin().scope_key();
+        if key != self.attachment_scope_key {
+            if !self.attachment_scope_key.is_empty() {
+                self.pending_attachments.retain(|file| file.origin.scope_key() == key);
+                self.browser_capture_uploads.clear();
+            }
+            self.attachment_generation = self.attachment_generation.wrapping_add(1);
+            self.attachment_scope_key = key;
+            self.uploads_in_flight = 0;
+        }
+        self.attachment_origin()
+    }
+
+    pub fn enqueue_attachment_upload(&mut self, path: String) {
+        let origin = self.upload_origin();
+        if self.cmd_tx.send(UiCmd::UploadFile(path, origin)).is_ok() {
+            self.uploads_in_flight += 1;
+        }
+    }
+
+    pub fn attachment_uploads_ready(&mut self, cx: &mut Context<Self>) -> bool {
+        self.upload_origin();
+        if self.uploads_in_flight == 0 { return true; }
+        self.status = t(self.locale(), "composer.uploading").to_string();
+        cx.notify();
+        false
     }
 
     pub fn session_workspace_root(&self) -> String {
@@ -3097,6 +3750,10 @@ impl Desktop {
     }
 
     pub fn close_current_session_to_empty(&mut self) {
+        let _ = self.cmd_tx.send(UiCmd::ClearSession);
+        self.attachment_generation = self.attachment_generation.wrapping_add(1);
+        self.uploads_in_flight = 0;
+        self.cancel_prompt_optimization();
         self.selected = None;
         self.lines = Vec::new();
         self.view = json!({ "turns": [], "hasMore": false });
@@ -3266,6 +3923,9 @@ impl Desktop {
     }
 
     pub fn reset_session_transient(&mut self, cancel_prediction: bool) {
+        self.attachment_generation = self.attachment_generation.wrapping_add(1);
+        self.uploads_in_flight = 0;
+        self.cancel_prompt_optimization();
         self.pending = None;
         self.approving = false;
         self.approval_minimized = false;
@@ -3315,8 +3975,201 @@ impl Desktop {
         }
     }
 
+    fn restore_interaction_failure(&mut self, reply: &InteractionSubmissionReply) {
+        if let Err(error) = &reply.result {
+            self.status = error.clone();
+            if let Some(feedback) = &reply.feedback {
+                self.approval_feedback_open = true;
+                self.agent_prefill_pending.push((self.feedback_input.clone(), feedback.clone()));
+            }
+        }
+    }
+
+    fn sync_session_interactions(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        let interactions = self.session_events.sessions.get(session_id)
+            .map(|state| state.interactions.clone()).unwrap_or_default();
+        fanout_pending_clear(session_id);
+        for info in &interactions {
+            fanout_pending_note(session_id, &info.iid, &info.kind, true);
+        }
+        if self.selected.as_deref() != Some(session_id) { return; }
+        let pending = self.pending.as_ref().and_then(|current| {
+            interactions.iter().find(|info| info.iid == current.iid).cloned()
+        }).or_else(|| interactions.first().cloned());
+        let changed = pending.as_ref().map(|info| (&info.iid, &info.kind))
+            != self.pending.as_ref().map(|info| (&info.iid, &info.kind));
+        if changed {
+            self.set_pending_interaction(pending.clone());
+            if let Some(reply) = self.session_events.sessions.get(session_id).and_then(|state| state.interaction_reply.clone())
+                .filter(|reply| reply.applies_to(pending.as_ref())) {
+                self.restore_interaction_failure(&reply);
+            }
+            if let Some(info) = pending.as_ref() {
+                self.notify_pending_arrival(info);
+            }
+        } else {
+            self.pending = pending;
+        }
+        cx.notify();
+    }
+
+    fn restore_session_events(&mut self, cx: &mut Context<Self>) {
+        let key = self.selected.clone().map(|sid| (sid, self.view_agent.clone()));
+        if self.session_event_selection == key { return; }
+        self.session_event_selection = key.clone();
+        let Some((sid, agent)) = key else { return; };
+        if let Some(state) = self.session_events.sessions.get(&sid).cloned() {
+            self.agent_views = state.views.clone();
+            self.agent_loaded = state.views.keys().cloned().collect();
+            for id in state.agents.iter().chain(state.views.keys()) {
+                self.register_agent(id);
+            }
+            if let Some(view) = state.views.get(&agent).cloned() {
+                self.view = view;
+                self.loaded = true;
+                self.is_running = self.view.get("turns").and_then(Value::as_array).and_then(|turns| turns.last())
+                    .and_then(|turn| turn.get("status")).and_then(Value::as_str) == Some("running");
+                self.refresh_lines(cx);
+            }
+            self.queued_prompts = state.queues.get("main").cloned().unwrap_or_default();
+            self.sync_session_interactions(&sid, cx);
+        }
+    }
+
+    fn session_backend_message(&mut self, message: BackendMsg, cx: &mut Context<Self>) -> Option<BackendMsg> {
+        let BackendMsg::Session(owner, message) = message else {
+            let sid = self.selected.clone().unwrap_or_default();
+            let owner = SessionMessageOwner::new(&sid, &self.view_agent);
+            self.observe_native_client_message(&owner, &message);
+            return Some(message);
+        };
+        if !owner.is_live() {
+            match message.as_ref() {
+                BackendMsg::AgentPage(agent, _) if self.selected.as_deref() == Some(owner.session_id.as_str())
+                    && self.view_agent == *agent && !self.agent_loaded.contains(agent) => {
+                    let _ = self.cmd_tx.send(UiCmd::OpenAgentView(owner.session_id, agent.clone()));
+                }
+                BackendMsg::SidePage(_) if self.side_session.as_deref() == Some(owner.session_id.as_str())
+                    && self.side_agent.as_deref() == Some(owner.agent_id.as_str()) && !self.side_loaded => {
+                    let _ = self.cmd_tx.send(UiCmd::SideChatRefresh(owner.session_id, owner.agent_id));
+                }
+                _ => {}
+            }
+            return None;
+        }
+        if matches!(message.as_ref(), BackendMsg::Created(_))
+            || owner.session_id.is_empty() && owner.generation.is_some() {
+            return Some(*message);
+        }
+        if let BackendMsg::WsFrame(frame) = message.as_ref() {
+            let frame_session = fanout_frame_session_id(frame);
+            if !frame_session.is_empty() && frame_session != owner.session_id && frame_session != "__global__" {
+                return None;
+            }
+        }
+        self.observe_native_client_message(&owner, &message);
+        let accepted = self.session_events.accept(&owner, &message, self.selected.as_deref(), &self.view_agent);
+        match message.as_ref() {
+            BackendMsg::InteractionSettled(reply) => {
+                if self.selected.as_deref() == Some(owner.session_id.as_str())
+                    && reply.settle_pending(self.pending.as_ref(), &mut self.approving, &mut self.approval_pending, &mut self.question_busy) {
+                    self.restore_interaction_failure(reply);
+                    if let Err(error) = &reply.result {
+                        self.push_operation_failure("interaction", error, Some(owner.session_id.clone()), None, Some(error.clone()));
+                    }
+                }
+                self.sync_session_interactions(&owner.session_id, cx);
+                return None;
+            }
+            BackendMsg::Approval(_) | BackendMsg::PendingInteractions(_)
+            | BackendMsg::InteractionEnded(_) | BackendMsg::InteractionsReset(_) => {
+                self.sync_session_interactions(&owner.session_id, cx);
+                return None;
+            }
+            _ => {}
+        }
+        if !accepted { return None; }
+        match *message {
+            BackendMsg::ReconcilePage(page) => Some(BackendMsg::AgentPage(owner.agent_id, page)),
+            message @ (BackendMsg::AgentPage(..) | BackendMsg::Agents(..) | BackendMsg::WsFrame(..) | BackendMsg::Queued(..) | BackendMsg::QuestionFailed) => Some(message),
+            message @ (BackendMsg::SidePage(..) | BackendMsg::SideWsFrame(..) | BackendMsg::SideStatus(..)
+                | BackendMsg::SideSent | BackendMsg::SideClosed(..) | BackendMsg::SideFailed(..) | BackendMsg::SideOpened(..)) => {
+                if self.side_session.as_deref() == Some(owner.session_id.as_str())
+                    && (owner.agent_id == "main" || self.side_agent.as_deref() == Some(owner.agent_id.as_str())) {
+                    Some(message)
+                } else { None }
+            }
+            message if owner.agent_id.is_empty() || owner.agent_id == self.view_agent => Some(message),
+            _ => None,
+        }
+    }
+
+    fn drain_native_instance_launch(&mut self, cx: &mut Context<Self>) {
+        use crate::app::lifecycle::{LaunchActionRequest, NativeLaunchEffect};
+        if !self.native_launch_ready || self.backend.is_empty()
+            || self.pending_launch.is_some() || self.pending_deep_link.is_some()
+            || self.pr_preview_modal.props.open || self.pr_preview_modal.busy || self.pr_preview_modal.exiting {
+            return;
+        }
+        let effect = match crate::app::lifecycle::next_native_launch_effect() {
+            Ok(Some(effect)) => effect,
+            Ok(None) => return,
+            Err(error) => {
+                self.status = error;
+                cx.notify();
+                return;
+            }
+        };
+        match effect {
+            NativeLaunchEffect::Action(LaunchActionRequest::NewChat) => {
+                self.pending_launch = Some((true, None));
+            }
+            NativeLaunchEffect::Action(LaunchActionRequest::OpenWorkspace { root, newChat }) => {
+                self.pending_launch = Some((newChat.unwrap_or(false), Some(root)));
+            }
+            NativeLaunchEffect::Action(LaunchActionRequest::OpenSession { sessionId }) => {
+                if self.sessions.iter().any(|session| session.id == sessionId) {
+                    self.open_session(sessionId, cx);
+                } else {
+                    self.status = t(self.locale(), "sessions.notFound").to_string();
+                    cx.notify();
+                }
+            }
+            NativeLaunchEffect::Action(LaunchActionRequest::OpenSettings { tab }) => {
+                self.open_panel_page(PanelPage::Settings, cx);
+                self.settings_section = tab;
+                cx.notify();
+            }
+            NativeLaunchEffect::Action(LaunchActionRequest::PrPreview { pr }) => {
+                self.open_native_pr_preview(Some(&pr.to_string()), cx);
+            }
+            NativeLaunchEffect::Auth => {
+                self.poll_login_now(cx);
+                if let Err(error) = self.cmd_tx.send(UiCmd::FetchUserInfo) {
+                    self.status = error.to_string();
+                }
+                cx.notify();
+            }
+        }
+    }
+
     pub fn drain(&mut self, cx: &mut Context<Self>) {
+        self.drain_native_instance_launch(cx);
+        self.drain_native_pr_preview(cx);
+        self.upload_origin();
+        if self.prompt_optimize.invalid_for_session(self.selected.as_deref()) {
+            self.cancel_prompt_optimization();
+        }
         self.bridge_drain(cx);
+        if crate::packages::app_client::src::stores::auth::take_desktop_auth_reload_request() {
+            let commands = [UiCmd::FetchUserInfo, UiCmd::FetchManagedWorkspaces, UiCmd::ConfigModelsFetch, UiCmd::FetchMeta];
+            for command in commands {
+                if let Err(error) = self.cmd_tx.send(command) { self.push_operation_failure("reloadAuth", &error.to_string(), None, None, None); }
+            }
+            if let Some(session) = self.selected.clone() {
+                if let Err(error) = self.cmd_tx.send(UiCmd::ReloadSession(session)) { self.push_operation_failure("reloadAuth", &error.to_string(), None, None, None); }
+            }
+        }
         let compact_retry_due = self.pending_compact.as_ref().is_some_and(|p| {
             p.retry_at
                 .is_some_and(|at| at <= std::time::Instant::now())
@@ -3325,7 +4178,9 @@ impl Desktop {
         if compact_retry_due {
             self.flush_pending_compact(cx);
         }
-        self.resume_local_queue_if_idle(cx);
+        if !self.selected.as_deref().is_some_and(crate::packages::app_client::src::stores::model_switch_confirm::holds_prompt_queue) {
+            self.resume_local_queue_if_idle(cx);
+        }
         self.term_maybe_poll_activity();
         // After an older page prepends, max_offset grows by the added height
         // once layout catches up; shift the offset by the same amount so the
@@ -3343,11 +4198,43 @@ impl Desktop {
             }
         }
         let mut changed = false;
+        {
+            let mut locale = self.client_locale.write().unwrap_or_else(|error| error.into_inner());
+            if *locale != self.ui_locale { *locale = self.ui_locale.clone(); }
+        }
+        self.restore_session_events(cx);
+        if self.native_feedback.expire_thanks(std::time::Instant::now()) { changed = true; }
+        if self.native_feedback.popover.as_ref().is_some_and(|target| target.session_id() != self.selected.as_deref()) {
+            self.native_feedback.popover = None;
+            self.fb_popover = None;
+            self.fb_reasons.clear();
+            changed = true;
+        }
         while let Ok(msg) = self.msg_rx.try_recv() {
+            let Some(msg) = self.session_backend_message(msg, cx) else { continue; };
             changed = true;
             self.check_pending_after_compact(cx);
             match msg {
+                BackendMsg::Session(..) | BackendMsg::PendingInteractions(..) | BackendMsg::InteractionEnded(..) | BackendMsg::InteractionSettled(..) => unreachable!(),
                 BackendMsg::Ready(addr) => {
+                    self.native_feedback.clear();
+                    self.fb_popover = None;
+                    self.last_feedback_id = None;
+                    if let Some(previous) = self.client_api.take() { previous.dispose(); }
+                    match crate::apps::desktop::src::renderer::lib::daemonConnection::desktop_daemon_http() {
+                        Ok(http) => {
+                            let api = crate::packages::app_client::src::client::api::install_desktop_client_api(http, self.client_locale.clone());
+                            if let Err(error) = self.client_root.attach(api.clone(), self.cmd_tx.clone(), self.term_tx.clone()) {
+                                self.push_operation_failure("startKimiClient", &error, None, None, None);
+                            }
+                            self.client_api = Some(api);
+                        }
+                        Err(error) => {
+                            crate::packages::app_client::src::client::useKimiWebClient::release(&mut self.client_root);
+                            crate::packages::app_client::src::client::api::reset_client_api();
+                            self.push_operation_failure("initClientApi", &format!("{error:?}"), None, None, None);
+                        }
+                    }
                     let server_key = ui_pref_server_key_for(&addr);
                     if self.ui_pref.server_key != server_key {
                         self.ui_pref = UiPrefSync::bind(server_key);
@@ -3356,6 +4243,7 @@ impl Desktop {
                         self.ui_pref_patch_inflight = false;
                     }
                     self.backend = addr;
+                    self.native_launch_ready = false;
                     self.status = "后端已连接".into();
                     self.ui_pref_refresh(cx);
                     if self.remote_restore_pref && self.last_remote_enabled {
@@ -3363,6 +4251,7 @@ impl Desktop {
                     }
                 }
                 BackendMsg::Sessions(rows) => {
+                    self.native_launch_ready = true;
                     self.sessions = rows;
                     let mut unread_dirty = false;
                     for row in self.sessions.clone() {
@@ -3560,10 +4449,9 @@ impl Desktop {
                     }
                 }
                 BackendMsg::InteractionsReset(session_id) => {
-                    fanout_pending_clear(&session_id);
-                    if self.selected.as_deref() == Some(session_id.as_str()) {
-                        self.set_pending_interaction(None);
-                    }
+                    let owner = SessionMessageOwner::new(&session_id, "");
+                    self.session_events.record(&owner, &BackendMsg::InteractionsReset(session_id.clone()));
+                    self.sync_session_interactions(&session_id, cx);
                 }
                 BackendMsg::QuestionFailed => {
                     self.question_busy.clear();
@@ -3591,7 +4479,10 @@ impl Desktop {
                         cx.notify();
                     }
                 }
-                BackendMsg::TaskCommandResult(_session_id, _agent_id, task_id, op, code, msg) => {
+                BackendMsg::TaskCommandResult(session_id, agent_id, task_id, op, code, msg) => {
+                    if self.selected.as_deref() != Some(session_id.as_str()) || self.view_agent != agent_id {
+                        continue;
+                    }
                     if op == "stop" {
                         self.pending_task_cancellations.remove(&task_id);
                     } else {
@@ -3613,10 +4504,43 @@ impl Desktop {
                     }
                 }
                 BackendMsg::Queued(rows) => {
-                    self.queued_prompts = rows;
+                    self.queued_prompts = self.selected.as_ref()
+                        .and_then(|sid| self.session_events.sessions.get(sid))
+                        .and_then(|state| state.queues.get("main")).cloned()
+                        .unwrap_or_else(|| merge_queued_rows(&self.queued_prompts, &rows));
                     self.goal_promote_if_requested(cx);
                 }
-                BackendMsg::CompactQueuedFailed(_sid, instruction, retries, enqueued_at, err) => {
+                BackendMsg::GoalOptimizeResult(seq, sid, res) => {
+                    let applied = self.goal_optimize.apply_result(seq, &sid, res);
+                    if applied {
+                        cx.notify();
+                    }
+                }
+                BackendMsg::GoalOptimizeFailed(seq, code, message) => {
+                    let applied = self.goal_optimize.apply_error(seq, code, &message, self.locale());
+                    if applied {
+                        cx.notify();
+                    }
+                }
+                BackendMsg::GoalEdited(res) => {
+                    if let Ok(goal) = res {
+                        if let Some(obj) = goal.get("objective").and_then(Value::as_str) {
+                            self.goal_text = Some(obj.to_string());
+                        }
+                        self.goal_criterion = goal
+                            .get("completion_criterion")
+                            .or_else(|| goal.get("completionCriterion"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        self.goal_editing = false;
+                        self.goal_optimize.close();
+                    } else if self.goal_optimize.open {
+                        self.status = t(self.locale(), "status.goalOptimizeApplyFailed").to_string();
+                    }
+                    cx.notify();
+                }
+                BackendMsg::CompactQueuedFailed(sid, instruction, retries, enqueued_at, err) => {
+                    if self.selected.as_deref() != Some(sid.as_str()) { continue; }
                     let retries = retries + 1;
                     if retries >= 3 {
                         if self
@@ -3645,9 +4569,13 @@ impl Desktop {
                         });
                     }
                 }
-                BackendMsg::LocalQueueFlushSettled(entry_id, sid, ok, err) => {
-                    self.settle_local_queue_flush(&entry_id, &sid, ok, &err);
+                BackendMsg::LocalQueueFlushSettled(entry_id, sid, ok, err, failed_prompt) => {
+                    self.settle_local_queue_flush(&entry_id, &sid, ok, &err, failed_prompt);
                 }
+                BackendMsg::ClientQueueReceipt(epoch, reply) => {
+                    if self.client_root.started && self.client_root.epoch == epoch { self.settle_queue_action(reply, cx); }
+                }
+                BackendMsg::QueueActionSettled(reply) => self.settle_queue_action(reply, cx),
                 BackendMsg::Models(models) => {
                     self.models = models;
                     self.models_loaded = true;
@@ -3666,6 +4594,7 @@ impl Desktop {
                     self.update_status = status;
                 }
                 BackendMsg::UpdateCheckOutcome(outcome, version, _message) => {
+                    self.update_check_pending = false;
                     let locale = self.locale();
                     match outcome.as_str() {
                         "available" => {
@@ -3702,6 +4631,7 @@ impl Desktop {
                             self.status = t(locale, "settings.updateCheckFailed").to_string();
                         }
                     }
+                    self.update_check_message = Some(self.status.clone());
                 }
                 BackendMsg::Status(s) => {
                     if s == "已转向当前回合" {
@@ -3835,7 +4765,8 @@ impl Desktop {
                     self.change_diff_loading = false;
                     self.change_diff_text = text;
                 }
-                BackendMsg::Uploaded(file) => {
+                BackendMsg::Uploaded(origin, file) => {
+                    if !self.attachment_origin().accepts(&origin) { continue; }
                     self.uploads_in_flight = self.uploads_in_flight.saturating_sub(1);
                     if let Some(stem) = file
                         .name
@@ -3844,7 +4775,7 @@ impl Desktop {
                     {
                         if browser_ref_id_valid(stem) {
                             self.browser_capture_uploads
-                                .insert(stem.to_string(), file.id.clone());
+                                .insert(origin.media_key(stem), file.id.clone());
                         }
                     }
                     self.pending_attachments.push(file);
@@ -3889,27 +4820,27 @@ impl Desktop {
                     }
                     cx.notify();
                 }
-                BackendMsg::FilesPickedCount(n) => {
+                BackendMsg::FilesPickedCount(origin, n) => {
+                    if !self.attachment_origin().accepts(&origin) { continue; }
                     self.uploads_in_flight += n;
                     cx.notify();
                 }
-                BackendMsg::FolderDropped(path) => {
+                BackendMsg::FolderDropped(origin, path) => {
+                    if !self.attachment_origin().accepts(&origin) { continue; }
                     self.uploads_in_flight = self.uploads_in_flight.saturating_sub(1);
                     self.input_history_idx = None;
                     self.input_history_draft = None;
-                    let cur = self.input.read(cx).value().to_string();
-                    let sep = if cur.is_empty() || cur.ends_with(|c: char| c.is_whitespace()) {
-                        ""
-                    } else {
-                        " "
-                    };
+                    let input = if origin.channel.starts_with("side:") { self.side_input.clone() } else { self.input.clone() };
+                    let cur = input.read(cx).value().to_string();
+                    let sep = if cur.is_empty() || cur.ends_with(|c: char| c.is_whitespace()) { "" } else { " " };
                     self.agent_prefill_pending.push((
-                        self.input.clone(),
+                        input,
                         format!("{cur}{sep}{} ", serialize_path_mention(&path, true)),
                     ));
                     cx.notify();
                 }
-                BackendMsg::UploadFailed(e) => {
+                BackendMsg::UploadFailed(origin, e) => {
+                    if !self.attachment_origin().accepts(&origin) { continue; }
                     self.uploads_in_flight = self.uploads_in_flight.saturating_sub(1);
                     self.status = tr_fmt_named(self.locale(), "附件上传失败: {e}", &[("e", (e).to_string())]);
                 }
@@ -3917,6 +4848,8 @@ impl Desktop {
                     self.input_refill_pending = Some(text);
                     self.pending_attachments = attachments;
                 }
+                BackendMsg::ClientUiEvent(epoch, kind, sid, payload) => self.consume_native_client_event(epoch, &kind, &sid, payload, cx),
+                BackendMsg::PromptPipelineReceipt(receipt) => self.settle_native_prompt(receipt, cx),
                 BackendMsg::PromptSent(prompt_id, session_id) => {
                     self.last_prompt_id = Some(prompt_id);
                     self.last_prompt_session = Some(session_id);
@@ -4270,6 +5203,9 @@ impl Desktop {
                             self.auth_avatar = String::new();
                             self.auth_workspace_name = String::new();
                             self.auth_is_free = false;
+                            self.native_feedback.observe_local_account(None);
+                            self.fb_popover = None;
+                            self.last_feedback_id = None;
                             self.managed_clear_workspace_state();
                         }
                     }
@@ -4286,6 +5222,12 @@ impl Desktop {
                     if info.is_some() || self.auth_signed_in == Some(true) {
                         if let Some(info) = info {
                             let src = info.get("userInfo").unwrap_or(&info);
+                            if let Some(user_id) = src.get("userId").or_else(|| src.get("user_id")).and_then(Value::as_str) {
+                                if self.native_feedback.observe_local_account(Some(user_id)) {
+                                    self.fb_popover = None;
+                                    self.last_feedback_id = None;
+                                }
+                            }
                             self.auth_signed_in = Some(true);
                             let user_level =
                                 src.get("user_level").or_else(|| src.get("userLevel")).and_then(Value::as_i64).unwrap_or(0);
@@ -4358,6 +5300,8 @@ impl Desktop {
                     cx.notify();
                 }
                 BackendMsg::ManagedWorkspaceSwitched(key, warning, target) => {
+                    self.user_menu_usage.invalidate_usage();
+                    self.user_menu_submenu = false;
                     let prev_current = self.managed_current_key();
                     let echoed_key = managed_ws_target_key(&target);
                     let target_key = if echoed_key.is_empty() { key.clone() } else { echoed_key };
@@ -4447,11 +5391,22 @@ impl Desktop {
                 BackendMsg::PluginCommands(rows) => {
                     self.plugin_commands = rows;
                 }
-                BackendMsg::FeedbackCreated(fid) => {
-                    self.last_feedback_id = Some(fid);
-                    if let Some((t, r, _)) = self.last_turn_feedback.clone() {
-                        self.last_turn_feedback = Some((t, r, fid));
+                BackendMsg::FeedbackCreated(request, fid) => {
+                    if self.native_feedback.created(&request, fid, std::time::Instant::now())
+                        && matches!(request.target, NativeFeedbackTarget::Global { .. }) {
+                        self.last_feedback_id = Some(fid);
                     }
+                }
+                BackendMsg::FeedbackUpdated(request, cancelled) => {
+                    if self.native_feedback.updated(&request, cancelled, std::time::Instant::now())
+                        && self.native_feedback.popover.as_ref() == Some(&request.target) {
+                        self.native_feedback.popover = None;
+                        self.fb_popover = None;
+                        self.fb_reasons.clear();
+                    }
+                }
+                BackendMsg::FeedbackFailed(request, previous_cancelled, error) => {
+                    self.native_feedback_failed(&request, previous_cancelled, error);
                 }
                 BackendMsg::ContextItemDetail(data) => {
                     self.context_detail = Some(data);
@@ -4740,9 +5695,13 @@ impl Desktop {
                 BackendMsg::ClientConfig(name, config) => {
                     match name.as_str() {
                         "effort_switch_confirm" => {
+                            crate::packages::app_client::src::stores::effort_switch::effort_switch_store().lock().unwrap_or_else(|error| error.into_inner()).config.accept_value(
+                                (!config.is_null()).then(|| crate::packages::app_core::src::lib::effort_switch::parse_effort_switch_config(Some(&config))));
                             self.cc_effort_descs = Some(normalize_effort_descs(&config));
                         }
                         "model_switch_confirm" => {
+                            crate::packages::app_client::src::stores::model_switch_confirm::model_switch_confirm_store().lock().unwrap_or_else(|error| error.into_inner()).config.accept_value(
+                                (!config.is_null()).then(|| crate::packages::app_core::src::lib::model_switch_confirm::parse_model_switch_confirm_config(Some(&config))));
                             self.cc_model_switch = Some(normalize_model_switch(&config));
                         }
                         "estimated_cache_duration" => {
@@ -4777,6 +5736,12 @@ impl Desktop {
                         _ => {}
                     }
                     cx.notify();
+                }
+                BackendMsg::ResourceConfigItem(name, item) => {
+                    self.announcement_on_resource_item(&name, item, cx);
+                }
+                BackendMsg::ResourceConfigShown(name, id, ok) => {
+                    self.announcement_on_shown_result(&name, &id, ok, cx);
                 }
                 BackendMsg::WorktreeLookup(path, data) => {
                     let normalize_key = |p: &str| -> String {
@@ -4836,6 +5801,9 @@ impl Desktop {
                     self.ui_pref_on_patch_done(ops, result, cx);
                 }
                 BackendMsg::ConfigModels(data) => {
+                    if let Ok(config) = crate::packages::app_core::src::api::daemon::mappers::to_app_config_value(&data) {
+                        crate::packages::app_client::src::stores::config::config_store().borrow_mut().config = Some(config);
+                    }
                     self.cc_config_models = data
                         .get("models")
                         .cloned()
@@ -5030,29 +5998,13 @@ impl Desktop {
                     }
                     self.tower_data = Some(data);
                 }
-                BackendMsg::OptimizedPrompt(text) => {
-                    if self.optimize_open && self.optimize_phase == "running" {
-                        self.optimize_rewritten = text;
-                        self.optimize_phase = "review".to_string();
-                    } else if self.optimize_open {
-                        self.optimize_rewritten = text;
-                        self.optimize_phase = "review".to_string();
-                    } else {
-                        self.input_refill_pending = Some(text);
-                        self.status = t(self.locale(), "commands.optimize.done").to_string();
-                    }
+                BackendMsg::OptimizedPrompt(seq, session_id, text) => {
+                    self.prompt_optimize.receive(self.selected.as_deref(), seq, &session_id, Ok(text));
                 }
-                BackendMsg::OptimizeFailed(msg) => {
-                    if self.optimize_open {
-                        let lower = msg.to_lowercase();
-                        if lower.contains("timeout") || lower.contains("timed out") || msg.contains("超时") {
-                            self.optimize_phase = "timeout".to_string();
-                        } else {
-                            self.optimize_open = false;
-                            self.optimize_phase.clear();
-                        }
+                BackendMsg::OptimizeFailed(seq, session_id, msg) => {
+                    if self.prompt_optimize.receive(self.selected.as_deref(), seq, &session_id, Err(msg.clone())) {
+                        self.status = msg;
                     }
-                    self.status = msg;
                 }
                 BackendMsg::ComposerSkills(rows) => {
                     self.composer_skills = rows;
@@ -5107,26 +6059,13 @@ impl Desktop {
                     self.ws_skills_ws = Some(ws_id);
                     self.ws_skills = rows;
                 }
-                BackendMsg::WorkspaceTrust(root, trusted, error) => {
-                    let key = normalize_ws_key(&root);
-                    self.trust_loading_roots.remove(&key);
-                    match (trusted, error) {
-                        (Some(value), _) => {
-                            self.trust_by_root.insert(key.clone(), value);
-                            self.trust_error_by_root.remove(&key);
-                            if value
-                                && self
-                                    .active_trust_key()
-                                    .map(|active| active == key)
-                                    .unwrap_or(false)
-                            {
-                                self.trust_gate_open = false;
-                            }
-                        }
-                        (None, Some(e)) => {
-                            self.trust_error_by_root.insert(key, e);
-                        }
-                        (None, None) => {}
+                BackendMsg::WorkspaceTrust(reply) => {
+                    let accepted = self.workspace_trust.settle(&reply);
+                    let key = self.workspace_trust.key(&reply.request.target);
+                    if accepted && reply.result == Ok(true)
+                        && self.active_trust_key().as_deref() == Some(key.as_str())
+                    {
+                        self.trust_gate_open = false;
                     }
                 }
                 BackendMsg::SuperAttention(data) => {
@@ -5147,7 +6086,20 @@ impl Desktop {
                     self.media_fetching.remove(&key);
                     self.media_failed.insert(key);
                 }
+                BackendMsg::SessionAdminPage(request, result) => {
+                    self.session_admin_live.bind(&self.backend);
+                    if self.session_admin_live.receive_page(&request, result) { self.session_admin_fetch(cx); }
+                }
+                BackendMsg::SessionAdminIds(request, result) => {
+                    self.session_admin_live.bind(&self.backend);
+                    self.session_admin_live.receive_ids(&request, result);
+                }
+                BackendMsg::SessionAdminAction(request, result) => {
+                    self.session_admin_live.bind(&self.backend);
+                    if self.session_admin_live.receive_action(&request, result) { self.session_admin_fetch(cx); }
+                }
                 BackendMsg::SettingsData(section, data) => {
+                    if self.receive_user_menu_usage(&section, Ok(data.clone())) { continue; }
                     self.settings_loading = false;
                     if section == "remote" {
                         self.remote_conflict = None;
@@ -5404,6 +6356,7 @@ impl Desktop {
                     self.settings_data.insert(section, data);
                 }
                 BackendMsg::SettingsFailed(section, msg) => {
+                    if self.receive_user_menu_usage(&section, Err(msg.clone())) { continue; }
                     self.settings_loading = false;
                     if section == "agent" {
                         if let Some(pending_id) = self.perm_settings_write_pending.take() {
@@ -5975,7 +6928,26 @@ impl Desktop {
         if self.login_tick(cx) {
             changed = true;
         }
+        self.announcement_maybe_evaluate();
+        if self.browser_download_tick(cx) { changed = true; }
+        if self.browser_control_tick(cx) {
+            changed = true;
+        }
+        let feedback_owners = self.sessions.iter().map(|session| (session.id.clone(), (!session.host_id.is_empty()).then(|| session.host_id.clone()))).collect();
+        if self.native_feedback.reconcile_owners(&feedback_owners) {
+            if self.native_feedback.popover.is_none() { self.fb_popover = None; }
+            changed = true;
+        }
+        for notice in crate::packages::app_client::src::stores::warnings::take_pending_warning_notices() {
+            self.push_warning_notice(notice);
+            changed = true;
+        }
+        changed |= self.synchronize_native_client_state();
+        let storage_errors = crate::packages::app_core::src::lib::safe_storage::DesktopStringStorage::shared().take_errors();
+        if !storage_errors.is_empty() { self.status = storage_errors.join("\n"); changed = true; }
         if changed {
+            let input = self.input.read(cx).value().to_string();
+            if let Err(error) = self.synchronize_native_composer(&input) { self.status = error; }
             cx.notify();
         }
     }
@@ -6031,9 +7003,8 @@ impl Desktop {
             self.assign_turn_ids();
             self.note_auto_compacted_check();
             self.queue_media_fetches();
-            if self.at_bottom {
-                self.scroll.scroll_to_bottom();
-            } else if !self.lines.is_empty() {
+            self.at_bottom = self.transcript.refresh_follow(self.at_bottom);
+            if !self.at_bottom && !self.lines.is_empty() && !self.loading_older {
                 self.pill_new = true;
             }
         }
@@ -6050,6 +7021,7 @@ impl Desktop {
         if agent == self.view_agent || !self.agents.contains(&agent) {
             return;
         }
+        self.cancel_prompt_optimization();
         self.agent_views
             .insert(self.view_agent.clone(), self.view.clone());
         if self.loaded {
@@ -6158,11 +7130,50 @@ impl Desktop {
             }
             return;
         }
+        let frame_session = fanout_frame_session_id(&frame);
+        if ty.starts_with("event.") || ty == "session.meta.updated" {
+            if ty == "session.meta.updated" {
+                if let Some(row) = self.sessions.iter_mut().find(|row| row.id == frame_session) {
+                    if let Some(title) = frame.get("payload").and_then(|payload| payload.get("title")).and_then(Value::as_str) {
+                        row.title = title.to_string();
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if !frame_session.is_empty() && self.selected.as_deref() != Some(frame_session.as_str()) {
+            return;
+        }
         let frame_agent = frame
             .get("agent_id")
             .and_then(Value::as_str)
+            .filter(|agent| !agent.is_empty())
             .unwrap_or("main")
             .to_string();
+        if matches!(ty.as_str(), "interaction" | "queue") {
+            let Some(session_id) = self.selected.clone() else { return; };
+            let owner = SessionMessageOwner::new(&session_id, &frame_agent);
+            self.session_events.record(&owner, &BackendMsg::WsFrame(frame));
+            if ty == "interaction" {
+                self.sync_session_interactions(&session_id, cx);
+                self.context_auto_refresh(cx);
+            } else if frame_agent == "main" {
+                self.queued_prompts = self.session_events.sessions.get(&session_id)
+                    .and_then(|state| state.queues.get(&frame_agent)).cloned().unwrap_or_default();
+                let canceled = self.session_events.sessions.get(&session_id)
+                    .and_then(|state| state.canceled_prompt_ids.get(&frame_agent)).cloned().unwrap_or_default();
+                if self.last_prompt_session.as_deref() == Some(session_id.as_str())
+                    && self.last_prompt_id.as_ref().is_some_and(|id| canceled.contains(id)) {
+                    self.last_prompt_id = None;
+                    self.last_prompt_session = None;
+                    self.starting = false;
+                }
+                self.goal_promote_if_requested(cx);
+            }
+            cx.notify();
+            return;
+        }
         self.register_agent(&frame_agent);
         if self.side_agent.as_deref() == Some(frame_agent.as_str()) {
             match ty.as_str() {
@@ -6382,55 +7393,6 @@ impl Desktop {
                 cx.notify();
                 return;
             }
-            "interaction" => {
-                let frame_session = frame
-                    .get("session_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let session_matches = frame_session.is_empty()
-                    || self.selected.as_deref() == Some(frame_session.as_str());
-                let iid = frame
-                    .get("interaction_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let kind = frame
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let status = frame
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                if session_matches && !iid.is_empty() {
-                    if status == "ended" {
-                        if self.pending.as_ref().map(|p| p.iid == iid).unwrap_or(false) {
-                            self.set_pending_interaction(None);
-                        }
-                    } else if status == "pending" && kind == "question" {
-                        let request = frame.get("request").cloned().unwrap_or(Value::Null);
-                        let summary = parse_pending_questions(&request)
-                            .first()
-                            .map(|item| item.question.clone())
-                            .unwrap_or_default();
-                        let info = ApprovalInfo {
-                            iid,
-                            kind,
-                            summary,
-                            agent_id: frame_agent.clone(),
-                            request,
-                        };
-                        self.set_pending_interaction(Some(info.clone()));
-                        self.notify_pending_arrival(&info);
-                    }
-                }
-                self.context_auto_refresh(cx);
-                cx.notify();
-                return;
-            }
             "goal" => {
                 if let Some(judge) = frame.get("judge").and_then(norm_goal_judge) {
                     self.goal_judge = Some(judge);
@@ -6439,6 +7401,8 @@ impl Desktop {
                 if goal.is_null() {
                     self.goal_status = None;
                     self.goal_text = None;
+                    self.goal_criterion = None;
+                    self.goal_optimize.close();
                     self.goal_active_since = None;
                     self.goal_editing = false;
                     self.dock_goal_confirm = false;
@@ -6471,8 +7435,14 @@ impl Desktop {
                         .get("objective")
                         .and_then(Value::as_str)
                         .map(|s| s.to_string());
+                    self.goal_criterion = goal
+                        .get("completion_criterion")
+                        .or_else(|| goal.get("completionCriterion"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                 } else if goal.get("status").is_some() {
                     self.goal_text = None;
+                    self.goal_criterion = None;
                 }
                 cx.notify();
                 return;
@@ -6586,6 +7556,1739 @@ impl Desktop {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+pub const APP_TERMINAL_HEIGHT_KEY: &str = "kimi-web.terminal-panel-height";
+pub const APP_TERMINAL_DEFAULT_HEIGHT: f64 = 260.0;
+pub const APP_TERMINAL_MIN: f64 = 120.0;
+pub const APP_NOTIFIED_PLUGIN_UPDATES_KEY: &str = "kimi-code.notified-plugin-updates";
+pub const APP_SKILL_WAIT_TIMEOUT_MS: u64 = 5_000;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppShellWorkspaceDialogState {
+    pub mode: String,
+    pub id: Option<String>,
+    pub name: String,
+    pub dirs: Vec<String>,
+    pub host_id: Option<String>,
+    pub primary_immutable: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppShellFeedbackTarget {
+    pub source: String,
+    pub session_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppShellPendingQuote {
+    pub quote: String,
+    pub comment: Option<String>,
+    pub source: Option<String>,
+    pub session_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppShellPendingScreenshot {
+    pub bytes_len: usize,
+    pub comment: String,
+    pub session_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppShellUndoChoice {
+    pub turn_id: String,
+    pub text: String,
+    pub attachments: Vec<Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppShellModelEntry {
+    pub id: String,
+    pub model: String,
+    pub display_name: Option<String>,
+    pub provider: String,
+    pub efforts: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppShellBrowserTabState {
+    pub tab_id: String,
+    pub browser_id: String,
+    pub session_id: String,
+    pub controlled_turn_id: Option<String>,
+    pub controlled_lease_id: Option<String>,
+    pub controlled_status: String,
+    pub controlled_controller: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppShellState {
+    pub main_view: String,
+    pub active_session_id: Option<String>,
+    pub active_workspace_id: Option<String>,
+    pub active_workspace_root: Option<String>,
+    pub active_workspace_host_id: Option<String>,
+    pub is_mobile: bool,
+    pub desktop_bridge: bool,
+    pub signed_in: bool,
+    pub initialized: bool,
+    pub working: bool,
+    pub panel_visible: bool,
+    pub panel_active_tab_id: Option<String>,
+    pub panel_active_tab_type: Option<String>,
+    pub show_settings: bool,
+    pub show_mobile_settings: bool,
+    pub show_mobile_switcher: bool,
+    pub show_status_panel: bool,
+    pub show_operation_log_dialog: bool,
+    pub show_cron_dialog: bool,
+    pub show_import_sessions_dialog: bool,
+    pub show_tasks_dialog: bool,
+    pub show_undo_dialog: bool,
+    pub show_usage_dialog: bool,
+    pub show_hello_world_dialog: bool,
+    pub show_spec_dialog: bool,
+    pub show_help_dialog: bool,
+    pub show_skills_dialog: bool,
+    pub show_add_workspace: bool,
+    pub show_worktree_dialog: bool,
+    pub worktree_workspace_id: Option<String>,
+    pub settings_initial_tab: Option<String>,
+    pub settings_browser_section: String,
+    pub browser_settings_requested: bool,
+    pub settings_shortcut_action: Option<String>,
+    pub settings_plugins_target: Option<String>,
+    pub add_workspace_error: Option<String>,
+    pub config_saving: bool,
+    pub permission: String,
+    pub color_scheme: String,
+    pub font_scale: String,
+    pub thinking: String,
+    pub current_model_id: Option<String>,
+    pub locale: String,
+    pub server_version: String,
+    pub backend: String,
+    pub swarm_mode: bool,
+    pub spec_mode: bool,
+    pub hello_world_mode: bool,
+    pub tower_mode: bool,
+    pub goal_queue_manager_open: bool,
+    pub goal_queue_busy: bool,
+    pub start_permission_open: bool,
+    pub start_permission_kind: String,
+    pub start_permission_current: String,
+    pub start_permission_allow_manual: bool,
+    pub viewport_height: f64,
+    pub terminal_height: f64,
+    pub terminal_open: bool,
+    pub models: Vec<AppShellModelEntry>,
+    pub skills: Vec<(String, String)>,
+    pub browser_tabs: Vec<AppShellBrowserTabState>,
+    pub undo_choices: Vec<AppShellUndoChoice>,
+    pub active_overlay_open: bool,
+    pub session_intent: Option<String>,
+    pub has_active_composer: bool,
+}
+
+pub trait AppShellHost {
+    fn translate(&self, key: &str) -> String {
+        key.to_string()
+    }
+    fn notify(&mut self, _severity: &str, _title: &str) {}
+    fn confirm(&mut self, _title: &str, _message: &str, _variant: &str) -> bool {
+        true
+    }
+    fn copy_text(&mut self, _text: &str) -> bool {
+        true
+    }
+    fn open_external_url(&mut self, _url: &str) {}
+    fn hide_window(&mut self) {}
+    fn close_window(&mut self) {}
+    fn set_engine_locale(&mut self, _locale: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_viewport_vars(&mut self, _height: f64, _top: f64) {}
+    fn set_terminal_height_var(&mut self, _height: f64) {}
+    fn load_goal_queue(&mut self, _session_id: &str) {}
+    fn move_goal_queue_item(&mut self, _session_id: &str, _goal_id: &str, _direction: &str) -> bool {
+        true
+    }
+    fn remove_goal_queue_item(&mut self, _session_id: &str, _goal_id: &str) -> bool {
+        true
+    }
+    fn update_goal_queue_item(&mut self, _session_id: &str, _goal_id: &str, _objective: &str, _criterion: &str) -> bool {
+        true
+    }
+    fn toggle_pin_session(&mut self, _session_id: &str) {}
+    fn reveal_pinned_section(&mut self) {}
+    fn refresh_upgrade_region(&mut self) {}
+    fn check_plugin_updates(&mut self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn list_open_in_apps(&self, _kind: &str, _path: Option<&str>) -> Vec<String> {
+        Vec::new()
+    }
+    fn open_in_app(&mut self, _app_id: &str, _path: &str) -> bool {
+        false
+    }
+    fn default_open_in_target(&self) -> Option<String> {
+        None
+    }
+    fn open_settings_tab(&mut self, _tab: &str) {}
+    fn open_login(&mut self) {}
+    fn open_provider_settings(&mut self) {}
+    fn open_model_picker(&mut self, _target_sid: Option<&str>) {}
+    fn open_upgrade(&mut self) {}
+    fn toggle_sidebar(&mut self) {}
+    fn toggle_right_panel(&mut self) {}
+    fn toggle_terminal(&mut self) {}
+    fn cycle_panel_tab(&mut self, _direction: i32) -> bool {
+        false
+    }
+    fn close_panel_tab(&mut self, _tab_id: &str) {}
+    fn show_panel(&mut self) {}
+    fn hide_panel(&mut self) {}
+    fn open_diff_detail(&mut self) {}
+    fn open_files_panel(&mut self) {}
+    fn open_file_preview(&mut self, _path: &str) {}
+    fn open_browser_url(&mut self, _url: &str) {}
+    fn open_term_tab(&mut self, _cwd: Option<&str>) -> Option<String> {
+        None
+    }
+    fn open_side_chat_tab(&mut self, _content: Option<&str>) -> (Option<String>, Option<String>, bool) {
+        (None, None, false)
+    }
+    fn move_terminal_to_panel(&mut self, _pty_id: &str, _index: usize) -> bool {
+        false
+    }
+    fn navigate_history(&mut self, _direction: &str) {}
+    fn capture_screenshot(&mut self) -> Option<(Vec<u8>, String, String)> {
+        None
+    }
+    fn insert_screenshot_annotation(&mut self, _bytes_len: usize, _comment: &str) -> bool {
+        false
+    }
+    fn insert_composer_quote(&mut self, _quote: &str, _comment: Option<&str>, _source: Option<&str>) -> bool {
+        false
+    }
+    fn load_composer_for_edit(&mut self, _text: &str, _attachments: &[Value]) {}
+    fn clear_composer_after_dispatch(&mut self) {}
+    fn focus_composer(&mut self) {}
+    fn focus_goal(&mut self) {}
+    fn close_dock_panel(&mut self) {}
+    fn toggle_debug_context(&mut self) {}
+    fn select_all_region(&mut self) {}
+    fn composer_menu_edit(&mut self, _command: &str) -> bool {
+        false
+    }
+    fn ensure_chat_ready(&mut self) -> String {
+        "ok".to_string()
+    }
+    fn send_prompt(&mut self, _text: &str, _force_queue: bool) -> String {
+        "accepted".to_string()
+    }
+    fn steer_prompt(&mut self, _text: &str) -> String {
+        "accepted".to_string()
+    }
+    fn steer_queued(&mut self, _id: &str) -> bool {
+        true
+    }
+    fn abort_current_prompt(&mut self) {}
+    fn undo_turn(&mut self, _turn_id: &str) -> bool {
+        true
+    }
+    fn select_model(&mut self, _model_id: &str) {}
+    fn set_thinking(&mut self, _level: &str) {}
+    fn set_permission(&mut self, _mode: &str) {}
+    fn set_color_scheme(&mut self, _scheme: &str) {}
+    fn set_font_scale(&mut self, _scale: &str) {}
+    fn set_plan_mode(&mut self, _enabled: bool) {}
+    fn set_spec_mode(&mut self, _enabled: bool) {}
+    fn set_swarm_mode(&mut self, _enabled: bool) {}
+    fn set_tower_mode(&mut self, _enabled: bool) {}
+    fn set_hello_world_mode(&mut self, _enabled: bool, _task: Option<&str>) -> bool {
+        true
+    }
+    fn create_session(&mut self) -> bool {
+        true
+    }
+    fn open_workspace_draft(&mut self, _workspace_id: &str) -> bool {
+        true
+    }
+    fn select_session(&mut self, _session_id: &str, _source: &str) -> bool {
+        true
+    }
+    fn add_workspace(&mut self, _root: &str) -> bool {
+        true
+    }
+    fn delete_workspace(&mut self, _id: &str) -> bool {
+        true
+    }
+    fn create_workspace(&mut self, _name: &str, _dirs: &[String], _host_id: Option<&str>) -> Option<String> {
+        Some("ws_new".to_string())
+    }
+    fn save_workspace(&mut self, _id: &str, _name: &str, _dirs: &[String]) -> bool {
+        true
+    }
+    fn fetch_project_config_dirs(&self, _primary: &str, _host_id: Option<&str>) -> Vec<String> {
+        Vec::new()
+    }
+    fn pick_workspace_dirs(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    fn update_config(&mut self, _patch: &Value) -> bool {
+        true
+    }
+    fn check_auth(&mut self) {}
+    fn logout(&mut self) {}
+    fn start_oauth_login(&mut self, _region: Option<&str>) -> Value {
+        Value::Null
+    }
+    fn poll_oauth_login(&mut self) -> Value {
+        Value::Null
+    }
+    fn cancel_oauth_login(&mut self) {}
+    fn get_oauth_region(&self) -> Option<String> {
+        None
+    }
+    fn save_markdown_download(&mut self, _filename: &str, _markdown: &str) -> bool {
+        true
+    }
+    fn show_selection_context_menu(&mut self, _text: &str) {}
+    fn trigger_browser_ui_respond(&mut self, _request_id: &str, _ok: bool, _payload: Value) {}
+    fn open_file_attachment(&mut self, _file_id: &str, _name: &str, _media_type: Option<&str>) -> bool {
+        true
+    }
+    fn track_event(&mut self, _name: &str, _props: Value) {}
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopAppShellHost {
+    pub notifications: Vec<(String, String)>,
+    pub last_copied: Option<String>,
+    pub active_settings_tab: Option<String>,
+    pub color_scheme: Option<String>,
+    pub font_scale: Option<String>,
+}
+
+impl AppShellHost for DesktopAppShellHost {
+    fn translate(&self, key: &str) -> String {
+        let locale = crate::apps::desktop::src::main::app::ui_state::initial_locale();
+        let app_locale = match locale.as_str() {
+            "zh-CN" | "zh" => crate::packages::app_i18n::src::i18n::Locale::Zh,
+            _ => crate::packages::app_i18n::src::i18n::Locale::En,
+        };
+        crate::packages::app_i18n::src::i18n::t(app_locale, key).to_string()
+    }
+    fn notify(&mut self, severity: &str, title: &str) {
+        self.notifications.push((severity.to_string(), title.to_string()));
+    }
+    fn copy_text(&mut self, text: &str) -> bool {
+        self.last_copied = Some(text.to_string());
+        true
+    }
+    fn open_settings_tab(&mut self, tab: &str) {
+        self.active_settings_tab = Some(tab.to_string());
+    }
+    fn set_color_scheme(&mut self, scheme: &str) {
+        self.color_scheme = Some(scheme.to_string());
+        let path = crate::apps::desktop::src::main::app::ui_state::default_ui_state_file();
+        crate::apps::desktop::src::main::app::ui_state::write_ui_state_patch(
+            &[("colorScheme".to_string(), Some(json!(scheme)))],
+            &path,
+        );
+    }
+    fn set_font_scale(&mut self, scale: &str) {
+        self.font_scale = Some(scale.to_string());
+    }
+    fn track_event(&mut self, name: &str, props: Value) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(name, props);
+    }
+}
+
+pub struct AppShellController {
+    pub state: AppShellState,
+    pub workspace_dialog: Option<AppShellWorkspaceDialogState>,
+    pub workspace_dialog_busy: bool,
+    pub feedback_target: Option<AppShellFeedbackTarget>,
+    pub pending_quote_inserts: Vec<AppShellPendingQuote>,
+    pub pending_screenshot_inserts: Vec<AppShellPendingScreenshot>,
+    pub screenshot_in_flight: bool,
+    pub awaiting_hotkey_screenshot_result: bool,
+    pub hotkey_screenshot_target_session_id: Option<String>,
+    pub last_consumed_screenshot_capture_id: Option<String>,
+    pub send_generation: u64,
+    pub prompt_dispatch_in_flight: u64,
+    pub prompt_dispatch_sequence: u64,
+    pub startup_update_check_done: bool,
+    pub notified_plugin_versions: HashMap<String, String>,
+    pub media_lightbox_url: Option<String>,
+    pub media_lightbox_index: Option<usize>,
+    pub start_permission_choice: Option<String>,
+    pub browser_annotation_listener_released: bool,
+    pub browser_close_listener_released: bool,
+    pub browser_open_link_listener_released: bool,
+    pub app_height_raf_scheduled: bool,
+}
+
+impl AppShellController {
+    pub fn new(state: AppShellState) -> Self {
+        Self {
+            state,
+            workspace_dialog: None,
+            workspace_dialog_busy: false,
+            feedback_target: None,
+            pending_quote_inserts: Vec::new(),
+            pending_screenshot_inserts: Vec::new(),
+            screenshot_in_flight: false,
+            awaiting_hotkey_screenshot_result: false,
+            hotkey_screenshot_target_session_id: None,
+            last_consumed_screenshot_capture_id: None,
+            send_generation: 0,
+            prompt_dispatch_in_flight: 0,
+            prompt_dispatch_sequence: 0,
+            startup_update_check_done: false,
+            notified_plugin_versions: HashMap::new(),
+            media_lightbox_url: None,
+            media_lightbox_index: None,
+            start_permission_choice: None,
+            browser_annotation_listener_released: false,
+            browser_close_listener_released: false,
+            browser_open_link_listener_released: false,
+            app_height_raf_scheduled: false,
+        }
+    }
+
+    // 1. releaseBrowserAnnotationRequest
+    pub fn release_browser_annotation_request(&mut self) {
+        self.browser_annotation_listener_released = true;
+    }
+
+    // 2. releaseBrowserOpenLinkRequest
+    pub fn release_browser_open_link_request(&mut self) {
+        self.browser_open_link_listener_released = true;
+    }
+
+    // 3. releaseBrowserCloseRequest
+    pub fn release_browser_close_request(&mut self) {
+        self.browser_close_listener_released = true;
+    }
+
+    // 4. openGoalQueueManager
+    pub fn open_goal_queue_manager(&mut self, host: &mut dyn AppShellHost) -> bool {
+        let Some(sid) = self.state.active_session_id.clone() else {
+            host.notify("warning", &host.translate("commands.goal.queue.requiresSession"));
+            return false;
+        };
+        self.state.goal_queue_manager_open = true;
+        host.load_goal_queue(&sid);
+        true
+    }
+
+    // 5. runGoalQueueAction
+    pub fn run_goal_queue_action<F>(&mut self, action: F) -> bool
+    where
+        F: FnOnce(&str) -> bool,
+    {
+        let Some(sid) = self.state.active_session_id.clone() else {
+            return false;
+        };
+        if self.state.goal_queue_busy {
+            return false;
+        }
+        self.state.goal_queue_busy = true;
+        let ok = action(&sid);
+        self.state.goal_queue_busy = false;
+        ok
+    }
+
+    // 6. onGoalQueueMove
+    pub fn on_goal_queue_move(&mut self, host: &mut dyn AppShellHost, goal_id: &str, direction: &str) -> bool {
+        self.run_goal_queue_action(|sid| host.move_goal_queue_item(sid, goal_id, direction))
+    }
+
+    // 7. onGoalQueueRemove
+    pub fn on_goal_queue_remove(&mut self, host: &mut dyn AppShellHost, goal_id: &str) -> bool {
+        self.run_goal_queue_action(|sid| host.remove_goal_queue_item(sid, goal_id))
+    }
+
+    // 8. onGoalQueueEdit
+    pub fn on_goal_queue_edit(&mut self, host: &mut dyn AppShellHost, goal_id: &str, objective: &str, criterion: &str) -> bool {
+        self.run_goal_queue_action(|sid| host.update_goal_queue_item(sid, goal_id, objective, criterion))
+    }
+
+    // 9. pushEngineLocale
+    pub fn push_engine_locale(&self, host: &mut dyn AppShellHost) {
+        let lang = if self.state.locale == "zh" { "zh" } else { "en" };
+        if host.set_engine_locale(lang).is_err() {
+            host.notify("warning", &host.translate("settings.engineLocaleFailed"));
+        }
+    }
+
+    // 10. askStartPermission
+    pub fn ask_start_permission(&mut self, kind: &str, current: &str, allow_manual: bool) {
+        self.state.start_permission_kind = kind.to_string();
+        self.state.start_permission_current = current.to_string();
+        self.state.start_permission_allow_manual = allow_manual;
+        self.state.start_permission_open = true;
+        self.start_permission_choice = None;
+    }
+
+    // 11. finishStartPermission
+    pub fn finish_start_permission(&mut self, choice: Option<&str>) {
+        self.state.start_permission_open = false;
+        self.start_permission_choice = choice.map(str::to_string);
+    }
+
+    // 12. terminalBucketKey
+    pub fn terminal_bucket_key(session_id: &str, workspace_id: Option<&str>) -> String {
+        if session_id.is_empty() {
+            format!("draft:{}", workspace_id.unwrap_or("none"))
+        } else {
+            session_id.to_string()
+        }
+    }
+
+    // 13. togglePinFromHeader
+    pub fn toggle_pin_from_header(&self, host: &mut dyn AppShellHost, id: &str, already_pinned: bool) {
+        if !already_pinned {
+            host.reveal_pinned_section();
+        }
+        host.toggle_pin_session(id);
+    }
+
+    // 14. setAppHeight
+    pub fn set_app_height(&self, host: &mut dyn AppShellHost, height: f64, top: f64) {
+        host.set_viewport_vars(height, top);
+    }
+
+    // 15. syncAppHeight
+    pub fn sync_app_height(&mut self, host: &mut dyn AppShellHost, height: f64, top: f64) {
+        if self.app_height_raf_scheduled {
+            return;
+        }
+        self.app_height_raf_scheduled = true;
+        self.set_app_height(host, height, top);
+        self.app_height_raf_scheduled = false;
+    }
+
+    // 16. refreshUpgradeRegion
+    pub fn refresh_upgrade_region(&self, host: &mut dyn AppShellHost) {
+        host.refresh_upgrade_region();
+    }
+
+    // 17. notifyPluginUpdatesOnce
+    pub fn notify_plugin_updates_once(&mut self, host: &mut dyn AppShellHost) {
+        if self.startup_update_check_done {
+            return;
+        }
+        self.startup_update_check_done = true;
+        let updates = host.check_plugin_updates();
+        let unseen: Vec<(String, String)> = updates
+            .into_iter()
+            .filter(|(id, version)| self.notified_plugin_versions.get(id) != Some(version))
+            .collect();
+        if unseen.is_empty() {
+            return;
+        }
+        for (id, version) in &unseen {
+            self.notified_plugin_versions.insert(id.clone(), version.clone());
+        }
+        host.notify("info", &host.translate("settings.plugins.updatesFound"));
+    }
+
+    // 18. openWorkspaceInDefaultApp
+    pub fn open_workspace_in_default_app(&self, host: &mut dyn AppShellHost) -> bool {
+        let Some(root) = self.state.active_workspace_root.as_deref() else {
+            return false;
+        };
+        let apps = host.list_open_in_apps("folder", Some(root));
+        let target = host
+            .default_open_in_target()
+            .filter(|id| apps.contains(id))
+            .or_else(|| apps.into_iter().next());
+        let Some(app_id) = target else {
+            return false;
+        };
+        host.open_in_app(&app_id, root)
+    }
+
+    // 19. runShortcutAction
+    pub fn run_shortcut_action(&mut self, host: &mut dyn AppShellHost, id: &str, source: &str) {
+        host.track_event("action_invoked", serde_json::json!({ "action": id, "source": source }));
+        match id {
+            "openSettings" => {
+                if self.state.is_mobile {
+                    self.state.show_mobile_settings = !self.state.show_mobile_settings;
+                } else {
+                    self.state.show_settings = !self.state.show_settings;
+                }
+            }
+            "toggleSidebar" => host.toggle_sidebar(),
+            "toggleRightPanel" => self.toggle_right_panel(host),
+            "newSession" => {
+                self.state.session_intent = Some(source.to_string());
+                self.handle_create_session(host);
+            }
+            "closeSessionView" => {
+                if !self.state.active_overlay_open && self.state.panel_visible {
+                    if let Some(tab_id) = self.state.panel_active_tab_id.clone() {
+                        host.close_panel_tab(&tab_id);
+                        return;
+                    }
+                }
+                if !self.state.active_overlay_open && (self.state.main_view != "chat" || self.state.active_session_id.is_some()) {
+                    self.handle_create_session(host);
+                } else {
+                    self.hide_window_from_shortcut(host);
+                }
+            }
+            "toggleSideChat" => self.toggle_btw_panel(host),
+            "openFolder" => self.request_workspace_dialog(None),
+            "openInDefaultApp" => {
+                let _ = self.open_workspace_in_default_app(host);
+            }
+            "newTerminalTab" => {
+                let _ = self.open_term_tab(host);
+            }
+            "toggleTerminal" => {
+                if !self.state.is_mobile {
+                    host.toggle_terminal();
+                }
+            }
+            "nextPanelTab" => {
+                let _ = host.cycle_panel_tab(1);
+            }
+            "previousPanelTab" => {
+                let _ = host.cycle_panel_tab(-1);
+            }
+            "openDiffTab" => {
+                if self.state.active_session_id.is_some() {
+                    host.open_diff_detail();
+                }
+            }
+            "toggleFilesPanel" => {
+                if self.state.panel_visible && self.state.panel_active_tab_type.as_deref() == Some("files") {
+                    host.hide_panel();
+                } else {
+                    host.open_files_panel();
+                }
+            }
+            "navigateBack" => host.navigate_history("back"),
+            "navigateForward" => host.navigate_history("forward"),
+            "captureScreenshot" => self.handle_screenshot(host),
+            "toggleDebugContext" => host.toggle_debug_context(),
+            _ => {}
+        }
+    }
+
+    // 20. hideWindowFromShortcut
+    pub fn hide_window_from_shortcut(&self, host: &mut dyn AppShellHost) {
+        if self.state.desktop_bridge {
+            host.hide_window();
+        } else {
+            host.close_window();
+        }
+    }
+
+    // 21. selectAllFromMenu
+    pub fn select_all_from_menu(&self, host: &mut dyn AppShellHost) {
+        host.select_all_region();
+    }
+
+    // 22. undoRedoFromMenu
+    pub fn undo_redo_from_menu(&self, host: &mut dyn AppShellHost, command: &str) -> bool {
+        host.composer_menu_edit(command)
+    }
+
+    // 23. onShortcutKeydown
+    pub fn on_shortcut_keydown(&mut self, host: &mut dyn AppShellHost, action_id: &str, is_composing: bool, repeat: bool) -> bool {
+        if is_composing || repeat {
+            return false;
+        }
+        if self.state.active_overlay_open
+            && action_id != "closeSessionView"
+            && !(action_id == "openSettings" && (self.state.show_settings || self.state.show_mobile_settings))
+        {
+            return false;
+        }
+        self.run_shortcut_action(host, action_id, "shortcut");
+        true
+    }
+
+    // 24. navigateHistory
+    pub fn navigate_history(&mut self, host: &mut dyn AppShellHost, direction: &str) {
+        if self.state.active_overlay_open {
+            return;
+        }
+        let id = if direction == "back" { "navigateBack" } else { "navigateForward" };
+        self.run_shortcut_action(host, id, "button");
+    }
+
+    // 25. onHistoryMouseButton
+    pub fn on_history_mouse_button(&mut self, host: &mut dyn AppShellHost, button: u8) -> bool {
+        if !self.state.desktop_bridge || (button != 3 && button != 4) {
+            return false;
+        }
+        self.navigate_history(host, if button == 3 { "back" } else { "forward" });
+        true
+    }
+
+    // 26. browserAutomationUiState
+    pub fn browser_automation_ui_state(&self, session_id: &str) -> Value {
+        let tabs: Vec<Value> = self
+            .state
+            .browser_tabs
+            .iter()
+            .filter(|t| t.session_id == session_id)
+            .map(|t| serde_json::json!({ "tabId": t.tab_id, "browserId": t.browser_id }))
+            .collect();
+        let viewing = self.state.active_session_id.as_deref() == Some(session_id);
+        let controlled = self
+            .state
+            .browser_tabs
+            .iter()
+            .find(|t| t.session_id == session_id && t.controlled_status == "running");
+        serde_json::json!({
+            "panelVisible": viewing && self.state.panel_visible,
+            "activeTabId": if viewing && self.state.panel_active_tab_type.as_deref() == Some("browser") {
+                self.state.panel_active_tab_id.clone()
+            } else {
+                None
+            },
+            "controlledTabId": controlled.map(|t| t.tab_id.clone()),
+            "controlledLeaseId": controlled.and_then(|t| t.controlled_lease_id.clone()),
+            "tabs": tabs,
+            "permissionMode": self.state.permission,
+        })
+    }
+
+    // 27. handleBrowserAutomationUiRequest
+    pub fn handle_browser_automation_ui_request(&mut self, host: &mut dyn AppShellHost, request_id: &str, session_id: &str, action: &str, tab_id: Option<&str>) {
+        match action {
+            "activate_panel" | "switch_tab" => {
+                self.state.panel_visible = true;
+                if let Some(id) = tab_id {
+                    self.state.panel_active_tab_id = Some(id.to_string());
+                }
+            }
+            "create_tab" => {
+                let new_id = format!("btab_{}", self.state.browser_tabs.len() + 1);
+                let browser_id = format!("browser_{}", self.state.browser_tabs.len() + 1);
+                self.state.browser_tabs.push(AppShellBrowserTabState {
+                    tab_id: new_id.clone(),
+                    browser_id,
+                    session_id: session_id.to_string(),
+                    controlled_status: "running".to_string(),
+                    ..Default::default()
+                });
+                self.state.panel_active_tab_id = Some(new_id);
+            }
+            "release_tab" => {
+                if let Some(id) = tab_id {
+                    if let Some(t) = self.state.browser_tabs.iter_mut().find(|t| t.session_id == session_id && t.tab_id == id) {
+                        t.controlled_status = "idle".to_string();
+                        t.controlled_lease_id = None;
+                    }
+                }
+            }
+            "close_tab" => {
+                if let Some(id) = tab_id {
+                    self.state.browser_tabs.retain(|t| !(t.session_id == session_id && t.tab_id == id));
+                }
+            }
+            _ => {}
+        }
+        let state = self.browser_automation_ui_state(session_id);
+        host.trigger_browser_ui_respond(request_id, true, state);
+    }
+
+    // 28. toggleBtwPanel
+    pub fn toggle_btw_panel(&mut self, host: &mut dyn AppShellHost) {
+        if self.state.panel_active_tab_type.as_deref() == Some("btw") && self.state.panel_visible {
+            host.hide_panel();
+            self.state.panel_visible = false;
+            return;
+        }
+        if self.state.active_session_id.is_none() {
+            host.notify("warning", &host.translate("sideChat.requiresSession"));
+            return;
+        }
+        let _ = host.open_side_chat_tab(None);
+    }
+
+    // 29. openBtwFromPanel
+    pub fn open_btw_from_panel(&self, host: &mut dyn AppShellHost) -> (Option<String>, Option<String>) {
+        if self.state.active_session_id.is_none() {
+            host.notify("warning", &host.translate("sideChat.requiresSession"));
+            return (None, None);
+        }
+        let (sid, aid, _) = host.open_side_chat_tab(None);
+        (sid, aid)
+    }
+
+    // 30. focusHandoffAfterReap
+    pub fn focus_handoff_after_reap(&self, host: &mut dyn AppShellHost, reaped_active: bool, focus_was_inside: bool) {
+        if focus_was_inside && reaped_active {
+            host.focus_composer();
+        }
+    }
+
+    // 31. reapFocusSnapshot
+    pub fn reap_focus_snapshot(&self, reaped_ids: &[String], focus_was_inside: bool) -> (bool, bool) {
+        let reaped_active = self
+            .state
+            .panel_active_tab_id
+            .as_deref()
+            .map(|active| reaped_ids.iter().any(|id| id == active))
+            .unwrap_or(false);
+        (reaped_active, focus_was_inside)
+    }
+
+    // 32. reapPanelTabs
+    pub fn reap_panel_tabs(&mut self, host: &mut dyn AppShellHost, ids: &[String], focus_was_inside: bool) {
+        if ids.is_empty() {
+            return;
+        }
+        let (reaped_active, inside) = self.reap_focus_snapshot(ids, focus_was_inside);
+        for id in ids {
+            host.close_panel_tab(id);
+        }
+        self.focus_handoff_after_reap(host, reaped_active, inside);
+    }
+
+    // 33. openFileTarget
+    pub fn open_file_target(&self, host: &mut dyn AppShellHost, path: &str) {
+        host.open_file_preview(path);
+    }
+
+    // 34. openTermTab
+    pub fn open_term_tab(&self, host: &mut dyn AppShellHost) -> Option<String> {
+        if self.state.is_mobile {
+            return None;
+        }
+        host.open_term_tab(self.state.active_workspace_root.as_deref())
+    }
+
+    // 35. moveTerminalToPanel
+    pub fn move_terminal_to_panel(&self, host: &mut dyn AppShellHost, pty_id: &str, index: usize) -> bool {
+        host.move_terminal_to_panel(pty_id, index)
+    }
+
+    // 36. closeDockWorkPanel
+    pub fn close_dock_work_panel(&self, host: &mut dyn AppShellHost) {
+        host.close_dock_panel();
+    }
+
+    // 37. toggleRightPanel
+    pub fn toggle_right_panel(&mut self, host: &mut dyn AppShellHost) {
+        host.track_event("session_menu_action", serde_json::json!({ "action": "togglePanel" }));
+        if self.state.panel_visible {
+            host.hide_panel();
+            self.state.panel_visible = false;
+        } else {
+            host.show_panel();
+            self.state.panel_visible = true;
+        }
+    }
+
+    // 38. onOpenMedia
+    pub fn on_open_media(&mut self, url: &str, index: Option<usize>) {
+        self.media_lightbox_url = Some(url.to_string());
+        self.media_lightbox_index = index;
+    }
+
+    // 39. applyTerminalHeightLive
+    pub fn apply_terminal_height_live(&self, host: &mut dyn AppShellHost, height: f64) {
+        host.set_terminal_height_var(height);
+    }
+
+    // 40. onTerminalWindowResize
+    pub fn on_terminal_window_resize(&mut self, host: &mut dyn AppShellHost, viewport_height: f64) {
+        self.state.viewport_height = viewport_height;
+        let max_h = APP_TERMINAL_MIN.max((viewport_height * 0.6).round());
+        if self.state.terminal_height > max_h {
+            self.state.terminal_height = max_h;
+            host.set_terminal_height_var(max_h);
+        }
+    }
+
+    // 41. openSessionInfoTab
+    pub fn open_session_info_tab(&mut self, host: &mut dyn AppShellHost, tab_type: &str) {
+        match tab_type {
+            "diff" => host.open_diff_detail(),
+            "files" => host.open_files_panel(),
+            "term" => {
+                let _ = self.open_term_tab(host);
+            }
+            "btw" => {
+                let _ = self.open_btw_from_panel(host);
+            }
+            _ => host.show_panel(),
+        }
+    }
+
+    // 42. armSideChatFocusForPanel
+    pub fn arm_side_chat_focus_for_panel(&self) -> bool {
+        !self.state.is_mobile && !self.state.active_overlay_open
+    }
+
+    // 43. onMobileFocusGoal
+    pub fn on_mobile_focus_goal(&mut self, host: &mut dyn AppShellHost) {
+        self.state.show_mobile_settings = false;
+        host.focus_goal();
+    }
+
+    // 44. cliImportCountBucket
+    pub fn cli_import_count_bucket(n: usize) -> &'static str {
+        if n == 0 {
+            "0"
+        } else if n <= 3 {
+            "1-3"
+        } else if n <= 10 {
+            "4-10"
+        } else if n <= 30 {
+            "11-30"
+        } else {
+            "31+"
+        }
+    }
+
+    // 45. onCliSessionImportTrack
+    pub fn on_cli_session_import_track(&self, host: &mut dyn AppShellHost, event: &str, count: usize) {
+        if event == "opened" {
+            host.track_event(
+                "cli_session_import_dialog_opened",
+                serde_json::json!({ "candidate_count_bucket": Self::cli_import_count_bucket(count) }),
+            );
+        } else {
+            host.track_event(
+                "cli_session_import_completed",
+                serde_json::json!({ "selected_count_bucket": Self::cli_import_count_bucket(count) }),
+            );
+        }
+    }
+
+    // 46. openGlobalFeedback
+    pub fn open_global_feedback(&mut self, host: &mut dyn AppShellHost, source: &str) -> bool {
+        if self.feedback_target.is_some() {
+            return false;
+        }
+        if !self.state.signed_in {
+            host.open_login();
+            return false;
+        }
+        self.feedback_target = Some(AppShellFeedbackTarget {
+            source: source.to_string(),
+            session_id: self.state.active_session_id.clone(),
+        });
+        true
+    }
+
+    // 47. openSettingsAt
+    pub fn open_settings_at(&mut self, tab: Option<&str>) {
+        self.state.settings_initial_tab = tab.map(str::to_string);
+        self.state.settings_shortcut_action = None;
+        self.state.browser_settings_requested = false;
+        self.state.settings_browser_section = "settings".to_string();
+        self.state.settings_plugins_target = None;
+        self.state.show_settings = true;
+    }
+
+    // 48. waitForWorkspaceSkills
+    pub fn wait_for_workspace_skills(&self) -> bool {
+        !self.state.skills.is_empty()
+    }
+
+    // 49. openNewSessionFromInternalPage
+    pub fn open_new_session_from_internal_page(&mut self, host: &mut dyn AppShellHost, model_id: Option<&str>, prompt: Option<&str>) {
+        self.handle_create_session(host);
+        if let Some(id) = model_id {
+            host.select_model(id);
+        }
+        if let Some(text) = prompt.filter(|s| !s.is_empty()) {
+            host.load_composer_for_edit(text, &[]);
+            host.focus_composer();
+        }
+    }
+
+    // 50. confirmLogout
+    pub fn confirm_logout(&self, host: &mut dyn AppShellHost) -> bool {
+        let ok = host.confirm(
+            &host.translate("sidebar.logoutConfirmTitle"),
+            &host.translate("sidebar.logoutConfirmMessage"),
+            "danger",
+        );
+        if ok {
+            host.logout();
+            host.refresh_upgrade_region();
+        }
+        ok
+    }
+
+    // 51. openBrowserSettings
+    pub fn open_browser_settings(&mut self, section: &str) {
+        self.state.settings_initial_tab = None;
+        self.state.browser_settings_requested = true;
+        self.state.settings_browser_section = section.to_string();
+        self.state.show_settings = true;
+    }
+
+    // 52. openBrowserUrlFromSettings
+    pub fn open_browser_url_from_settings(&mut self, host: &mut dyn AppShellHost, url: &str) {
+        self.state.show_settings = false;
+        self.state.settings_initial_tab = None;
+        self.state.settings_browser_section = "settings".to_string();
+        host.open_browser_url(url);
+    }
+
+    // 53. onAttachmentOpen
+    pub fn on_attachment_open(&mut self, host: &mut dyn AppShellHost, kind: &str, url: &str, file_id: Option<&str>, name: &str, media_type: Option<&str>) {
+        if kind == "image" || kind == "video" {
+            self.on_open_media(url, None);
+            return;
+        }
+        if let Some(fid) = file_id {
+            let _ = host.open_file_attachment(fid, name, media_type);
+        }
+    }
+
+    // 54. confirmDeleteWorkspace
+    pub fn confirm_delete_workspace(&self, host: &mut dyn AppShellHost, id: &str) -> bool {
+        let ok = host.confirm(
+            &host.translate("sidebar.removeWorkspace"),
+            &host.translate("workspace.removeAction"),
+            "danger",
+        );
+        if ok {
+            host.delete_workspace(id)
+        } else {
+            false
+        }
+    }
+
+    // 55. handleUpdateConfig
+    pub fn handle_update_config(&mut self, host: &mut dyn AppShellHost, patch: &Value) -> bool {
+        self.state.config_saving = true;
+        let saved = host.update_config(patch);
+        if saved {
+            host.check_auth();
+        }
+        self.state.config_saving = false;
+        saved
+    }
+
+    // 56. handleStartOAuthLogin
+    pub fn handle_start_oauth_login(&self, host: &mut dyn AppShellHost, region: Option<&str>) -> Value {
+        host.start_oauth_login(region)
+    }
+
+    // 57. handlePollOAuthLogin
+    pub fn handle_poll_oauth_login(&self, host: &mut dyn AppShellHost) -> Value {
+        host.poll_oauth_login()
+    }
+
+    // 58. handleCancelOAuthLogin
+    pub fn handle_cancel_oauth_login(&self, host: &mut dyn AppShellHost) {
+        host.cancel_oauth_login();
+    }
+
+    // 59. handleGetOAuthRegion
+    pub fn handle_get_oauth_region(&self, host: &dyn AppShellHost) -> Option<String> {
+        host.get_oauth_region()
+    }
+
+    // 60. handleWizardLoginSuccess
+    pub fn handle_wizard_login_success(&self, host: &mut dyn AppShellHost) {
+        host.check_auth();
+        host.refresh_upgrade_region();
+    }
+
+    // 61. handleEditMessage
+    pub fn handle_edit_message(&self, host: &mut dyn AppShellHost, turn_id: &str, text: &str, attachments: &[Value]) -> bool {
+        if !host.undo_turn(turn_id) {
+            return false;
+        }
+        host.load_composer_for_edit(text, attachments);
+        true
+    }
+
+    // 62. undoDefaultSkillPath
+    pub fn undo_default_skill_path(&self, name: &str) -> Option<String> {
+        let lower = name.to_lowercase();
+        self.state
+            .skills
+            .iter()
+            .find(|(n, _)| n.to_lowercase() == lower)
+            .map(|(_, p)| p.clone())
+    }
+
+    // 63. openUndoSelector
+    pub fn open_undo_selector(&mut self, host: &mut dyn AppShellHost) -> bool {
+        if self.state.working {
+            host.notify("warning", &host.translate("commands.undo.cannotWhileStreaming"));
+            return false;
+        }
+        if self.state.undo_choices.is_empty() {
+            host.notify("info", &host.translate("commands.undo.nothingToUndo"));
+            return false;
+        }
+        self.state.show_undo_dialog = true;
+        true
+    }
+
+    // 64. handleUndoChoice
+    pub fn handle_undo_choice(&mut self, host: &mut dyn AppShellHost, choice: &AppShellUndoChoice) -> bool {
+        self.state.show_undo_dialog = false;
+        self.handle_edit_message(host, &choice.turn_id, &choice.text, &choice.attachments)
+    }
+
+    // 65. handleInterrupt
+    pub fn handle_interrupt(&self, host: &mut dyn AppShellHost) {
+        host.abort_current_prompt();
+    }
+
+    // 66. handleQuoteAction
+    pub fn handle_quote_action(&mut self, host: &mut dyn AppShellHost, quote: &str, comment: Option<&str>, source: Option<&str>) {
+        if !host.insert_composer_quote(quote, comment, source) {
+            self.pending_quote_inserts.push(AppShellPendingQuote {
+                quote: quote.to_string(),
+                comment: comment.map(str::to_string),
+                source: source.map(str::to_string),
+                session_id: self.state.active_session_id.clone(),
+            });
+        }
+    }
+
+    // 67. consumeScreenshotResult
+    pub fn consume_screenshot_result(&mut self, host: &mut dyn AppShellHost, status: &str, bytes_len: usize, comment: &str, capture_id: Option<&str>, target_sid: Option<&str>) {
+        if let Some(cid) = capture_id.filter(|s| !s.is_empty()) {
+            if self.last_consumed_screenshot_capture_id.as_deref() == Some(cid) {
+                return;
+            }
+            self.last_consumed_screenshot_capture_id = Some(cid.to_string());
+        }
+        match status {
+            "ok" => {
+                let can_insert = target_sid == self.state.active_session_id.as_deref() && self.state.has_active_composer;
+                if can_insert && host.insert_screenshot_annotation(bytes_len, comment.trim()) {
+                    host.focus_composer();
+                } else {
+                    self.pending_screenshot_inserts.push(AppShellPendingScreenshot {
+                        bytes_len,
+                        comment: comment.trim().to_string(),
+                        session_id: target_sid.map(str::to_string),
+                    });
+                }
+            }
+            "error" => host.notify("warning", &host.translate("composer.screenshotFailed")),
+            _ => {}
+        }
+    }
+
+    // 68. handleScreenshot
+    pub fn handle_screenshot(&mut self, host: &mut dyn AppShellHost) {
+        if self.screenshot_in_flight {
+            return;
+        }
+        let target_sid = self.state.active_session_id.clone();
+        self.screenshot_in_flight = true;
+        if let Some((bytes, comment, capture_id)) = host.capture_screenshot() {
+            self.consume_screenshot_result(host, "ok", bytes.len(), &comment, Some(&capture_id), target_sid.as_deref());
+        }
+        self.screenshot_in_flight = false;
+    }
+
+    // 69. armHotkeyScreenshot
+    pub fn arm_hotkey_screenshot(&mut self) {
+        self.hotkey_screenshot_target_session_id = self.state.active_session_id.clone();
+        self.awaiting_hotkey_screenshot_result = true;
+    }
+
+    // 70. consumeHotkeyScreenshotResult
+    pub fn consume_hotkey_screenshot_result(&mut self, host: &mut dyn AppShellHost, status: &str, bytes_len: usize, comment: &str, capture_id: Option<&str>) {
+        if !self.awaiting_hotkey_screenshot_result {
+            return;
+        }
+        self.awaiting_hotkey_screenshot_result = false;
+        if self.screenshot_in_flight {
+            return;
+        }
+        let target = self.hotkey_screenshot_target_session_id.clone();
+        self.consume_screenshot_result(host, status, bytes_len, comment, capture_id, target.as_deref());
+    }
+
+    // 71. toEditableAttachments
+    pub fn to_editable_attachments(atts: &[Value]) -> Vec<Value> {
+        atts.to_vec()
+    }
+
+    // 72. actOnGateVerdict
+    pub fn act_on_gate_verdict(&self, host: &mut dyn AppShellHost, verdict: &str, target_sid: Option<&str>) {
+        if verdict == "ok" {
+            return;
+        }
+        let title_key = match verdict {
+            "login" => "login.requiredTitle",
+            "upgrade" => "login.upgradeRequiredTitle",
+            "pick-model" => "login.pickModelTitle",
+            _ => "login.configureModelsTitle",
+        };
+        if !host.confirm(&host.translate(title_key), "", "primary") {
+            return;
+        }
+        match verdict {
+            "login" => host.open_login(),
+            "upgrade" => host.open_upgrade(),
+            "pick-model" => host.open_model_picker(target_sid),
+            _ => host.open_provider_settings(),
+        }
+    }
+
+    // 73. passAuthGate
+    pub fn pass_auth_gate(&self, host: &mut dyn AppShellHost, text: &str, attachments: &[Value], preserve_draft: bool) -> bool {
+        let verdict = host.ensure_chat_ready();
+        if verdict == "ok" {
+            return true;
+        }
+        if !preserve_draft {
+            host.load_composer_for_edit(text, attachments);
+        }
+        if verdict != "server-auth-required" {
+            self.act_on_gate_verdict(host, &verdict, self.state.active_session_id.as_deref());
+        }
+        false
+    }
+
+    // 74. passWorkspaceGateForCommand
+    pub fn pass_workspace_gate_for_command(&mut self, host: &mut dyn AppShellHost, text: &str, attachments: &[Value], preserve_draft: bool) -> bool {
+        if self.state.active_session_id.is_some() || self.state.active_workspace_id.is_some() {
+            return true;
+        }
+        let pick = host.confirm(
+            &host.translate("workspace.requiredTitle"),
+            &host.translate("workspace.requiredMessage"),
+            "primary",
+        );
+        if !preserve_draft {
+            host.load_composer_for_edit(text, attachments);
+        }
+        if pick {
+            self.request_workspace_dialog(None);
+        }
+        false
+    }
+
+    // 75. passCommandGates
+    pub fn pass_command_gates(&mut self, host: &mut dyn AppShellHost, text: &str, attachments: &[Value], preserve_draft: bool) -> bool {
+        if !self.pass_auth_gate(host, text, attachments, preserve_draft) {
+            return false;
+        }
+        if !self.pass_workspace_gate_for_command(host, text, attachments, preserve_draft) {
+            return false;
+        }
+        true
+    }
+
+    // 76. onToggleTower
+    pub fn on_toggle_tower(&mut self, host: &mut dyn AppShellHost) {
+        self.state.tower_mode = !self.state.tower_mode;
+        host.set_tower_mode(self.state.tower_mode);
+    }
+
+    // 77. errorMessageOf
+    pub fn error_message_of(err: &str) -> String {
+        err.to_string()
+    }
+
+    // 78. resolveAppModel
+    pub fn resolve_app_model(&self, value: &str) -> Option<&AppShellModelEntry> {
+        let target = value.trim();
+        if target.is_empty() {
+            return None;
+        }
+        self.state.models.iter().find(|m| m.id == target || m.model == target)
+    }
+
+    // 79. resolveModel
+    pub fn resolve_model(&self, value: &str) -> Option<&AppShellModelEntry> {
+        self.resolve_app_model(value)
+    }
+
+    // 80. downloadMarkdownFile
+    pub fn download_markdown_file(&self, host: &mut dyn AppShellHost, filename: &str, markdown: &str) -> bool {
+        host.save_markdown_download(filename, markdown)
+    }
+
+    // 81. handleHelpSelectCommand
+    pub fn handle_help_select_command(&mut self, host: &mut dyn AppShellHost, cmd: &str, has_arg_hint: bool) {
+        self.state.show_help_dialog = false;
+        if has_arg_hint {
+            host.load_composer_for_edit(&format!("{cmd} "), &[]);
+            self.focus_composer_after_draft(host);
+        } else {
+            self.handle_command(host, cmd, &[]);
+        }
+    }
+
+    // 82. handleSelectSkillCommand
+    pub fn handle_select_skill_command(&mut self, host: &mut dyn AppShellHost, cmd: &str) {
+        self.state.show_skills_dialog = false;
+        host.load_composer_for_edit(&format!("{cmd} "), &[]);
+        self.focus_composer_after_draft(host);
+    }
+
+    // 83. runHelloWorldSubcommand
+    pub fn run_hello_world_subcommand(&mut self, host: &mut dyn AppShellHost, kind: &str, arg: &str) -> bool {
+        if kind == "status" {
+            self.state.show_hello_world_dialog = true;
+            return true;
+        }
+        if kind == "waive" && arg.is_empty() {
+            host.notify("warning", &host.translate("commands.helloWorld.usage"));
+            return false;
+        }
+        true
+    }
+
+    // 84. startHelloWorldTask
+    pub fn start_hello_world_task(&mut self, host: &mut dyn AppShellHost, task: &str) -> bool {
+        if !self.pass_command_gates(host, task, &[], false) {
+            return false;
+        }
+        if !self.state.hello_world_mode {
+            if !host.set_hello_world_mode(true, Some(task)) {
+                host.notify("warning", &host.translate("commands.helloWorld.enableFailed"));
+                return false;
+            }
+            self.state.hello_world_mode = true;
+        }
+        let outcome = host.send_prompt(task, false);
+        outcome != "rejected"
+    }
+
+    // 85. handleCommand
+    pub fn handle_command(&mut self, host: &mut dyn AppShellHost, raw_cmd: &str, attachments: &[Value]) {
+        let trimmed = raw_cmd.trim();
+        let (token, arg) = match trimmed.find(' ') {
+            Some(idx) => (&trimmed[..idx], trimmed[idx + 1..].trim()),
+            None => (trimmed, ""),
+        };
+        match token {
+            "/model" => {
+                if arg.is_empty() {
+                    host.open_model_picker(self.state.active_session_id.as_deref());
+                } else if let Some(m) = self.resolve_app_model(arg).cloned() {
+                    host.select_model(&m.id);
+                    self.state.current_model_id = Some(m.id);
+                } else {
+                    host.notify("warning", &host.translate("commands.model.unknownModel"));
+                }
+            }
+            "/plan" => match arg {
+                "on" => host.set_plan_mode(true),
+                "off" => host.set_plan_mode(false),
+                "" => host.set_plan_mode(true),
+                _ => host.notify("warning", &host.translate("commands.plan.unknownSubcommand")),
+            },
+            "/spec" => match arg {
+                "on" => {
+                    self.state.spec_mode = true;
+                    host.set_spec_mode(true);
+                }
+                "off" => {
+                    self.state.spec_mode = false;
+                    host.set_spec_mode(false);
+                }
+                "status" => self.state.show_spec_dialog = true,
+                "" => {
+                    self.state.spec_mode = !self.state.spec_mode;
+                    host.set_spec_mode(self.state.spec_mode);
+                }
+                _ => {}
+            },
+            "/swarm" => {
+                let next = match arg {
+                    "on" => true,
+                    "off" => false,
+                    _ => !self.state.swarm_mode,
+                };
+                self.state.swarm_mode = next;
+                host.set_swarm_mode(next);
+            }
+            "/tower" => {
+                let next = match arg {
+                    "on" => true,
+                    "off" => false,
+                    _ => !self.state.tower_mode,
+                };
+                self.state.tower_mode = next;
+                host.set_tower_mode(next);
+            }
+            "/permission" => {
+                let next = match arg {
+                    "manual" | "auto" | "yolo" | "unrestricted" => arg,
+                    _ => match self.state.permission.as_str() {
+                        "manual" => "auto",
+                        "auto" => "yolo",
+                        "yolo" => "unrestricted",
+                        _ => "manual",
+                    },
+                };
+                self.state.permission = next.to_string();
+                host.set_permission(next);
+            }
+            "/theme" => {
+                let next = match arg {
+                    "light" | "dark" | "system" => arg,
+                    _ => "system",
+                };
+                self.set_color_scheme_from_settings(host, next, "settings");
+            }
+            "/new" | "/clear" => self.handle_create_session(host),
+            "/sessions" => {
+                if self.state.is_mobile {
+                    self.state.show_mobile_switcher = true;
+                }
+            }
+            "/stop" => self.handle_interrupt(host),
+            "/undo" => {
+                let _ = self.open_undo_selector(host);
+            }
+            "/status" => self.state.show_status_panel = true,
+            "/cron" => self.state.show_cron_dialog = true,
+            "/tasks" => self.state.show_tasks_dialog = true,
+            "/import-sessions" => self.state.show_import_sessions_dialog = true,
+            "/usage" => self.state.show_usage_dialog = true,
+            "/help" => self.state.show_help_dialog = true,
+            "/skills" => self.state.show_skills_dialog = true,
+            "/settings" => self.open_settings_at(Some("general")),
+            "/mcp" => self.open_settings_at(Some("mcp")),
+            "/experiments" => self.open_settings_at(Some("lab")),
+            "/superagent" => self.open_settings_at(Some("superagent")),
+            "/remote-control" => self.open_settings_at(Some("remoteControl")),
+            "/feedback" => {
+                let _ = self.open_global_feedback(host, "command");
+            }
+            "/login" => host.open_login(),
+            "/logout" => {
+                let _ = self.confirm_logout(host);
+            }
+            "/worktree" => {
+                self.state.worktree_workspace_id = self.state.active_workspace_id.clone();
+                self.state.show_worktree_dialog = true;
+            }
+            "/btw" => {
+                if arg.is_empty() {
+                    self.toggle_btw_panel(host);
+                } else {
+                    let _ = host.open_side_chat_tab(Some(arg));
+                }
+            }
+            "/yolo" => {
+                let next = if self.state.permission == "yolo" { "manual" } else { "yolo" };
+                self.state.permission = next.to_string();
+                host.set_permission(next);
+            }
+            "/auto" => {
+                let next = if self.state.permission == "auto" { "manual" } else { "auto" };
+                self.state.permission = next.to_string();
+                host.set_permission(next);
+            }
+            "/unrestricted" => {
+                let next = if self.state.permission == "unrestricted" { "manual" } else { "unrestricted" };
+                self.state.permission = next.to_string();
+                host.set_permission(next);
+            }
+            "/version" => host.notify("info", &format!("{} ({})", self.state.server_version, self.state.backend)),
+            _ => {
+                let _ = attachments;
+            }
+        }
+    }
+
+    // 86. beginPromptDispatch
+    pub fn begin_prompt_dispatch(&mut self) -> u64 {
+        self.prompt_dispatch_sequence += 1;
+        self.prompt_dispatch_in_flight = self.prompt_dispatch_sequence;
+        self.prompt_dispatch_in_flight
+    }
+
+    // 87. releasePromptDispatch
+    pub fn release_prompt_dispatch(&mut self, owner: u64) {
+        if self.prompt_dispatch_in_flight == owner {
+            self.prompt_dispatch_in_flight = 0;
+        }
+    }
+
+    // 88. handleSteer
+    pub fn handle_steer(&mut self, host: &mut dyn AppShellHost, text: &str, attachments: &[Value]) {
+        if self.prompt_dispatch_in_flight != 0 {
+            return;
+        }
+        let owner = self.begin_prompt_dispatch();
+        self.handle_steer_dispatch(host, text, attachments, owner);
+        self.release_prompt_dispatch(owner);
+    }
+
+    // 89. handleSteerDispatch
+    pub fn handle_steer_dispatch(&mut self, host: &mut dyn AppShellHost, text: &str, attachments: &[Value], owner: u64) {
+        self.send_generation += 1;
+        let generation = self.send_generation;
+        let origin_sid = self.state.active_session_id.clone();
+        let verdict = host.ensure_chat_ready();
+        if verdict != "ok" {
+            if verdict != "server-auth-required" {
+                self.act_on_gate_verdict(host, &verdict, origin_sid.as_deref());
+            }
+            self.restore_draft_at_origin(host, origin_sid.as_deref(), text, attachments);
+            return;
+        }
+        self.release_prompt_dispatch(owner);
+        host.clear_composer_after_dispatch();
+        if host.steer_prompt(text) == "rejected" {
+            self.restore_draft_after_failed_send(host, generation, origin_sid.as_deref(), text, attachments);
+        }
+    }
+
+    // 90. handleSteerQueued
+    pub fn handle_steer_queued(&mut self, host: &mut dyn AppShellHost, id: &str) -> bool {
+        let verdict = host.ensure_chat_ready();
+        if verdict != "ok" {
+            if verdict != "server-auth-required" {
+                self.act_on_gate_verdict(host, &verdict, self.state.active_session_id.as_deref());
+            }
+            return false;
+        }
+        self.send_generation += 1;
+        host.steer_queued(id)
+    }
+
+    // 91. restoreDraftAtOrigin
+    pub fn restore_draft_at_origin(&self, host: &mut dyn AppShellHost, origin_sid: Option<&str>, text: &str, attachments: &[Value]) {
+        if self.state.active_session_id.as_deref() == origin_sid {
+            host.load_composer_for_edit(text, attachments);
+        }
+    }
+
+    // 92. restoreDraftAfterFailedSend
+    pub fn restore_draft_after_failed_send(&self, host: &mut dyn AppShellHost, generation: u64, origin_sid: Option<&str>, text: &str, attachments: &[Value]) {
+        if generation != self.send_generation {
+            return;
+        }
+        self.restore_draft_at_origin(host, origin_sid, text, attachments);
+    }
+
+    // 93. handleSubmit
+    pub fn handle_submit(&mut self, host: &mut dyn AppShellHost, text: &str, attachments: &[Value], force_queue: bool) {
+        if self.prompt_dispatch_in_flight != 0 {
+            return;
+        }
+        let owner = self.begin_prompt_dispatch();
+        self.handle_submit_dispatch(host, text, attachments, force_queue, owner);
+        self.release_prompt_dispatch(owner);
+    }
+
+    // 94. handleSubmitDispatch
+    pub fn handle_submit_dispatch(&mut self, host: &mut dyn AppShellHost, text: &str, attachments: &[Value], force_queue: bool, owner: u64) {
+        if !self.pass_auth_gate(host, text, attachments, false) {
+            return;
+        }
+        if self.state.active_session_id.is_none() && self.state.active_workspace_id.is_none() {
+            let pick = host.confirm(
+                &host.translate("workspace.requiredTitle"),
+                &host.translate("workspace.requiredMessage"),
+                "primary",
+            );
+            if pick {
+                self.request_workspace_dialog(None);
+            }
+            return;
+        }
+        if !force_queue {
+            self.send_generation += 1;
+        }
+        let generation = self.send_generation;
+        let origin_sid = self.state.active_session_id.clone();
+        self.release_prompt_dispatch(owner);
+        host.clear_composer_after_dispatch();
+        if host.send_prompt(text, force_queue) == "rejected" {
+            self.restore_draft_after_failed_send(host, generation, origin_sid.as_deref(), text, attachments);
+        }
+    }
+
+    // 95. requestWorkspaceDialog
+    pub fn request_workspace_dialog(&mut self, host_id: Option<&str>) {
+        self.workspace_dialog = Some(AppShellWorkspaceDialogState {
+            mode: "create".to_string(),
+            id: None,
+            name: String::new(),
+            dirs: Vec::new(),
+            host_id: host_id.map(str::to_string),
+            primary_immutable: false,
+        });
+    }
+
+    // 96. openWorkspaceEditor
+    pub fn open_workspace_editor(&mut self, id: &str, name: &str, dirs: Vec<String>, host_id: Option<&str>, primary_immutable: bool) {
+        self.workspace_dialog = Some(AppShellWorkspaceDialogState {
+            mode: "edit".to_string(),
+            id: Some(id.to_string()),
+            name: name.to_string(),
+            dirs,
+            host_id: host_id.map(str::to_string),
+            primary_immutable,
+        });
+    }
+
+    // 97. importProjectConfigDirs
+    pub fn import_project_config_dirs(&self, host: &dyn AppShellHost, primary: &str, host_id: Option<&str>) -> Vec<String> {
+        host.fetch_project_config_dirs(primary, host_id)
+    }
+
+    // 98. pickMoreWorkspaceDirs
+    pub fn pick_more_workspace_dirs(&self, host: &mut dyn AppShellHost) -> Vec<String> {
+        host.pick_workspace_dirs()
+    }
+
+    // 99. closeWorkspaceDialog
+    pub fn close_workspace_dialog(&mut self) {
+        self.workspace_dialog = None;
+    }
+
+    // 100. onWorkspaceDialogSubmit
+    pub fn on_workspace_dialog_submit(&mut self, host: &mut dyn AppShellHost, name: &str, dirs: &[String], host_id: Option<&str>) -> bool {
+        let Some(dialog) = self.workspace_dialog.clone() else {
+            return false;
+        };
+        self.workspace_dialog_busy = true;
+        let ok = if dialog.mode == "create" {
+            let created = host.create_workspace(name, dirs, host_id);
+            if created.is_some() {
+                host.track_event("native_feature_used", serde_json::json!({ "feature": "workspace_picker" }));
+                true
+            } else {
+                false
+            }
+        } else {
+            host.save_workspace(dialog.id.as_deref().unwrap_or(""), name, dirs)
+        };
+        if ok {
+            self.workspace_dialog = None;
+        }
+        self.workspace_dialog_busy = false;
+        ok
+    }
+
+    // 101. handleAddWorkspace
+    pub fn handle_add_workspace(&mut self, host: &mut dyn AppShellHost, root: &str) -> bool {
+        let added = host.add_workspace(root);
+        if !added {
+            self.state.add_workspace_error = Some(host.translate("workspace.addFailed"));
+            self.state.show_add_workspace = true;
+        }
+        added
+    }
+
+    // 102. handleDropWorkspacePaths
+    pub fn handle_drop_workspace_paths(&mut self, host: &mut dyn AppShellHost, paths: &[String]) {
+        for path in paths {
+            if !self.handle_add_workspace(host, path) {
+                break;
+            }
+            host.track_event("native_feature_used", serde_json::json!({ "feature": "workspace_drop" }));
+        }
+    }
+
+    // 103. openWorkspaceByRoot
+    pub fn open_workspace_by_root(&mut self, host: &mut dyn AppShellHost, root: &str, new_chat: bool) {
+        if new_chat {
+            self.state.show_add_workspace = false;
+        }
+        if self.handle_add_workspace(host, root) && new_chat {
+            self.focus_composer_after_draft(host);
+        }
+    }
+
+    // 104. focusComposerAfterDraft
+    pub fn focus_composer_after_draft(&self, host: &mut dyn AppShellHost) {
+        host.focus_composer();
+    }
+
+    // 105. openSettingsFromButton
+    pub fn open_settings_from_button(&mut self, host: &mut dyn AppShellHost) {
+        if !self.state.show_settings {
+            self.run_shortcut_action(host, "openSettings", "button");
+        }
+    }
+
+    // 106. setColorSchemeFromSettings
+    pub fn set_color_scheme_from_settings(&mut self, host: &mut dyn AppShellHost, scheme: &str, source_panel: &str) {
+        self.state.color_scheme = scheme.to_string();
+        host.set_color_scheme(scheme);
+        host.track_event("settings_changed", serde_json::json!({ "key": "theme", "value": scheme, "source_panel": source_panel }));
+    }
+
+    // 107. setFontScaleFromSettings
+    pub fn set_font_scale_from_settings(&mut self, host: &mut dyn AppShellHost, scale: &str, source_panel: &str) {
+        self.state.font_scale = scale.to_string();
+        host.set_font_scale(scale);
+        host.track_event("settings_changed", serde_json::json!({ "key": "font-size", "value": scale, "source_panel": source_panel }));
+    }
+
+    // 108. handleCreateSession
+    pub fn handle_create_session(&mut self, host: &mut dyn AppShellHost) {
+        if host.create_session() {
+            self.focus_composer_after_draft(host);
+        }
+    }
+
+    // 109. handleCreateSessionInWorkspace
+    pub fn handle_create_session_in_workspace(&mut self, host: &mut dyn AppShellHost, workspace_id: &str) {
+        self.state.session_intent = Some("sidebar".to_string());
+        if host.open_workspace_draft(workspace_id) {
+            self.focus_composer_after_draft(host);
+        }
+    }
+
+    // 110. handleDraftWorkspaceSelect
+    pub fn handle_draft_workspace_select(&self, host: &mut dyn AppShellHost, workspace_id: &str) {
+        if host.open_workspace_draft(workspace_id) {
+            self.focus_composer_after_draft(host);
+        }
+    }
+
+    // 111. handleSelectSession
+    pub fn handle_select_session(&mut self, host: &mut dyn AppShellHost, session_id: &str, source: &str) {
+        if host.select_session(session_id, source) {
+            self.state.active_session_id = Some(session_id.to_string());
+        }
+    }
+
+    // 112. openPr
+    pub fn open_pr(&self, host: &mut dyn AppShellHost, url: &str) {
+        if !url.is_empty() {
+            host.open_external_url(url);
+        }
+    }
+
+    // 113. bridge helper
+    pub fn bridge(&self) -> bool {
+        self.state.desktop_bridge
+    }
+
+    // 114. restore helper
+    pub fn restore(&self, host: &mut dyn AppShellHost, origin_sid: Option<&str>, text: &str, attachments: &[Value]) {
+        self.restore_draft_at_origin(host, origin_sid, text, attachments);
+    }
+
+    // 115. selectionContextMenuBridge helper
+    pub fn selection_context_menu_bridge(&self, host: &mut dyn AppShellHost, text: &str) {
+        if self.state.desktop_bridge {
+            host.show_selection_context_menu(text);
         }
     }
 }

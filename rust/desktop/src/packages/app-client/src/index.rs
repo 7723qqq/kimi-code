@@ -5,3 +5,13 @@ pub const TS_SOURCE: &str = "packages/app-client/src/index.ts";
 
 pub use super::composables::*;
 pub use super::contracts::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::composables::*",
+    "super::contracts::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

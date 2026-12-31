@@ -192,6 +192,14 @@ impl Default for BrowserActivityOptions<'_> {
     }
 }
 
+fn record<'a>(value: &'a Value) -> Option<&'a Map<String, Value>> {
+    value.as_object()
+}
+
+fn category(operation: &str, result: Option<&Map<String, Value>>) -> Option<&'static str> {
+    category_for(operation, result)
+}
+
 fn category_for(operation: &str, result: Option<&Map<String, Value>>) -> Option<&'static str> {
     if operation == "page.visual.click_if_interactive"
         && result

@@ -8,7 +8,7 @@ use crate::cuda::{CuDevicePtr, CuFunction, CuGraphExec};
 use crate::dspark::{BLOCK_SIZE, DSparkDraftEngine};
 use crate::grammar::Grammar;
 use crate::lora::LoraAdapter;
-use crate::model::{H, MAX_PREFILL_M, SLIDING_WINDOW, SparkTargetEngine, VOCAB};
+use crate::model::{H, MAX_PREFILL_M, NvMode, SLIDING_WINDOW, SparkTargetEngine, VOCAB};
 use crate::pointer_head::{PointerHead, encode_pointer_prompt};
 
 pub const DEFAULT_EOS_ID: i32 = 1;
@@ -122,6 +122,8 @@ pub struct SparkEngine {
     added_token_ids: HashSet<i32>,
     h_io: *mut u8,
     loras: BTreeMap<String, LoraAdapter>,
+    merged_lora_path: Option<String>,
+    merged_loras: Vec<String>,
     lang_vocabs: BTreeMap<String, (CuDevicePtr, usize)>,
     active_loras: Vec<(String, f32)>,
     pointer_heads: BTreeMap<String, PointerHead>,
@@ -158,12 +160,52 @@ impl SparkEngine {
         tokenizer_json: P,
         max_ctx: usize,
     ) -> Result<Self, String> {
-        let tokenizer = Tokenizer::from_file(tokenizer_json.as_ref())
+        let tgt = SparkTargetEngine::load(target_gguf, max_ctx)?;
+        Self::init_from_target(tgt, draft_gguf.as_ref(), tokenizer_json.as_ref(), max_ctx, None)
+    }
+
+    pub fn load_nvfp4<P: AsRef<Path>>(
+        hf_dir: P,
+        draft_gguf: P,
+        tokenizer_json: P,
+        max_ctx: usize,
+        merge_lora: Option<(&Path, f32)>,
+        imp_path: Option<&Path>,
+    ) -> Result<Self, String> {
+        let merged_lora_path = merge_lora.map(|(p, _)| normalize_lora_path(p));
+        let tgt = SparkTargetEngine::load_nvfp4_full_opts_with_assets(
+            hf_dir,
+            max_ctx,
+            NvMode::W4A4ExactK16,
+            false,
+            true,
+            false,
+            true,
+            false,
+            merge_lora,
+            imp_path,
+        )?;
+        Self::init_from_target(
+            tgt,
+            draft_gguf.as_ref(),
+            tokenizer_json.as_ref(),
+            max_ctx,
+            merged_lora_path,
+        )
+    }
+
+    fn init_from_target(
+        mut tgt: SparkTargetEngine,
+        draft_gguf: &Path,
+        tokenizer_json: &Path,
+        max_ctx: usize,
+        merged_lora_path: Option<String>,
+    ) -> Result<Self, String> {
+        let tokenizer = Tokenizer::from_file(tokenizer_json)
             .map_err(|e| format!("failed to load tokenizer: {e}"))?;
         let token_bytes = build_token_bytes(&tokenizer, VOCAB);
         let token_lang_route = build_token_lang_routes(&tokenizer, VOCAB);
         let (added_tokens_sorted, added_token_ids) = build_added_token_guards(&tokenizer);
-        let mut tgt = SparkTargetEngine::load(target_gguf, max_ctx)?;
         let mut dft = DSparkDraftEngine::load(&tgt, draft_gguf)?;
         let f_sample_gumbel = tgt.ctx.get_fn(tgt.module, "sample_gumbel_stage1")?;
         let f_repeat_pen = tgt.ctx.get_fn(tgt.module, "repeat_penalty_f32")?;
@@ -204,6 +246,8 @@ impl SparkEngine {
             added_token_ids,
             h_io,
             loras: BTreeMap::new(),
+            merged_lora_path,
+            merged_loras: Vec::new(),
             lang_vocabs: BTreeMap::new(),
             active_loras: Vec::new(),
             pointer_heads: BTreeMap::new(),
@@ -232,7 +276,13 @@ impl SparkEngine {
     }
 
     pub fn loaded_loras(&self) -> Vec<String> {
-        self.loras.keys().cloned().collect()
+        let mut out: Vec<String> = self.loras.keys().cloned().collect();
+        for name in &self.merged_loras {
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        out
     }
 
     pub fn loaded_pointer_heads(&self) -> Vec<String> {
@@ -281,6 +331,11 @@ impl SparkEngine {
             .map_err(|e| format!("detokenize failed: {e}"))
     }
 
+}
+
+fn normalize_lora_path(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    resolved.to_string_lossy().replace('\\', "/").to_ascii_lowercase()
 }
 
 impl Drop for SparkEngine {

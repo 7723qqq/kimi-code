@@ -182,6 +182,116 @@ pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
+fn parse_digits(bytes: &[u8], start: usize, len: usize) -> Option<i64> {
+    if start + len > bytes.len() || !bytes[start..start + len].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(&bytes[start..start + len]).ok()?.parse().ok()
+}
+
+fn parse_wall_datetime(value: &str) -> Option<(i64, u32, u32, u32, u32)> {
+    let trimmed = value.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 16 {
+        return None;
+    }
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || (bytes[10] != b'T' && bytes[10] != b' ')
+        || bytes[13] != b':'
+    {
+        return None;
+    }
+    let year = parse_digits(bytes, 0, 4)?;
+    let month = parse_digits(bytes, 5, 2)?;
+    let day = parse_digits(bytes, 8, 2)?;
+    let hour = parse_digits(bytes, 11, 2)?;
+    let minute = parse_digits(bytes, 14, 2)?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+    {
+        return None;
+    }
+    let mut pos = 16usize;
+    let mut second = 0i64;
+    if bytes.get(pos) == Some(&b':') {
+        second = parse_digits(bytes, pos + 1, 2)?;
+        if !(0..=59).contains(&second) {
+            return None;
+        }
+        pos += 3;
+    }
+    if bytes.get(pos) == Some(&b'.') {
+        pos += 1;
+        let fraction_start = pos;
+        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if pos == fraction_start {
+            return None;
+        }
+    }
+    match bytes.get(pos).copied() {
+        None => {}
+        Some(b'Z' | b'z') => {
+            pos += 1;
+            if pos != bytes.len() {
+                return None;
+            }
+        }
+        Some(b'+' | b'-') => {
+            pos += 1;
+            let offset_hour = parse_digits(bytes, pos, 2)?;
+            pos += 2;
+            let offset_minute = if bytes.get(pos) == Some(&b':') {
+                let minute = parse_digits(bytes, pos + 1, 2)?;
+                pos += 3;
+                minute
+            } else if pos + 2 <= bytes.len() {
+                let minute = parse_digits(bytes, pos, 2)?;
+                pos += 2;
+                minute
+            } else {
+                0
+            };
+            if !(0..=23).contains(&offset_hour) || !(0..=59).contains(&offset_minute) {
+                return None;
+            }
+            if pos != bytes.len() {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let days = days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    Some(utc_civil(secs))
+}
+
+pub fn format_zoned_date_time(locale: &str, value: &str) -> String {
+    let Some((year, month, day, hour, minute)) = parse_wall_datetime(value) else {
+        return value.to_string();
+    };
+    if locale.to_lowercase().starts_with("zh") {
+        format!("{year}年{month}月{day}日 {hour:02}:{minute:02}")
+    } else {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let month_name = MONTHS
+            .get((month as usize).saturating_sub(1))
+            .copied()
+            .unwrap_or("Jan");
+        format!("{month_name} {day}, {year}, {hour:02}:{minute:02}")
+    }
+}
+
+pub fn formatZonedDateTime(locale: &str, value: &str) -> String {
+    format_zoned_date_time(locale, value)
+}
+
 pub fn parse_iso_secs(iso: &str) -> Option<i64> {
     let b = iso.as_bytes();
     if b.len() < 19 {
@@ -226,4 +336,59 @@ pub fn parse_iso_secs(iso: &str) -> Option<i64> {
         0
     };
     Some(local_secs - offset_secs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn formatter_keeps_wall_clock_for_positive_and_negative_offsets() {
+        assert_eq!(
+            format_zoned_date_time("en", "2026-09-19T15:44:00.000+08:00"),
+            "Sep 19, 2026, 15:44"
+        );
+        assert_eq!(
+            format_zoned_date_time("zh", "2026-09-19T15:44:00.000+08:00"),
+            "2026年9月19日 15:44"
+        );
+        assert_eq!(
+            format_zoned_date_time("en", "2026-09-19T06:05:00.000-07:00"),
+            "Sep 19, 2026, 06:05"
+        );
+        assert_eq!(
+            format_zoned_date_time("zh", "2026-09-19T06:05:00.000-07:00"),
+            "2026年9月19日 06:05"
+        );
+    }
+
+    #[core::prelude::v1::test]
+    fn formatter_accepts_compact_offsets_and_z_suffix() {
+        assert_eq!(
+            format_zoned_date_time("en", "2026-09-19T15:44:00+0830"),
+            "Sep 19, 2026, 15:44"
+        );
+        assert_eq!(
+            format_zoned_date_time("en", "2026-09-19T23:10:00Z"),
+            "Sep 19, 2026, 23:10"
+        );
+        assert_eq!(
+            format_zoned_date_time("en", "2026-09-20T00:30:00.000+13:00"),
+            "Sep 20, 2026, 00:30"
+        );
+        assert_eq!(
+            format_zoned_date_time("en", "2026-09-19T23:30:00.000-11:00"),
+            "Sep 19, 2026, 23:30"
+        );
+    }
+
+    #[core::prelude::v1::test]
+    fn returns_unparseable_input_unchanged() {
+        assert_eq!(format_zoned_date_time("en", "not a date"), "not a date");
+        assert_eq!(format_zoned_date_time("en", ""), "");
+        assert_eq!(
+            formatZonedDateTime("zh", "2026-09-19T15:44:00+08:00"),
+            "2026年9月19日 15:44"
+        );
+    }
 }

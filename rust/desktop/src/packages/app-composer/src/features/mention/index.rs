@@ -9,3 +9,17 @@ pub use super::mention_match::*;
 pub use super::pill::*;
 pub use super::selectionSync::*;
 pub use super::skillActivation::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::icons::*",
+    "super::link_path::*",
+    "super::mention_match::*",
+    "super::pill::*",
+    "super::selectionSync::*",
+    "super::skillActivation::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

@@ -1504,7 +1504,7 @@ mod tests {
             Some(&merged.entries[1].att_id)
         );
 
-        // A version difference (size) adopts the pasted entry instead of folding.
+        // Same attId + same key always folds, even when the pasted size differs.
         let mut sized = entry("existing");
         sized.key = existing.key.clone();
         sized.size = Some(10.0);
@@ -1512,7 +1512,18 @@ mod tests {
         current_sized.size = Some(5.0);
         let merged = merge_pasted_entries(&[current_sized], &[sized]);
         assert_eq!(merged.entries.len(), 1);
-        assert_eq!(merged.entries[0].size, Some(10.0));
+        assert_eq!(merged.entries[0].size, Some(5.0));
+        assert!(merged.att_id_remap.is_empty());
+
+        // Same key with a different attId and a size difference adopts the pasted entry.
+        let mut newer = entry("newer");
+        newer.key = existing.key.clone();
+        newer.size = Some(10.0);
+        let mut base_sized = existing.clone();
+        base_sized.size = Some(5.0);
+        let merged = merge_pasted_entries(&[base_sized], &[newer]);
+        assert_eq!(merged.entries.len(), 2);
+        assert_eq!(merged.entries[1].size, Some(10.0));
         assert!(merged.att_id_remap.is_empty());
     }
 

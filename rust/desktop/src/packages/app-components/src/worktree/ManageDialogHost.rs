@@ -174,11 +174,10 @@ impl Desktop {
             _ => return,
         };
         self.wt_card_busy = Some(id.to_string());
-        let _ = self.cmd_tx.send(UiCmd::SessionWorktreeAction(
-            sid,
-            segment.to_string(),
-            body,
-        ));
+        if self.cmd_tx.send(UiCmd::SessionWorktreeAction(sid, segment.to_string(), body)).is_err() {
+            self.wt_card_busy = None;
+            self.context_error = Some(t(self.locale(), "warnings.wsTitle").to_string());
+        }
         cx.notify();
     }
 
@@ -189,308 +188,37 @@ impl Desktop {
         session_id: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(view) = wt_block_view(wt, self.locale()) else {
-            return div().into_any_element();
-        };
-        let purpose = wt
-            .get("setup")
-            .and_then(|s| s.get("purpose"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let status = wt
-            .get("setup")
-            .and_then(|s| s.get("status"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let state_key = format!("{session_id}:{purpose}:{status}");
-        if self.wt_block_key != state_key {
-            self.wt_block_key = state_key;
-            self.wt_block_open = view.default_open;
-        }
-        let open = view.expandable && self.wt_block_open;
-        let mut col = div().flex().flex_col().gap(px(4.));
-        let mut header = div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.))
-            .cursor_pointer()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(14.))
-                    .line_height(px(20.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(th.text)
-                    .child(view.title.clone()),
-            );
-        if let Some(meta) = &view.meta {
-            header = header.child(
-                div()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(th.muted)
-                    .child(meta.clone()),
-            );
-        }
-        if view.expandable {
-            header = header.child(
-                div()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(th.muted)
-                    .child(if open { "▾" } else { "▸" }),
-            );
-        }
-        let expandable_now = view.expandable;
-        let header = header.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _ev, _w, cx| {
-                if expandable_now {
-                    this.wt_block_open = !this.wt_block_open;
-                }
-                cx.notify();
-            }),
-        );
-        col = col.child(header);
-        if let Some(note) = &view.note {
-            col = col.child(
-                div()
-                    .text_size(px(13.))
-                    .line_height(px(19.))
-                    .text_color(th.muted)
-                    .child(note.clone()),
-            );
-        }
-        if open {
-            for step in &view.steps {
-                let (glyph, glyph_color) = match step.tone.as_str() {
-                    "done" => ("✓", th.success),
-                    "failed" => ("⚠", th.danger),
-                    "running" => ("◌", th.muted),
-                    "stopped" => ("⊘", th.muted),
-                    "skipped" => ("○", th.faint),
-                    _ => ("○", th.faint),
-                };
-                let mut body = div().flex().flex_col().gap(px(1.)).flex_1().min_w_0();
-                body = body.child(
-                    div()
-                        .text_size(px(13.))
-                        .line_height(px(19.))
-                        .text_color(th.text)
-                        .child(step.label.clone()),
-                );
-                if let Some(command) = &step.command {
-                    body = body.child(
-                        div()
-                            .text_size(px(12.))
-                            .font_family(code_font_name())
-                            .text_color(th.muted)
-                            .child(command.clone()),
-                    );
-                }
-                if step.tone != "done" {
-                    if let Some(output) = &step.output {
-                        for line in output.lines() {
-                            body = body.child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_family(code_font_name())
-                                    .text_color(th.faint)
-                                    .child(line.to_string()),
-                            );
-                        }
-                    }
-                }
-                col = col.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap(px(8.))
-                        .py(px(2.))
-                        .child(
-                            div()
-                                .w(px(16.))
-                                .flex_none()
-                                .text_size(px(13.))
-                                .text_color(glyph_color)
-                                .child(glyph),
-                        )
-                        .child(body),
-                );
-            }
-        }
-        div()
-            .w_full()
-            .max_w(px(READ_COL_W))
-            .mt(px(12.))
-            .rounded(px(12.))
-            .border(px(0.5))
-            .border_color(th.line)
-            .bg(th.surface)
-            .px(px(16.))
-            .py(px(12.))
-            .child(col)
-            .into_any_element()
+        use super::CreateProgressBlock::{NativeCreateProgressBlock, worktree_presentation};
+        if wt.get("setup").is_none() { return div().into_any_element(); }
+        div().w_full().max_w(px(READ_COL_W)).child(NativeCreateProgressBlock::new(
+            SharedString::from(format!("worktree-progress:{session_id}")),
+            worktree_presentation(wt), Some(session_id.to_string()), self.locale(),
+        )).into_any_element()
     }
 
     pub fn wt_card_el(&mut self, th: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.pending.is_some() {
             return None;
         }
-        let wt = self.selected_worktree_value()?;
-        let view = wt_card_view(&wt, self.locale())?;
-        if self.wt_card_key != view.key {
-            self.wt_card_key = view.key.clone();
-            self.wt_card_output_open = false;
-        }
-        let busy = self.wt_card_busy.clone();
-        let output_open = self.wt_card_output_open;
-        let mut col = div().flex().flex_col().gap(px(8.));
-        col = col.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(th.muted)
-                        .child(if view.spin { "◌" } else { "○" }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(th.text)
-                        .child(view.title.clone()),
-                ),
-        );
-        if let Some(body) = &view.body {
-            col = col.child(
-                div()
-                    .text_size(px(13.))
-                    .line_height(px(19.))
-                    .text_color(th.text)
-                    .child(body.clone()),
-            );
-        }
-        if let Some(command) = &view.command {
-            col = col.child(
-                div()
-                    .text_size(px(12.))
-                    .font_family(code_font_name())
-                    .text_color(th.muted)
-                    .child(command.clone()),
-            );
-        }
-        if !view.files.is_empty() {
-            let mut files_col = div().flex().flex_col().gap(px(1.));
-            for file in view.files.iter().take(50) {
-                files_col = files_col.child(
-                    div()
-                        .text_size(px(12.))
-                        .font_family(code_font_name())
-                        .text_color(th.muted)
-                        .child(file.clone()),
-                );
-            }
-            col = col.child(
-                div()
-                    .id("wt-card-files")
-                    .max_h(px(120.))
-                    .overflow_y_scroll()
-                    .rounded(px(6.))
-                    .bg(th.well)
-                    .px(px(8.))
-                    .py(px(6.))
-                    .child(files_col),
-            );
-        }
-        if output_open {
-            if let Some(output) = &view.output {
-                let mut out_col = div().flex().flex_col().gap(px(1.));
-                for line in output.lines() {
-                    out_col = out_col.child(
-                        div()
-                            .text_size(px(11.))
-                            .font_family(code_font_name())
-                            .text_color(th.muted)
-                            .child(line.to_string()),
-                    );
-                }
-                col = col.child(
-                    div()
-                        .rounded(px(6.))
-                        .bg(th.well)
-                        .px(px(8.))
-                        .py(px(6.))
-                        .child(out_col),
-                );
-            }
-        }
-        let mut row = div().flex().flex_row().items_center().gap(px(8.));
-        for (aix, action) in view.actions.iter().enumerate() {
-            let aid = action.id.clone();
-            let label = if action.id == "viewOutput" && output_open {
-                t(self.locale(), "wt.action_hide_output").to_string()
-            } else {
-                action.label.clone()
-            };
-            let disabled = busy.is_some() && busy.as_deref() != Some(action.id.as_str());
-            let primary = action.primary;
-            let btn = div()
-                .id(("wt-card-action", aix))
-                .flex_none()
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(6.))
-                .when(!disabled, |d| d.cursor_pointer())
-                .border(px(0.5))
-                .text_size(px(13.))
-                .line_height(px(18.))
-                .when(primary, |d| {
-                    d.bg(th.accent)
-                        .border_color(th.accent)
-                        .text_color(hsla(0.0, 0.0, 1.0, 1.0))
-                })
-                .when(!primary, |d| {
-                    d.border_color(th.line).text_color(th.text).hover(|d| d.bg(th.hover))
-                })
-                .when(disabled, |d| d.opacity(0.45))
-                .child(label)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _ev, _w, cx| {
-                        if disabled {
-                            return;
-                        }
-                        this.wt_run_card_action(&aid, cx);
-                    }),
-                );
-            row = row.child(btn);
-        }
-        col = col.child(row);
-        Some(
-            div()
-                .w_full()
-                .rounded(px(10.))
-                .border(px(0.5))
-                .border_color(th.line)
-                .bg(th.surface)
-                .px(px(12.))
-                .py(px(10.))
-                .child(col)
-                .into_any_element(),
-        )
+        use super::CreateProgressBlock::worktree_presentation;
+        use super::CreateDecisionCard::NativeCreateDecisionCard;
+        use super::createCardActions::CreateCardActionId;
+        use super::create_presentation::{create_decision_card_view, create_invalid_card_view};
+        let worktree = worktree_presentation(&self.selected_worktree_value()?);
+        let view = create_invalid_card_view(Some(&worktree), self.locale())
+            .or_else(|| create_decision_card_view(Some(&worktree), self.locale()))?;
+        let session = self.selected.clone()?;
+        let desktop = cx.entity().downgrade();
+        let expected_session = session.clone();
+        Some(NativeCreateDecisionCard::new(SharedString::from(format!("worktree-card:{session}")), view,
+            self.wt_card_busy.as_deref().and_then(CreateCardActionId::parse), self.locale(),
+            move |action, _, cx| { let _ = desktop.update(cx, |desktop, cx| {
+                if desktop.selected.as_ref() == Some(&expected_session) { desktop.wt_run_card_action(action.as_str(), cx); }
+            }); },
+        ).into_any_element())
     }
+}
+
+fn on_prompt_cancel(source: &str) -> &'static str {
+    if source == "button" { "create" } else { "dismiss" }
 }

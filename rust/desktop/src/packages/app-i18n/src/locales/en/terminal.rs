@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/terminal.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "closeRunningTitle": "Close running terminals?",
   "closeRunningMessage": "The following tabs still have running programs. Closing will terminate them:",
   "closeRunningConfirm": "Terminate and close",
@@ -28,7 +28,7 @@ pub fn locale_tree() -> Value {
   "outputTruncated": "[Earlier background output was truncated; showing the latest output]",
   "processExited": "[process exited]",
   "processExitedWithCode": "[process exited with code {code}]"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

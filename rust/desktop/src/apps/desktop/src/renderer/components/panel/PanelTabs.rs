@@ -700,6 +700,7 @@ impl Desktop {
         for (orig_ix, tab) in snap.tabs.iter().enumerate() {
             let (ty, payload): (&str, Value) = match tab.page {
                 PanelPage::Launcher | PanelPage::Settings => continue,
+                PanelPage::Activity => ("activity", json!({})),
                 PanelPage::Files => ("files", json!({})),
                 PanelPage::Terminal => ("term", json!({})),
                 PanelPage::Browser => {
@@ -717,6 +718,7 @@ impl Desktop {
                         "browserId": browser_id,
                     });
                     if let Some(t) = resolved {
+                        payload["url"] = json!(crate::apps::desktop::src::main::browser::native_local_pages::display_local_page_url(&t.id, &t.url).unwrap_or_else(|| t.url.clone()));
                         if !t.title_cache.trim().is_empty() {
                             payload["title"] = json!(t.title_cache);
                         }
@@ -845,6 +847,7 @@ impl Desktop {
             let mut tab_agent_id = String::new();
             let mut tab_parent_id = String::new();
             let (page, tab_key) = match ty {
+                "activity" | "overview" => (PanelPage::Activity, String::new()),
                 "files" => (PanelPage::Files, String::new()),
                 "term" => (PanelPage::Terminal, String::new()),
                 "browser" => {
@@ -919,5 +922,298 @@ impl Desktop {
             panel_expanded: expanded,
             preview_width,
         })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PanelTabsEntry {
+    pub id: String,
+    pub tab_type: String,
+    pub title: String,
+    pub pty_id: Option<String>,
+    pub browser_id: Option<String>,
+    pub custom_title: Option<String>,
+}
+
+pub trait PanelTabsHost {
+    fn active_session_id(&self) -> Option<String> {
+        None
+    }
+    fn active_workspace_id(&self) -> Option<String> {
+        None
+    }
+    fn move_terminal_to_bottom(&mut self, _pty_id: &str, _index: usize) -> bool {
+        true
+    }
+    fn close_tab(&mut self, _tab_id: &str, _keep_visible: bool) {}
+    fn activate_tab(&mut self, _tab_id: &str) {}
+    fn open_browser_tab(&mut self, _after_tab_id: Option<&str>) -> String {
+        "browser_new".to_string()
+    }
+    fn navigate_browser(&mut self, _tab_id: &str, _url: &str) {}
+    fn focus_browser_address(&mut self, _tab_id: &str) {}
+    fn reload_browser(&mut self, _tab_id: &str) {}
+    fn sync_browser_bounds(&mut self, _tab_id: &str) {}
+    fn browser_tab_command(&mut self, _browser_id: &str, _action: &str) -> Option<Value> {
+        None
+    }
+    fn clone_browser(&mut self, _source_browser_id: &str) -> Option<(String, Value)> {
+        None
+    }
+    fn open_rename_dialog(&mut self, _tab_id: &str, _current: &str) {}
+    fn open_diff_detail(&mut self) {}
+    fn open_files_panel(&mut self) {}
+    fn open_inspector_tab(&mut self) {}
+    fn open_term(&mut self) {}
+    fn open_btw(&mut self) {}
+    fn fork_session(&mut self, _session_id: &str) {}
+    fn focus_tab_el(&mut self, _tab_id: &str) {}
+    fn focus_side_chat_input(&mut self) {}
+    fn set_preview_width_var(&mut self, _width: f64) {}
+    fn approve_close(&mut self, _tab_ids: &[String]) -> bool {
+        true
+    }
+    fn notify_failure(&mut self, _message: &str) {}
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopPanelTabsHost {
+    pub active_session: Option<String>,
+    pub active_workspace: Option<String>,
+    pub active_tab: Option<String>,
+    pub preview_width: f64,
+    pub failures: Vec<String>,
+}
+
+impl PanelTabsHost for DesktopPanelTabsHost {
+    fn active_session_id(&self) -> Option<String> {
+        self.active_session.clone()
+    }
+    fn active_workspace_id(&self) -> Option<String> {
+        self.active_workspace.clone()
+    }
+    fn activate_tab(&mut self, tab_id: &str) {
+        self.active_tab = Some(tab_id.to_string());
+    }
+    fn set_preview_width_var(&mut self, width: f64) {
+        self.preview_width = width;
+    }
+    fn notify_failure(&mut self, message: &str) {
+        self.failures.push(message.to_string());
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PanelTabsController {
+    pub tabs: Vec<PanelTabsEntry>,
+    pub active_tab_id: Option<String>,
+    pub panel_visible: bool,
+    pub content_visible: bool,
+    pub can_open_browser: bool,
+    pub is_mobile: bool,
+    pub preview_width: f64,
+    pub browser_states: std::collections::HashMap<String, Value>,
+    pub browser_panel_refs: std::collections::HashSet<String>,
+    pub rename_tab_id: Option<String>,
+}
+
+impl PanelTabsController {
+    pub fn new(can_open_browser: bool, is_mobile: bool) -> Self {
+        Self {
+            can_open_browser,
+            is_mobile,
+            preview_width: 480.0,
+            ..Default::default()
+        }
+    }
+
+    pub fn move_terminal_to_bottom(&mut self, host: &mut dyn PanelTabsHost, tab_id: &str, index: usize) {
+        let pty_id = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id && t.tab_type == "term")
+            .and_then(|t| t.pty_id.clone());
+        if let Some(id) = pty_id {
+            if host.move_terminal_to_bottom(&id, index) {
+                host.close_tab(tab_id, true);
+                self.tabs.retain(|t| t.id != tab_id);
+            }
+        }
+    }
+
+    pub fn request_close(&mut self, host: &mut dyn PanelTabsHost, action: &str, id: Option<&str>) -> bool {
+        let targets: Vec<String> = match (action, id) {
+            ("close", Some(tid)) => vec![tid.to_string()],
+            ("others", Some(tid)) => self.tabs.iter().filter(|t| t.id != tid).map(|t| t.id.clone()).collect(),
+            ("right", Some(tid)) => {
+                let idx = self.tabs.iter().position(|t| t.id == tid);
+                match idx {
+                    Some(i) => self.tabs[i + 1..].iter().map(|t| t.id.clone()).collect(),
+                    None => Vec::new(),
+                }
+            }
+            ("all", _) => self.tabs.iter().map(|t| t.id.clone()).collect(),
+            _ => Vec::new(),
+        };
+        if targets.is_empty() || !host.approve_close(&targets) {
+            return false;
+        }
+        for tid in &targets {
+            host.close_tab(tid, false);
+        }
+        self.tabs.retain(|t| !targets.contains(&t.id));
+        true
+    }
+
+    pub fn on_browser_state_change(&mut self, tab_id: &str, state: Value) {
+        self.browser_states.insert(tab_id.to_string(), state);
+    }
+
+    pub fn set_browser_panel_ref(&mut self, tab_id: &str, mounted: bool) {
+        if mounted {
+            self.browser_panel_refs.insert(tab_id.to_string());
+        } else {
+            self.browser_panel_refs.remove(tab_id);
+        }
+    }
+
+    pub fn browser_active(&self, tab_id: &str) -> bool {
+        self.content_visible && self.active_tab_id.as_deref() == Some(tab_id)
+    }
+
+    pub fn open_browser_url(&mut self, host: &mut dyn PanelTabsHost, url: &str) -> String {
+        let tab_id = host.open_browser_tab(None);
+        host.navigate_browser(&tab_id, url);
+        self.active_tab_id = Some(tab_id.clone());
+        tab_id
+    }
+
+    pub fn focus_panel_tab(&self, host: &mut dyn PanelTabsHost, tab_id: &str) {
+        host.focus_tab_el(tab_id);
+    }
+
+    pub fn on_browser_tab_action(&mut self, host: &mut dyn PanelTabsHost, tab_id: &str, action: &str) {
+        if let Err(err) = self.run_browser_tab_action(host, tab_id, action) {
+            host.notify_failure(&err);
+        }
+    }
+
+    pub fn run_browser_tab_action(&mut self, host: &mut dyn PanelTabsHost, tab_id: &str, action: &str) -> Result<(), String> {
+        let Some(source) = self.tabs.iter().find(|t| t.id == tab_id && t.tab_type == "browser").cloned() else {
+            return Ok(());
+        };
+        if matches!(action, "new-right" | "duplicate") && !self.can_open_browser {
+            return Ok(());
+        }
+        let browser_id = source.browser_id.as_deref().unwrap_or("");
+        match action {
+            "new-right" => {
+                let new_id = host.open_browser_tab(Some(tab_id));
+                host.focus_browser_address(&new_id);
+            }
+            "duplicate" => {
+                if let Some((_new_bid, state)) = host.clone_browser(browser_id) {
+                    let new_id = host.open_browser_tab(Some(tab_id));
+                    self.browser_states.insert(new_id, state);
+                }
+            }
+            "rename" => {
+                self.rename_tab_id = Some(tab_id.to_string());
+                let cur = source.custom_title.as_deref().unwrap_or(&source.title);
+                host.open_rename_dialog(tab_id, cur);
+            }
+            "copy-url" | "open-external" | "mute" | "unmute" => {
+                if let Some(state) = host.browser_tab_command(browser_id, action) {
+                    self.browser_states.insert(tab_id.to_string(), state);
+                }
+            }
+            "fork" => {
+                if let Some(sid) = host.active_session_id() {
+                    host.activate_tab(tab_id);
+                    host.fork_session(&sid);
+                }
+            }
+            "reload" => host.reload_browser(tab_id),
+            "close" => {
+                host.close_tab(tab_id, false);
+                self.tabs.retain(|t| t.id != tab_id);
+            }
+            "close-others" => {
+                let _ = self.request_close(host, "others", Some(tab_id));
+                self.focus_panel_tab(host, tab_id);
+            }
+            "close-right" => {
+                let _ = self.request_close(host, "right", Some(tab_id));
+                self.focus_panel_tab(host, tab_id);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn on_add_tab(&mut self, host: &mut dyn PanelTabsHost, tab_type: &str) {
+        match tab_type {
+            "browser" => {
+                let new_id = host.open_browser_tab(None);
+                host.focus_browser_address(&new_id);
+            }
+            "diff" => host.open_diff_detail(),
+            "files" => host.open_files_panel(),
+            "inspector" => host.open_inspector_tab(),
+            "term" => host.open_term(),
+            "btw" => host.open_btw(),
+            _ => {}
+        }
+    }
+
+    pub fn activate_panel_tab(&mut self, host: &mut dyn PanelTabsHost, id: &str) {
+        self.active_tab_id = Some(id.to_string());
+        host.activate_tab(id);
+    }
+
+    pub fn focus_side_chat_input(&self, host: &mut dyn PanelTabsHost) {
+        host.focus_side_chat_input();
+    }
+
+    pub fn browser_shortcut(&mut self, host: &mut dyn PanelTabsHost, action: &str) -> bool {
+        if !self.can_open_browser || self.is_mobile {
+            return false;
+        }
+        if action == "new-tab" {
+            self.on_add_tab(host, "browser");
+            return true;
+        }
+        let Some(active_id) = self.active_tab_id.clone() else {
+            return false;
+        };
+        let is_browser = self
+            .tabs
+            .iter()
+            .any(|t| t.id == active_id && t.tab_type == "browser");
+        if !self.panel_visible || !is_browser {
+            return false;
+        }
+        match action {
+            "reload" => host.reload_browser(&active_id),
+            "focus-address" => host.focus_browser_address(&active_id),
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn sync_active_browser_bounds(&self, host: &mut dyn PanelTabsHost) {
+        if let Some(active_id) = self.active_tab_id.as_deref() {
+            host.sync_browser_bounds(active_id);
+        }
+    }
+
+    pub fn apply_preview_width_live(&mut self, host: &mut dyn PanelTabsHost, width: f64) {
+        self.preview_width = width;
+        host.set_preview_width_var(width);
+    }
+
+    pub fn set_preview_width(&mut self, host: &mut dyn PanelTabsHost, width: f64) {
+        self.apply_preview_width_live(host, width);
+        self.sync_active_browser_bounds(host);
     }
 }

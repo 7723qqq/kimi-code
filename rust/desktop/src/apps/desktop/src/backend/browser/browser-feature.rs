@@ -1,7 +1,7 @@
 //! Port of `apps/desktop/src/backend/browser/browser-feature.ts`.
 #![allow(dead_code, unused_imports, non_snake_case, non_upper_case_globals)]
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-feature.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/browser-feature.ts";
 pub const TS_LINES: usize = 19;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

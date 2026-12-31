@@ -1,6 +1,7 @@
 //! Browser overlay view and tab state (renderer/components/browser-overlay).
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
+use crate::apps::desktop::src::shared::browser_control::BrowserTabControl;
 use crate::prelude::*;
 use crate::prelude::*;
 use crate::prelude::*;
@@ -20,6 +21,9 @@ pub struct BrowserTabState {
     pub loading: bool,
     pub muted: bool,
     pub zoom_factor: f64,
+    pub device: Option<crate::apps::desktop::src::shared::browser_device::BrowserDeviceState>,
+    pub emulate_focus: bool,
+    pub controlled: Option<BrowserTabControl>,
 }
 
 pub struct BrowserOverlayView {
@@ -270,6 +274,7 @@ impl BrowserOverlayView {
                 BrowserOverlayConfigData::Menu { .. } => {
                     browser_overlay_send(BrowserOverlayActionMsg::Dismiss {
                         reason: "escape".to_string(),
+                        value: None,
                     });
                 }
                 BrowserOverlayConfigData::Dialog(d) => {
@@ -291,6 +296,7 @@ impl BrowserOverlayView {
                     } else if d.dismissible {
                         browser_overlay_send(BrowserOverlayActionMsg::Dismiss {
                             reason: "escape".to_string(),
+                            value: self.overlay_prompt_value(cx),
                         });
                     }
                 }
@@ -423,9 +429,9 @@ impl BrowserOverlayView {
                             .px(px(8.))
                             .py(px(3.))
                             .rounded(px(6.))
-                            .border(px(0.5))
+                            .border(px(1.))
                             .border_color(th.line)
-                            .when(active, |d| d.bg(th.selected_soft))
+                            .when(active, |d| d.bg(th.accent_soft))
                             .when(!dis, |d| d.cursor_pointer())
                             .when(dis, |d| d.opacity(0.45))
                             .text_size(px(12.))
@@ -649,7 +655,7 @@ impl BrowserOverlayView {
                     .flex_row()
                     .items_start()
                     .gap(px(6.))
-                    .when(is_selected, |d| d.bg(th.selected_soft))
+                    .when(is_selected, |d| d.bg(th.accent_soft))
                     .when(highlighted && !is_selected, |d| d.bg(th.hover))
                     .when(!dis, |d| d.cursor_pointer())
                     .on_mouse_down(
@@ -748,7 +754,7 @@ impl BrowserOverlayView {
                             .px(px(4.))
                             .py(px(1.))
                             .rounded(px(4.))
-                            .border(px(0.5))
+                            .border(px(1.))
                             .border_color(th.line)
                             .text_size(px(10.))
                             .text_color(th.muted)
@@ -812,8 +818,8 @@ impl BrowserOverlayView {
             .w_full()
             .max_h(px((vh - BROWSER_OVERLAY_GUTTER * 2.0).max(120.0)))
             .rounded(px(10.))
-            .bg(th.raised)
-            .border(px(0.5))
+            .bg(th.bg)
+            .border(px(1.))
             .border_color(th.line)
             .shadow(vec![BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.18),
@@ -839,7 +845,7 @@ impl BrowserOverlayView {
             }
             card = card.child(
                 div()
-                    .border_t(px(0.5))
+                    .border_t(px(1.))
                     .border_color(th.line)
                     .child(footer),
             );
@@ -855,6 +861,7 @@ impl BrowserOverlayView {
                 cx.listener(|_this, _ev, _w, cx| {
                     browser_overlay_send(BrowserOverlayActionMsg::Dismiss {
                         reason: "dismiss".to_string(),
+                        value: None,
                     });
                     let _ = cx;
                 }),
@@ -955,7 +962,7 @@ impl BrowserOverlayView {
                     .px(px(4.))
                     .rounded(px(4.))
                     .bg(th.sunken)
-                    .border(px(0.5))
+                    .border(px(1.))
                     .border_color(th.line)
                     .text_size(px(11.))
                     .text_color(th.text)
@@ -1060,22 +1067,14 @@ impl BrowserOverlayView {
                            detail: String,
                            cx: &mut Context<Self>| {
             let open = self.ann_open.contains(key);
-            let mut head = div()
-                .id(format!("ann-sec-{key}"))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.))
-                .py(px(6.))
-                .cursor_pointer()
-                .border_t_1()
-                .border_color(th.line)
-                .text_size(px(12.))
-                .text_color(th.muted)
-                .hover(|h| h.text_color(th.text))
-                .child(if open { "⌄" } else { "›" })
-                .child(div().child(title))
-                .on_mouse_down(
+            let detail_opt = (!detail.is_empty()).then_some(detail.as_str());
+            let head = crate::apps::desktop::src::renderer::components::browser_overlay::AnnotationSection::annotation_section_header_el(
+                th,
+                &title,
+                detail_opt,
+                open,
+            )
+            .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _ev, _w, cx| {
                         cx.stop_propagation();
@@ -1087,14 +1086,6 @@ impl BrowserOverlayView {
                         cx.notify();
                     }),
                 );
-            if !detail.is_empty() {
-                head = head.child(
-                    div()
-                        .ml(px(8.))
-                        .text_size(px(11.))
-                        .child(detail),
-                );
-            }
             (root.child(head), open)
         };
         let rounded = |v: f64| -> String {
@@ -1315,8 +1306,8 @@ impl BrowserOverlayView {
             .w(px(card_w))
             .max_h(px((vh - BROWSER_OVERLAY_GUTTER * 2.0).max(160.0)))
             .rounded(px(12.))
-            .bg(th.raised)
-            .border(px(0.5))
+            .bg(th.bg)
+            .border(px(1.))
             .border_color(if d.agent.is_some() { th.accent } else { th.line })
             .shadow(vec![BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.25),
@@ -1374,14 +1365,8 @@ impl BrowserOverlayView {
                         cx.listener(move |this, _ev, _w, cx| {
                             cx.stop_propagation();
                             if !loading {
-                                browser_overlay_send(BrowserOverlayActionMsg::DialogAction {
-                                    dialog_id: did.clone(),
-                                    action: "cancel".to_string(),
-                                    value: None,
-                                    checked: None,
-                                });
+                                this.overlay_send_dialog_action("cancel", cx);
                             }
-                            let _ = cx;
                         }),
                     ),
             );
@@ -1409,7 +1394,7 @@ impl BrowserOverlayView {
                                     .px(px(8.))
                                     .py(px(2.))
                                     .rounded(px(10.))
-                                    .border(px(0.5))
+                                    .border(px(1.))
                                     .border_color(th.accent)
                                     .text_size(px(11.))
                                     .text_color(th.accent)
@@ -1445,7 +1430,7 @@ impl BrowserOverlayView {
                 .id("browser-overlay-dialog-files")
                 .max_h(px(140.))
                 .overflow_y_scroll()
-                .border(px(0.5))
+                .border(px(1.))
                 .border_color(th.line)
                 .rounded(px(8.))
                 .p(px(8.))
@@ -1465,13 +1450,20 @@ impl BrowserOverlayView {
         if let Some(ann) = &d.annotation {
             let ann = ann.clone();
             let ann_read_only = d.input.as_ref().map(|i| i.read_only).unwrap_or(false);
-            body = body.child(self.render_annotation_details(th, ann, ann_read_only, cx));
+            let details_el = self.render_annotation_details(th, ann, ann_read_only, cx);
+            let scroll_state = crate::apps::desktop::src::renderer::components::browser_overlay::AnnotationScroll::AnnotationScrollState::default();
+            body = body.child(
+                crate::apps::desktop::src::renderer::components::browser_overlay::AnnotationScroll::annotation_scroll_el(
+                    &scroll_state,
+                    details_el,
+                ),
+            );
         }
         if let Some(input) = &d.input {
             if input.read_only {
                 body = body.child(
                     div()
-                        .border(px(0.5))
+                        .border(px(1.))
                         .border_color(th.line)
                         .rounded(px(6.))
                         .px(px(8.))
@@ -1492,7 +1484,7 @@ impl BrowserOverlayView {
                     }
                     body = body.child(
                         div()
-                            .border(px(0.5))
+                            .border(px(1.))
                             .border_color(th.line_strong)
                             .rounded(px(6.))
                             .px(px(8.))
@@ -1507,7 +1499,7 @@ impl BrowserOverlayView {
                 } else {
                     body = body.child(
                         div()
-                            .border(px(0.5))
+                            .border(px(1.))
                             .border_color(th.line_strong)
                             .rounded(px(6.))
                             .px(px(8.))
@@ -1601,9 +1593,9 @@ impl BrowserOverlayView {
                     .px(px(12.))
                     .py(px(6.))
                     .rounded(px(8.))
-                    .border(px(0.5))
+                    .border(px(1.))
                     .border_color(th.line)
-                    .bg(th.raised)
+                    .bg(th.bg)
                     .when(!dis, |x| x.cursor_pointer().hover(|h| h.bg(th.hover)))
                     .when(dis, |x| x.opacity(0.45))
                     .text_size(px(13.))
@@ -1655,7 +1647,7 @@ impl BrowserOverlayView {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|_this, _ev, _w, cx| {
+                cx.listener(|this, _ev, _w, cx| {
                     let dismissible = matches!(
                         browser_overlay_current(),
                         Some((_, BrowserOverlayConfigData::Dialog(ref dd))) if dd.dismissible
@@ -1663,9 +1655,10 @@ impl BrowserOverlayView {
                     if dismissible {
                         browser_overlay_send(BrowserOverlayActionMsg::Dismiss {
                             reason: "dismiss".to_string(),
+                            value: this.overlay_prompt_value(cx),
                         });
                     }
-                    let _ = cx;
+                    cx.notify();
                 }),
             )
             .size_full()

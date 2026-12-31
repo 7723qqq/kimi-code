@@ -54,10 +54,10 @@ pub fn mention_node(kind: &str, name: &str, path: &str, raw_dest: Option<&str>) 
 }
 
 pub fn attachment_node(att_id: &str, name: &str, kind: &str, comment: Option<&str>) -> PmInline {
-    let _ = kind;
     PmInline::Attachment {
         att_id: att_id.to_string(),
         name: name.to_string(),
+        kind: kind.to_string(),
         comment: comment.map(str::to_string),
     }
 }
@@ -79,7 +79,12 @@ pub fn pasted_text_node(text: &str) -> PmInline {
 }
 
 pub fn link_node(href: &str, label: &str) -> PmInline {
-    PmInline::Link { href: href.to_string(), label: label.to_string() }
+    let attrs = crate::packages::app_composer::src::features::link::url::create_link_attrs(href, Some(label));
+    PmInline::Link {
+        href: href.to_string(), label: label.to_string(),
+        kind: attrs.as_ref().map(|attrs| attrs.kind.clone()).unwrap_or_else(|| "web".into()),
+        custom_label: attrs.and_then(|attrs| attrs.custom_label),
+    }
 }
 
 #[cfg(test)]

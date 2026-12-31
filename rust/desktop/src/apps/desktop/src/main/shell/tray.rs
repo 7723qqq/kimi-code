@@ -3,6 +3,7 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
+#[cfg(windows)]
 use crate::system::hk_ffi;
 
 #[derive(Clone, Debug)]
@@ -87,26 +88,55 @@ pub fn tray_set_locale(locale: Locale) {
 }
 
 #[cfg(windows)]
+static TRAY_STOP: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static TRAY_THREAD: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+#[cfg(windows)]
 pub fn spawn_tray_once() {
-    use std::sync::Once;
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        // Mirrors the TS lifecycle tray skip in quiet e2e mode.
-        let selftest_vars = [
-            "KIMI_DESKTOP_SELFTEST_LOG",
-            "KIMI_DESKTOP_SELFTEST_WS_LOG",
-            "KIMI_DESKTOP_SELFTEST_SHOT_LOG",
-        ];
-        if selftest_vars.iter().any(|v| std::env::var(v).is_ok()) {
-            return;
-        }
-        std::thread::spawn(tray_thread);
-    });
+    let (version, packaged) = crate::release::pr_preview_launcher::host_identity();
+    if ["KIMI_DESKTOP_SELFTEST_LOG", "KIMI_DESKTOP_SELFTEST_WS_LOG", "KIMI_DESKTOP_SELFTEST_SHOT_LOG"].iter().any(|name| std::env::var_os(name).is_some())
+        || crate::app::e2e_mode::e2e_window_mode(packaged, std::env::var("KIMI_DESKTOP_E2E").ok().as_deref()) == Some(crate::app::e2e_mode::E2eWindowMode::Quiet) { return; }
+    let mut worker = TRAY_THREAD.lock().unwrap_or_else(|error| error.into_inner());
+    if worker.is_some() { return; }
+    TRAY_STOP.store(false, Ordering::Release);
+    match std::thread::Builder::new().name("desktop-tray".into()).spawn(tray_thread) {
+        Ok(thread) => *worker = Some(thread),
+        Err(error) => crate::diagnostics::log::warn(&format!("Could not start system tray: {error}")),
+    }
+}
+
+pub fn shutdown_native_tray() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    super::tray_linux::shutdown()?;
+    #[cfg(target_os = "macos")]
+    super::tray_macos::shutdown();
+    #[cfg(windows)]
+    {
+        TRAY_STOP.store(true, Ordering::Release);
+        let hwnd = TRAY_HWND.load(Ordering::Acquire) as hk_ffi::Hwnd;
+        if !hwnd.is_null() { unsafe { tray_ffi::PostMessageW(hwnd, 0x001F, 0, 0); } }
+        let joined = TRAY_THREAD.lock().map_err(|_| "Tray worker state poisoned")?.take().map(|thread| thread.join().map_err(|_| "Tray worker panicked")).unwrap_or(Ok(()));
+        release_taskbar_resources();
+        joined?;
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
 pub fn spawn_tray_once() {
-    // 非 Windows 降级为空操作：无系统托盘。
+    TRAY_REQUESTED.store(true, Ordering::Release);
+}
+
+static TRAY_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+pub fn initialize_native_tray() {
+    let (_, packaged) = crate::release::pr_preview_launcher::host_identity();
+    if !TRAY_REQUESTED.load(Ordering::Acquire) || crate::app::e2e_mode::e2e_window_mode(packaged, std::env::var("KIMI_DESKTOP_E2E").ok().as_deref()) == Some(crate::app::e2e_mode::E2eWindowMode::Quiet) { return; }
+    #[cfg(target_os = "macos")]
+    if let Err(error) = super::tray_macos::initialize() { crate::diagnostics::log::warn(&error); }
+    #[cfg(target_os = "linux")]
+    if let Err(error) = super::tray_linux::initialize() { crate::diagnostics::log::warn(&error); }
 }
 
 #[cfg(windows)]
@@ -147,18 +177,15 @@ pub fn tray_hide_main_window() {}
 
 #[cfg(windows)]
 pub fn tray_delete_icon() {
-    if !TRAY_CREATED.swap(false, Ordering::Relaxed) {
-        return;
-    }
+    let created = TRAY_CREATED.swap(false, Ordering::AcqRel);
+    let icon = TRAY_ICON.swap(0, Ordering::AcqRel) as hk_ffi::Hwnd;
+    let owned = TRAY_ICON_OWNED.swap(false, Ordering::AcqRel);
     unsafe {
-        let data = tray_ffi::ni_data(tray_hwnd(), 0, 0, std::ptr::null_mut(), "");
-        tray_ffi::Shell_NotifyIconW(2, &data);
-        if TRAY_ICON_OWNED.load(Ordering::Relaxed) {
-            let icon = TRAY_ICON.load(Ordering::Relaxed) as hk_ffi::Hwnd;
-            if !icon.is_null() {
-                tray_ffi::DestroyIcon(icon);
-            }
+        if created {
+            let data = tray_ffi::ni_data(tray_hwnd(), 0, 0, std::ptr::null_mut(), "");
+            tray_ffi::Shell_NotifyIconW(2, &data);
         }
+        if owned && !icon.is_null() { tray_ffi::DestroyIcon(icon); }
     }
 }
 
@@ -232,6 +259,7 @@ mod tray_ffi {
         pub fn PostMessageW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> i32;
         pub fn GetCursorPos(pt: *mut Point) -> i32;
         pub fn GetUserDefaultUILanguage() -> u16;
+        pub fn UnregisterClassW(name: *const u16, instance: Hwnd) -> i32;
         pub fn TranslateMessage(msg: *const Msg) -> i32;
         pub fn DispatchMessageW(msg: *const Msg) -> isize;
     }
@@ -515,14 +543,15 @@ pub fn create_badge_icon(total: u32) -> Option<hk_ffi::Hwnd> {
 }
 
 #[cfg(windows)]
+fn badge_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<usize>>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<usize>>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+#[cfg(windows)]
 pub fn badge_for_total(total: u32) -> Option<hk_ffi::Hwnd> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, Option<usize>>>,
-    > = std::sync::OnceLock::new();
     static WARNED: AtomicBool = AtomicBool::new(false);
-    let cache_cell = CACHE.get_or_init(|| {
-        std::sync::Mutex::new(std::collections::HashMap::new())
-    });
+    let cache_cell = badge_cache();
     let key = badge_text(total);
     let mut cache = tray_lock(cache_cell);
     if let Some(cached) = cache.get(&key) {
@@ -535,6 +564,18 @@ pub fn badge_for_total(total: u32) -> Option<hk_ffi::Hwnd> {
         eprintln!("[taskbar] badge image creation failed, overlay icon disabled");
     }
     icon
+}
+
+#[cfg(windows)]
+fn release_taskbar_resources() {
+    let previous = std::mem::take(&mut *tray_lock(taskbar_attention_cell()));
+    let hwnd = previous.hwnd as hk_ffi::Hwnd;
+    if !hwnd.is_null() && unsafe { taskbar_ffi::IsWindow(hwnd) } != 0 {
+        if previous.flashing { taskbar_flash(hwnd, false); }
+        taskbar_set_overlay(hwnd, 0, "");
+    }
+    let icons = tray_lock(badge_cache()).drain().filter_map(|(_, icon)| icon).collect::<Vec<_>>();
+    for icon in icons { unsafe { tray_ffi::DestroyIcon(icon as hk_ffi::Hwnd); } }
 }
 
 #[cfg(windows)]
@@ -688,6 +729,7 @@ pub fn tray_append_menu(menu: hk_ffi::Hwnd, flags: u32, id: usize, text: &str) {
         if flags == 0x800 {
             tray_ffi::AppendMenuW(menu, flags, id, std::ptr::null());
         } else {
+            let text = text.replace('&', "&&");
             let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
             tray_ffi::AppendMenuW(menu, flags, id, wide.as_ptr());
         }
@@ -698,41 +740,16 @@ pub fn tray_append_menu(menu: hk_ffi::Hwnd, flags: u32, id: usize, text: &str) {
 pub fn tray_popup_menu(hwnd: hk_ffi::Hwnd) {
     unsafe {
         let locale = tray_current_locale();
-        let att = tray_current_attention();
         let menu = tray_ffi::CreatePopupMenu();
         if menu.is_null() {
             return;
         }
-        let mut session_ids: Vec<String> = Vec::new();
-        if !att.items.is_empty() {
-            tray_append_menu(menu, 0x2, 0, t(locale, "tray.pending"));
-            for (i, item) in att.items.iter().take(8).enumerate() {
-                tray_append_menu(menu, 0, 1000 + i, &tray_item_label(locale, item));
-                session_ids.push(item.session_id.clone());
-            }
-            let rest = att.items.len().saturating_sub(8);
-            if rest > 0 {
-                tray_append_menu(
-                    menu,
-                    0,
-                    1999,
-                    &tray_fmt_count(t(locale, "tray.moreOverflow"), rest as u32),
-                );
-            }
-            tray_append_menu(menu, 0x800, 0, "");
-        } else {
-            let summary = tray_summary(locale, &att);
-            if !summary.is_empty() {
-                tray_append_menu(menu, 0x2, 0, &summary);
-                tray_append_menu(menu, 0x800, 0, "");
-            }
+        let attention = native_tray_attention();
+        let entries = build_tray_menu(&attention, locale.as_str());
+        for (index, item) in entries.iter().enumerate() {
+            let flags = if item.is_separator { 0x800 } else if item.enabled { 0 } else { 0x2 };
+            tray_append_menu(menu, flags, index + 1, &item.label);
         }
-        tray_append_menu(menu, 0, 2000, t(locale, "tray.openApp"));
-        tray_append_menu(menu, 0x800, 0, "");
-        tray_append_menu(menu, 0, 2001, t(locale, "tray.exportDiagnostics"));
-        tray_append_menu(menu, 0, 2002, t(locale, "tray.openLogsFolder"));
-        tray_append_menu(menu, 0x800, 0, "");
-        tray_append_menu(menu, 0, 2003, t(locale, "tray.quit"));
         let mut pt: hk_ffi::Point = std::mem::zeroed();
         tray_ffi::GetCursorPos(&mut pt);
         hk_ffi::SetForegroundWindow(hwnd);
@@ -746,19 +763,9 @@ pub fn tray_popup_menu(hwnd: hk_ffi::Hwnd) {
         );
         tray_ffi::PostMessageW(hwnd, 0, 0, 0);
         tray_ffi::DestroyMenu(menu);
-        match cmd {
-            1000..=1998 => {
-                if let Some(id) = session_ids.get((cmd - 1000) as usize) {
-                    let id = id.clone();
-                    tray_show_main_window();
-                    tray_push(TrayCmd::OpenSession(id));
-                }
-            }
-            1999 | 2000 => tray_show_main_window(),
-            2001 => tray_push(TrayCmd::ExportDiagnostics),
-            2002 => tray_push(TrayCmd::OpenLogsFolder),
-            2003 => tray_push(TrayCmd::Quit),
-            _ => {}
+        if let Some(item) = cmd.checked_sub(1).and_then(|index| entries.get(index as usize)).filter(|item| item.enabled && !item.is_separator) {
+            if matches!(item.action.as_deref(), Some("show-window" | "new-chat" | "open-session")) { tray_show_main_window(); }
+            super::native_actions::dispatch_tray(item);
         }
     }
 }
@@ -828,6 +835,7 @@ pub fn tray_thread() {
             std::ptr::null(),
         );
         if hwnd.is_null() {
+            tray_ffi::UnregisterClassW(class_name.as_ptr(), std::ptr::null_mut());
             return;
         }
         TRAY_HWND.store(hwnd as usize, Ordering::Relaxed);
@@ -847,14 +855,19 @@ pub fn tray_thread() {
             TRAY_CREATED.store(true, Ordering::Relaxed);
         }
         let mut msg: hk_ffi::Msg = std::mem::zeroed();
-        loop {
-            let got = hk_ffi::GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
-            if got <= 0 {
-                break;
-            }
+        while !TRAY_STOP.load(Ordering::Acquire) {
+            if hk_ffi::PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, 1) == 0 { std::thread::sleep(std::time::Duration::from_millis(50)); continue; }
+            if msg.message == 0x12 { break; }
             tray_ffi::TranslateMessage(&msg);
             tray_ffi::DispatchMessageW(&msg);
         }
+        tray_delete_icon();
+        TRAY_HWND.store(0, Ordering::Release);
+        TRAY_ICON.store(0, Ordering::Release);
+        TRAY_ICON_OWNED.store(false, Ordering::Release);
+        extern "system" { fn DestroyWindow(window: hk_ffi::Hwnd) -> i32; }
+        DestroyWindow(hwnd);
+        tray_ffi::UnregisterClassW(class_name.as_ptr(), std::ptr::null_mut());
     }
 }
 
@@ -875,7 +888,9 @@ pub fn tray_cmd_cell() -> &'static std::sync::Mutex<std::collections::VecDeque<T
 }
 
 pub fn tray_push(cmd: TrayCmd) {
-    tray_lock(tray_cmd_cell()).push_back(cmd);
+    let mut queue = tray_lock(tray_cmd_cell());
+    if queue.len() >= 256 { queue.pop_front(); }
+    queue.push_back(cmd);
 }
 
 pub fn tray_current_locale() -> Locale {
@@ -885,6 +900,14 @@ pub fn tray_current_locale() -> Locale {
 pub fn tray_current_attention() -> TrayAttentionState {
     tray_lock(tray_attention_cell()).clone()
 }
+
+fn native_tray_attention_cell() -> &'static std::sync::Mutex<TrayAttention> {
+    static ATTENTION: OnceLock<std::sync::Mutex<TrayAttention>> = OnceLock::new();
+    ATTENTION.get_or_init(|| std::sync::Mutex::new(TrayAttention::default()))
+}
+
+pub fn native_tray_attention() -> TrayAttention { tray_lock(native_tray_attention_cell()).clone() }
+pub fn set_native_tray_attention(attention: TrayAttention) { *tray_lock(native_tray_attention_cell()) = attention; }
 
 pub fn tray_fmt_count(template: &str, n: u32) -> String {
     template.replace("{}", &n.to_string())
@@ -1090,4 +1113,434 @@ pub struct TaskbarAttentionState {
 pub fn taskbar_attention_cell() -> &'static std::sync::Mutex<TaskbarAttentionState> {
     static CELL: OnceLock<std::sync::Mutex<TaskbarAttentionState>> = OnceLock::new();
     CELL.get_or_init(|| std::sync::Mutex::new(TaskbarAttentionState::default()))
+}
+
+pub const TRAY_MAX_MENU_ITEMS: usize = 8;
+pub const TRAY_MAX_RECENT_MENU_ITEMS: usize = 5;
+pub const TRAY_MAX_ITEMS: usize = 50;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayIconEnv {
+    pub platform: String,
+    pub is_packaged: bool,
+    pub resources_path: String,
+    pub app_path: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayAttentionItem {
+    pub session_id: String,
+    pub title: String,
+    pub unread: bool,
+    pub approvals: u32,
+    pub questions: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayRecentSessionItem {
+    pub session_id: String,
+    pub title: String,
+    pub workspace_name: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayAttention {
+    pub unread: u32,
+    pub approvals: u32,
+    pub questions: u32,
+    pub items: Vec<TrayAttentionItem>,
+    pub recent_items: Vec<TrayRecentSessionItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayMenuItemSpec {
+    pub label: String,
+    pub enabled: bool,
+    pub is_separator: bool,
+    pub action: Option<String>,
+    pub session_id: Option<String>,
+}
+
+pub fn tray_icon_path(env: &TrayIconEnv) -> std::path::PathBuf {
+    let name = match env.platform.as_str() {
+        "darwin" => "trayTemplate.png",
+        "win32" | "windows" => "tray.ico",
+        _ => "tray.png",
+    };
+    let base = if env.is_packaged {
+        &env.resources_path
+    } else {
+        &env.app_path
+    };
+    std::path::PathBuf::from(base).join("build").join(name)
+}
+
+pub fn as_count(value: &Value) -> Option<u32> {
+    let n = value.as_f64()?;
+    if !n.is_finite() || n < 0.0 {
+        return None;
+    }
+    Some((n.floor() as u64).min(999) as u32)
+}
+
+pub fn as_tray_attention_item(value: &Value) -> Option<TrayAttentionItem> {
+    let obj = value.as_object()?;
+    let session_id = obj.get("sessionId")?.as_str()?;
+    if session_id.is_empty() {
+        return None;
+    }
+    let title = obj.get("title")?.as_str()?;
+    let unread = obj.get("unread")?.as_bool()?;
+    let approvals = as_count(obj.get("approvals")?)?;
+    let questions = as_count(obj.get("questions")?)?;
+    Some(TrayAttentionItem {
+        session_id: session_id.to_string(),
+        title: title.to_string(),
+        unread,
+        approvals,
+        questions,
+    })
+}
+
+pub fn as_tray_recent_session_item(value: &Value) -> Option<TrayRecentSessionItem> {
+    let obj = value.as_object()?;
+    let session_id = obj.get("sessionId")?.as_str()?;
+    if session_id.is_empty() {
+        return None;
+    }
+    Some(TrayRecentSessionItem {
+        session_id: session_id.to_string(),
+        title: obj.get("title")?.as_str()?.to_string(),
+        workspace_name: obj.get("workspaceName")?.as_str()?.to_string(),
+        updated_at: obj.get("updatedAt")?.as_str()?.to_string(),
+    })
+}
+
+pub fn as_tray_attention(value: &Value) -> Option<TrayAttention> {
+    let obj = value.as_object()?;
+    let unread = as_count(obj.get("unread")?)?;
+    let approvals = as_count(obj.get("approvals")?)?;
+    let questions = as_count(obj.get("questions")?)?;
+    let raw_items = obj.get("items")?.as_array()?;
+    let raw_recent = obj.get("recentItems")?.as_array()?;
+    let mut items = Vec::new();
+    for raw in raw_items.iter().take(TRAY_MAX_ITEMS) {
+        items.push(as_tray_attention_item(raw)?);
+    }
+    let mut recent_items = Vec::new();
+    for raw in raw_recent.iter().take(TRAY_MAX_ITEMS) {
+        recent_items.push(as_tray_recent_session_item(raw)?);
+    }
+    Some(TrayAttention {
+        unread,
+        approvals,
+        questions,
+        items,
+        recent_items,
+    })
+}
+
+pub fn tray_attention_title(attention: &TrayAttention) -> String {
+    let total = attention.unread + attention.approvals + attention.questions;
+    if total > 0 {
+        total.to_string()
+    } else {
+        String::new()
+    }
+}
+
+pub fn dock_badge_text(attention: &TrayAttention) -> String {
+    tray_attention_title(attention)
+}
+
+pub fn os_tray_locale() -> &'static str {
+    crate::app::ui_state::initial_locale().as_str()
+}
+
+static TRAY_LOCALE_OVERRIDE: OnceLock<std::sync::Mutex<Option<String>>> = OnceLock::new();
+
+pub fn effective_tray_locale() -> String {
+    TRAY_LOCALE_OVERRIDE
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+        .unwrap_or_else(|| os_tray_locale().to_string())
+}
+
+pub fn tray_attention_summary(attention: &TrayAttention, locale: &str) -> String {
+    let zh = locale.to_ascii_lowercase().starts_with("zh");
+    let mut parts = Vec::new();
+    if attention.unread > 0 {
+        parts.push(if zh {
+            format!("{} 条未读", attention.unread)
+        } else {
+            format!("{} unread", attention.unread)
+        });
+    }
+    if attention.approvals > 0 {
+        parts.push(if zh {
+            format!("{} 个待批准", attention.approvals)
+        } else {
+            format!("{} to approve", attention.approvals)
+        });
+    }
+    if attention.questions > 0 {
+        parts.push(if zh {
+            format!("{} 个待回答", attention.questions)
+        } else {
+            format!("{} to answer", attention.questions)
+        });
+    }
+    parts.join(" · ")
+}
+
+pub fn clip_menu_text(value: &str, max: usize) -> String {
+    let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = collapsed.chars().collect();
+    if chars.len() > max {
+        let mut out: String = chars.into_iter().take(max).collect();
+        out.push('…');
+        out
+    } else {
+        collapsed
+    }
+}
+
+pub fn tray_attention_item_label(item: &TrayAttentionItem, locale: &str) -> String {
+    let zh = locale.to_ascii_lowercase().starts_with("zh");
+    let mut title = clip_menu_text(&item.title, 32);
+    if title.is_empty() {
+        title = if zh { "未命名会话" } else { "Untitled session" }.to_string();
+    }
+    let mut parts = Vec::new();
+    if item.unread {
+        parts.push(if zh { "未读".to_string() } else { "Unread".to_string() });
+    }
+    if item.approvals > 0 {
+        parts.push(if zh {
+            format!("{} 待批准", item.approvals)
+        } else {
+            format!("{} to approve", item.approvals)
+        });
+    }
+    if item.questions > 0 {
+        parts.push(if zh {
+            format!("{} 待回答", item.questions)
+        } else {
+            format!("{} to answer", item.questions)
+        });
+    }
+    if parts.is_empty() {
+        title
+    } else {
+        format!("{title} · {}", parts.join(" · "))
+    }
+}
+
+pub fn tray_recent_item_label(item: &TrayRecentSessionItem, locale: &str) -> String {
+    let zh = locale.to_ascii_lowercase().starts_with("zh");
+    let mut title = clip_menu_text(&item.title, 32);
+    if title.is_empty() {
+        title = if zh { "未命名会话" } else { "Untitled session" }.to_string();
+    }
+    let ws = clip_menu_text(&item.workspace_name, 16);
+    if ws.is_empty() {
+        title
+    } else {
+        format!("{title} · {ws}")
+    }
+}
+
+pub fn build_session_menu_template(attention: &TrayAttention, locale: &str) -> Vec<TrayMenuItemSpec> {
+    let zh = locale.to_ascii_lowercase().starts_with("zh");
+    let mut out = Vec::new();
+    if !attention.items.is_empty() {
+        out.push(TrayMenuItemSpec {
+            label: if zh { "未读 / 待处理" } else { "Unread / Pending" }.to_string(),
+            enabled: false,
+            is_separator: false,
+            action: None,
+            session_id: None,
+        });
+        for item in attention.items.iter().take(TRAY_MAX_MENU_ITEMS) {
+            out.push(TrayMenuItemSpec {
+                label: tray_attention_item_label(item, locale),
+                enabled: true,
+                is_separator: false,
+                action: Some("open-session".to_string()),
+                session_id: Some(item.session_id.clone()),
+            });
+        }
+        if attention.items.len() > TRAY_MAX_MENU_ITEMS {
+            let rest = attention.items.len() - TRAY_MAX_MENU_ITEMS;
+            out.push(TrayMenuItemSpec {
+                label: if zh {
+                    format!("还有 {rest} 条待处理…")
+                } else {
+                    format!("{rest} more…")
+                },
+                enabled: true,
+                is_separator: false,
+                action: Some("show-window".to_string()),
+                session_id: None,
+            });
+        }
+    } else {
+        let summary = tray_attention_summary(attention, locale);
+        if !summary.is_empty() {
+            out.push(TrayMenuItemSpec {
+                label: summary,
+                enabled: false,
+                is_separator: false,
+                action: None,
+                session_id: None,
+            });
+        }
+    }
+    if !attention.recent_items.is_empty() {
+        if !out.is_empty() {
+            out.push(TrayMenuItemSpec {
+                label: String::new(),
+                enabled: false,
+                is_separator: true,
+                action: None,
+                session_id: None,
+            });
+        }
+        out.push(TrayMenuItemSpec {
+            label: if zh { "最近会话" } else { "Recent Sessions" }.to_string(),
+            enabled: false,
+            is_separator: false,
+            action: None,
+            session_id: None,
+        });
+        for item in attention.recent_items.iter().take(TRAY_MAX_RECENT_MENU_ITEMS) {
+            out.push(TrayMenuItemSpec {
+                label: tray_recent_item_label(item, locale),
+                enabled: true,
+                is_separator: false,
+                action: Some("open-session".to_string()),
+                session_id: Some(item.session_id.clone()),
+            });
+        }
+    }
+    if !out.is_empty() {
+        out.push(TrayMenuItemSpec {
+            label: String::new(),
+            enabled: false,
+            is_separator: true,
+            action: None,
+            session_id: None,
+        });
+    }
+    out.push(TrayMenuItemSpec {
+        label: if zh { "新建会话" } else { "New Session" }.to_string(),
+        enabled: true,
+        is_separator: false,
+        action: Some("new-chat".to_string()),
+        session_id: None,
+    });
+    out.push(TrayMenuItemSpec {
+        label: if zh { "打开 Kimi Code" } else { "Open Kimi Code" }.to_string(),
+        enabled: true,
+        is_separator: false,
+        action: Some("show-window".to_string()),
+        session_id: None,
+    });
+    out
+}
+
+pub fn build_tray_menu(attention: &TrayAttention, locale: &str) -> Vec<TrayMenuItemSpec> {
+    let zh = locale.to_ascii_lowercase().starts_with("zh");
+    let mut items = build_session_menu_template(attention, locale);
+    let item = |label: &str, action: &str| TrayMenuItemSpec {
+        label: label.to_string(),
+        enabled: true,
+        is_separator: false,
+        action: Some(action.to_string()),
+        session_id: None,
+    };
+    let sep = || TrayMenuItemSpec {
+        label: String::new(),
+        enabled: false,
+        is_separator: true,
+        action: None,
+        session_id: None,
+    };
+    items.push(item(if zh { "重新加载界面" } else { "Reload Window" }, "reload-window"));
+    items.push(sep());
+    items.push(item(if zh { "导出诊断信息…" } else { "Export Diagnostics…" }, "export-diagnostics"));
+    items.push(item(if zh { "打开日志文件夹" } else { "Open Logs Folder" }, "open-logs-folder"));
+    items.push(sep());
+    items.push(item(if zh { "退出" } else { "Quit" }, "quit"));
+    items.push(item(if zh { "强制退出" } else { "Force Quit" }, "force-quit"));
+    items
+}
+
+pub fn build_dock_menu(attention: &TrayAttention, locale: &str) -> Vec<TrayMenuItemSpec> {
+    build_session_menu_template(attention, locale)
+}
+
+pub fn create_tray() -> bool {
+    spawn_tray_once();
+    #[cfg(windows)]
+    { return TRAY_CREATED.load(Ordering::Acquire); }
+    #[cfg(target_os = "macos")]
+    { initialize_native_tray(); return super::tray_macos::created(); }
+    #[cfg(target_os = "linux")]
+    { initialize_native_tray(); super::tray_linux::created() }
+}
+
+pub fn render_tray(attention: &TrayAttention) -> Vec<TrayMenuItemSpec> {
+    let locale = effective_tray_locale();
+    build_tray_menu(attention, &locale)
+}
+
+pub fn set_tray_attention(attention: TrayAttention) {
+    let state = TrayAttentionState {
+        unread: attention.unread,
+        approvals: attention.approvals,
+        questions: attention.questions,
+        items: attention
+            .items
+            .into_iter()
+            .map(|i| TrayAttentionItemState {
+                session_id: i.session_id,
+                title: i.title,
+                unread: i.unread,
+                approvals: i.approvals,
+                questions: i.questions,
+            })
+            .collect(),
+    };
+    tray_set_attention(state);
+    sync_taskbar_attention();
+}
+
+pub fn set_tray_locale(locale: &str) {
+    let mut slot = TRAY_LOCALE_OVERRIDE
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if slot.as_deref() == Some(locale) {
+        return;
+    }
+    *slot = Some(locale.to_string());
+    drop(slot);
+    tray_set_locale(if locale.to_ascii_lowercase().starts_with("zh") {
+        Locale::Zh
+    } else {
+        Locale::En
+    });
+    sync_taskbar_attention();
+}
+
+pub fn sync_taskbar_attention() {
+    tray_sync_taskbar_attention();
+}
+
+pub fn destroy_tray() {
+    if let Err(error) = shutdown_native_tray() { crate::diagnostics::log::warn(&error); }
 }

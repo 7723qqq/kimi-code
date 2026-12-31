@@ -207,6 +207,7 @@ fn attachment_from_attrs(attrs: &Value) -> PmInline {
     PmInline::Attachment {
         att_id: attrs.get("attId").and_then(Value::as_str).unwrap_or("").to_string(),
         name: attrs.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+        kind: attrs.get("kind").and_then(Value::as_str).unwrap_or("file").to_string(),
         comment: attrs.get("comment").and_then(Value::as_str).map(str::to_string),
     }
 }
@@ -238,7 +239,7 @@ pub fn build_link_insertion(
         None => if selected.is_empty() { None } else { Some(selected) },
     };
     let attrs = create_link_attrs(href, label.as_deref())?;
-    let pill = PmInline::Link { href: attrs.href.clone(), label: attrs.label.clone() };
+    let pill = PmInline::Link { href: attrs.href.clone(), label: attrs.label.clone(), kind: attrs.kind.clone(), custom_label: attrs.custom_label };
     let tr = insert_pill_with_spacing(state, pill, from, to, pad_after_non_whitespace);
     Some((tr, attrs))
 }

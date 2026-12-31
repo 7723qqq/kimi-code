@@ -126,6 +126,71 @@ pub fn pill_attachment_from_fields(
     TooltipAttachmentPill { att_id, kind, name, size }
 }
 
+pub fn pill_mention(
+    mention_kind: Option<&str>,
+    is_skill: bool,
+    is_folder: bool,
+    mention_name: Option<&str>,
+    fallback_name: &str,
+    mention_path: Option<&str>,
+) -> TooltipMention {
+    pill_mention_from_fields(
+        mention_kind,
+        is_skill,
+        is_folder,
+        mention_name,
+        fallback_name,
+        mention_path,
+    )
+}
+
+pub fn pill_attachment(
+    att_id: String,
+    raw_kind: Option<&str>,
+    name: String,
+    raw_size: Option<&str>,
+) -> TooltipAttachmentPill {
+    pill_attachment_from_fields(att_id, raw_kind, name, raw_size)
+}
+
+pub fn owner_id(owner_key: usize, map: &mut std::collections::HashMap<usize, u64>, next_id: &mut u64) -> u64 {
+    if let Some(&id) = map.get(&owner_key) {
+        return id;
+    }
+    let id = *next_id;
+    *next_id += 1;
+    map.insert(owner_key, id);
+    id
+}
+
+pub fn tooltip_pill_identity(
+    is_attachment_pill: bool,
+    owner: Option<&str>,
+    att_id: &str,
+    kind: &str,
+    name: &str,
+) -> Option<String> {
+    if !is_attachment_pill {
+        return None;
+    }
+    let owner = owner?;
+    serde_json::to_string(&(owner, att_id, kind, name)).ok()
+}
+
+pub fn consume_selected_media_escape(
+    has_selected: bool,
+    in_editor: bool,
+    mut dismiss_selection: impl FnMut() -> bool,
+) -> bool {
+    if !has_selected {
+        return false;
+    }
+    if in_editor {
+        let _ = dismiss_selection();
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

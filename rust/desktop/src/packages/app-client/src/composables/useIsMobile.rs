@@ -5,6 +5,18 @@ pub const TS_SOURCE: &str = "packages/app-client/src/composables/useIsMobile.ts"
 pub const TS_LINES: usize = 30;
 pub const MOBILE_MAX_WIDTH: i64 = 640;
 
+fn current_env(width: f64) -> bool {
+    width <= MOBILE_MAX_WIDTH as f64
+}
+
+fn is_mobile_device_family(platform: &str) -> bool {
+    matches!(platform.to_ascii_lowercase().as_str(), "ios" | "android")
+}
+
+pub fn use_is_wide_mobile(width: f64, platform: &str) -> bool {
+    current_env(width) || is_mobile_device_family(platform)
+}
+
 pub fn mobile_query() -> String {
     format!("(max-width: {MOBILE_MAX_WIDTH}px)")
 }

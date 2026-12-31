@@ -14,6 +14,17 @@ pub const TS_LINES: usize = 90;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilePathResolution { pub path: String, pub assumed: bool }
 
+fn tool_file_path(arg: &str) -> Option<String> {
+    arg_file_path(parse_arg_record(arg).as_ref())
+}
+
+pub fn turn_tool_file_paths(turn: &ChatTurn) -> Vec<String> {
+    turn_tool_args(turn)
+        .into_iter()
+        .filter_map(|arg| tool_file_path(&arg))
+        .collect()
+}
+
 fn turn_tool_args(turn: &ChatTurn) -> Vec<String> {
     let mut args = Vec::new();
     for block in &turn.blocks {

@@ -800,6 +800,62 @@ pub trait BrowserOverlayHost {
     fn annotation_view_bounds(&mut self, binding_id: &str) -> Option<BrowserBounds>;
 }
 
+#[derive(Default)]
+pub struct DesktopBrowserOverlayHost {
+    pub next_view_id: u64,
+    pub host_focused: bool,
+    pub host_zoom: f64,
+    pub host_size: (f64, f64),
+    pub bounds_map: std::collections::BTreeMap<BrowserOverlayViewId, BrowserBounds>,
+}
+
+impl BrowserOverlayHost for DesktopBrowserOverlayHost {
+    fn host_is_destroyed(&self) -> bool { false }
+    fn host_contents_is_destroyed(&self) -> bool { false }
+    fn host_is_focused(&self) -> bool { self.host_focused }
+    fn focus_host(&mut self) { self.host_focused = true; }
+    fn host_zoom_factor(&self) -> f64 { if self.host_zoom > 0.0 { self.host_zoom } else { 1.0 } }
+    fn content_size(&self) -> (f64, f64) { self.host_size }
+    fn content_view_bounds(&self) -> BrowserBounds {
+        BrowserBounds { x: 0.0, y: 0.0, width: self.host_size.0, height: self.host_size.1 }
+    }
+    fn content_bounds(&self) -> BrowserBounds { self.content_view_bounds() }
+    fn window_bounds(&self) -> BrowserBounds { self.content_view_bounds() }
+    fn add_child_view(&mut self, _view: BrowserOverlayViewId) {}
+    fn remove_child_view(&mut self, _view: BrowserOverlayViewId) {}
+    fn send_to_host(&mut self, _message: BrowserOverlayHostMessage) {}
+    fn listen(&mut self, _target: BrowserOverlayTarget, _listener: BrowserOverlayListener, _once: bool) {}
+    fn create_overlay_view(&mut self, _preferences: &BrowserOverlayWebPreferences) -> BrowserOverlayViewId {
+        self.next_view_id += 1;
+        self.next_view_id
+    }
+    fn view_contents(&self, view: BrowserOverlayViewId) -> BrowserOverlayContentsId {
+        view
+    }
+    fn view_set_background_color(&mut self, _view: BrowserOverlayViewId, _color: &str) {}
+    fn view_set_visible(&mut self, _view: BrowserOverlayViewId, _visible: bool) {}
+    fn view_set_bounds(&mut self, view: BrowserOverlayViewId, bounds: BrowserBounds) {
+        self.bounds_map.insert(view, bounds);
+    }
+    fn view_get_bounds(&self, view: BrowserOverlayViewId) -> BrowserBounds {
+        self.bounds_map.get(&view).cloned().unwrap_or(BrowserBounds { x: 0.0, y: 0.0, width: 0.0, height: 0.0 })
+    }
+    fn view_set_zoom_factor(&mut self, _view: BrowserOverlayViewId, _factor: f64) {}
+    fn view_focus(&mut self, _view: BrowserOverlayViewId) {}
+    fn view_is_focused(&self, _view: BrowserOverlayViewId) -> bool { false }
+    fn view_close(&mut self, view: BrowserOverlayViewId) { self.bounds_map.remove(&view); }
+    fn view_send(&mut self, _view: BrowserOverlayViewId, _message: BrowserOverlayViewMessage) {}
+    fn view_set_window_open_handler(&mut self, _view: BrowserOverlayViewId) {}
+    fn view_load_url(&mut self, _view: BrowserOverlayViewId, _url: &str) -> Result<(), String> { Ok(()) }
+    fn contents_is_destroyed(&self, _contents: BrowserOverlayContentsId) -> bool { false }
+    fn is_packaged(&self) -> bool { !cfg!(debug_assertions) }
+    fn renderer_dev_url(&self) -> Option<String> {
+        std::env::var("KIMI_RENDERER_URL").ok().filter(|s| !s.is_empty())
+    }
+    fn preload_directory(&self) -> String { String::new() }
+    fn annotation_view_bounds(&mut self, _binding_id: &str) -> Option<BrowserBounds> { None }
+}
+
 // ---------------------------------------------------------------------------
 // Controller
 // ---------------------------------------------------------------------------
@@ -2706,6 +2762,7 @@ mod tests {
         );
         clear_host_messages(&mut controller);
         controller.open_dialog(dialog_request("global-confirm:2"));
+        clear_host_messages(&mut controller);
         controller.submit_form(contents, &BrowserOverlayFormAction { requestId: 2.0, action: "confirm".to_string(), value: Some(String::new()), checked: None });
         assert!(controller.host.host_messages.is_empty());
     }
@@ -2964,4 +3021,151 @@ mod tests {
             self.mark_hidden(contents, BrowserOverlayVisibilityRequest { requestId: request_id });
         }
     }
+}
+
+pub fn observe_browser_overlay_outside_pointer<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+    is_user_surface: Option<Rc<dyn Fn() -> bool>>,
+) {
+    controller.observe_outside_pointer(contents, is_user_surface);
+}
+
+pub fn is_browser_overlay_view<H: BrowserOverlayHost>(
+    controller: &BrowserOverlayController<H>,
+    view: BrowserOverlayViewId,
+) -> bool {
+    controller.is_overlay_view(view)
+}
+
+pub fn attach_browser_overlay_window<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    window: BrowserOverlayWindowId,
+) {
+    controller.attach_window(window);
+}
+
+pub fn open_browser_overlay_menu<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    request: BrowserOverlayMenuRequest,
+) {
+    controller.open_menu(request);
+}
+
+pub fn open_browser_overlay_dialog<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    request: BrowserOverlayDialogRequest,
+) {
+    controller.open_dialog(request);
+}
+
+pub fn close_browser_overlay_menu<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    menu_id: Option<&str>,
+    reason: &str,
+) {
+    controller.close_menu(menu_id, reason);
+}
+
+pub fn close_browser_overlay_dialog<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    dialog_id: Option<&str>,
+    reason: &str,
+) {
+    controller.close_dialog(dialog_id, reason);
+}
+
+pub fn request_browser_overlay_dialog_dismiss<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    dialog_id: Option<&str>,
+) {
+    controller.request_dialog_dismiss(dialog_id);
+}
+
+pub fn request_browser_overlay_host_confirm<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+    payload: BrowserOverlayVisibilityRequest,
+) {
+    controller.request_host_confirm(contents, payload);
+}
+
+pub fn resolve_browser_overlay_host_confirm<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    payload: BrowserOverlayHostConfirmResult,
+) {
+    controller.resolve_host_confirm(payload);
+}
+
+pub fn focus_browser_overlay<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+) {
+    controller.focus(contents);
+}
+
+pub fn is_browser_overlay_sender<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+) -> bool {
+    controller.is_sender(contents)
+}
+
+pub fn mark_browser_overlay_ready<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+) {
+    controller.mark_ready(contents);
+}
+
+pub fn show_browser_overlay_rendered<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+    rendered: BrowserOverlayRendered,
+) {
+    controller.show_rendered(contents, rendered);
+}
+
+pub fn mark_browser_overlay_hidden<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+    payload: BrowserOverlayVisibilityRequest,
+) {
+    controller.mark_hidden(contents, payload);
+}
+
+pub fn activate_browser_overlay_item<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+    request: &BrowserOverlayActivateRequest,
+) {
+    controller.activate_item(contents, request);
+}
+
+pub fn dismiss_browser_overlay<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+    request: &BrowserOverlayDismissRequest,
+) {
+    controller.dismiss(contents, request);
+}
+
+pub fn submit_browser_overlay_form<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+    contents: BrowserOverlayContentsId,
+    action: &BrowserOverlayFormAction,
+) {
+    controller.submit_form(contents, action);
+}
+
+pub fn destroy_browser_overlay<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+) {
+    controller.destroy();
+}
+
+pub fn refresh_browser_annotation_overlay<H: BrowserOverlayHost>(
+    controller: &mut BrowserOverlayController<H>,
+) {
+    controller.refresh_annotation_overlay();
 }

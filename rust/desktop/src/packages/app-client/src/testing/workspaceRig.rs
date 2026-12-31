@@ -323,6 +323,21 @@ pub trait WorkspaceStoresDeps {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopWorkspaceStoresDeps {
+    pub active_workspace: Option<String>,
+}
+
+impl WorkspaceStoresDeps for DesktopWorkspaceStoresDeps {
+    fn active_workspace_id(&self) -> Option<String> { self.active_workspace.clone() }
+    fn prompt_in_flight(&self, _session_id: &str) -> bool { false }
+    fn is_compact_flush_held(&self, _session_id: &str) -> bool { false }
+    fn tower_mode(&self, _session_id: &str) -> bool { false }
+    fn queued(&self, _session_id: &str) -> usize { 0 }
+    fn steer_in_flight(&self, _session_id: &str) -> bool { false }
+    fn worktree_gated(&self, _session_id: &str) -> bool { false }
+}
+
 /// The pipeline calls the rig forwards.
 pub trait PromptPipelineHandle {
     fn start_session_and_send_prompt(

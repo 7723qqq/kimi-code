@@ -98,6 +98,14 @@ impl StartupStage {
     }
 }
 
+pub fn screen_locale(tag: &str) -> ScreenLocale {
+    ScreenLocale::from_locale_tag(tag)
+}
+
+fn prefers_dark(dark: bool) -> bool {
+    dark
+}
+
 pub const SCREEN_ACTION_PREFIX: &str = "kimi-screen-action:";
 pub const FAILURE_ACTIONS: [ScreenAction; 4] = [
     ScreenAction::RetryConnection,

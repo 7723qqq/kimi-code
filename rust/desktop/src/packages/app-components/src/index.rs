@@ -10,3 +10,15 @@ pub use super::admin::format_admin_time::format_admin_time;
 pub use super::admin::page_items::page_items;
 pub use super::dialogs::confirm_dialog_row::{ConfirmDialogCancelSource, ConfirmDialogRow, ConfirmDialogRowTone};
 pub use super::settings::font_preview_chrome::{font_preview_chrome, FontPreviewChrome, FontPreviewPlatform};
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::admin::format_admin_time::format_admin_time",
+    "super::admin::page_items::page_items",
+    "super::dialogs::confirm_dialog_row::{ConfirmDialogCancelSource, ConfirmDialogRow, ConfirmDialogRowTone}",
+    "super::settings::font_preview_chrome::{font_preview_chrome, FontPreviewChrome, FontPreviewPlatform}"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

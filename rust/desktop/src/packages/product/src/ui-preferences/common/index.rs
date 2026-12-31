@@ -5,3 +5,13 @@ pub const TS_SOURCE: &str = "packages/product/src/ui-preferences/common/index.ts
 
 pub use super::keys::*;
 pub use super::ops::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::keys::*",
+    "super::ops::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

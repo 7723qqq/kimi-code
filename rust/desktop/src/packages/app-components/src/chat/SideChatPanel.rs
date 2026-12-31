@@ -100,6 +100,10 @@ impl Desktop {
         text: String,
         cx: &mut Context<Self>,
     ) {
+        if !self.attachment_uploads_ready(cx) {
+            self.agent_prefill_pending.push((self.side_input.clone(), text));
+            return;
+        }
         if self.side_sending {
             self.side_pending_text = Some(text);
             self.status = "侧边消息发送中，请稍候再试".into();
@@ -146,7 +150,18 @@ impl Desktop {
         if text.trim().is_empty() && self.pending_attachments.is_empty() {
             return;
         }
-        self.dispatch_side_send(session, agent, text.trim().to_string(), cx);
+        let mut prompt_text = text.trim().to_string();
+        if let Some(q) = self.side_quote.take() {
+            let trimmed_q = q.trim();
+            if !trimmed_q.is_empty() {
+                if prompt_text.is_empty() {
+                    prompt_text = format!("> {trimmed_q}");
+                } else {
+                    prompt_text = format!("> {trimmed_q}\n\n{prompt_text}");
+                }
+            }
+        }
+        self.dispatch_side_send(session, agent, prompt_text, cx);
     }
 
     pub fn side_lines_cached(&mut self) -> &Vec<TurnLine> {
@@ -232,10 +247,13 @@ impl Desktop {
                         .id("sidechat-retry")
                         .px(px(10.))
                         .py(px(5.))
-                        .rounded(px(6.))
+                        .rounded(px(7.))
+                        .border(px(1.))
+                        .border_color(th.line)
                         .cursor_pointer()
                         .text_size(px(13.))
                         .text_color(th.text)
+                        .hover(|x| x.bg(th.hover))
                         .child(t(self.locale(), "hdr.retry"))
                         .on_mouse_down(
                             MouseButton::Left,
@@ -352,7 +370,8 @@ impl Desktop {
                     .gap_2()
                     .px(px(10.))
                     .py(px(8.))
-                    .border_b(px(0.5))
+                    .bg(th.sidebar_bg)
+                    .border_b(px(1.))
                     .border_color(th.line)
                     .child(div().text_size(px(13.)).text_color(th.text).child(t(self.locale(), "hdr.sidechat")))
                     .child(
@@ -367,10 +386,11 @@ impl Desktop {
                             .id("sidechat-close")
                             .px(px(8.))
                             .py(px(3.))
-                            .rounded(px(6.))
+                            .rounded(px(7.))
                             .cursor_pointer()
                             .text_size(px(12.))
                             .text_color(th.muted)
+                            .hover(|x| x.bg(th.hover).text_color(th.text))
                             .child(if self.side_close_pending {
                                 "确认关闭?"
                             } else {
@@ -421,7 +441,7 @@ impl Desktop {
                         .gap_1()
                         .px(px(10.))
                         .py(px(4.))
-                        .border_b(px(0.5))
+                        .border_b(px(1.))
                         .border_color(th.line);
                     for (six, (sagent, _sv, _si)) in entries.iter().enumerate() {
                         let active = six == self.side_active_ix;
@@ -435,13 +455,16 @@ impl Desktop {
                                 .gap_1()
                                 .px(px(8.))
                                 .py(px(3.))
-                                .rounded(px(6.))
+                                .rounded(px(7.))
+                                .border(px(1.))
+                                .border_color(if active { th.accent } else { th.line })
                                 .cursor_pointer()
-                                .when(active, |x| x.bg(th.selected_soft))
+                                .when(active, |x| x.bg(th.accent_soft))
+                                .when(!active, |x| x.hover(|h| h.bg(th.hover)))
                                 .child(
                                     div()
                                         .text_size(px(11.))
-                                        .text_color(if active { th.text } else { th.muted })
+                                        .text_color(if active { th.accent } else { th.muted })
                                         .child(label),
                                 )
                                 .child(
@@ -449,8 +472,10 @@ impl Desktop {
                                         .id(("sidechat-tab-close", six))
                                         .flex_none()
                                         .px(px(2.))
+                                        .rounded(px(5.))
                                         .text_size(px(11.))
                                         .text_color(th.muted)
+                                        .hover(|h| h.bg(th.hover).text_color(th.text))
                                         .child("×")
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -563,7 +588,7 @@ impl Desktop {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(6.))
+                            .rounded(px(7.))
                             .cursor_pointer()
                             .text_size(px(13.))
                             .text_color(th.muted)
@@ -606,7 +631,7 @@ impl Desktop {
                         .id("sidechat-stop")
                         .px(px(8.))
                         .py(px(3.))
-                        .rounded(px(6.))
+                        .rounded(px(7.))
                         .cursor_pointer()
                         .text_size(px(12.))
                         .text_color(th.danger)
@@ -647,11 +672,59 @@ impl Desktop {
                             .h(px(48.))
                             .bg(linear_gradient(
                                 180.,
-                                linear_color_stop(hsla(0.0, 0.0, 0.0, 0.0), 0.),
+                                linear_color_stop(crate::packages::app_ui::src::theme::transparent_surface(th.bg), 0.),
                                 linear_color_stop(th.bg, 1.),
                             )),
                     ),
             );
+        if let Some(quote) = self.side_quote.clone().filter(|q| !q.trim().is_empty()) {
+            root = root.child(
+                div()
+                    .mx(px(12.))
+                    .mt(px(8.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded_r(px(8.))
+                    .bg(th.accent_soft)
+                    .border_l(px(2.))
+                    .border_color(th.accent)
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(th.text)
+                            .child(quote),
+                    )
+                    .child(
+                        div()
+                            .id("sidechat-quote-clear")
+                            .w(px(20.))
+                            .h(px(20.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .text_color(th.muted)
+                            .hover(|x| x.bg(th.hover).text_color(th.text_strong))
+                            .child("×")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _w, cx| {
+                                    this.side_quote = None;
+                                    cx.notify();
+                                }),
+                            ),
+                    ),
+            );
+        }
         if let Some(err) = &self.side_error {
             root = root.child(
                 div()
@@ -668,10 +741,13 @@ impl Desktop {
                         .id("sidechat-retry-turn")
                         .px(px(8.))
                         .py(px(3.))
-                        .rounded(px(6.))
+                        .rounded(px(7.))
+                        .border(px(1.))
+                        .border_color(th.line)
                         .cursor_pointer()
                         .text_size(px(12.))
                         .text_color(th.text)
+                        .hover(|x| x.bg(th.hover))
                         .child("重试上句")
                         .on_mouse_down(
                             MouseButton::Left,
@@ -689,46 +765,172 @@ impl Desktop {
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .px(px(8.))
-                .py(px(8.))
-                .border_t(px(0.5))
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(10.))
+                .bg(th.bg)
+                .border_t(px(1.))
                 .border_color(th.line)
                 .child(
                     div()
                         .flex_1()
-                        .rounded(px(6.))
-                        .border(px(0.5))
-                        .border_color(th.line_strong)
-                        .px(px(8.))
-                        .py(px(4.))
-                        .child(
-                            Textarea::new(&self.side_input)
-                                .appearance(false)
-                                .bordered(false)
-                                .w_full(),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("sidechat-send")
-                        .h(px(28.))
-                        .px(px(10.))
+                        .min_w_0()
                         .flex()
                         .items_center()
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .text_size(px(13.))
-                        .text_color(th.text)
-                        .child(t(self.locale(), "hdr.send"))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _ev, _w, cx| {
-                                this.side_send(cx);
-                            }),
+                        .gap(px(6.))
+                        .rounded(px(11.))
+                        .bg(th.bg)
+                        .border(px(1.))
+                        .border_color(th.line_strong)
+                        .pl(px(10.))
+                        .pr(px(5.))
+                        .py(px(5.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .key_context(crate::apps::desktop::src::renderer::lib::composerKeymap::native_composer_input_context(&self.shortcut_overrides, cx))
+                                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                    this.composer_key_down(event, true, window, cx);
+                                }))
+                                .child(
+                                    Textarea::new(&self.side_input)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .w_full(),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("sidechat-send")
+                                .w(px(30.))
+                                .h(px(30.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(9.))
+                                .bg(th.send_bg)
+                                .hover(|d| d.bg(th.send_bg_hover))
+                                .cursor_pointer()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(th.send_icon)
+                                .child("↑")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _w, cx| {
+                                        this.side_send(cx);
+                                    }),
+                                ),
                         ),
                 ),
         )
         .into_any_element()
     }
+}
+
+pub const SIDE_CHAT_SCROLL_FADE_PX: f64 = 48.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SideChatDockLayout {
+    pub composer_h: f64,
+    pub dock_space: f64,
+}
+
+pub fn apply_dock_layout(current_h: f64, next_h: f64) -> Option<SideChatDockLayout> {
+    if (next_h - current_h).abs() < f64::EPSILON {
+        return None;
+    }
+    let dock_space = if next_h > 0.0 {
+        next_h + SIDE_CHAT_SCROLL_FADE_PX
+    } else {
+        0.0
+    };
+    Some(SideChatDockLayout {
+        composer_h: next_h,
+        dock_space,
+    })
+}
+
+pub fn focus_input(has_composer: bool) -> bool {
+    has_composer
+}
+
+pub fn handle_interrupt(esc_armed: &mut bool, on_interrupt: impl FnOnce()) {
+    *esc_armed = false;
+    on_interrupt();
+}
+
+pub fn jump_to_bottom(following: &mut bool) {
+    *following = true;
+}
+
+pub fn scope_draft_is_empty(text: Option<&str>, attachments_count: usize) -> bool {
+    if let Some(t) = text {
+        if !t.is_empty() {
+            return false;
+        }
+    }
+    attachments_count == 0
+}
+
+pub fn restore_submit_snapshot(
+    composer_present: bool,
+    composer_is_empty: bool,
+    scope_empty: bool,
+) -> &'static str {
+    if !composer_present {
+        if scope_empty {
+            "persist-draft"
+        } else {
+            "noop"
+        }
+    } else if composer_is_empty {
+        "restore-composer"
+    } else {
+        "noop"
+    }
+}
+
+pub fn on_composer_submit(
+    submitting: bool,
+    running: bool,
+    sending: bool,
+    sent_ok: bool,
+) -> &'static str {
+    if submitting || running || sending {
+        return "restore";
+    }
+    if sent_ok {
+        "sent"
+    } else {
+        "restore"
+    }
+}
+
+pub fn on_resume_turn(following: &mut bool, resume_text: &str) -> String {
+    jump_to_bottom(following);
+    resume_text.to_string()
+}
+
+pub fn on_root_keydown(
+    key: &str,
+    default_prevented: bool,
+    is_composing: bool,
+    side_chat_working: bool,
+    any_popup_open: bool,
+) -> bool {
+    key == "Escape"
+        && !default_prevented
+        && !is_composing
+        && side_chat_working
+        && !any_popup_open
+}
+
+pub fn seed_draft_from_handoff(
+    drafts: &mut std::collections::HashMap<String, String>,
+    agent_id: &str,
+) -> Option<String> {
+    drafts.remove(agent_id)
 }

@@ -5,6 +5,14 @@ use crate::pathEncoding::*;
 use crate::prelude::*;
 use crate::prelude::*;
 
+fn first_text(values: &[&str]) -> String {
+    notify_first_text(values)
+}
+
+pub fn should_notify_completion(window_focused: bool, enabled: bool) -> bool {
+    enabled && !window_focused
+}
+
 pub fn notify_first_text(values: &[&str]) -> String {
     for value in values {
         let trimmed = value.trim();

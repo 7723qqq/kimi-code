@@ -103,6 +103,45 @@ pub trait BrowserDebuggerHost {
     fn is_destroyed(&self) -> bool;
 }
 
+#[derive(Default)]
+pub struct DesktopBrowserDebuggerHost {
+    pub state: BrowserDebuggerState,
+    pub attached: bool,
+    pub destroyed: bool,
+    pub protocol_version: Option<String>,
+    pub command_history: Vec<(String, Value)>,
+}
+
+impl BrowserDebuggerHost for DesktopBrowserDebuggerHost {
+    fn debugger_state(&mut self) -> &mut BrowserDebuggerState {
+        &mut self.state
+    }
+    fn debugger_is_attached(&self) -> bool {
+        self.attached
+    }
+    fn debugger_attach(&mut self, protocol_version: &str) {
+        self.attached = true;
+        self.protocol_version = Some(protocol_version.to_string());
+    }
+    fn debugger_detach(&mut self) {
+        self.attached = false;
+        self.protocol_version = None;
+    }
+    fn debugger_send_command(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        if self.destroyed {
+            return Err("webContents has been destroyed".to_string());
+        }
+        if !self.attached {
+            return Err("debugger is not attached".to_string());
+        }
+        self.command_history.push((method.to_string(), params));
+        Err(format!("CDP command '{}' requires live Electron debugger transport", method))
+    }
+    fn is_destroyed(&self) -> bool {
+        self.destroyed
+    }
+}
+
 fn browser_connection(host: &mut dyn BrowserDebuggerHost) -> &mut Connection {
     let state = host.debugger_state();
     state.connection.get_or_insert_with(Connection::default)

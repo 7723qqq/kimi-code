@@ -33,6 +33,57 @@ pub trait DeviceFsApi {
     fn get_workspace_project_config_dirs(&mut self, root: &str) -> Result<Vec<String>, String>;
 }
 
+#[derive(Default)]
+pub struct DesktopDeviceFsApi;
+
+impl DesktopDeviceFsApi {
+    pub fn for_host(host_id: Option<&str>) -> Result<RoutedDeviceFsApi, String> {
+        Ok(RoutedDeviceFsApi { api: crate::packages::app_client::src::client::deps::get_device_api(host_id)? })
+    }
+}
+
+pub struct RoutedDeviceFsApi {
+    api: std::sync::Arc<dyn crate::packages::app_client::src::client::deps::KimiWebApi>,
+}
+
+impl DeviceFsApi for DesktopDeviceFsApi {
+    fn browse_fs(&mut self, path: Option<&str>, aborted: bool) -> Result<FsBrowseResult, String> { Self::for_host(None)?.browse_fs(path, aborted) }
+    fn suggest_files_at_roots(&mut self, roots: &[String], query: &str, limit: u32, show_hidden: bool, aborted: bool) -> Result<Vec<FsSuggestionItem>, String> { Self::for_host(None)?.suggest_files_at_roots(roots, query, limit, show_hidden, aborted) }
+    fn get_fs_home(&mut self) -> Result<FsHome, String> { Self::for_host(None)?.get_fs_home() }
+    fn mkdir_fs(&mut self, path: &str) -> Result<String, String> { Self::for_host(None)?.mkdir_fs(path) }
+    fn get_workspace_project_config_dirs(&mut self, root: &str) -> Result<Vec<String>, String> { Self::for_host(None)?.get_workspace_project_config_dirs(root) }
+}
+
+impl DeviceFsApi for RoutedDeviceFsApi {
+    fn browse_fs(&mut self, path: Option<&str>, aborted: bool) -> Result<FsBrowseResult, String> {
+        if aborted { return Err("aborted".into()); }
+        let data = self.api.call("browseFs", &serde_json::json!([path]))?;
+        Ok(FsBrowseResult { path: data.get("path").and_then(Value::as_str).ok_or("browseFs: missing path")?.into(),
+            parent: data.get("parent").and_then(Value::as_str).map(str::to_string),
+            entries: data.get("entries").and_then(Value::as_array).cloned().ok_or("browseFs: missing entries")? })
+    }
+    fn suggest_files_at_roots(&mut self, roots: &[String], query: &str, limit: u32, show_hidden: bool, aborted: bool) -> Result<Vec<FsSuggestionItem>, String> {
+        if aborted { return Err("aborted".into()); }
+        let data = self.api.call("suggestFilesAtRoots", &serde_json::json!([roots, { "query": query, "limit": limit, "showHidden": show_hidden }]))?;
+        data.get("items").and_then(Value::as_array).ok_or("suggestFilesAtRoots: missing items")?.iter().map(|item| Ok(FsSuggestionItem {
+            kind: item.get("kind").and_then(Value::as_str).ok_or("suggestFilesAtRoots: missing kind")?.into(),
+            path: item.get("path").and_then(Value::as_str).ok_or("suggestFilesAtRoots: missing path")?.into(),
+        })).collect()
+    }
+    fn get_fs_home(&mut self) -> Result<FsHome, String> {
+        let data = self.api.call("getFsHome", &serde_json::json!([]))?;
+        Ok(FsHome { home: data.get("home").and_then(Value::as_str).ok_or("getFsHome: missing home")?.into(),
+            recent_roots: data.get("recentRoots").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect() })
+    }
+    fn mkdir_fs(&mut self, path: &str) -> Result<String, String> {
+        self.api.call("mkdirFs", &serde_json::json!([path]))?.get("path").and_then(Value::as_str).map(str::to_string).ok_or_else(|| "mkdirFs: missing path".into())
+    }
+    fn get_workspace_project_config_dirs(&mut self, root: &str) -> Result<Vec<String>, String> {
+        let data = self.api.call("getWorkspaceProjectConfigDirs", &serde_json::json!([root]))?;
+        data.as_array().ok_or("getWorkspaceProjectConfigDirs: expected array")?.iter().map(|value| value.as_str().map(str::to_string).ok_or_else(|| "getWorkspaceProjectConfigDirs: expected path".into())).collect()
+    }
+}
+
 pub fn resolve_local_path(root: &str, path: &str) -> String {
     if path.is_empty() {
         return root.to_string();

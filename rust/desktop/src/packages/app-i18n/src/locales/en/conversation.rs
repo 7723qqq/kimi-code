@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/conversation.ts` (locale data, 147 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/conversation.ts` (locale data, 148 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/conversation.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "jumpToLatestAria": "Jump to latest message",
   "backToBottom": "Back to bottom",
   "toc": "Conversation outline",
@@ -19,10 +19,10 @@ pub fn locale_tree() -> Value {
   "requesting": "Requesting…",
   "working": "Working…",
   "workingRetry": "Retrying ({n}/{max})",
-  "retryDelaySeconds": "{secs}s",
+  "retryDelaySeconds": "{duration}",
   "retrySending": "Sending…",
   "retryNoDetail": "(No detailed error message)",
-  "retryAttemptDetail": "Attempt {n}/{max} · retrying in {delayMs}ms",
+  "retryAttemptDetail": "Attempt {n}/{max} · retrying in {duration}",
   "steerSending": "Sending steer…",
   "steerWaiting": "Waiting for the previous step to finish, then inserting your input",
   "steerInjected": "Inserted — continuing",
@@ -52,6 +52,7 @@ pub fn locale_tree() -> Value {
   "turnInterrupted": "Manually stopped",
   "turnFailed": "Model request failed — this turn was interrupted",
   "turnFailedMaxSteps": "Step limit reached — this turn was interrupted",
+  "turnBlocked": "Prompt blocked by a hook",
   "turnFailedResume": "Continue",
   "turnFailedResumeText": "Continue",
   "sessionRatingQuestion": "How’s Kimi doing in this session?",
@@ -183,7 +184,7 @@ pub fn locale_tree() -> Value {
   "requestDebugInput": "in {tokens}",
   "requestDebugCache": "cache {pct}%",
   "requestDebugOutput": "out {tokens}"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -200,10 +201,10 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("requesting", "Requesting…"),
         ("working", "Working…"),
         ("workingRetry", "Retrying ({n}/{max})"),
-        ("retryDelaySeconds", "{secs}s"),
+        ("retryDelaySeconds", "{duration}"),
         ("retrySending", "Sending…"),
         ("retryNoDetail", "(No detailed error message)"),
-        ("retryAttemptDetail", "Attempt {n}/{max} · retrying in {delayMs}ms"),
+        ("retryAttemptDetail", "Attempt {n}/{max} · retrying in {duration}"),
         ("steerSending", "Sending steer…"),
         ("steerWaiting", "Waiting for the previous step to finish, then inserting your input"),
         ("steerInjected", "Inserted — continuing"),
@@ -233,6 +234,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("turnInterrupted", "Manually stopped"),
         ("turnFailed", "Model request failed — this turn was interrupted"),
         ("turnFailedMaxSteps", "Step limit reached — this turn was interrupted"),
+        ("turnBlocked", "Prompt blocked by a hook"),
         ("turnFailedResume", "Continue"),
         ("turnFailedResumeText", "Continue"),
         ("sessionRatingQuestion", "How’s Kimi doing in this session?"),

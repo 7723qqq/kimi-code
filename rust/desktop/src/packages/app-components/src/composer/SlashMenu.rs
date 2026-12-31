@@ -14,6 +14,51 @@ use crate::prelude::*;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
+pub fn pieces(text: &str, ranges: &[(usize, usize)]) -> Vec<(String, bool)> {
+    if ranges.is_empty() {
+        return vec![(text.to_string(), false)];
+    }
+    let mut sorted = ranges.to_vec();
+    sorted.sort_by_key(|(start, _)| *start);
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    for (s, e) in sorted {
+        let s = s.min(chars.len());
+        let e = e.min(chars.len());
+        if s > pos {
+            out.push((chars[pos..s].iter().collect(), false));
+        }
+        if e > s {
+            out.push((chars[s..e].iter().collect(), true));
+        }
+        pos = pos.max(e);
+    }
+    if pos < chars.len() {
+        out.push((chars[pos..].iter().collect(), false));
+    }
+    out
+}
+
+pub fn shift_ranges(ranges: &[(usize, usize)], offset: usize) -> Vec<(usize, usize)> {
+    ranges
+        .iter()
+        .filter_map(|(s, e)| {
+            let start = s.saturating_sub(offset);
+            let end = e.saturating_sub(offset);
+            (end > start).then_some((start, end))
+        })
+        .collect()
+}
+
+pub fn desc_text(desc: &str, is_skill_or_plugin: bool, t: &impl Fn(&str) -> String) -> String {
+    if is_skill_or_plugin {
+        desc.to_string()
+    } else {
+        t(desc)
+    }
+}
+
 impl Desktop {
 
     pub fn slash_matches(&self, cx: &mut Context<Self>) -> Vec<String> {
@@ -1464,8 +1509,8 @@ impl Desktop {
                 .w(px(300.))
                 .max_w(relative(0.92))
                 .rounded(px(10.))
-                .bg(th.raised)
-                .border(px(0.5))
+                .bg(th.bg)
+                .border(px(1.))
                 .border_color(th.line)
                 .shadow(menu_shadow.clone())
                 .flex()
@@ -1479,13 +1524,11 @@ impl Desktop {
                 }
                 if mix2 == 0 {
                     menu = menu.child(
-                        div()
-                            .px(px(12.))
-                            .pt(px(6.))
-                            .pb(px(2.))
-                            .text_size(px(11.))
-                            .text_color(th.faint)
-                            .child(t(self.locale(), "composer.slash_group")),
+                        crate::packages::app_components::src::composer::ComposerMenuSectionLabel::composer_menu_section_label_el(
+                            t(self.locale(), "composer.slash_group"),
+                            false,
+                            th,
+                        ),
                     );
                 }
                 any = true;
@@ -1503,7 +1546,7 @@ impl Desktop {
                         .items_center()
                         .gap_2()
                         .cursor_pointer()
-                        .when(mix2 == self.slash_selected, |d| d.bg(th.selected_soft))
+                        .when(mix2 == self.slash_selected, |d| d.bg(th.accent_soft))
                         .hover(|d| d.bg(th.hover))
                         .child(
                             div()
@@ -1579,7 +1622,7 @@ impl Desktop {
                         .items_center()
                         .gap_2()
                         .cursor_pointer()
-                        .when(mix2 == self.slash_selected, |d| d.bg(th.selected_soft))
+                        .when(mix2 == self.slash_selected, |d| d.bg(th.accent_soft))
                         .hover(|d| d.bg(th.hover))
                         .child(
                             div()
@@ -1646,7 +1689,7 @@ impl Desktop {
                         .items_center()
                         .gap_2()
                         .cursor_pointer()
-                        .when(mix2 == self.slash_selected, |d| d.bg(th.selected_soft))
+                        .when(mix2 == self.slash_selected, |d| d.bg(th.accent_soft))
                         .hover(|d| d.bg(th.hover))
                         .child(
                             div()
@@ -1683,6 +1726,13 @@ impl Desktop {
                         .text_size(px(12.))
                         .text_color(th.faint)
                         .child(t(self.locale(), "composer.no_commands")),
+                );
+            } else {
+                menu = menu.child(
+                    crate::packages::app_components::src::composer::ComposerMenuHints::composer_menu_hints_el(
+                        self.locale(),
+                        th,
+                    ),
                 );
             }
             slash_menu = Some(menu.into_any_element());

@@ -249,6 +249,55 @@ impl ConfirmDialogState {
             .unwrap_or(false);
         ConfirmCheckboxResult { confirmed, checked }
     }
+
+    pub fn confirm(&mut self, options: ConfirmOptions) -> Option<bool> {
+        match self.open(options, None) {
+            OpenConfirmOutcome::RejectedBusy => Some(false),
+            OpenConfirmOutcome::Opened { .. } => None,
+        }
+    }
+
+    pub fn confirm_with_reason(&mut self, options: ConfirmOptions) -> OpenConfirmOutcome {
+        self.open(options, None)
+    }
+
+    pub fn confirm_with_checkbox(
+        &mut self,
+        options: ConfirmOptions,
+        checkbox: ConfirmCheckbox,
+    ) -> (OpenConfirmOutcome, ConfirmCheckbox) {
+        let stored = checkbox.clone();
+        let outcome = self.open(options, Some(stored));
+        (outcome, checkbox)
+    }
+
+    pub fn run_action(
+        &mut self,
+        action: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Option<ConfirmResult>, String> {
+        match self.begin_action() {
+            BeginActionOutcome::NoRequest | BeginActionOutcome::Busy => Ok(None),
+            BeginActionOutcome::NoAction(result) => Ok(Some(result)),
+            BeginActionOutcome::RunAction { .. } => match action() {
+                Ok(()) => Ok(Some(self.complete_action_success())),
+                Err(err) => {
+                    self.complete_action_error();
+                    Err(err)
+                }
+            },
+        }
+    }
+}
+
+pub fn register_confirm_surface(
+    surfaces: &mut Vec<Box<dyn Fn() -> bool>>,
+    is_open: impl Fn() -> bool + 'static,
+) {
+    surfaces.push(Box::new(is_open));
+}
+
+pub fn use_confirm_dialog() -> ConfirmDialogState {
+    ConfirmDialogState::new()
 }
 
 #[cfg(test)]

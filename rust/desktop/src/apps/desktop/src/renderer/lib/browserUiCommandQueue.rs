@@ -69,6 +69,14 @@ impl BrowserUiRequestTracker {
     }
 }
 
+pub fn create_browser_ui_command_queue() -> BrowserUiCommandQueue {
+    BrowserUiCommandQueue::new()
+}
+
+pub fn create_browser_ui_request_tracker() -> BrowserUiRequestTracker {
+    BrowserUiRequestTracker::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BrowserUiCommandQueue, BrowserUiRequestTracker};

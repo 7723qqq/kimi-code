@@ -7,3 +7,14 @@ pub const TS_LINES: usize = 4;
 pub use super::constants::*;
 pub use super::createKimiI18n::*;
 pub use super::KimiI18nKey::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::constants::*",
+    "super::createKimiI18n::*",
+    "super::KimiI18nKey::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

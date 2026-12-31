@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/terminal.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "closeRunningTitle": "关闭正在运行的终端？",
   "closeRunningMessage": "以下标签页中仍有程序运行，关闭会终止这些程序：",
   "closeRunningConfirm": "终止程序并关闭",
@@ -28,7 +28,7 @@ pub fn locale_tree() -> Value {
   "outputTruncated": "[后台较早的输出已截断，以下为最新输出]",
   "processExited": "[进程已退出]",
   "processExitedWithCode": "[进程已退出，退出码 {code}]"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

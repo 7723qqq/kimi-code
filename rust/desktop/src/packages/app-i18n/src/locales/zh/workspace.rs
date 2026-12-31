@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/workspace.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "noWorkspace": "暂无项目",
   "removeWorkspaceConfirm": "将「{name}」从侧边栏移除？\n文件夹和文件不会被删除，其中的会话记录也会保留，重新添加该文件夹即可找回。",
   "removeWorkspaceConfirmDir": "将「{name}」从侧边栏移除？\n文件夹和文件不会被删除，会话记录保留在磁盘（TUI/CLI 中仍可见）；重新添加不会在本应用内恢复。",
@@ -143,7 +143,7 @@ pub fn locale_tree() -> Value {
     "readFailedTitle": "无法确认项目信任状态，请重试",
     "writeFailedTitle": "无法信任此项目，请重试"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

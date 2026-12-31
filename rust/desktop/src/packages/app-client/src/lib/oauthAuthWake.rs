@@ -20,6 +20,32 @@ pub trait AuthWakeHost {
     fn visibility_state(&self) -> String;
 }
 
+#[derive(Clone, Debug)]
+pub struct DesktopAuthWakeHost {
+    pub visibility: String,
+}
+
+impl Default for DesktopAuthWakeHost {
+    fn default() -> Self {
+        Self { visibility: "visible".to_string() }
+    }
+}
+
+impl AuthWakeHost for DesktopAuthWakeHost {
+    fn on_deep_link(&self, _run: Arc<dyn Fn()>) -> Option<Unsubscribe> { None }
+    fn on_focus(&self, _run: Arc<dyn Fn()>) -> Unsubscribe { Box::new(|| {}) }
+    fn on_visibility_change(&self, _run: Arc<dyn Fn()>) -> Unsubscribe { Box::new(|| {}) }
+    fn visibility_state(&self) -> String { self.visibility.clone() }
+}
+
+pub fn create_desktop_auth_wake(host: Box<dyn AuthWakeHost>) -> DesktopAuthWake {
+    DesktopAuthWake { host }
+}
+
+pub fn create_web_auth_wake(host: Arc<dyn AuthWakeHost>) -> WebAuthWake {
+    WebAuthWake { host }
+}
+
 pub struct DesktopAuthWake {
     pub host: Box<dyn AuthWakeHost>,
 }

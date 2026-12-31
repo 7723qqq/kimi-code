@@ -68,6 +68,14 @@ pub struct SendFailureClassification {
     pub should_map_auth_failure: bool,
 }
 
+pub fn request_body_limit_bytes(limit: usize) -> usize {
+    limit
+}
+
+pub fn create_send_failure_notifier(err: &DaemonError, t: &Translator<'_>) -> SendFailureClassification {
+    classify_send_failure(err, t)
+}
+
 pub fn classify_send_failure(err: &DaemonError, t: &Translator<'_>) -> SendFailureClassification {
     let conflict_message = session_conflict_error_message(t, err);
     let copy = if conflict_message.is_some() {

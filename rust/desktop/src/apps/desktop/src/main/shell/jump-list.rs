@@ -158,6 +158,41 @@ pub fn build_jump_list_categories(
     categories
 }
 
+pub fn apply_jump_list(
+    workspaces: &[JumpListWorkspace],
+    removed_args: &[String],
+    locale: crate::app::quit_confirm::QuitLocale,
+    exec_path: &str,
+) -> Vec<JumpListCategory> {
+    let filtered = filter_removed_jump_list_workspaces(workspaces, removed_args);
+    build_jump_list_categories(&filtered, locale, exec_path)
+}
+
+pub fn update_jump_list(
+    last_workspaces: &mut Vec<JumpListWorkspace>,
+    workspaces: Vec<JumpListWorkspace>,
+    removed_args: &[String],
+    locale: crate::app::quit_confirm::QuitLocale,
+    exec_path: &str,
+) -> Vec<JumpListCategory> {
+    *last_workspaces = workspaces;
+    apply_jump_list(last_workspaces, removed_args, locale, exec_path)
+}
+
+pub fn set_jump_list_locale(
+    current: &mut Option<crate::app::quit_confirm::QuitLocale>,
+    locale: crate::app::quit_confirm::QuitLocale,
+    workspaces: &[JumpListWorkspace],
+    removed_args: &[String],
+    exec_path: &str,
+) -> Option<Vec<JumpListCategory>> {
+    if *current == Some(locale) {
+        return None;
+    }
+    *current = Some(locale);
+    Some(apply_jump_list(workspaces, removed_args, locale, exec_path))
+}
+
 pub fn jump_list_self_checks() -> Result<(), String> {
     if as_jump_list_workspaces(&json!([{"name":"a","root":"C:\\a"}])).map(|w| w.len()) != Some(1) {
         return Err("parse".into());

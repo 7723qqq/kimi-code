@@ -101,32 +101,8 @@ impl<'a> ComposerDraft<'a> {
     }
 
     fn snapshot_text(snapshot: &ComposerDocumentSnapshot) -> String {
-        let doc = ComposerDocNode::Doc {
-            content: snapshot
-                .doc
-                .content
-                .as_array()
-                .map(|paragraphs| {
-                    paragraphs
-                        .iter()
-                        .map(|paragraph| ComposerDocNode::Paragraph {
-                            content: paragraph
-                                .get("content")
-                                .and_then(Value::as_array)
-                                .map(|inline| {
-                                    inline
-                                        .iter()
-                                        .filter_map(|node| node.get("text").and_then(Value::as_str))
-                                        .map(|text| ComposerDocNode::Text(text.to_string()))
-                                        .collect()
-                                })
-                                .unwrap_or_default(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        };
-        doc_to_text(&doc)
+        let document = crate::packages::app_composer::src::model::snapshot::composer_snapshot_document(snapshot);
+        crate::packages::app_composer::src::runtime::createEditor::doc_node_to_text(&document)
     }
 
     pub fn load_draft(&mut self, sid: Option<&str>) -> String {
@@ -273,10 +249,18 @@ impl<'a> ComposerDraft<'a> {
         self.text = self.load_draft_text(new_sid);
     }
 
+    pub fn set_text_and_focus(&mut self, value: &str) -> usize {
+        self.set_text(value)
+    }
+
+    pub fn load_for_edit(&mut self, value: &str) -> usize {
+        self.set_text_and_focus(value)
+    }
+
     /// TS `setTextAndFocus` text half (focus/selection belong to the editor widget).
     pub fn set_text(&mut self, value: &str) -> usize {
         self.text = value.to_string();
-        value.chars().count()
+        value.encode_utf16().count()
     }
 
     pub fn clear_draft(&mut self) {
@@ -285,6 +269,14 @@ impl<'a> ComposerDraft<'a> {
         self.save_draft(session.as_deref(), "");
         self.text.clear();
     }
+}
+
+pub fn use_composer_draft<'a>(
+    storage: &'a mut dyn DraftStorage,
+    tombstoned: &'a dyn Fn(&str) -> bool,
+    deps: &ComposerDraftDeps,
+) -> ComposerDraft<'a> {
+    ComposerDraft::new(storage, tombstoned, deps)
 }
 
 #[cfg(test)]
@@ -323,6 +315,28 @@ mod tests {
         );
         assert_eq!(draft.text, "from snapshot");
         assert_eq!(draft.load_draft(Some("s2")), "");
+    }
+
+    #[core::prelude::v1::test]
+    fn rich_snapshot_draft_text_keeps_atom_wire_content() {
+        let mut storage: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut snapshot = draft_snapshot("");
+        snapshot.doc.content = json!([{ "type": "paragraph", "content": [
+            { "type": "text", "text": "see " },
+            { "type": "link", "attrs": { "href": "https://example.test/", "label": "Example", "kind": "web", "customLabel": true } },
+            { "type": "quote", "attrs": { "text": "quoted", "comment": "note" } },
+            { "type": "pasted_text", "attrs": { "text": "large paste" } }
+        ] }]);
+        let expected = crate::packages::app_composer::src::runtime::createEditor::doc_node_to_text(&snapshot.doc);
+        assert!(expected.contains("[Example](https://example.test/)"));
+        assert!(expected.contains("quoted"));
+        assert!(expected.contains("large paste"));
+        storage.insert(draft_snapshot_storage_key(Some("rich")), snapshot.to_json().to_string());
+        let none = |_: &str| false;
+        let mut draft = ComposerDraft::new(&mut storage, &none, &ComposerDraftDeps { sessionId: Some("rich".into()) });
+        assert_eq!(draft.text, expected);
+        draft.save_draft(Some("rich"), &expected);
+        assert!(draft.storage.get_string(&draft_snapshot_storage_key(Some("rich"))).is_some());
     }
 
     #[core::prelude::v1::test]

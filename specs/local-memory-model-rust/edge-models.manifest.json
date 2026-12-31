@@ -1,9 +1,12 @@
 {
   "schemaVersion": 1,
-  "measuredAt": "2026-12-26",
-  "runtime": "kimi_edge_native.node (NPU.0 OpenVINO + RTX 4070 Ti SUPER spark-cuda)",
+  "measuredAt": "2026-12-28",
+  "runtime": "kimi_edge_native.node (NPU.0 OpenVINO + RTX 4070 Ti SUPER spark-cuda NVFP4)",
   "defaults": {
     "gpuBackend": "spark-cuda",
+    "gpuDefaultQuant": "nvfp4",
+    "gpuDefaultNvfp4Model": "Spark-X2.6-4B-HF",
+    "gpuDefaultImpPath": "nvfp4_imp_4b.bin",
     "gpuModel": "Spark-X2.6-4B-Q4_K_M.gguf",
     "gpuDefaultLora": "loras/modular/task_core_unified.gguf",
     "gpuLegacyCalModel": "Spark-X2.6-4B-cal-v5-Q4_K_M.gguf",

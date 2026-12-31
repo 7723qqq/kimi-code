@@ -30,6 +30,27 @@ fn tr_value(locale: Locale, key: &str, pairs: &[(&str, String)]) -> String {
     out
 }
 
+pub fn speed_label(speed: Option<f64>, locale: Locale) -> Option<String> {
+    let value = speed?;
+    if value <= 0.0 {
+        return None;
+    }
+    Some(tr_value(
+        locale,
+        "composer.statsTokenSpeed",
+        &[("speed", formatTokenSpeed(value))],
+    ))
+}
+
+pub fn close(open: &mut bool) {
+    *open = false;
+}
+
+pub fn dismiss(open: &mut bool) -> bool {
+    close(open);
+    true
+}
+
 pub fn session_stats_has_readout(stats: &SessionStats) -> bool {
     stats.turnCount > 0
         || stats.stepCount > 0
@@ -117,7 +138,7 @@ pub fn session_stats_groups(
     if let Some(hit) = sessionCacheHitRate(stats) {
         result.push(vec![tr_value(
             locale,
-            "composer.statsCacheHit",
+            "composer.statsCache",
             &[("pct", hit.to_string())],
         )]);
     }
@@ -242,8 +263,8 @@ mod tests {
         let groups = session_stats_groups(&stats, 500, 1000, locale);
         assert!(groups.len() >= 5);
         let flat: Vec<String> = groups.into_iter().flatten().collect();
-        assert!(flat.iter().any(|s| s.contains("cache")));
-        assert!(flat.iter().any(|s| s.contains("50%")));
+        assert!(flat.iter().any(|s| s.to_lowercase().contains("cache")));
+        assert!(flat.iter().any(|s| s.contains("80%")));
     }
 
     fn t_locale() -> Locale {

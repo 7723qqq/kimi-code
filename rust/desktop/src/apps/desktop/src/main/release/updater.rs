@@ -20,6 +20,33 @@ pub const UPDATE_RELEASE_NOTES_TIMEOUT: Duration = Duration::from_secs(15);
 pub const UPDATE_DOWNLOAD_CHUNK: usize = 64 * 1024;
 
 pub const UNCOVERED_ROLLOUT_DELAY_SECONDS: i64 = 86_400;
+const UPDATE_NETWORK_SWITCH: &str = "--native-update-network";
+static UPDATE_STOP: AtomicBool = AtomicBool::new(false);
+static UPDATE_STARTED: AtomicBool = AtomicBool::new(false);
+fn update_threads() -> &'static std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> { static THREADS: OnceLock<std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>> = OnceLock::new(); THREADS.get_or_init(Default::default) }
+fn update_wake() -> &'static (std::sync::Mutex<()>, std::sync::Condvar) { static WAKE: OnceLock<(std::sync::Mutex<()>, std::sync::Condvar)> = OnceLock::new(); WAKE.get_or_init(|| (std::sync::Mutex::new(()), std::sync::Condvar::new())) }
+fn update_wait(duration: Duration) -> bool {
+    let (lock, wake) = update_wake();
+    let guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+    let _waited = wake.wait_timeout_while(guard, duration, |_| !UPDATE_STOP.load(Ordering::Acquire)).unwrap_or_else(|error| error.into_inner());
+    !UPDATE_STOP.load(Ordering::Acquire)
+}
+fn update_spawn(run: impl FnOnce() + Send + 'static) {
+    let mut threads = update_threads().lock().unwrap_or_else(|error| error.into_inner());
+    if UPDATE_STOP.load(Ordering::Acquire) { return; }
+    for thread in std::mem::take(&mut *threads) { if thread.is_finished() { if thread.join().is_err() { update_log("Native updater worker panicked"); } } else { threads.push(thread); } }
+    match std::thread::Builder::new().name("desktop-native-updater".into()).spawn(run) { Ok(thread) => threads.push(thread), Err(error) => update_log(&format!("Could not start native updater worker: {error}")) }
+}
+pub fn shutdown_native_updater() -> Result<(), String> {
+    UPDATE_STOP.store(true, Ordering::Release);
+    update_wake().1.notify_all();
+    let threads = std::mem::take(&mut *update_threads().lock().unwrap_or_else(|error| error.into_inner()));
+    let mut failed = false;
+    for thread in threads { failed |= thread.join().is_err(); }
+    UPDATE_STARTED.store(false, Ordering::Release);
+    if failed { Err("Native updater worker panicked during shutdown".into()) } else { Ok(()) }
+}
+
 
 pub fn update_is_preview_version(version: &str) -> bool {
     version.contains("-preview.")
@@ -40,7 +67,7 @@ pub fn update_channel_from_version(version: &str) -> &'static str {
 }
 
 pub fn update_check_interval() -> Duration {
-    if update_channel_from_version(env!("CARGO_PKG_VERSION")) == "canary" {
+    if update_channel_from_version(crate::app::identity::native_desktop_version()) == "canary" {
         UPDATE_CANARY_CHECK_INTERVAL
     } else {
         UPDATE_CHECK_INTERVAL
@@ -69,8 +96,12 @@ pub fn update_cdn_base() -> &'static str {
     }
 }
 
+pub fn native_update_feed_path(platform: &str, arch: &str) -> String {
+    format!("desktop/native/{platform}-{arch}/")
+}
+
 pub fn update_feed_url() -> String {
-    format!("{}/desktop/", update_cdn_base())
+    format!("{}/{}", update_cdn_base(), native_update_feed_path(crate::release::pr_preview_runtime::native_preview_platform(), update_arch_token()))
 }
 
 pub fn update_log(message: &str) {
@@ -190,7 +221,7 @@ pub fn update_set_status(tx: &Sender<BackendMsg>, next: UpdateStatus, error_clas
         if changed {
             let mut properties = json!({
                 "state": update_state_name(next.state),
-                "from_version": env!("CARGO_PKG_VERSION"),
+                "from_version": crate::app::identity::native_desktop_version(),
                 "to_version": next.version,
                 "prev_state": update_state_name(previous_state),
             });
@@ -762,6 +793,14 @@ pub fn parse_update_feed(text: &str) -> Option<UpdateFeed> {
     })
 }
 
+pub fn parse_native_update_feed(text: &str) -> Option<UpdateFeed> {
+    if update_yaml_parse(text)?["runtime"].as_str() != Some("gpui") { return None; }
+    let feed = parse_update_feed(text)?;
+    semver::Version::parse(&feed.version).ok()?;
+    update_pick_file(&feed)?;
+    Some(feed)
+}
+
 pub fn update_arch_token() -> &'static str {
     match std::env::consts::ARCH {
         "x86_64" => "x64",
@@ -770,18 +809,16 @@ pub fn update_arch_token() -> &'static str {
     }
 }
 
+pub fn native_update_file_matches_target(url: &str, platform: &str, arch: &str) -> bool {
+    let name = url.split(['?', '#']).next().unwrap_or(url).rsplit('/').next().unwrap_or("");
+    if !name.starts_with("KimiCodeNative-") { return false; }
+    let suffix = format!("-{platform}-{arch}.");
+    let Some((_, extension)) = name.rsplit_once(&suffix) else { return false; };
+    match platform { "win32" => extension == "exe", "darwin" => extension == "dmg", "linux" => matches!(extension, "deb" | "rpm"), _ => false }
+}
+
 pub fn update_file_matches_platform(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    if cfg!(windows) {
-        lower.contains("win") && lower.ends_with(".exe")
-    } else if cfg!(target_os = "macos") {
-        lower.contains("mac") && lower.ends_with(".dmg")
-    } else if cfg!(target_os = "linux") {
-        lower.contains("linux")
-            && (lower.ends_with(".appimage") || lower.ends_with(".deb") || lower.ends_with(".rpm"))
-    } else {
-        true
-    }
+    native_update_file_matches_target(url, crate::release::pr_preview_runtime::native_preview_platform(), update_arch_token())
 }
 
 // electron-updater picks the file for the current platform (packages[arch]
@@ -790,7 +827,7 @@ pub fn update_file_matches_platform(url: &str) -> bool {
 pub fn update_pick_file(feed: &UpdateFeed) -> Option<UpdateFeedFile> {
     let arch = update_arch_token();
     for (package_arch, file) in &feed.packages {
-        if package_arch == arch {
+        if package_arch == arch && update_file_matches_platform(&file.url) {
             return Some(file.clone());
         }
     }
@@ -800,6 +837,11 @@ pub fn update_pick_file(feed: &UpdateFeed) -> Option<UpdateFeedFile> {
         .filter(|f| update_file_matches_platform(&f.url))
         .collect();
     if candidates.len() > 1 {
+        #[cfg(target_os = "linux")]
+        {
+            let extension = if Path::new("/usr/bin/rpm").is_file() && !Path::new("/etc/debian_version").is_file() { ".rpm" } else { ".deb" };
+            if let Some(file) = candidates.iter().find(|file| file.url.ends_with(extension)) { return Some((*file).clone()); }
+        }
         if let Some(file) = candidates.iter().find(|f| f.url.to_ascii_lowercase().contains(arch)) {
             return Some((*file).clone());
         }
@@ -807,23 +849,56 @@ pub fn update_pick_file(feed: &UpdateFeed) -> Option<UpdateFeedFile> {
     if let Some(file) = candidates.into_iter().next() {
         return Some(file.clone());
     }
-    feed.files.first().cloned()
+    None
+}
+
+fn update_network_command(operation: &str, url: &str, argument: &std::ffi::OsStr) -> Result<Command, String> {
+    let mut command = Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
+    command.arg(UPDATE_NETWORK_SWITCH).arg(operation).arg(url).arg(argument).env_remove("KIMI_DESKTOP_NATIVE_SESSION");
+    Ok(command)
 }
 
 pub fn update_fetch_text(url: &str, timeout: Duration) -> Result<String, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let response = client
-        .get(url)
-        .header("User-Agent", "kimi-code-desktop-updater")
-        .send()
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("HTTP {}", response.status().as_u16()));
-    }
-    response.text().map_err(|e| e.to_string())
+    let command = update_network_command("text", url, std::ffi::OsStr::new(&timeout.as_millis().to_string()))?;
+    let output = crate::system::command::capture_cancellable(command, Some(timeout + Duration::from_secs(2)), 4 * 1024 * 1024, &UPDATE_STOP, || ())?;
+    if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_string()); }
+    String::from_utf8(output.stdout).map_err(|error| error.to_string())
+}
+
+pub fn run_native_update_network_entry(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
+    if args.get(1).is_none_or(|argument| argument != UPDATE_NETWORK_SWITCH) { return None; }
+    let result = (|| -> Result<(), String> {
+        if args.len() != 5 { return Err("Invalid native update network arguments".into()); }
+        let operation = args[2].to_str().filter(|operation| ["text", "download"].contains(operation)).ok_or("Invalid native update network operation")?;
+        let target = if operation == "download" {
+            let target = PathBuf::from(&args[4]);
+            if target.parent() != Some(std::env::temp_dir().as_path()) || !target.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("kimi-code-update-") && name.ends_with(".part")) { return Err("Native update download must use its private temporary artifact".into()); }
+            Some(target)
+        } else { None };
+        let url = args[3].to_str().filter(|url| url.len() <= 8192).ok_or("Invalid native update URL")?;
+        if !url.starts_with(&format!("{}/desktop/", update_cdn_base())) { return Err("Native update network helper requires the product CDN".into()); }
+        let timeout = if operation == "text" { Some(Duration::from_millis(args[4].to_str().and_then(|value| value.parse::<u64>().ok()).filter(|value| *value > 0 && *value <= 300_000).ok_or("Invalid native update request timeout")?)) } else { None };
+        let mut builder = reqwest::blocking::Client::builder().connect_timeout(Duration::from_secs(30));
+        if let Some(timeout) = timeout { builder = builder.timeout(timeout); }
+        let mut response = builder.build().map_err(|error| error.to_string())?.get(url).header("User-Agent", "kimi-code-desktop-updater").send().and_then(reqwest::blocking::Response::error_for_status).map_err(|error| error.without_url().to_string())?;
+        match operation {
+            "text" => {
+                let mut bytes = Vec::new(); response.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+                if bytes.len() > 4 * 1024 * 1024 { return Err("Native update text exceeds limit".into()); }
+                std::io::stdout().write_all(&bytes).map_err(|error| error.to_string())
+            }
+            "download" => {
+                let target = target.ok_or("Native update download target is missing")?;
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(target).map_err(|error| error.to_string())?;
+                let limit = 2 * 1024 * 1024 * 1024_u64;
+                let copied = std::io::copy(&mut response.take(limit + 1), &mut file).map_err(|error| error.to_string())?;
+                if copied > limit { return Err("Native update artifact exceeds the package limit".into()); }
+                file.sync_all().map_err(|error| error.to_string())
+            }
+            _ => Err("Unknown native update network operation".into()),
+        }
+    })();
+    Some(match result { Ok(()) => std::process::ExitCode::SUCCESS, Err(error) => { eprintln!("{error}"); std::process::ExitCode::FAILURE } })
 }
 
 pub fn update_percent(done: u64, total: u64) -> u32 {
@@ -915,26 +990,18 @@ pub fn update_download_to_file(
     version: &str,
     release_date: &Option<String>,
 ) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut response = client
-        .get(url)
-        .header("User-Agent", "kimi-code-desktop-updater")
-        .send()
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("HTTP {}", response.status().as_u16()));
-    }
-    let total = response.content_length().or(total_hint);
-    let mut out = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+    let parent = std::env::temp_dir();
+    if dest.parent() != Some(parent.as_path()) { return Err("Native update destination must use the download temporary directory".into()); }
+    let partial = parent.join(format!("{}-{}.part", dest.file_name().and_then(|name| name.to_str()).ok_or("Invalid native update filename")?, uuid_v4_string()));
+    let command = update_network_command("download", url, partial.as_os_str())?;
+    let total = total_hint;
     let version = version.to_string();
     let release_date = release_date.clone();
     let tx_progress = tx.clone();
     let mut last_percent: Option<u32> = None;
-    update_copy_with_progress(&mut response, &mut out, total, |done, total| {
+    let copied = crate::system::command::capture_cancellable(command, None, 64 * 1024, &UPDATE_STOP, || {
         if let Some(total) = total.filter(|t| *t > 0) {
+            let done = std::fs::metadata(&partial).map(|metadata| metadata.len()).unwrap_or(0);
             let percent = update_percent(done, total);
             if last_percent != Some(percent) {
                 last_percent = Some(percent);
@@ -947,8 +1014,18 @@ pub fn update_download_to_file(
                 update_set_status(&tx_progress, status, None);
             }
         }
-    })?;
-    Ok(())
+    });
+    let result = copied.and_then(|output| {
+        if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_string()); }
+        if total.is_some_and(|size| std::fs::metadata(&partial).map(|metadata| metadata.len()).ok() != Some(size)) { return Err("Native update download size differs from its feed".into()); }
+        if let Ok(metadata) = std::fs::symlink_metadata(dest) {
+            if !metadata.is_file() || metadata.file_type().is_symlink() { return Err("Native update destination must be an ordinary artifact".into()); }
+            std::fs::remove_file(dest).map_err(|error| error.to_string())?;
+        }
+        std::fs::rename(&partial, dest).map_err(|error| error.to_string())
+    });
+    if result.is_err() { if let Err(error) = std::fs::remove_file(&partial) { if error.kind() != std::io::ErrorKind::NotFound { update_log(&format!("Native partial download cleanup failed: {error}")); } } }
+    result
 }
 
 // updater.ts:481-496 fetchReleaseNotes: parallel zh/en changelog.md fetches
@@ -983,7 +1060,7 @@ pub fn update_request_notes(tx: &Sender<BackendMsg>, version: &str) {
     }
     let tx = tx.clone();
     let version = version.to_string();
-    std::thread::spawn(move || {
+    update_spawn(move || {
         let (zh, en) = update_fetch_release_notes(&version);
         if zh.is_none() && en.is_none() {
             let mut shared = update_lock();
@@ -1091,7 +1168,7 @@ pub fn update_download_worker(tx: Sender<BackendMsg>) {
 }
 
 pub fn update_do_check(tx: &Sender<BackendMsg>, manual: bool) {
-    let channel = update_channel_from_version(env!("CARGO_PKG_VERSION"));
+    let channel = update_channel_from_version(crate::app::identity::native_desktop_version());
     let url = format!("{}{channel}.yml", update_feed_url());
     let timeout = if manual {
         UPDATE_MANUAL_CHECK_TIMEOUT
@@ -1114,7 +1191,7 @@ pub fn update_do_check(tx: &Sender<BackendMsg>, manual: bool) {
             return;
         }
     };
-    let Some(feed) = parse_update_feed(&text) else {
+    let Some(feed) = parse_native_update_feed(&text) else {
         if manual {
             update_send_outcome(tx, "error", None, Some("malformed update feed".to_string()));
         } else {
@@ -1122,7 +1199,7 @@ pub fn update_do_check(tx: &Sender<BackendMsg>, manual: bool) {
         }
         return;
     };
-    if !update_is_newer(env!("CARGO_PKG_VERSION"), &feed.version) {
+    if !update_is_newer(crate::app::identity::native_desktop_version(), &feed.version) {
         {
             let mut shared = update_lock();
             shared.auto_download_in_flight = false;
@@ -1188,14 +1265,26 @@ pub fn update_do_check(tx: &Sender<BackendMsg>, manual: bool) {
     }
 }
 
-// the Rust installer launch happens UI-side (see update_launch_installer).
+// Native confirmation hands installation to the original supervisor after frontend shutdown.
+
+pub fn schedule_native_update_install() -> Result<(), String> {
+    if !update_supported() { return Err("Native updates require an installed original host".into()); }
+    let request = {
+        let shared = update_lock();
+        if shared.current.state != UpdateState::Downloaded { return Err("Native update is not downloaded".into()); }
+        let feed = shared.feed.as_ref().ok_or("Native update feed is missing")?;
+        let file = update_pick_file(feed).ok_or("Native update artifact is missing")?;
+        let path = shared.downloaded_path.as_ref().ok_or("Downloaded native update is missing")?;
+        super::native_update_installer::NativeUpdateInstall::from_arguments(&[path.to_string_lossy().into_owned(), feed.version.clone(), update_expected_sha512(feed, &file)], crate::app::identity::native_desktop_version())?
+    };
+    super::pr_preview_launcher::request_install_update(&request)?;
+    update_lock().install_pending = true;
+    Ok(())
+}
 
 pub fn update_launch_installer(path: &Path) -> bool {
-    if cfg!(windows) {
-        Command::new(path).arg("/S").spawn().is_ok()
-    } else {
-        false
-    }
+    let expected = update_lock().downloaded_path.clone();
+    expected.as_deref() == Some(path) && schedule_native_update_install().is_ok()
 }
 
 
@@ -1204,8 +1293,13 @@ pub fn update_launch_installer(path: &Path) -> bool {
 // rss via GetProcessMemoryInfo, CPU times via GetProcessTimes,
 // physmem via GlobalMemoryStatusEx.
 
+fn update_supported_for_host(version: &str, packaged: bool, active_preview: bool) -> bool {
+    packaged && !update_is_preview_version(version) && !active_preview
+}
+
 pub fn update_supported() -> bool {
-    !update_is_preview_version(env!("CARGO_PKG_VERSION"))
+    let (version, packaged) = crate::release::pr_preview_launcher::host_identity();
+    update_supported_for_host(&version, packaged, crate::release::pr_preview_runtime::get_pr_preview_runtime_context().is_some())
 }
 
 
@@ -1371,6 +1465,7 @@ pub struct UpdateFeed {
 // flight (including the automatic one) is not started twice.
 
 pub fn update_start_download(tx: Sender<BackendMsg>) {
+    if !update_supported() { return; }
     {
         let shared = update_lock();
         if shared.downloading {
@@ -1380,7 +1475,7 @@ pub fn update_start_download(tx: Sender<BackendMsg>) {
             return;
         }
     }
-    std::thread::spawn(move || update_download_worker(tx));
+    update_spawn(move || update_download_worker(tx));
 }
 
 // updater.ts:324-355 runCheckSerialized + checkNow: one check at a time; a
@@ -1417,25 +1512,21 @@ pub fn update_check_worker(tx: Sender<BackendMsg>, manual: bool) {
 
 // updater.ts:441-465 install(): confirm restart upstream, then
 // markQuitting + restoreRuntimeEnvironmentForRelaunch + quitAndInstall();
-// the Rust installer launch happens UI-side (see update_launch_installer).
+// Native confirmation hands installation to the original supervisor after frontend shutdown.
 
 // updater.ts:372-375 initial 10s delay, then the channel interval (4h
-// stable, 30min canary). The TS stop() has no caller-visible effect here:
-// the loop lives for the process lifetime like the launch heartbeat.
+// stable, 30min canary). Shutdown wakes the managed timer and joins its workers.
 
 pub fn start_update_checks(tx: Sender<BackendMsg>) {
     if !update_supported() {
         return;
     }
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    if STARTED.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(UPDATE_INITIAL_DELAY_MS));
+    if UPDATE_STARTED.swap(true, Ordering::SeqCst) { return; }
+    update_spawn(move || {
+        if !update_wait(Duration::from_millis(UPDATE_INITIAL_DELAY_MS)) { return; }
         loop {
             update_check_worker(tx.clone(), false);
-            std::thread::sleep(update_check_interval());
+            if !update_wait(update_check_interval()) { break; }
         }
     });
 }
@@ -1569,11 +1660,39 @@ mod update_tests {
         let text = "version: 2.0.0\npackages:\n  x64:\n    url: app-x64.exe\n    sha512: p1\n  arm64:\n    url: app-arm64.exe\n    sha512: p2\nrollout: [{ percent: 50, delaySeconds: 0 }, { percent: 50, delaySeconds: 3600}]\n";
         let feed = parse_update_feed(text).expect("feed parses");
         assert_eq!(feed.packages.len(), 2);
-        let picked = update_pick_file(&feed).expect("picks a package");
-        assert!(picked.url.contains(update_arch_token()) || picked.url.contains("x64") || picked.url.contains("arm64"));
+        assert!(update_pick_file(&feed).is_none());
         let batches = update_parse_rollout(feed.rollout.as_ref().unwrap()).expect("rollout parses");
         assert_eq!(batches.len(), 2);
         assert_eq!(batches[1].delay_seconds, 3600);
+    }
+
+    #[core::prelude::v1::test]
+    fn native_updates_require_packaged_original_stable_or_canary_hosts() {
+        for version in ["1.8.1", "1.8.2-canary.1"] {
+            assert!(update_supported_for_host(version, true, false));
+            assert!(!update_supported_for_host(version, false, false));
+            assert!(!update_supported_for_host(version, true, true));
+        }
+        assert!(!update_supported_for_host("1.8.2-preview.1", true, false));
+    }
+
+    #[core::prelude::v1::test]
+    fn native_update_namespace_and_artifacts_are_runtime_and_arch_specific() {
+        assert_eq!(native_update_feed_path("darwin", "arm64"), "desktop/native/darwin-arm64/");
+        for (platform, arch, extension) in [("win32", "x64", "exe"), ("darwin", "arm64", "dmg"), ("darwin", "x64", "dmg"), ("linux", "x64", "deb"), ("linux", "x64", "rpm")] {
+            let name = format!("KimiCodeNative-1.8.1-{platform}-{arch}.{extension}");
+            assert!(native_update_file_matches_target(&name, platform, arch));
+            assert!(!native_update_file_matches_target(&name, platform, if arch == "x64" { "arm64" } else { "x64" }));
+        }
+        assert!(!native_update_file_matches_target("KimiCode-1.8.1-win32-x64.exe", "win32", "x64"));
+        assert!(!native_update_file_matches_target("KimiCodeNative-1.8.1-darwin-arm64.zip", "darwin", "arm64"));
+        let target = format!("{}-{}", crate::release::pr_preview_runtime::native_preview_platform(), update_arch_token());
+        let extension = if cfg!(windows) { "exe" } else if cfg!(target_os = "macos") { "dmg" } else { "deb" };
+        let source = format!("runtime: gpui\nversion: 1.8.1\nfiles:\n  - url: KimiCodeNative-1.8.1-{target}.{extension}\n    sha512: test\n    size: 64\n");
+        let feed = parse_native_update_feed(&source).unwrap();
+        assert!(update_pick_file(&feed).is_some());
+        assert!(parse_native_update_feed(&source.replace("runtime: gpui\n", "")).is_none());
+        assert!(parse_native_update_feed(&source.replace("runtime: gpui", "runtime: electron")).is_none());
     }
 
     #[core::prelude::v1::test]
@@ -1620,4 +1739,64 @@ mod update_tests {
         assert!(percents.len() >= 2);
         assert_eq!(*percents.last().unwrap(), 100);
     }
+}
+
+pub fn release_notes_base() -> String {
+    format!("{}/desktop/", update_cdn_base())
+}
+
+pub fn fetch_release_notes(version: &str) -> (Option<String>, Option<String>) {
+    update_fetch_release_notes(version)
+}
+
+pub fn is_missing_stable_channel_pointer(channel: &str, error_code: Option<&str>) -> bool {
+    channel == "stable" && error_code == Some("ERR_UPDATER_CHANNEL_FILE_NOT_FOUND")
+}
+
+pub fn run_before_restart<F: FnOnce() -> Result<(), String>>(before_restart: Option<F>) -> Result<(), String> {
+    match before_restart {
+        Some(f) => f(),
+        None => Ok(()),
+    }
+}
+
+pub fn run_check_serialized<F: FnOnce() -> Result<(), String>>(run: F) -> Result<(), String> {
+    run()
+}
+
+pub fn get_update_status() -> UpdateStatus {
+    let guard = update_lock();
+    guard.current.clone()
+}
+
+pub fn get_update_auto_download() -> bool {
+    update_auto_download_enabled()
+}
+
+pub fn set_update_auto_download(enabled: bool) {
+    update_write_ui_state_key("updateAutoDownload", Value::Bool(enabled));
+}
+
+pub fn request_update_check(tx: &Sender<BackendMsg>, manual: bool) {
+    update_check_worker(tx.clone(), manual);
+}
+
+pub fn request_update_download(tx: &Sender<BackendMsg>) {
+    update_start_download(tx.clone());
+}
+
+pub fn request_update_install(path: &Path) -> bool {
+    update_launch_installer(path)
+}
+
+pub fn init_auto_updater(tx: &Sender<BackendMsg>) {
+    start_update_checks(tx.clone());
+}
+
+pub fn start_auto_updater(tx: &Sender<BackendMsg>, is_packaged: bool) -> bool {
+    if !is_packaged {
+        return false;
+    }
+    start_update_checks(tx.clone());
+    true
 }

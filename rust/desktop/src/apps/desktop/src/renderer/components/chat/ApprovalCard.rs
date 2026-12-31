@@ -16,10 +16,11 @@ impl Desktop {
             if info.kind == "question" {
                 Some(self.question_card_element(&info, window, cx))
             } else {
-            let tx_session = self.cmd_tx.clone();
-            let tx_approve = self.cmd_tx.clone();
-            let tx_reject = self.cmd_tx.clone();
-            let tx_feedback = self.cmd_tx.clone();
+            let interaction_tx = self.cmd_tx.session(self.selected.as_deref().unwrap_or(""));
+            let tx_session = interaction_tx.clone();
+            let tx_approve = interaction_tx.clone();
+            let tx_reject = interaction_tx.clone();
+            let tx_feedback = interaction_tx.clone();
             let iid = info.iid.clone();
             let iid_s = iid.clone();
             let iid_a = iid.clone();
@@ -416,7 +417,7 @@ impl Desktop {
                                 .max_h(px(160.))
                                 .overflow_y_scroll()
                                 .bg(th.bg)
-                                .border(px(0.5))
+                                .border(px(1.))
                                 .border_color(th.line)
                                 .rounded(px(8.))
                                 .p(px(6.))
@@ -503,7 +504,7 @@ impl Desktop {
                                 );
                             }
                             let mut container = div()
-                                .id("approval-code")
+                                .id("approval-code-diff")
                                 .w_full()
                                 .overflow_y_scroll()
                                 .bg(th.surface)
@@ -522,7 +523,7 @@ impl Desktop {
                                 content.clone()
                             };
                             let mut container = div()
-                                .id("approval-code")
+                                .id("approval-code-file")
                                 .w_full()
                                 .overflow_y_scroll()
                                 .bg(th.surface)
@@ -751,7 +752,7 @@ impl Desktop {
                                 .gap(px(2.))
                                 .mt(px(12.))
                                 .pt(px(12.))
-                                .border_t(px(0.5))
+                                .border_t(px(1.))
                                 .border_color(th.line);
                             for (oi, (opt_label, opt_desc)) in plan_options.iter().enumerate() {
                                 let opt_label_c = opt_label.clone();
@@ -797,17 +798,19 @@ impl Desktop {
                                     .hover(|d| d.bg(th.hover))
                                     .child(
                                         div()
-                                            .w(px(18.))
-                                            .h(px(18.))
+                                            .w(px(20.))
+                                            .h(px(20.))
                                             .flex_none()
-                                            .rounded(px(4.))
-                                            .bg(th.surface)
+                                            .rounded(px(5.))
+                                            .bg(th.bg)
+                                            .border(px(1.))
+                                            .border_color(th.line)
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(12.))
+                                            .text_size(px(11.))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(th.text)
+                                            .text_color(th.muted)
                                             .child(format!("{}", oi + 1)),
                                     )
                                     .child(text_col);
@@ -924,7 +927,7 @@ impl Desktop {
                                     .max_h(px(240.))
                                     .overflow_y_scroll()
                                     .bg(th.surface)
-                                    .border(px(0.5))
+                                    .border(px(1.))
                                     .border_color(th.line)
                                     .rounded(px(8.))
                                     .p(px(8.))
@@ -971,8 +974,8 @@ impl Desktop {
                     .h(px(36.))
                     .px(px(16.))
                     .rounded(px(8.))
-                    .bg(th.raised)
-                    .border(px(0.5))
+                    .bg(th.bg)
+                    .border(px(1.))
                     .border_color(th.line_strong)
                     .shadow_sm()
                     .flex()
@@ -1238,7 +1241,7 @@ impl Desktop {
                 .child(
                     div()
                         .rounded(px(8.))
-                        .border(px(0.5))
+                        .border(px(1.))
                         .border_color(th.line_strong)
                         .px(px(8.))
                         .py(px(6.))
@@ -1374,9 +1377,9 @@ impl Desktop {
                         div()
                             .w_full()
                             .max_h(px((f32::from(window.viewport_size().height) - 72.).max(120.)))
-                            .rounded(px(20.))
-                            .bg(th.raised)
-                            .border(px(0.5))
+                            .rounded(px(16.))
+                            .bg(th.bg)
+                            .border(px(1.))
                             .border_color(th.line)
                             .shadow(vec![BoxShadow {
                                 color: hsla(0.0, 0.0, 0.0, 0.07),
@@ -1457,7 +1460,7 @@ impl Desktop {
                                                 .flex_none()
                                                 .rounded_full()
                                                 .bg(th.subtle)
-                                                .border(px(0.5))
+                                                .border(px(1.))
                                                 .border_color(th.line)
                                                 .flex()
                                                 .items_center()
@@ -1543,5 +1546,367 @@ impl Desktop {
         };
 
         approval_card
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ApprovalDecisionPayload {
+    pub decision: String,
+    pub scope: Option<String>,
+    pub feedback: Option<String>,
+    pub selected_label: Option<String>,
+}
+
+pub trait ApprovalCardHost {
+    fn busy(&self) -> bool;
+    fn request_id(&self) -> Option<String>;
+    fn is_plan_review(&self) -> bool;
+    fn plan_option_labels(&self) -> Vec<String>;
+    fn emit_decide(&mut self, payload: &ApprovalDecisionPayload);
+    fn track_decision(&mut self, action: &str, via: &str, request_id: Option<&str>);
+    fn focus_feedback(&mut self);
+}
+
+#[derive(Default)]
+pub struct DesktopApprovalCardHost {
+    pub busy: bool,
+    pub request_id: Option<String>,
+    pub is_plan_review: bool,
+    pub plan_option_labels: Vec<String>,
+    pub decisions: Vec<ApprovalDecisionPayload>,
+    pub feedback_focused: bool,
+}
+
+impl ApprovalCardHost for DesktopApprovalCardHost {
+    fn busy(&self) -> bool { self.busy }
+    fn request_id(&self) -> Option<String> { self.request_id.clone() }
+    fn is_plan_review(&self) -> bool { self.is_plan_review }
+    fn plan_option_labels(&self) -> Vec<String> { self.plan_option_labels.clone() }
+    fn emit_decide(&mut self, payload: &ApprovalDecisionPayload) {
+        self.decisions.push(payload.clone());
+    }
+    fn track_decision(&mut self, action: &str, via: &str, request_id: Option<&str>) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(
+            "approval_decision",
+            serde_json::json!({ "action": action, "via": via, "request_id": request_id }),
+        );
+    }
+    fn focus_feedback(&mut self) { self.feedback_focused = true; }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ApprovalCardController {
+    pub minimized: bool,
+    pub pane_mounted: bool,
+    pub expanded: bool,
+    pub plan_scrolled: bool,
+    pub card_scrolled: bool,
+    pub feedback_open: bool,
+    pub feedback_text: String,
+    pub feedback_height: f64,
+    pub feedback_overflow_auto: bool,
+    pub pending_action: Option<String>,
+    pub feedback_focus_timer_active: bool,
+}
+
+impl ApprovalCardController {
+    pub fn is_todo_done(status: &str) -> bool {
+        matches!(status, "done" | "completed")
+    }
+
+    pub fn todo_glyph_status(status: &str) -> &'static str {
+        if Self::is_todo_done(status) {
+            "done"
+        } else if status == "in_progress" {
+            "run"
+        } else {
+            "pending"
+        }
+    }
+
+    pub fn settle_pane(&mut self, open: bool) {
+        self.pane_mounted = open;
+    }
+
+    pub fn run_pane(&mut self, open: bool) {
+        self.settle_pane(open);
+    }
+
+    pub fn update_scroll_seams(&mut self, plan_scroll_top: f64, card_scroll_top: f64) {
+        self.plan_scrolled = plan_scroll_top > 0.0;
+        self.card_scrolled = card_scroll_top > 0.0;
+    }
+
+    pub fn on_plan_scroll(&mut self, plan_scroll_top: f64, card_scroll_top: f64) {
+        self.update_scroll_seams(plan_scroll_top, card_scroll_top);
+    }
+
+    pub fn expand_from_bar(&mut self) {
+        if self.minimized {
+            self.minimized = false;
+            self.pane_mounted = true;
+        }
+    }
+
+    pub fn safe_kind(kind: &str) -> &str {
+        match kind {
+            "shell" | "diff" | "file" | "fileop" | "url" | "search" | "invocation" | "goal"
+            | "todo" | "plan_review" | "browser" | "generic" => kind,
+            _ => "generic",
+        }
+    }
+
+    pub fn shell_title(action: &str, target: Option<&str>, privileged: bool, command_count: usize) -> String {
+        let base = match target.filter(|t| !t.is_empty()) {
+            Some(t) => format!("{action}: {t}"),
+            None => action.to_string(),
+        };
+        let priv_label = if privileged && action != "privilege_escalate" {
+            format!("sudo {base}")
+        } else {
+            base
+        };
+        if command_count > 1 {
+            format!("{priv_label} ({command_count})")
+        } else {
+            priv_label
+        }
+    }
+
+    pub fn shell_reason_text(kind: &str, detail: Option<&str>) -> Option<String> {
+        match (kind, detail.filter(|d| !d.is_empty())) {
+            ("dangerous_command", Some(d)) => Some(format!("dangerous: {d}")),
+            ("dangerous_command", None) => Some("dangerous".to_string()),
+            ("unanalyzable_command", _) => Some("unanalyzable".to_string()),
+            ("sensitive_file", Some(d)) => Some(format!("sensitive: {d}")),
+            ("git_control_path", Some(d)) => Some(format!("git control: {d}")),
+            ("guardian", Some(d)) => Some(format!("guardian: {d}")),
+            ("user_rule", _) => Some("user rule".to_string()),
+            _ => None,
+        }
+    }
+
+    pub fn title(kind: &str, shell_action: Option<&str>, target: Option<&str>) -> String {
+        if kind == "shell" {
+            if let Some(action) = shell_action {
+                return Self::shell_title(action, target, false, 1);
+            }
+        }
+        format!("approval.title.{}", Self::safe_kind(kind))
+    }
+
+    pub fn fit_feedback(&mut self, scroll_height: f64, viewport_height: f64) {
+        let max_h = viewport_height * 0.4;
+        self.feedback_height = scroll_height.min(max_h);
+        self.feedback_overflow_auto = scroll_height > max_h;
+    }
+
+    pub fn clear_feedback_focus_timer(&mut self) {
+        self.feedback_focus_timer_active = false;
+    }
+
+    pub fn open_feedback(&mut self, host: &mut dyn ApprovalCardHost) {
+        if host.busy() {
+            return;
+        }
+        self.feedback_open = true;
+        self.clear_feedback_focus_timer();
+        host.focus_feedback();
+    }
+
+    pub fn act(
+        &mut self,
+        host: &mut dyn ApprovalCardHost,
+        action: &str,
+        payload: ApprovalDecisionPayload,
+        via: &str,
+    ) {
+        if host.busy() {
+            return;
+        }
+        self.pending_action = Some(action.to_string());
+        let rid = host.request_id();
+        host.track_decision(action, via, rid.as_deref());
+        host.emit_decide(&payload);
+    }
+
+    pub fn submit_feedback(&mut self, host: &mut dyn ApprovalCardHost) {
+        if host.busy() {
+            return;
+        }
+        let fb = self.feedback_text.trim();
+        let feedback = (!fb.is_empty()).then(|| fb.to_string());
+        let payload = if host.is_plan_review() {
+            ApprovalDecisionPayload {
+                decision: "rejected".to_string(),
+                scope: None,
+                feedback,
+                selected_label: Some("Revise".to_string()),
+            }
+        } else {
+            ApprovalDecisionPayload {
+                decision: "rejected".to_string(),
+                scope: None,
+                feedback,
+                selected_label: None,
+            }
+        };
+        self.act(host, "feedback", payload, "button");
+    }
+
+    pub fn cancel_feedback(&mut self, host: &dyn ApprovalCardHost) {
+        if host.busy() {
+            return;
+        }
+        self.clear_feedback_focus_timer();
+        self.feedback_open = false;
+        self.feedback_text.clear();
+    }
+
+    pub fn on_feedback_keydown(&mut self, host: &mut dyn ApprovalCardHost, key: &str, shift: bool) -> bool {
+        if key == "Enter" && !shift {
+            self.submit_feedback(host);
+            true
+        } else if key == "Escape" {
+            self.cancel_feedback(host);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn approve(&mut self, host: &mut dyn ApprovalCardHost, via: &str) {
+        self.act(
+            host,
+            "approve",
+            ApprovalDecisionPayload {
+                decision: "approved".to_string(),
+                ..ApprovalDecisionPayload::default()
+            },
+            via,
+        );
+    }
+
+    pub fn approve_session(&mut self, host: &mut dyn ApprovalCardHost, via: &str) {
+        self.act(
+            host,
+            "approveSession",
+            ApprovalDecisionPayload {
+                decision: "approved".to_string(),
+                scope: Some("session".to_string()),
+                ..ApprovalDecisionPayload::default()
+            },
+            via,
+        );
+    }
+
+    pub fn reject(&mut self, host: &mut dyn ApprovalCardHost, via: &str) {
+        self.act(
+            host,
+            "reject",
+            ApprovalDecisionPayload {
+                decision: "rejected".to_string(),
+                ..ApprovalDecisionPayload::default()
+            },
+            via,
+        );
+    }
+
+    pub fn approve_plan(&mut self, host: &mut dyn ApprovalCardHost, via: &str) {
+        self.act(
+            host,
+            "approvePlan",
+            ApprovalDecisionPayload {
+                decision: "approved".to_string(),
+                ..ApprovalDecisionPayload::default()
+            },
+            via,
+        );
+    }
+
+    pub fn approve_option(&mut self, host: &mut dyn ApprovalCardHost, label: &str, via: &str) {
+        self.act(
+            host,
+            &format!("option:{label}"),
+            ApprovalDecisionPayload {
+                decision: "approved".to_string(),
+                selected_label: Some(label.to_string()),
+                ..ApprovalDecisionPayload::default()
+            },
+            via,
+        );
+    }
+
+    pub fn revise_plan(&mut self, host: &mut dyn ApprovalCardHost) {
+        if host.busy() {
+            return;
+        }
+        self.open_feedback(host);
+    }
+
+    pub fn reject_and_exit_plan(&mut self, host: &mut dyn ApprovalCardHost, via: &str) {
+        self.act(
+            host,
+            "rejectAndExit",
+            ApprovalDecisionPayload {
+                decision: "rejected".to_string(),
+                selected_label: Some("Reject and Exit".to_string()),
+                ..ApprovalDecisionPayload::default()
+            },
+            via,
+        );
+    }
+
+    pub fn handle_keydown(
+        &mut self,
+        host: &mut dyn ApprovalCardHost,
+        key: &str,
+        mod_enter: bool,
+        plain: bool,
+        is_interactive_focus: bool,
+    ) -> bool {
+        if self.feedback_open {
+            if key == "Escape" && plain {
+                self.cancel_feedback(host);
+                return true;
+            }
+            return false;
+        }
+        if host.busy() || self.minimized {
+            return false;
+        }
+        let enter = key == "Enter" && plain && !is_interactive_focus;
+        let escape = key == "Escape" && plain;
+        if host.is_plan_review() {
+            if escape {
+                self.reject_and_exit_plan(host, "shortcut-key");
+                return true;
+            }
+            let opts = host.plan_option_labels();
+            if opts.is_empty() {
+                if enter { self.approve_plan(host, "shortcut-key"); return true; }
+                if plain && key == "1" { self.approve_plan(host, "number-key"); return true; }
+                if plain && key == "2" { self.revise_plan(host); return true; }
+                if plain && key == "3" { self.reject_and_exit_plan(host, "number-key"); return true; }
+                return false;
+            }
+            if plain && key.len() == 1 {
+                if let Ok(idx) = key.parse::<usize>() {
+                    if let Some(label) = idx.checked_sub(1).and_then(|i| opts.get(i)) {
+                        self.approve_option(host, label, "number-key");
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        if mod_enter { self.approve_session(host, "shortcut-key"); return true; }
+        if enter { self.approve(host, "shortcut-key"); return true; }
+        if escape { self.reject(host, "shortcut-key"); return true; }
+        if plain && key == "1" { self.approve(host, "number-key"); return true; }
+        if plain && key == "2" { self.approve_session(host, "number-key"); return true; }
+        if plain && key == "3" { self.reject(host, "number-key"); return true; }
+        if plain && key == "4" { self.open_feedback(host); return true; }
+        false
     }
 }

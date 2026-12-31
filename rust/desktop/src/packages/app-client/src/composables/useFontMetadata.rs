@@ -29,6 +29,19 @@ pub trait FontMetadataHost {
     }
 }
 
+#[derive(Default)]
+pub struct DesktopFontMetadataHost;
+
+impl FontMetadataHost for DesktopFontMetadataHost {
+    fn get_local_font_face(&mut self, family: &str) -> Option<LocalFontFace> {
+        match crate::packages::app_core::src::composables::native_fonts::font_bytes(family) {
+            Ok((name, bytes)) => Some(LocalFontFace::new(&name, Some(bytes.as_ref().clone()))),
+            Err(error) if crate::packages::app_core::src::composables::useLocalFonts::get_local_font_face(family).is_some() => Some(LocalFontFace::failing(family, &error)),
+            Err(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontMetadataStatus { Loading, Ready, Unavailable }
 

@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/workspace.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "noWorkspace": "No project",
   "removeWorkspaceConfirm": "Remove \"{name}\" from the sidebar?\nThe folder and its files are not deleted, and its sessions are kept — add the folder back at any time to bring them back.",
   "removeWorkspaceConfirmDir": "Remove \"{name}\" from the sidebar?\nThe folder and its files are not deleted. Its sessions stay on disk and remain visible in the TUI/CLI — adding the folder back will not restore them in this app.",
@@ -143,7 +143,7 @@ pub fn locale_tree() -> Value {
     "readFailedTitle": "Failed to verify project trust. Please try again",
     "writeFailedTitle": "Failed to trust this project. Please try again"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

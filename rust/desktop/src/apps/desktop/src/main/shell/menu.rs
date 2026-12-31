@@ -1245,6 +1245,45 @@ pub trait WindowsMenuHost {
     fn defer_open(&mut self, deferred: DeferredPopup, resolve: PopupResolve);
 }
 
+#[derive(Default)]
+pub struct DesktopWindowsMenuHost {
+    pub platform: Option<Platform>,
+    pub linux_native_title_bar: bool,
+    pub main_window_open: bool,
+    pub zoom: f64,
+    pub closed_menus: usize,
+}
+
+impl WindowsMenuHost for DesktopWindowsMenuHost {
+    fn platform(&self) -> Platform {
+        self.platform.unwrap_or(if cfg!(target_os = "macos") {
+            Platform::Darwin
+        } else if cfg!(target_os = "windows") {
+            Platform::Win32
+        } else {
+            Platform::Linux
+        })
+    }
+    fn is_linux_native_title_bar(&self) -> bool {
+        self.linux_native_title_bar
+    }
+    fn main_window_present(&mut self) -> bool {
+        self.main_window_open
+    }
+    fn zoom_factor(&mut self) -> f64 {
+        if self.zoom > 0.0 { self.zoom } else { 1.0 }
+    }
+    fn close_popup(&mut self, _menu: &[MenuItem]) {
+        self.closed_menus += 1;
+    }
+    fn popup_submenu(&mut self, _menu: Vec<MenuItem>, _point: MenuPoint, callback: Box<dyn FnOnce()>) {
+        callback();
+    }
+    fn defer_open(&mut self, _deferred: DeferredPopup, resolve: PopupResolve) {
+        resolve(PopupResult { opened: false });
+    }
+}
+
 /// `popupWindowsMenu(id, x, y)`: the platform guard, the window/menu/zoom
 /// reads in TS order, then the state machine. The promise resolves through
 /// `resolve`.
@@ -1316,6 +1355,18 @@ pub enum EditingRoute {
     Focused,
     /// `sendToRenderer(IPC.menuAction, command)`.
     Renderer,
+}
+
+pub fn dispatch_editing_command(focused_present_and_live: bool, focused_is_main: bool) -> EditingRoute {
+    editing_command_route(focused_present_and_live, focused_is_main)
+}
+
+pub fn run_menu_update_check(result: &UpdateCheckResult, strings: &MenuStrings) -> UpdateCheckMenuStep {
+    update_check_menu_step(result, strings)
+}
+
+pub fn run_trace_toggle(result: &TraceToggleResult, strings: &MenuStrings) -> Option<MessageBoxOptions> {
+    trace_toggle_menu_step(result, strings)
 }
 
 /// `dispatchEditingCommand` routing: a focused, live contents that is not the
@@ -1515,6 +1566,44 @@ pub trait MenuBuildHost {
     fn install_application_menu(&mut self, template: Vec<MenuItem>);
     /// `getMainWindow()?.setMenuBarVisibility(false)`.
     fn hide_menu_bar(&mut self) {}
+}
+
+#[derive(Default)]
+pub struct DesktopMenuBuildHost {
+    pub linux_native_title_bar: bool,
+    pub tracing_enabled: bool,
+    pub installed_template: Vec<MenuItem>,
+    pub menu_bar_hidden: bool,
+}
+
+impl MenuBuildHost for DesktopMenuBuildHost {
+    fn platform(&self) -> Platform {
+        if cfg!(target_os = "macos") {
+            Platform::Darwin
+        } else if cfg!(target_os = "windows") {
+            Platform::Win32
+        } else {
+            Platform::Linux
+        }
+    }
+    fn is_linux_native_title_bar(&self) -> bool {
+        self.linux_native_title_bar
+    }
+    fn app_locale(&mut self) -> Option<String> {
+        Some(crate::apps::desktop::src::main::app::ui_state::initial_locale().as_str().to_string())
+    }
+    fn is_packaged(&mut self) -> bool {
+        !cfg!(debug_assertions)
+    }
+    fn tracing(&mut self) -> bool {
+        self.tracing_enabled
+    }
+    fn install_application_menu(&mut self, template: Vec<MenuItem>) {
+        self.installed_template = template;
+    }
+    fn hide_menu_bar(&mut self) {
+        self.menu_bar_hidden = true;
+    }
 }
 
 /// `buildMenu`: choose the template from the module state and the host,
@@ -1879,8 +1968,9 @@ mod tests {
     #[core::prelude::v1::test]
     fn recording_suspension_keeps_ids_in_the_windows_template() {
         let template = windows_menu_template(Locale::En, &BTreeMap::new(), MenuSuspension::Recording, false, false);
+        let edit_walk = walk(&template[1].submenu.clone().unwrap_or_default());
         for item in walk(&template) {
-            if item.id.as_deref() == Some("edit-menu") || item.is_separator() {
+            if item == template[1] || edit_walk.contains(&item) || item.is_separator() {
                 continue;
             }
             assert_eq!(item.role, None);
@@ -2193,6 +2283,7 @@ mod tests {
         }
         fn close_popup(&mut self, menu: &[MenuItem]) {
             self.closed.push(menu.to_vec());
+            self.callbacks.clear();
         }
         fn popup_submenu(&mut self, menu: Vec<MenuItem>, point: MenuPoint, callback: Box<dyn FnOnce()>) {
             self.popups.push((menu, point));
@@ -2239,6 +2330,7 @@ mod tests {
         assert_eq!(host.popups[0].1, MenuPoint { x: 12.0, y: 40.0 });
         assert!(seen.borrow().is_empty());
         (host.callbacks.remove(0))();
+        host.popups.clear();
         assert_eq!(*seen.borrow(), vec![PopupResult { opened: true }]);
         assert_eq!(lock_menu_state().active_windows_menu_id, None);
 

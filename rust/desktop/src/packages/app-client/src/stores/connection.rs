@@ -224,9 +224,19 @@ mod tests {
 use crate::packages::app_core::src::api::types::TaskCommandResult;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventConnectionHealth {
+    pub open: bool,
+    pub stale: bool,
+}
+
 pub trait EventConnection: Send + Sync {
     fn stop_task(&self, session_id: &str, agent_id: &str, task_id: &str) -> TaskCommandResult;
     fn background_task(&self, session_id: &str, agent_id: &str, task_id: &str) -> TaskCommandResult;
+    fn health(&self) -> Option<EventConnectionHealth> {
+        None
+    }
+    fn reconnect(&self) {}
 }
 
 fn event_conn_slot() -> &'static Mutex<Option<Arc<dyn EventConnection>>> {
@@ -240,4 +250,18 @@ pub fn set_event_conn(connection: Option<Arc<dyn EventConnection>>) {
 
 pub fn get_event_conn() -> Option<Arc<dyn EventConnection>> {
     event_conn_slot().lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+
+pub fn connection_store() -> ConnectionStore {
+    ConnectionStore::new()
+}
+
+pub fn connectionStore() -> ConnectionStore {
+    connection_store()
+}
+
+pub fn shared_connection_store() -> Arc<Mutex<ConnectionStore>> {
+    static STORE: OnceLock<Arc<Mutex<ConnectionStore>>> = OnceLock::new();
+    STORE.get_or_init(|| Arc::new(Mutex::new(ConnectionStore::new()))).clone()
 }

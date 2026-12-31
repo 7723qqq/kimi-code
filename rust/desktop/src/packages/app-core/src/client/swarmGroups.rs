@@ -241,6 +241,14 @@ pub fn swarm_members_by_tool_call(tasks: &[AppTask]) -> HashMap<String, Vec<Swar
     buckets
 }
 
+fn empty_counts() -> HashMap<AppSubagentPhase, usize> {
+    let mut counts = HashMap::new();
+    for phase in AppSubagentPhase::ALL {
+        counts.insert(phase, 0);
+    }
+    counts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

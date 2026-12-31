@@ -304,6 +304,45 @@ pub fn deep_link_action(url: &str, version: &str, is_packaged: bool, e2e_mode: b
     Some(DeepLinkRoute::Auth)
 }
 
+pub fn stable_deep_link_allowed(version: &str) -> bool {
+    !is_canary_version(version) && !is_preview_version(version)
+}
+
+pub fn canary_deep_link_allowed(version: &str, is_packaged: bool, e2e_mode: bool) -> bool {
+    !e2e_mode && !is_preview_version(version) && is_canary_channel_enabled(version, is_packaged)
+}
+
+pub fn deep_link_scheme_available(
+    version: &str,
+    is_packaged: bool,
+    platform: &str,
+    e2e_mode: bool,
+) -> bool {
+    active_protocol_scheme(version, is_packaged, platform, e2e_mode) == Some(DEEP_LINK_SCHEME)
+}
+
+pub fn register_deep_link_scheme(
+    version: &str,
+    is_packaged: bool,
+    platform: &str,
+    e2e_mode: bool,
+) -> Option<&'static str> {
+    let scheme = active_protocol_scheme(version, is_packaged, platform, e2e_mode)?;
+    if platform == "darwin" || (platform != "win32" && is_packaged) {
+        return None;
+    }
+    Some(scheme)
+}
+
+pub fn handle_deep_link(
+    url: &str,
+    version: &str,
+    is_packaged: bool,
+    e2e_mode: bool,
+) -> Option<DeepLinkRoute> {
+    deep_link_action(url, version, is_packaged, e2e_mode)
+}
+
 pub fn deep_link_self_checks() -> Result<(), String> {
     let stable = "1.2.3";
     if !is_known_deep_link("kimi-code://sessions/abc-123", stable, true, false) {

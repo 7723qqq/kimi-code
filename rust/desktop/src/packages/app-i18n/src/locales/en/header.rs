@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/header.ts` (locale data, 39 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/header.ts` (locale data, 40 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/header.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "openInEditor": "Open in editor",
   "openInEditorShort": "Open",
   "openInApp": "Open in {app}",
@@ -46,8 +46,9 @@ pub fn locale_tree() -> Value {
   "sessionInfoLoading": "Loading",
   "sessionInfoOpenedTabs": "Open tabs",
   "sessionInfoAvailableTabs": "Available to open",
-  "sessionInfoMore": "View more ({count})"
-}"###).unwrap_or(Value::Null)
+  "sessionInfoMore": "View more ({count})",
+  "debugContextMenu": "Show hidden context"
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -92,5 +93,6 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("sessionInfoOpenedTabs", "Open tabs"),
         ("sessionInfoAvailableTabs", "Available to open"),
         ("sessionInfoMore", "View more ({count})"),
+        ("debugContextMenu", "Show hidden context"),
     ]
 }

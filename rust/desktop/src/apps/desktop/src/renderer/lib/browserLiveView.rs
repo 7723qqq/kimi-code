@@ -71,6 +71,10 @@ pub fn browser_control_out_of_view(panel: &dyn LivePanel, active_session_id: Opt
     }
 }
 
+pub fn create_browser_live_view<'a>(panel: &'a mut dyn LivePanel) -> &'a mut dyn LivePanel {
+    panel
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

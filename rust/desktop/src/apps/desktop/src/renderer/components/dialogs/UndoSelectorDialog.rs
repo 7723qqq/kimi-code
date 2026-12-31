@@ -41,6 +41,49 @@ impl Desktop {
             .collect()
     }
 
+    pub fn scroll_selected_into_view(&self) -> usize {
+        let len = self.undo_filtered().len();
+        self.undo_cursor.min(len.saturating_sub(1))
+    }
+
+    pub fn r#move(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let last = self.undo_filtered().len().saturating_sub(1) as isize;
+        let current = self.undo_cursor.min(last.max(0) as usize) as isize;
+        self.undo_cursor = (current + delta).clamp(0, last.max(0)) as usize;
+        let _ = self.scroll_selected_into_view();
+        cx.notify();
+    }
+
+    pub fn submit(
+        &mut self,
+        choice: Option<(String, String, String, Vec<UploadedFile>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(choice) = choice {
+            self.undo_submit(choice, cx);
+        }
+    }
+
+    pub fn on_keydown(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        match key {
+            "ArrowDown" => {
+                self.r#move(1, cx);
+                true
+            }
+            "ArrowUp" => {
+                self.r#move(-1, cx);
+                true
+            }
+            "Enter" => {
+                let filtered = self.undo_filtered();
+                let idx = self.scroll_selected_into_view();
+                self.submit(filtered.get(idx).cloned(), cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn undo_submit(
         &mut self,
         choice: (String, String, String, Vec<UploadedFile>),
@@ -108,9 +151,9 @@ impl Desktop {
                         .id(("undo-row", i))
                         .px(px(10.))
                         .py(px(6.))
-                        .rounded(px(6.))
-                        .border(px(0.5))
-                        .border_color(if is_sel { th.line } else { th.raised })
+                        .rounded(px(7.))
+                        .border(px(1.))
+                        .border_color(if is_sel { th.line } else { hsla(0.0, 0.0, 0.0, 0.0) })
                         .when(is_sel, |d| d.bg(th.hover))
                         .text_size(px(13.))
                         .text_color(if is_sel || i < selected {
@@ -149,8 +192,8 @@ impl Desktop {
                         .flex_none()
                         .px(px(12.))
                         .py(px(5.))
-                        .rounded(px(6.))
-                        .border(px(0.5))
+                        .rounded(px(7.))
+                        .border(px(1.))
                         .border_color(th.line)
                         .cursor_pointer()
                         .text_size(px(13.))
@@ -169,10 +212,10 @@ impl Desktop {
             div()
                 .mx(px(16.))
                 .mt(px(8.))
-                .rounded(px(10.))
-                .border(px(0.5))
+                .rounded(px(18.))
+                .border(px(1.))
                 .border_color(th.line)
-                .bg(th.raised)
+                .bg(th.bg)
                 .shadow_sm()
                 .px(px(16.))
                 .py(px(12.))
@@ -212,6 +255,7 @@ impl Desktop {
                                     return None;
                                 }
                                 Some(UploadedFile {
+                                    origin: self.transcript_media_origin(),
                                     id: origin
                                         .get("file_id")
                                         .and_then(Value::as_str)

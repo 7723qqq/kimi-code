@@ -1,6 +1,6 @@
 //! Port of apps/desktop/src/shared/browser-dialogs.ts.
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 pub const BROWSER_PAGE_DIALOG_KINDS: [&str; 7] = [
     "alert",
@@ -224,6 +224,112 @@ pub fn as_browser_page_dialogs(value: &Value) -> Option<Vec<BrowserPageDialog>> 
         return None;
     }
     items.iter().map(as_browser_page_dialog).collect()
+}
+
+/// The wire shape of a projected [`BrowserPageDialog`].
+pub fn browser_page_dialog_to_value(dialog: &BrowserPageDialog) -> Value {
+    let mut out = Map::new();
+    out.insert("dialogId".into(), json!(dialog.dialog_id));
+    out.insert("browserId".into(), json!(dialog.browser_id));
+    out.insert("kind".into(), json!(dialog.kind));
+    out.insert("origin".into(), json!(dialog.origin));
+    out.insert("message".into(), json!(dialog.message));
+    if let Some(value) = &dialog.default_value {
+        out.insert("defaultValue".into(), json!(value));
+    }
+    out.insert("answerer".into(), json!(dialog.answerer));
+    if let Some(accept) = &dialog.accept {
+        out.insert("accept".into(), json!(accept));
+    }
+    if let Some(multiple) = dialog.multiple {
+        out.insert("multiple".into(), json!(multiple));
+    }
+    if let Some(files) = &dialog.files {
+        out.insert("files".into(), json!(files));
+    }
+    if let Some(target) = &dialog.target {
+        out.insert("target".into(), json!(target));
+    }
+    if let Some(repeat) = &dialog.repeat {
+        out.insert("repeat".into(), json!(repeat));
+    }
+    if let Some(choice) = &dialog.agent_choice {
+        out.insert("agentChoice".into(), json!(choice));
+    }
+    Value::Object(out)
+}
+
+/// The wire shape of a [`BrowserDialogRecord`].
+pub fn browser_dialog_record_to_value(record: &BrowserDialogRecord) -> Value {
+    let mut out = Map::new();
+    out.insert("id".into(), json!(record.id));
+    out.insert("kind".into(), json!(record.kind));
+    out.insert("origin".into(), json!(record.origin));
+    if let Some(message) = &record.message {
+        out.insert("message".into(), json!(message));
+    }
+    if let Some(text) = &record.text {
+        out.insert("text".into(), json!(text));
+    }
+    out.insert("outcome".into(), json!(record.outcome));
+    out.insert("answerer".into(), json!(record.answerer));
+    out.insert("openedAt".into(), json!(record.opened_at));
+    out.insert("settledAt".into(), json!(record.settled_at));
+    if let Some(files) = &record.files {
+        out.insert("files".into(), json!(files));
+    }
+    if let Some(download_id) = &record.download_id {
+        out.insert("downloadId".into(), json!(download_id));
+    }
+    Value::Object(out)
+}
+
+/// `BrowserPendingDialog` (shared/browser-dialogs.ts).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserPendingDialog {
+    pub dialog_id: String,
+    pub tab_id: String,
+    pub kind: String,
+    pub origin: String,
+    pub message: String,
+    pub default_value: Option<String>,
+    pub answerer: String,
+    pub accept: Option<Vec<String>>,
+    pub multiple: Option<bool>,
+    pub files: Option<Vec<String>>,
+    pub target: Option<String>,
+    pub retry_after_accept: bool,
+    pub age_ms: f64,
+}
+
+pub fn browser_pending_dialog_to_value(dialog: &BrowserPendingDialog) -> Value {
+    let mut out = Map::new();
+    out.insert("dialogId".into(), json!(dialog.dialog_id));
+    out.insert("tabId".into(), json!(dialog.tab_id));
+    out.insert("kind".into(), json!(dialog.kind));
+    out.insert("origin".into(), json!(dialog.origin));
+    out.insert("message".into(), json!(dialog.message));
+    if let Some(value) = &dialog.default_value {
+        out.insert("defaultValue".into(), json!(value));
+    }
+    out.insert("answerer".into(), json!(dialog.answerer));
+    if let Some(accept) = &dialog.accept {
+        out.insert("accept".into(), json!(accept));
+    }
+    if let Some(multiple) = dialog.multiple {
+        out.insert("multiple".into(), json!(multiple));
+    }
+    if let Some(files) = &dialog.files {
+        out.insert("files".into(), json!(files));
+    }
+    if let Some(target) = &dialog.target {
+        out.insert("target".into(), json!(target));
+    }
+    if dialog.retry_after_accept {
+        out.insert("retryAfterAccept".into(), json!(true));
+    }
+    out.insert("ageMs".into(), json!(dialog.age_ms));
+    Value::Object(out)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

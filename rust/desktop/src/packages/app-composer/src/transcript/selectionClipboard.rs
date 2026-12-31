@@ -74,6 +74,22 @@ pub trait ComposerFragmentDom {
     fn matches(&self, node: DomNodeId, selector: &str) -> bool;
 }
 
+#[derive(Default)]
+pub struct EmptyComposerFragmentDom;
+
+impl ComposerFragmentDom for EmptyComposerFragmentDom {
+    fn node_type(&self, _node: DomNodeId) -> u16 { 0 }
+    fn text_content(&self, _node: DomNodeId) -> Option<String> { None }
+    fn child_nodes(&self, _node: DomNodeId) -> Vec<DomNodeId> { Vec::new() }
+    fn class_contains(&self, _node: DomNodeId, _class_name: &str) -> bool { false }
+    fn get_attribute(&self, _node: DomNodeId, _name: &str) -> Option<String> { None }
+    fn tag_name(&self, _node: DomNodeId) -> String { String::new() }
+    fn query_selector(&self, _node: DomNodeId, _selector: &str) -> Option<DomNodeId> { None }
+    fn previous_sibling(&self, _node: DomNodeId) -> Option<DomNodeId> { None }
+    fn next_sibling(&self, _node: DomNodeId) -> Option<DomNodeId> { None }
+    fn matches(&self, _node: DomNodeId, _selector: &str) -> bool { false }
+}
+
 /// TS `linkAttrsFromElement` from `features/link/pill.ts`: read the link pill
 /// dataset and validate it.
 pub fn link_attrs_from_element(dom: &dyn ComposerFragmentDom, pill: DomNodeId) -> Option<LinkAttrs> {
@@ -374,6 +390,20 @@ pub trait ComposerSelectionDom {
     /// `probe = liveRange.cloneRange(); probe.selectNodeContents(pill);
     /// probe.setStart/setEnd(container, offset); probe.toString()`.
     fn probe_text(&self, pill: DomNodeId, side: SelectionSide, container: DomNodeId, offset: usize) -> String;
+}
+
+#[derive(Default)]
+pub struct EmptyComposerSelectionDom;
+
+impl ComposerSelectionDom for EmptyComposerSelectionDom {
+    fn is_collapsed(&self) -> bool { true }
+    fn range_count(&self) -> usize { 0 }
+    fn get_range_at(&self, _index: usize) -> Option<LiveRange> { None }
+    fn root_contains(&self, _node: DomNodeId) -> bool { false }
+    fn node_type(&self, _node: DomNodeId) -> u16 { 0 }
+    fn parent_element(&self, _node: DomNodeId) -> Option<DomNodeId> { None }
+    fn closest(&self, _node: DomNodeId, _selector: &str) -> Option<DomNodeId> { None }
+    fn probe_text(&self, _pill: DomNodeId, _side: SelectionSide, _container: DomNodeId, _offset: usize) -> String { String::new() }
 }
 
 /// One edge of the planned range: the original live point, or a move around a

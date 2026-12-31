@@ -417,3 +417,328 @@ pub fn skill_command_needs_project_trust(command: &str) -> bool {
         || parsed.cmd == "/compact"
         || (parsed.cmd == "/tower" && matches!(parsed.arg.trim(), "status" | "teardown"))
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlashCharRange {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeadingSlashCommandMatch {
+    pub item: SlashCommand,
+    pub command_range: SlashCharRange,
+    pub argument_range: SlashCharRange,
+    pub needs_argument_separator: bool,
+}
+
+/// TS `buildSlashItems` with explicit `/plan`, `/swarm`, `/goal` toggles.
+pub fn build_slash_items_with_modes(
+    skills: &[SlashSkillInput],
+    opts: &SlashBuildOptions,
+    plan_enabled: bool,
+    swarm_enabled: bool,
+    goal_enabled: bool,
+) -> Vec<SlashCommand> {
+    build_slash_items(skills, opts)
+        .into_iter()
+        .filter(|item| match item.name.as_str() {
+            "/plan" => plan_enabled,
+            "/swarm" => swarm_enabled,
+            "/goal" => goal_enabled,
+            _ => true,
+        })
+        .collect()
+}
+
+/// TS `analyzeLeadingSlashCommand` for plain string inputs (UTF-16 offsets).
+pub fn analyze_leading_slash_command(
+    input: &str,
+    items: &[SlashCommand],
+) -> Option<LeadingSlashCommandMatch> {
+    let trimmed_start = input.trim_start();
+    let lead_u16 = input.encode_utf16().count() - trimmed_start.encode_utf16().count();
+    let trimmed_both = trimmed_start.trim_end();
+    let (cmd, arg, start_u16) = if mode_command_for(trimmed_both).is_some() {
+        (trimmed_both.to_string(), String::new(), lead_u16)
+    } else {
+        let parsed = parse_slash(trimmed_start)?;
+        (parsed.cmd, parsed.arg, lead_u16)
+    };
+    let canonical = normalize_slash_alias(&cmd);
+    let item = items
+        .iter()
+        .find(|candidate| !candidate.is_skill && candidate.name == canonical)?
+        .clone();
+    if item.no_args && !arg.trim().is_empty() {
+        return None;
+    }
+    let command_start = start_u16;
+    let command_end = command_start + cmd.encode_utf16().count();
+    let total_u16 = input.encode_utf16().count();
+    let mut arg_start = command_end;
+    let after_cmd = input
+        .encode_utf16()
+        .skip(command_end)
+        .take_while(|&u| u == b' ' as u16)
+        .count();
+    arg_start += after_cmd;
+    Some(LeadingSlashCommandMatch {
+        item,
+        command_range: SlashCharRange { start: command_start, end: command_end },
+        argument_range: SlashCharRange { start: arg_start, end: total_u16 },
+        needs_argument_separator: arg_start == command_end,
+    })
+}
+
+fn find_ci_u16_range(haystack: &str, needle: &str) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return None;
+    }
+    let h_lower = haystack.to_lowercase();
+    let n_lower = needle.to_lowercase();
+    let pos = h_lower.find(&n_lower)?;
+    let start = h_lower[..pos].encode_utf16().count();
+    let end = start + n_lower.encode_utf16().count();
+    Some((start, end))
+}
+
+/// TS `matchRanges` substring highlights for slash menu rows.
+pub fn match_ranges(query: &str, name: &str, desc: &str) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+    let q = query.trim().trim_start_matches('/');
+    if q.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let name_ranges = find_ci_u16_range(name, q).into_iter().collect();
+    let desc_ranges = find_ci_u16_range(desc, q).into_iter().collect();
+    (name_ranges, desc_ranges)
+}
+
+/// TS `filterCommandMatches` baseline filter returning items ordered by name prefix then substring.
+pub fn filter_command_matches(items: &[SlashCommand], query: &str) -> Vec<SlashCommand> {
+    let q = query.trim().trim_start_matches('/').to_lowercase();
+    if q.is_empty() {
+        return items.to_vec();
+    }
+    let mut prefix = Vec::new();
+    let mut name_sub = Vec::new();
+    let mut desc_sub = Vec::new();
+    for item in items {
+        let name = item.name.trim_start_matches('/').to_lowercase();
+        let desc = item.desc.to_lowercase();
+        if name.starts_with(&q) {
+            prefix.push(item.clone());
+        } else if name.contains(&q) {
+            name_sub.push(item.clone());
+        } else if desc.contains(&q) {
+            desc_sub.push(item.clone());
+        }
+    }
+    prefix.extend(name_sub);
+    prefix.extend(desc_sub);
+    prefix
+}
+
+#[cfg(test)]
+mod slash_parity_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn analyzes_leading_commands_filters_modes_and_matches() {
+        let items = build_slash_items_with_modes(&[], &SlashBuildOptions::default(), false, true, false);
+        assert!(!items.iter().any(|i| i.name == "/plan"));
+        assert!(!items.iter().any(|i| i.name == "/goal"));
+        assert!(items.iter().any(|i| i.name == "/swarm"));
+
+        let matched = analyze_leading_slash_command("  /swarm build it", &items).unwrap();
+        assert_eq!(matched.item.name, "/swarm");
+        assert_eq!(matched.command_range, SlashCharRange { start: 2, end: 8 });
+        assert_eq!(matched.argument_range, SlashCharRange { start: 9, end: 17 });
+        assert!(!matched.needs_argument_separator);
+
+        let (nr, dr) = match_ranges("swa", "/swarm", "Multi-agent swarm");
+        assert_eq!(nr, vec![(1, 4)]);
+        assert_eq!(dr, vec![(12, 15)]);
+        assert_eq!(filter_command_matches(&items, "swa")[0].name, "/swarm");
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DescPinyin {
+    pub full: String,
+    pub first: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DescPinyinUnits {
+    pub full: Vec<String>,
+    pub first: Vec<String>,
+    pub offsets: Vec<usize>,
+    pub literal: Vec<bool>,
+}
+
+pub fn default_highlight_commands() -> Vec<SlashCommand> {
+    slash_commands()
+}
+
+pub fn find_leading_command(input: &str, items: &[SlashCommand]) -> Option<LeadingSlashCommandMatch> {
+    analyze_leading_slash_command(input, items)
+}
+
+pub fn build_units(text: &str, full: &[String], first: &[String]) -> DescPinyinUnits {
+    if full.len() != first.len() {
+        return DescPinyinUnits::default();
+    }
+    let mut offsets = Vec::with_capacity(full.len() + 1);
+    let mut literal = Vec::with_capacity(full.len());
+    let mut pos = 0usize;
+    for item in full {
+        offsets.push(pos);
+        let rest = text.get(pos..).unwrap_or("");
+        if !item.is_empty() && rest.to_lowercase().starts_with(&item.to_lowercase()) {
+            literal.push(true);
+            pos += item.len();
+        } else {
+            literal.push(false);
+            pos += rest.chars().next().map(|c| c.len_utf8()).unwrap_or(0);
+        }
+    }
+    offsets.push(pos);
+    if pos != text.len() {
+        return DescPinyinUnits::default();
+    }
+    DescPinyinUnits {
+        full: full.to_vec(),
+        first: first.to_vec(),
+        offsets,
+        literal,
+    }
+}
+
+pub fn desc_pinyin_units(text: &str) -> DescPinyinUnits {
+    let full: Vec<String> = text.chars().map(|c| c.to_lowercase().to_string()).collect();
+    let first: Vec<String> = full.clone();
+    build_units(text, &full, &first)
+}
+
+pub fn desc_pinyin(text: &str) -> DescPinyin {
+    let lower = text.to_lowercase();
+    DescPinyin {
+        full: lower.clone(),
+        first: lower,
+    }
+}
+
+pub fn pinyin_span_to_text(units: &DescPinyinUnits, which_first: bool, start: usize, end_exclusive: usize) -> Option<(usize, usize)> {
+    let arr = if which_first { &units.first } else { &units.full };
+    let mut offset = 0usize;
+    let mut start_unit: Option<(usize, usize)> = None;
+    let mut end_unit: Option<(usize, usize)> = None;
+    for (i, item) in arr.iter().enumerate() {
+        let next = offset + item.len();
+        if start_unit.is_none() && start < next {
+            start_unit = Some((i, offset));
+        }
+        if end_exclusive <= next {
+            end_unit = Some((i, offset));
+            break;
+        }
+        offset = next;
+    }
+    let (su, su_begin) = start_unit?;
+    let (eu, eu_begin) = end_unit?;
+    let from = if *units.literal.get(su)? {
+        units.offsets.get(su)? + (start - su_begin)
+    } else {
+        *units.offsets.get(su)?
+    };
+    let to = if *units.literal.get(eu)? {
+        units.offsets.get(eu)? + (end_exclusive - eu_begin)
+    } else {
+        *units.offsets.get(eu + 1)?
+    };
+    Some((from, to))
+}
+
+pub fn literal_range(text: &str, q: &str) -> Option<(usize, usize)> {
+    let idx = text.to_lowercase().find(&q.to_lowercase())?;
+    Some((idx, idx + q.len()))
+}
+
+pub fn subsequence_range(text: &str, q: &str) -> Option<(usize, usize)> {
+    let lower = text.to_lowercase();
+    let q_chars: Vec<char> = q.to_lowercase().chars().collect();
+    if q_chars.is_empty() {
+        return None;
+    }
+    let mut qi = 0usize;
+    let mut start = None;
+    for (i, ch) in lower.chars().enumerate() {
+        if ch == q_chars[qi] {
+            if start.is_none() {
+                start = Some(i);
+            }
+            qi += 1;
+            if qi == q_chars.len() {
+                return Some((start?, i + 1));
+            }
+        }
+    }
+    None
+}
+
+pub fn name_match_range(name: &str, q: &str) -> Option<(usize, usize)> {
+    literal_range(name, q).or_else(|| subsequence_range(name, q))
+}
+
+pub fn desc_match_range(desc: &str, q: &str) -> Option<(usize, usize)> {
+    if let Some(r) = literal_range(desc, q) {
+        return Some(r);
+    }
+    let units = desc_pinyin_units(desc);
+    let first_joined = units.first.join("");
+    if let Some(ii) = first_joined.find(q) {
+        return pinyin_span_to_text(&units, true, ii, ii + q.len());
+    }
+    let full_joined = units.full.join("");
+    let si = full_joined.find(q)?;
+    pinyin_span_to_text(&units, false, si, si + q.len())
+}
+
+pub fn name_rank(name: &str, q: &str) -> u8 {
+    let n = name.to_lowercase();
+    let query = q.to_lowercase();
+    if n == query {
+        0
+    } else if n.starts_with(&query) {
+        1
+    } else {
+        2
+    }
+}
+
+pub fn merge_ranges(ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_by_key(|r| r.0);
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for r in sorted {
+        if let Some(last) = out.last_mut() {
+            if r.0 <= last.1 {
+                last.1 = last.1.max(r.1);
+                continue;
+            }
+        }
+        out.push(r);
+    }
+    out
+}
+
+pub fn collect_ranges(name: &str, desc: &str, query: &str) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+    let q = query.trim().trim_start_matches('/').to_lowercase();
+    if q.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let name_r = name_match_range(name, &q).map(|r| vec![r]).unwrap_or_default();
+    let desc_r = desc_match_range(desc, &q).map(|r| vec![r]).unwrap_or_default();
+    (merge_ranges(&name_r), merge_ranges(&desc_r))
+}

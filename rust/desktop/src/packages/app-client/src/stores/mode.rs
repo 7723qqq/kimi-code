@@ -277,7 +277,7 @@ fn save_mode_map_to_storage(storage: &mut dyn StringStorage, key: &str, map: &Mo
     safe_set_string(storage, key, &raw);
 }
 
-fn lock_state(slot: &'static Mutex<ModeStoreState>) -> MutexGuard<'static, ModeStoreState> {
+fn lock_state(slot: &Mutex<ModeStoreState>) -> MutexGuard<'_, ModeStoreState> {
     slot.lock().unwrap_or_else(|error| error.into_inner())
 }
 
@@ -302,7 +302,6 @@ impl StringStorage for ProcessStorage {
 pub struct ModeStore {
     state: Arc<Mutex<ModeStoreState>>,
     storage: Arc<Mutex<Box<dyn StringStorage + Send>>>,
-    slot: &'static Mutex<ModeStoreState>,
 }
 
 fn initialize_state(storage: &mut dyn StringStorage) -> ModeStoreState {
@@ -320,19 +319,71 @@ fn initialize_state(storage: &mut dyn StringStorage) -> ModeStoreState {
 
 impl ModeStore {
     pub fn new(storage: Box<dyn StringStorage + Send>) -> Self {
-        let slot: &'static Mutex<ModeStoreState> = Box::leak(Box::new(Mutex::new(ModeStoreState::default())));
         let mut storage = storage;
         let state = initialize_state(&mut *storage);
-        *lock_state(slot) = state;
         Self {
-            state: Arc::new(Mutex::new(ModeStoreState::default())),
+            state: Arc::new(Mutex::new(state)),
             storage: Arc::new(Mutex::new(storage)),
-            slot,
         }
     }
 
     pub fn snapshot(&self) -> ModeStoreState {
-        lock_state(self.slot).clone()
+        lock_state(&self.state).clone()
+    }
+
+    pub fn set_pipeline_flag(&self, sid: &str, name: &str, enabled: bool) {
+        let mut state = lock_state(&self.state);
+        match name {
+            "planArmed" => state.planArmedBySession.insert(sid, enabled),
+            "planMode" => state.planModeBySession.insert(sid, enabled),
+            "towerMode" => state.towerModeBySession.insert(sid, enabled),
+            "goalMode" => state.goalModeBySession.insert(sid, enabled),
+            _ => return,
+        }
+        self.save_plan_mode_to_storage(&state);
+        self.save_tower_mode_to_storage(&state);
+    }
+
+    pub fn forget_session(&self, sid: &str) {
+        let mut state = lock_state(&self.state);
+        let state = &mut *state;
+        for flags in [&mut state.planModeBySession, &mut state.planArmedBySession, &mut state.swarmModeBySession, &mut state.towerModeBySession,
+            &mut state.goalModeBySession, &mut state.specModeBySession, &mut state.helloWorldModeBySession] { flags.0.retain(|(key, _)| key != sid); }
+        state.pendingThinkingBySession.0.retain(|(key, _)| key != sid);
+        state.pendingPlanBySession.0.retain(|(key, _)| key != sid);
+        state.pendingSwarmBySession.0.retain(|(key, _)| key != sid);
+        state.pendingTowerBySession.0.retain(|(key, _)| key != sid);
+        state.thinkingBySession.retain(|(key, _)| key != sid);
+        state.specGoalBySession.0.retain(|(key, _)| key != sid);
+        self.save_plan_mode_to_storage(&state); self.save_swarm_mode_to_storage(&state);
+        self.save_tower_mode_to_storage(&state); self.save_goal_mode_to_storage(&state);
+    }
+
+    pub fn ack_profile_tokens(&self, tokens: &crate::packages::app_client::src::composables::useSessionProfile::ProfileWriteTokens, sid: &str) {
+        let mut state = lock_state(&self.state);
+        if tokens.thinking.is_some() && state.pendingThinkingBySession.get(sid) == tokens.thinking { state.pendingThinkingBySession.0.retain(|(key, _)| key != sid); }
+        if tokens.swarm.is_some() && state.pendingSwarmBySession.get(sid) == tokens.swarm { state.pendingSwarmBySession.0.retain(|(key, _)| key != sid); }
+        if tokens.tower.is_some() && state.pendingTowerBySession.get(sid) == tokens.tower { state.pendingTowerBySession.0.retain(|(key, _)| key != sid); }
+        if tokens.plan.is_some() && state.pendingPlanBySession.get(sid) == tokens.plan { state.pendingPlanBySession.0.retain(|(key, _)| key != sid); }
+    }
+
+    pub fn fold_agent_settings(&self, sid: &str, agent: &crate::packages::app_client::src::stores::agent_states::AppAgentState) {
+        let mut state = lock_state(&self.state);
+        if state.pendingThinkingBySession.get(sid).is_none() {
+            if let Some(thinking) = &agent.thinking {
+                if let Some((_, value)) = state.thinkingBySession.iter_mut().find(|(key, _)| key == sid) { *value = thinking.clone(); }
+                else { state.thinkingBySession.push((sid.into(), thinking.clone())); }
+            } else { state.thinkingBySession.retain(|(key, _)| key != sid); }
+        }
+        if state.pendingPlanBySession.get(sid).is_none() { state.planModeBySession.insert(sid, agent.plan_mode); }
+        if state.pendingSwarmBySession.get(sid).is_none() { state.swarmModeBySession.insert(sid, agent.swarm_mode); }
+        if state.pendingTowerBySession.get(sid).is_none() { state.towerModeBySession.insert(sid, agent.tower_mode); }
+        if let Some(mode) = agent.spec_mode { state.specModeBySession.insert(sid, mode); }
+        if let Some(goal) = &agent.spec_goal { state.specGoalBySession.insert(sid, AppSpecRun { phase: goal.phase.clone(), round: goal.round as f64,
+            blockedReason: goal.blocked_reason.clone().unwrap_or_default(), lastVerdict: goal.last_verdict.clone().unwrap_or(Value::Null) }); }
+        if agent.spec_mode == Some(false) { state.specGoalBySession.0.retain(|(key, _)| key != sid); }
+        if let Some(mode) = agent.hello_world_mode { state.helloWorldModeBySession.insert(sid, mode); }
+        self.save_tower_mode_to_storage(&state);
     }
 
     fn save_plan_mode_to_storage(&self, state: &ModeStoreState) {
@@ -353,53 +404,70 @@ impl ModeStore {
     }
 
     pub fn save_plan_mode_to_storage_now(&self) {
-        let state = lock_state(self.slot);
+        let state = lock_state(&self.state);
         self.save_plan_mode_to_storage(&state);
     }
     pub fn save_swarm_mode_to_storage_now(&self) {
-        let state = lock_state(self.slot);
+        let state = lock_state(&self.state);
         self.save_swarm_mode_to_storage(&state);
     }
     pub fn save_tower_mode_to_storage_now(&self) {
-        let state = lock_state(self.slot);
+        let state = lock_state(&self.state);
         self.save_tower_mode_to_storage(&state);
     }
     pub fn save_goal_mode_to_storage_now(&self) {
-        let state = lock_state(self.slot);
+        let state = lock_state(&self.state);
         self.save_goal_mode_to_storage(&state);
     }
 
     pub fn plan_mode(&self) -> bool {
         let sid = sessions::active_session_id();
-        lock_state(self.slot).planMode(sid.as_deref())
+        lock_state(&self.state).planMode(sid.as_deref())
     }
     pub fn plan_armed(&self) -> bool {
         let sid = sessions::active_session_id();
-        lock_state(self.slot).planArmed(sid.as_deref())
+        lock_state(&self.state).planArmed(sid.as_deref())
+    }
+    pub fn commit_armed_plan_mode(&self, session_id: &str) -> bool {
+        {
+            let mut state = lock_state(&self.state);
+            if !state.planArmedBySession.is_true(session_id) { return true; }
+            state.planArmedBySession.insert(session_id, false);
+            self.save_plan_mode_to_storage(&state);
+            if state.planModeBySession.is_true(session_id) { return true; }
+        }
+        let patch = PersistSessionProfilePatch { planMode: Some(true), towerMode: Some(false), ..Default::default() };
+        if !persist_with_hooks(patch, Some(session_id)) { return false; }
+        let mut state = lock_state(&self.state);
+        state.planModeBySession.insert(session_id, true);
+        state.towerModeBySession.insert(session_id, false);
+        self.save_plan_mode_to_storage(&state);
+        self.save_tower_mode_to_storage(&state);
+        true
     }
     pub fn spec_mode(&self) -> bool {
         let sid = sessions::active_session_id();
-        lock_state(self.slot).specMode(sid.as_deref())
+        lock_state(&self.state).specMode(sid.as_deref())
     }
     pub fn spec_goal(&self) -> Option<AppSpecRun> {
         let sid = sessions::active_session_id();
-        lock_state(self.slot).specGoal(sid.as_deref())
+        lock_state(&self.state).specGoal(sid.as_deref())
     }
     pub fn swarm_mode(&self) -> bool {
         let sid = sessions::active_session_id();
-        lock_state(self.slot).swarmMode(sid.as_deref())
+        lock_state(&self.state).swarmMode(sid.as_deref())
     }
     pub fn hello_world_mode(&self) -> bool {
         let sid = sessions::active_session_id();
-        lock_state(self.slot).helloWorldMode(sid.as_deref())
+        lock_state(&self.state).helloWorldMode(sid.as_deref())
     }
     pub fn tower_mode(&self) -> bool {
         let sid = sessions::active_session_id();
-        lock_state(self.slot).towerMode(sid.as_deref())
+        lock_state(&self.state).towerMode(sid.as_deref())
     }
     pub fn goal_mode(&self) -> bool {
         let sid = sessions::active_session_id();
-        lock_state(self.slot).goalMode(sid.as_deref())
+        lock_state(&self.state).goalMode(sid.as_deref())
     }
 
     pub fn set_plan_mode(&self, on: bool) {
@@ -411,7 +479,7 @@ impl ModeStore {
                 let _ = self.set_tower_mode(false, None);
             }
             {
-                let mut state = lock_state(self.slot);
+                let mut state = lock_state(&self.state);
                 state.planArmedBySession.insert(&sid, on);
                 self.save_plan_mode_to_storage(&state);
                 if !on && state.planModeBySession.get_or(&sid, false) {
@@ -428,7 +496,7 @@ impl ModeStore {
                 }
             }
         } else {
-            let mut state = lock_state(self.slot);
+            let mut state = lock_state(&self.state);
             if on && state.draftModes.towerMode {
                 state.draftModes.towerMode = false;
             }
@@ -440,7 +508,7 @@ impl ModeStore {
         let sid = sessions::active_session_id();
         if let Some(sid) = sid {
             if on {
-                let mut state = lock_state(self.slot);
+                let mut state = lock_state(&self.state);
                 state.towerModeBySession.insert(&sid, false);
                 self.save_tower_mode_to_storage(&state);
                 let mut tower_state = TowerModeState {
@@ -457,7 +525,7 @@ impl ModeStore {
                 }
             }
             {
-                let mut state = lock_state(self.slot);
+                let mut state = lock_state(&self.state);
                 state.swarmModeBySession.insert(&sid, on);
                 self.save_swarm_mode_to_storage(&state);
                 let mut swarm_state = SwarmModeState {
@@ -474,7 +542,7 @@ impl ModeStore {
             };
             let _ = persist_with_hooks(patch, Some(&sid));
         } else {
-            let mut state = lock_state(self.slot);
+            let mut state = lock_state(&self.state);
             if on {
                 if state.draftModes.towerMode {
                     state.draftModes.towerMode = false;
@@ -495,7 +563,7 @@ impl ModeStore {
         let sid = sessions::active_session_id();
         if let Some(sid) = sid {
             if on {
-                let mut state = lock_state(self.slot);
+                let mut state = lock_state(&self.state);
                 state.swarmModeBySession.insert(&sid, false);
                 self.save_swarm_mode_to_storage(&state);
                 let mut swarm_state = SwarmModeState {
@@ -523,7 +591,7 @@ impl ModeStore {
                 }
             }
             {
-                let mut state = lock_state(self.slot);
+                let mut state = lock_state(&self.state);
                 state.towerModeBySession.insert(&sid, on);
                 self.save_tower_mode_to_storage(&state);
                 let mut tower_state = TowerModeState {
@@ -542,7 +610,7 @@ impl ModeStore {
             };
             persist_with_hooks(patch, Some(&sid))
         } else {
-            let mut state = lock_state(self.slot);
+            let mut state = lock_state(&self.state);
             if on {
                 if state.draftModes.swarmMode {
                     state.draftModes.swarmMode = false;
@@ -566,11 +634,11 @@ impl ModeStore {
     pub fn set_goal_mode(&self, on: bool) {
         let sid = sessions::active_session_id();
         if let Some(sid) = sid {
-            let mut state = lock_state(self.slot);
+            let mut state = lock_state(&self.state);
             state.goalModeBySession.insert(&sid, on);
             self.save_goal_mode_to_storage(&state);
         } else {
-            lock_state(self.slot).draftModes.goalMode = on;
+            lock_state(&self.state).draftModes.goalMode = on;
         }
     }
 
@@ -578,7 +646,7 @@ impl ModeStore {
         let sid = sessions::active_session_id();
         if let Some(sid) = sid {
             if on {
-                let mut state = lock_state(self.slot);
+                let mut state = lock_state(&self.state);
                 if state.towerModeBySession.is_true(&sid) {
                     state.towerModeBySession.insert(&sid, false);
                     self.save_tower_mode_to_storage(&state);
@@ -598,11 +666,11 @@ impl ModeStore {
                     state.helloWorldModeBySession.insert(&sid, false);
                 }
             }
-            lock_state(self.slot).specModeBySession.insert(&sid, on);
+            lock_state(&self.state).specModeBySession.insert(&sid, on);
             let patch = PersistSessionProfilePatch { specMode: Some(on), ..Default::default() };
             persist_with_hooks(patch, Some(&sid))
         } else {
-            let mut state = lock_state(self.slot);
+            let mut state = lock_state(&self.state);
             if on {
                 if state.draftModes.towerMode {
                     state.draftModes.towerMode = false;
@@ -632,7 +700,7 @@ impl ModeStore {
         let sid = sessions::active_session_id();
         if let Some(sid) = sid {
             if on {
-                let mut state = lock_state(self.slot);
+                let mut state = lock_state(&self.state);
                 if state.towerModeBySession.is_true(&sid) {
                     state.towerModeBySession.insert(&sid, false);
                     self.save_tower_mode_to_storage(&state);
@@ -645,7 +713,7 @@ impl ModeStore {
                     state.specModeBySession.insert(&sid, false);
                 }
             }
-            lock_state(self.slot).helloWorldModeBySession.insert(&sid, on);
+            lock_state(&self.state).helloWorldModeBySession.insert(&sid, on);
             let value = if on && (trigger.is_some() || task.is_some()) {
                 let mut object = serde_json::Map::new();
                 object.insert("enabled".into(), Value::Bool(on));
@@ -665,7 +733,7 @@ impl ModeStore {
             };
             persist_with_hooks(patch, Some(&sid))
         } else {
-            let mut state = lock_state(self.slot);
+            let mut state = lock_state(&self.state);
             if on {
                 if state.draftModes.towerMode {
                     state.draftModes.towerMode = false;
@@ -686,7 +754,7 @@ impl ModeStore {
     pub fn toggle_plan_mode(&self) {
         let sid = sessions::active_session_id();
         let current = {
-            let state = lock_state(self.slot);
+            let state = lock_state(&self.state);
             match sid.as_deref() {
                 Some(sid) => state.planArmedBySession.get_or(sid, false) || state.planModeBySession.get_or(sid, false),
                 None => state.draftModes.planMode,
@@ -698,7 +766,7 @@ impl ModeStore {
     pub fn enable_swarm_mode(&self) {
         let sid = sessions::active_session_id();
         let current = {
-            let state = lock_state(self.slot);
+            let state = lock_state(&self.state);
             match sid.as_deref() {
                 Some(sid) => state.swarmModeBySession.get_or(sid, false),
                 None => state.draftModes.swarmMode,
@@ -714,7 +782,7 @@ impl ModeStore {
     pub fn toggle_swarm_mode(&self) {
         let sid = sessions::active_session_id();
         let current = {
-            let state = lock_state(self.slot);
+            let state = lock_state(&self.state);
             match sid.as_deref() {
                 Some(sid) => state.swarmModeBySession.get_or(sid, false),
                 None => state.draftModes.swarmMode,
@@ -730,7 +798,7 @@ impl ModeStore {
     pub fn toggle_goal_mode(&self) {
         let sid = sessions::active_session_id();
         let current = {
-            let state = lock_state(self.slot);
+            let state = lock_state(&self.state);
             match sid.as_deref() {
                 Some(sid) => state.goalModeBySession.get_or(sid, false),
                 None => state.draftModes.goalMode,
@@ -742,7 +810,7 @@ impl ModeStore {
     pub fn toggle_tower_mode(&self) {
         let sid = sessions::active_session_id();
         let current = {
-            let state = lock_state(self.slot);
+            let state = lock_state(&self.state);
             match sid.as_deref() {
                 Some(sid) => state.towerModeBySession.get_or(sid, false),
                 None => state.draftModes.towerMode,
@@ -754,7 +822,7 @@ impl ModeStore {
     pub fn toggle_spec_mode(&self) {
         let sid = sessions::active_session_id();
         let current = {
-            let state = lock_state(self.slot);
+            let state = lock_state(&self.state);
             match sid.as_deref() {
                 Some(sid) => state.specModeBySession.get_or(sid, false),
                 None => state.draftModes.specMode,
@@ -766,7 +834,7 @@ impl ModeStore {
     pub fn toggle_hello_world_mode(&self) {
         let sid = sessions::active_session_id();
         let current = {
-            let state = lock_state(self.slot);
+            let state = lock_state(&self.state);
             match sid.as_deref() {
                 Some(sid) => state.helloWorldModeBySession.get_or(sid, false),
                 None => state.draftModes.helloWorldMode,
@@ -776,14 +844,20 @@ impl ModeStore {
     }
 
     pub fn reset_mode(&self) {
-        *lock_state(self.slot) = ModeStoreState::default();
+        *lock_state(&self.state) = ModeStoreState::default();
     }
 }
 
 pub fn modeStore() -> ModeStore {
     static GLOBAL: OnceLock<ModeStore> = OnceLock::new();
     GLOBAL
-        .get_or_init(|| ModeStore::new(Box::new(ProcessStorage(Mutex::new(HashMap::new())))))
+        .get_or_init(|| {
+            #[cfg(test)]
+            let storage: Box<dyn StringStorage + Send> = Box::new(ProcessStorage(Mutex::new(HashMap::new())));
+            #[cfg(not(test))]
+            let storage: Box<dyn StringStorage + Send> = Box::new(crate::packages::app_core::src::lib::safe_storage::DesktopStringStorage::shared());
+            ModeStore::new(storage)
+        })
         .clone()
 }
 

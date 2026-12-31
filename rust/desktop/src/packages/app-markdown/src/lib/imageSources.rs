@@ -234,7 +234,7 @@ pub fn image_sources(text: &str) -> Vec<ImageSource> {
         while start < destination_close_usize && js_whitespace(units[start]) {
             start += 1;
         }
-        let mut end = start;
+        let end: usize;
         while angle_cursor < angle_closes.len() && angle_closes[angle_cursor] <= start {
             angle_cursor += 1;
         }
@@ -413,6 +413,13 @@ pub fn rewrite_image_sources(
     }
     parts.extend_from_slice(&units[cursor.min(units.len())..]);
     String::from_utf16_lossy(&parts)
+}
+
+fn character_positions(text: &str, character: char) -> Vec<usize> {
+    text.chars()
+        .enumerate()
+        .filter_map(|(i, ch)| if ch == character { Some(i) } else { None })
+        .collect()
 }
 
 #[cfg(test)]

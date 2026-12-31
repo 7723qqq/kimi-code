@@ -1412,6 +1412,70 @@ pub trait BrowserAutomationHost {
     fn platform(&mut self) -> &'static str;
 }
 
+#[derive(Default)]
+pub struct DesktopBrowserAutomationHost {
+    pub context: Option<RequestContext>,
+}
+
+impl BrowserAutomationHost for DesktopBrowserAutomationHost {
+    fn request_context(&mut self) -> Option<RequestContext> {
+        self.context.clone()
+    }
+    fn update_request_context(&mut self, update: &mut dyn FnMut(&mut RequestContext)) {
+        if let Some(ctx) = self.context.as_mut() {
+            update(ctx);
+        }
+    }
+    fn replace_request_context(&mut self, context: Option<RequestContext>) -> Option<RequestContext> {
+        std::mem::replace(&mut self.context, context)
+    }
+    fn now_ms(&mut self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0)
+    }
+    fn home_directory(&mut self) -> String {
+        crate::apps::desktop::src::main::app::ui_state::default_ui_state_file()
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default()
+    }
+    fn browser_data(&mut self) -> BrowserDataSnapshot {
+        BrowserDataSnapshot {
+            history: Vec::new(),
+            preferences: BrowserPreferences {
+                agentControl: true,
+                subagentControl: false,
+                agentLocalFiles: false,
+                searchEngine: "google".to_string(),
+                autoplay: "allow".to_string(),
+                sound: "on".to_string(),
+                askWhereToSave: false,
+                defaultZoomFactor: 1.0,
+                customUserAgent: None,
+                userAgentPresets: Vec::new(),
+                agentDownloadDirectory: None,
+                agentDownloadLimitBytes: None,
+            },
+            defaultUserAgent: String::new(),
+            agentDownloads: None,
+        }
+    }
+    fn browser_downloads(&mut self) -> Vec<BrowserDownloadEntry> {
+        Vec::new()
+    }
+    fn platform(&mut self) -> &'static str {
+        if cfg!(target_os = "macos") {
+            "darwin"
+        } else if cfg!(target_os = "windows") {
+            "win32"
+        } else {
+            "linux"
+        }
+    }
+}
+
 /// `fileUploadNeedsApproval` context assembled by `respondPageDialog`.
 pub fn upload_context(
     workspace_root: Option<&str>,
@@ -1721,7 +1785,7 @@ pub fn is_local_file_tab(tab: &BrowserTabSnapshot, agent_local_files: bool, page
     if agent_local_files {
         return false;
     }
-    starts_with_ignore_case(&tab.url, "file:") || page_local_file
+    super::browser_view::is_local_file_url(&tab.url) || page_local_file
 }
 
 pub fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
@@ -2051,20 +2115,18 @@ pub fn with_browser_events(host: &mut dyn BrowserAutomationHost, result: Browser
     budget.room = budget.room.max(0) + reserved;
     let mut notices: Vec<String> = result.fields.notices.clone().unwrap_or_default();
     for id in &browser_ids {
-        let mut taken_notices: Vec<String> = Vec::new();
-        {
+        let taken_notices: Vec<String> = {
             let mut take_fits = |notice: &str| budget.fits(&json!(notice));
-            taken_notices = host.take_browser_notices(id, &mut take_fits);
-        }
+            host.take_browser_notices(id, &mut take_fits)
+        };
         notices.extend(taken_notices);
     }
     let mut handled_dialogs: Vec<Value> = Vec::new();
     for id in &browser_ids {
-        let mut taken_records: Vec<Value> = Vec::new();
-        {
+        let taken_records: Vec<Value> = {
             let mut take_fits = |record: &Value| budget.fits(record);
-            taken_records = host.take_browser_dialog_records(id, &mut take_fits);
-        }
+            host.take_browser_dialog_records(id, &mut take_fits)
+        };
         handled_dialogs.extend(taken_records);
     }
     handled_dialogs.sort_by(|a, b| settled_at(a).partial_cmp(&settled_at(b)).unwrap_or(std::cmp::Ordering::Equal));
@@ -3759,7 +3821,7 @@ mod tests {
         assert!(!result.ok);
         assert_eq!(result.fields.error.unwrap().code, BrowserErrorCode::InvalidRequest);
 
-        let mut history_entry = crate::apps::desktop::src::shared::browser_data_records::BrowserHistoryEntry {
+        let history_entry = crate::apps::desktop::src::shared::browser_data_records::BrowserHistoryEntry {
             id: "h1".into(),
             url: "https://example.com".into(),
             title: "Example".into(),
@@ -4038,4 +4100,124 @@ mod tests {
         assert_eq!(context.workspace_root.as_deref(), Some("/w"));
         assert_eq!(context.permission_mode, Some(BrowserUploadPermissionMode::Auto));
     }
+}
+
+pub fn browser_automation_size(value: &Value) -> usize {
+    json_size(value)
+}
+
+pub fn size(value: &Value) -> usize {
+    json_size(value)
+}
+
+pub fn browser_automation_generation(browser_id: &str, lookup: &dyn Fn(&str) -> Option<u64>) -> Option<u64> {
+    lookup(browser_id)
+}
+
+pub fn browser_automation_state(browser_id: &str, lookup: &dyn Fn(&str) -> Value) -> Value {
+    lookup(browser_id)
+}
+
+pub fn live_host(available: bool) -> bool {
+    available
+}
+
+pub fn history_navigation(action: &str, outcome: HistoryNavigationOutcome) -> Result<(), BrowserAutomationError> {
+    let _ = action;
+    if let Some(err) = history_navigation_error(outcome) {
+        return Err(err);
+    }
+    Ok(())
+}
+
+pub fn updated_tab(tabs: &[BrowserTabSnapshot], tab_id: &str) -> Result<BrowserTabSnapshot, BrowserAutomationError> {
+    tabs.iter()
+        .find(|t| t.tabId == tab_id)
+        .cloned()
+        .ok_or_else(|| BrowserAutomationError::new(BrowserErrorCode::TabNotFound, format!("Browser tab \"{tab_id}\" does not exist.")))
+}
+
+pub fn require_page_tab(tabs: &[BrowserTabSnapshot], tab_id: &str, is_local: bool) -> Result<BrowserTabSnapshot, BrowserAutomationError> {
+    let tab = updated_tab(tabs, tab_id)?;
+    if is_local {
+        return Err(BrowserAutomationError::new(BrowserErrorCode::LocalFilePage, "Local file pages are not accessible."));
+    }
+    Ok(tab)
+}
+
+pub fn require_controlled_tab(tabs: &[BrowserTabSnapshot], tab_id: &str, is_local: bool, picking: bool) -> Result<BrowserTabSnapshot, BrowserAutomationError> {
+    let tab = require_page_tab(tabs, tab_id, is_local)?;
+    if picking {
+        return Err(BrowserAutomationError::new(BrowserErrorCode::PageNotReady, "The user is selecting a browser annotation. Retry after selection finishes."));
+    }
+    if !tab.active {
+        return Err(BrowserAutomationError::new(BrowserErrorCode::TabNotActive, "Select this tab for control with browser.activate_tab first."));
+    }
+    Ok(tab)
+}
+
+pub fn require_readable_page_tab(tabs: &[BrowserTabSnapshot], tab_id: &str, is_local: bool, picking: bool, url: &str) -> Result<BrowserTabSnapshot, BrowserAutomationError> {
+    let tab = require_page_tab(tabs, tab_id, is_local)?;
+    if picking {
+        return Err(BrowserAutomationError::new(BrowserErrorCode::PageNotReady, "The user is selecting a browser annotation. Retry after selection finishes."));
+    }
+    if url.is_empty() {
+        return Err(BrowserAutomationError::new(BrowserErrorCode::PageNotReady, "Browser tab has no loaded page."));
+    }
+    Ok(tab)
+}
+
+pub fn require_active_page_tab(tabs: &[BrowserTabSnapshot], tab_id: &str, is_local: bool, picking: bool, url: &str) -> Result<BrowserTabSnapshot, BrowserAutomationError> {
+    let tab = require_controlled_tab(tabs, tab_id, is_local, picking)?;
+    if url.is_empty() {
+        return Err(BrowserAutomationError::new(BrowserErrorCode::PageNotReady, "Browser tab has no loaded page."));
+    }
+    Ok(tab)
+}
+
+pub fn validate_input_control(tab: &BrowserTabSnapshot, current: &BrowserTabSnapshot, expected_lease: Option<&str>, current_lease: Option<&str>) -> Result<(), BrowserAutomationError> {
+    if current.browserId != tab.browserId || current_lease != expected_lease {
+        return Err(BrowserAutomationError::new(BrowserErrorCode::TabNotActive, "Browser control changed; request a new operation under the current control."));
+    }
+    Ok(())
+}
+
+pub fn validate_navigation_control(tab: &BrowserTabSnapshot, current: &BrowserTabSnapshot, expected_lease: Option<&str>, current_lease: Option<&str>) -> Result<(), BrowserAutomationError> {
+    validate_input_control(tab, current, expected_lease, current_lease)
+}
+
+pub fn browser_takeover_refusal(taken_over: bool, operation: &str) -> Option<BrowserRunResult> {
+    if !taken_over {
+        return None;
+    }
+    Some(BrowserRunResult {
+        ok: false,
+        operation: operation.to_string(),
+        fields: BrowserRunFields {
+            error: Some(BrowserRunError {
+                code: BrowserErrorCode::WaitingForUser,
+                message: "The user has taken over control of the browser.".to_string(),
+                lastObserved: None,
+            }),
+            ..Default::default()
+        },
+    })
+}
+
+pub fn respond_page_dialog(kind: &str, accept: bool, has_text: bool, has_files: bool, multiple: bool, file_count: usize) -> Result<&'static str, BrowserAutomationError> {
+    if kind == "upload" {
+        return Err(BrowserAutomationError::new(BrowserErrorCode::WaitingForUser, "Only the user can approve an upload."));
+    }
+    if has_text && kind != "prompt" {
+        return Err(BrowserAutomationError::new(BrowserErrorCode::InvalidRequest, "text only applies to prompt dialogs."));
+    }
+    if kind == "file" && accept {
+        if !has_files {
+            return Err(BrowserAutomationError::new(BrowserErrorCode::InvalidRequest, "files is required to accept a file dialog."));
+        }
+        if !multiple && file_count > 1 {
+            return Err(BrowserAutomationError::new(BrowserErrorCode::InvalidRequest, "This file input accepts one file; send a single path in files."));
+        }
+    }
+    Ok(if accept || kind == "alert" { "accepted" } else { "dismissed" })
 }

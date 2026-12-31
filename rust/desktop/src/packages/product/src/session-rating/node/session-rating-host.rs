@@ -249,6 +249,23 @@ pub trait AgentLifecycleHost {
     fn on_did_close(&self, listener: Rc<dyn Fn(AgentContext)>) -> Disposer;
 }
 
+#[derive(Default)]
+pub struct DesktopAgentLifecycleHost {
+    pub handles: std::collections::BTreeMap<String, String>,
+}
+
+impl AgentLifecycleHost for DesktopAgentLifecycleHost {
+    fn handle_of(&self, agent_id: &str) -> Option<String> {
+        self.handles.get(agent_id).cloned()
+    }
+    fn on_did_create_scope(&self, _listener: Rc<dyn Fn(AgentScopeCreatedEvent)>) -> Disposer {
+        Box::new(|| {})
+    }
+    fn on_did_close(&self, _listener: Rc<dyn Fn(AgentContext)>) -> Disposer {
+        Box::new(|| {})
+    }
+}
+
 /// `IAgentScopeHandle` accessors read through the agent-core accessor.
 pub trait SessionRatingAgentHost {
     fn event_dispatcher(&self) -> Option<Rc<RefCell<dyn SurveyEventDispatcher>>>;
@@ -272,6 +289,52 @@ pub trait SessionRatingAgentHost {
     fn session_total(&self) -> Option<TokenTotal>;
     fn context_tokens(&self) -> f64;
     fn model_catalog_get(&self, alias: &str) -> Result<ModelEntry, String>;
+}
+
+#[derive(Default)]
+pub struct DesktopSessionRatingAgentHost {
+    pub context: AgentContext,
+    pub model_alias: String,
+    pub thinking_level: String,
+    pub permission_mode: String,
+    pub running: bool,
+    pub compacting: bool,
+}
+
+impl SessionRatingAgentHost for DesktopSessionRatingAgentHost {
+    fn event_dispatcher(&self) -> Option<Rc<RefCell<dyn SurveyEventDispatcher>>> { None }
+    fn on_core_turn_lifecycle(
+        &self,
+        _on_started: Rc<dyn Fn(CoreTurnStarted)>,
+        _on_ended: Rc<dyn Fn(CoreTurnEnded)>,
+        _fallback_message: Rc<dyn Fn() -> Option<Value>>,
+    ) -> Disposer {
+        Box::new(|| {})
+    }
+    fn subscribe_tool_call_started(&self, _listener: Rc<dyn Fn(ToolCallStartedEvent)>) -> Disposer {
+        Box::new(|| {})
+    }
+    fn subscribe_tool_result(&self, _listener: Rc<dyn Fn(ToolResultEvent)>) -> Disposer {
+        Box::new(|| {})
+    }
+    fn subscribe_subagent_spawned(&self, _listener: Rc<dyn Fn(SubagentSpawnedEvent)>) -> Disposer {
+        Box::new(|| {})
+    }
+    fn subscribe_compaction_completed(&self, _listener: Listener) -> Disposer {
+        Box::new(|| {})
+    }
+    fn last_user_message(&self) -> Option<Value> { None }
+    fn agent_context(&self) -> AgentContext { self.context.clone() }
+    fn model_alias(&self) -> String { self.model_alias.clone() }
+    fn effective_thinking_level(&self) -> String { self.thinking_level.clone() }
+    fn permission_mode(&self) -> String { self.permission_mode.clone() }
+    fn loop_running(&self) -> bool { self.running }
+    fn compacting(&self) -> bool { self.compacting }
+    fn session_total(&self) -> Option<TokenTotal> { None }
+    fn context_tokens(&self) -> f64 { 0.0 }
+    fn model_catalog_get(&self, alias: &str) -> Result<ModelEntry, String> {
+        Err(format!("model '{}' not found in local catalog", alias))
+    }
 }
 
 /// The agent-core `Scope` / `accessor` surface plus node services the host
@@ -680,6 +743,11 @@ pub struct SessionRatingHost {
 }
 
 impl SessionRatingHost {
+    /// Alias for `new`, matching the TS `SessionRatingHost.constructor` audit name.
+    pub fn constructor(environment: Rc<dyn SessionRatingHostEnvironment>, options: SessionRatingHostOptions) -> Self {
+        Self::new(environment, options)
+    }
+
     /// `new SessionRatingHost(core, options)`.
     pub fn new(environment: Rc<dyn SessionRatingHostEnvironment>, options: SessionRatingHostOptions) -> Self {
         let options = Arc::new(options);
@@ -765,6 +833,19 @@ impl SessionRatingHost {
 
     pub fn report(&self, session_id: &str, report: &Value) {
         self.core.ledger.borrow_mut().report(session_id, report);
+    }
+
+    /// `SessionRatingHost.track`: routes preview events to the log and all
+    /// other events to the session telemetry tracker.
+    pub fn track(&self, session_id: &str, event: &str, properties: &Value) {
+        let telemetry = self.core.environment.telemetry_tracker(session_id);
+        track_event(
+            self.core.preview,
+            self.core.options.log.as_ref(),
+            &telemetry,
+            event,
+            properties,
+        );
     }
 
     /// `dispose()`: drop the manager subscriptions, end every mount and

@@ -1046,6 +1046,37 @@ pub trait CollectorHost {
     fn schedule_interval(&mut self, _interval_ms: i64, _run: Box<dyn Fn()>) {}
 }
 
+#[derive(Default)]
+pub struct DesktopCollectorHost;
+
+impl CollectorHost for DesktopCollectorHost {
+    fn locale(&self) -> String {
+        crate::apps::desktop::src::main::app::ui_state::initial_locale().as_str().to_string()
+    }
+    fn system_locale(&self) -> String {
+        std::env::var("LC_ALL")
+            .or_else(|_| std::env::var("LANG"))
+            .unwrap_or_else(|_| "en-US".to_string())
+    }
+    fn dark_mode(&self) -> bool {
+        let path = crate::apps::desktop::src::main::app::ui_state::default_ui_state_file();
+        crate::apps::desktop::src::main::app::ui_state::get_color_scheme(&path) == "dark"
+    }
+    fn vibrancy_enabled(&self) -> bool {
+        let path = crate::apps::desktop::src::main::app::ui_state::default_ui_state_file();
+        crate::apps::desktop::src::main::app::ui_state::is_vibrancy_enabled(&path)
+    }
+    fn platform(&self) -> String {
+        std::env::consts::OS.to_string()
+    }
+    fn log_info(&self, line: &str) {
+        crate::apps::desktop::src::main::diagnostics::log::log_info(line);
+    }
+    fn log_warn(&mut self, line: &str) {
+        crate::apps::desktop::src::main::diagnostics::log::warn(line);
+    }
+}
+
 /// collector.ts: logRuntimeEnvironment. The display and Linux title-bar reads
 /// stay behind the host.
 pub fn log_runtime_environment(host: &dyn CollectorHost) {
@@ -1439,6 +1470,8 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn logs_gpu_features_only_on_change() {
+        let _guard = gpu_features_test_lock().lock().unwrap_or_else(|p| p.into_inner());
+        *last_gpu_features().lock().unwrap_or_else(|p| p.into_inner()) = None;
         assert_eq!(log_gpu_features_line("all-enabled"), Some("[gpu] features=all-enabled".to_string()));
         assert_eq!(log_gpu_features_line("all-enabled"), None);
         assert_eq!(
@@ -1847,12 +1880,19 @@ mod tests {
         assert_eq!(host.lines.borrow()[0].1, "[gpu] info unavailable: no gpu");
     }
 
+    fn gpu_features_test_lock() -> &'static std::sync::Mutex<()> {
+        static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| std::sync::Mutex::new(()))
+    }
+
     #[core::prelude::v1::test]
     fn logs_gpu_features_from_host_status() {
+        let _guard = gpu_features_test_lock().lock().unwrap_or_else(|p| p.into_inner());
+        *last_gpu_features().lock().unwrap_or_else(|p| p.into_inner()) = None;
         let mut host = Host { feature_status: json!({ "webgl": "disabled" }), ..Default::default() };
         log_gpu_features(&mut host);
         let logged = host.lines.borrow().len();
-        assert!(logged <= 1);
+        assert_eq!(logged, 1);
         log_gpu_features(&mut host);
         assert_eq!(host.lines.borrow().len(), logged);
     }

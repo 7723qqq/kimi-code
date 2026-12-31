@@ -188,7 +188,7 @@ mod tests {
         assert!(!host.has("d2"));
         assert_eq!(backend.stopped, vec!["stream:d2".to_string()]);
 
-        let mut backend = FakeBackend { opened: vec![], ..Default::default() };
+        let backend = FakeBackend { opened: vec![], ..Default::default() };
         let mut missing = MissingBackend;
         let failed = host.start_stream("d3", &mut missing, |w, h| Ok((w, h)));
         assert!(!failed.ok);

@@ -205,3 +205,8 @@ pub fn tool_output_self_checks() -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn format_browser_tool_result(result: &Value) -> String {
+    let projected = project_browser_tool_result(result);
+    without_undefined(&projected).to_string()
+}

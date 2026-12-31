@@ -67,6 +67,41 @@ pub trait QuitConfirmHost {
     fn respond(&mut self, choice: QuitConfirmChoice, request_id: u64, continue_sessions: bool);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopQuitConfirmHost {
+    pub busy: bool,
+    pub blocking_overlay_open: bool,
+    pub default_confirm: bool,
+    pub default_checkbox_checked: bool,
+    pub cancelled: bool,
+    pub last_response: Option<(QuitConfirmChoice, u64, bool)>,
+}
+
+impl QuitConfirmHost for DesktopQuitConfirmHost {
+    fn confirm(&mut self, _options: ConfirmOptions) -> bool { self.default_confirm }
+    fn confirm_with_checkbox(&mut self, _options: ConfirmOptions) -> ConfirmCheckboxResult {
+        ConfirmCheckboxResult { confirmed: self.default_confirm, checked: self.default_checkbox_checked }
+    }
+    fn cancel_current(&mut self) { self.cancelled = true; }
+    fn is_busy(&self) -> bool { self.busy }
+    fn is_blocking_overlay_open(&self) -> bool { self.blocking_overlay_open }
+    fn respond(&mut self, choice: QuitConfirmChoice, request_id: u64, continue_sessions: bool) {
+        self.last_response = Some((choice, request_id, continue_sessions));
+    }
+}
+
+fn bridge(available: bool) -> bool {
+    available
+}
+
+pub fn create_quit_confirm_handler() -> QuitConfirmHandler {
+    QuitConfirmHandler::new()
+}
+
+pub fn use_quit_confirm() -> QuitConfirmHandler {
+    create_quit_confirm_handler()
+}
+
 pub fn quit_confirm_message_key(reasons: &[QuitBlockReason]) -> &'static str {
     let busy = reasons.contains(&QuitBlockReason::Busy);
     let remote_control = reasons.contains(&QuitBlockReason::RemoteControl);

@@ -44,6 +44,26 @@ pub trait UserAgentSource {
     fn active(&self) -> (String, Option<serde_json::Value>);
 }
 
+pub struct DesktopUserAgentSource {
+    pub state_file: std::path::PathBuf,
+}
+
+impl Default for DesktopUserAgentSource {
+    fn default() -> Self {
+        Self {
+            state_file: crate::apps::desktop::src::main::app::ui_state::default_ui_state_file(),
+        }
+    }
+}
+
+impl UserAgentSource for DesktopUserAgentSource {
+    fn active(&self) -> (String, Option<serde_json::Value>) {
+        let prefs = crate::apps::desktop::src::main::app::ui_state::get_browser_preferences(&self.state_file);
+        let ua = prefs.custom_user_agent.unwrap_or_default();
+        (ua, None)
+    }
+}
+
 pub fn base_browser_user_agent(source: &dyn UserAgentSource) -> String {
     source.active().0
 }
@@ -99,6 +119,18 @@ struct SyncInner {
 struct QueuedTask {
     run: Rc<dyn Fn() -> Result<(), String>>,
     started: RefCell<bool>,
+}
+
+pub fn create_browser_user_agent_sync(
+    contents: Rc<RefCell<dyn WebContentsLike>>,
+    source: Rc<dyn UserAgentSource>,
+    options: BrowserUserAgentSyncOptions,
+) -> BrowserUserAgentSync {
+    BrowserUserAgentSync::new(contents, source, options)
+}
+
+pub fn user_agent_override_active(contents: &dyn WebContentsLike) -> bool {
+    contents.debugger_attached() && contents.debugger_has_consumer("user-agent")
 }
 
 pub struct BrowserUserAgentSync {

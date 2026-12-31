@@ -127,6 +127,19 @@ pub trait AppLocaleSource {
     fn app_locale(&self) -> Option<String>;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopAppLocaleSource {
+    pub override_locale: Option<String>,
+}
+
+impl AppLocaleSource for DesktopAppLocaleSource {
+    fn app_locale(&self) -> Option<String> {
+        self.override_locale.clone().or_else(|| {
+            Some(crate::apps::desktop::src::main::app::ui_state::initial_locale().as_str().to_string())
+        })
+    }
+}
+
 /// `app.getLocale().toLowerCase().startsWith('zh') ? 'zh' : 'en'`; an explicit
 /// override wins and a throwing `getLocale` falls back to `en`.
 pub fn resolve_context_menu_locale(override_locale: Option<Locale>, app_locale: Option<&str>) -> Locale {
@@ -641,6 +654,21 @@ pub trait ContextMenuContents {
 pub trait ContextMenuHost {
     fn focused_window_present(&self) -> bool;
     fn popup(&self, template: Vec<ContextMenuItem>);
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopContextMenuHost {
+    pub focused: bool,
+    pub last_template: std::sync::Arc<std::sync::Mutex<Vec<ContextMenuItem>>>,
+}
+
+impl ContextMenuHost for DesktopContextMenuHost {
+    fn focused_window_present(&self) -> bool { self.focused }
+    fn popup(&self, template: Vec<ContextMenuItem>) {
+        if let Ok(mut slot) = self.last_template.lock() {
+            *slot = template;
+        }
+    }
 }
 
 /// `clipboard` plus the module-level `log.warn` used by `writeClipboardText`.

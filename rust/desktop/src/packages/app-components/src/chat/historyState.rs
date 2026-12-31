@@ -14,6 +14,17 @@ pub trait HistoryStateStore {
     fn set(&mut self, key: &str, next: &Value);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct MemoryHistoryStateStore {
+    pub values: std::collections::BTreeMap<String, Value>,
+}
+
+impl HistoryStateStore for MemoryHistoryStateStore {
+    fn has(&self, key: &str) -> bool { self.values.contains_key(key) }
+    fn get(&self, key: &str) -> Value { self.values.get(key).cloned().unwrap_or(Value::Null) }
+    fn set(&mut self, key: &str, next: &Value) { self.values.insert(key.to_string(), next.clone()); }
+}
+
 pub struct HistoryStateSlot {
     key: String,
     value: Value,

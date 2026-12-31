@@ -1,0 +1,1116 @@
+{
+  "count": 185,
+  "totalBytes": 589680,
+  "files": [
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/arc.png",
+      "bytes": 10953,
+      "sha256": "7bb9267b3f6d8cdb73de391ad0cd71c2401726340215630e53061cfc7171c84a",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/brave.png",
+      "bytes": 10802,
+      "sha256": "048e4cfea8e7a229355ff53293309898481d1c3c4ecdeee6f5fcec36620463ad",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/chrome.png",
+      "bytes": 19394,
+      "sha256": "c2c5f6026873beba39e4b120f138304ba8ca0e0f3ef73daf1155df1c03be8d0f",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/cursor.png",
+      "bytes": 5955,
+      "sha256": "a2d83913831f1002df008fabc91cbfce181a61e79dc0d3237f96c52b813f57a0",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/edge.png",
+      "bytes": 16013,
+      "sha256": "adfa8387aa22b5065ad21721f31c220b0f7c9d2db5e1d8a5b48a4357012aefb6",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/explorer.png",
+      "bytes": 1571,
+      "sha256": "f8e0367dbed2581abe6a631e07a4d2bdacd4f4c752f1ec550a9e6ffde79e02c0",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/finder.png",
+      "bytes": 12418,
+      "sha256": "68fa22ef202f37e96bc1280b7f7f2513d01d98a6fcf8aaa2092d36b31ae09af4",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/firefox.png",
+      "bytes": 18290,
+      "sha256": "9d5fbcec3691c5c05bc75ceb85be9ebe77cea52f8f69232511eb0faadab1989b",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/ghostty.png",
+      "bytes": 21171,
+      "sha256": "2465685bfce38474f0f25431b0cfa1768861504d6d7b7d9a3188879fec6730b4",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/git-bash.png",
+      "bytes": 2998,
+      "sha256": "26d57d8c9ebba7597684c6df3f23cf0f8d84924b4d52921db9cdd0935d69ad28",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/iterm2.png",
+      "bytes": 10027,
+      "sha256": "d9ba5fdebe51e75eb51b6cfd45a128a0afa131295ddb69d076251a55aacf35c2",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/kitty.png",
+      "bytes": 12134,
+      "sha256": "c53b5716cddc9fec4b624e4e22056bec523f0c05846c2f2633129a06b1f327ec",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/preview.png",
+      "bytes": 14831,
+      "sha256": "85f15db3438c1e777a5a425b16b826ccf0d2bcb83e9d2a0c45d285e8ccaf3852",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/safari.png",
+      "bytes": 18469,
+      "sha256": "bcaffa5713c9f96ae328310f72e0868ed4ae7179bd2e02dabe58ff5467324398",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/terminal.png",
+      "bytes": 7781,
+      "sha256": "970f3d733eeafe017e67e6b1560ec1eca9ce1e8a9c19ce18ab94c777506a768a",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/vscode-insiders.png",
+      "bytes": 7885,
+      "sha256": "fca50b8f62b4c87437dd715ba39d215f60bfdb2c59873bf881e113838b3092f9",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/vscode.png",
+      "bytes": 7910,
+      "sha256": "f53cf5dab668141e911ccf9ec652332d3b15767b5842fd54b176485d72933a60",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/warp.png",
+      "bytes": 17993,
+      "sha256": "daf4809b3bd3bdd94f5862ec1a0d9eff4f50a940ea263bb49609c77c4a0b331f",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/windows-terminal.png",
+      "bytes": 763,
+      "sha256": "2222a6e22fa22ee5b8f93526084b83698f446ac0a21d84b2d9409b4ab56e4b65",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/xcode.png",
+      "bytes": 14911,
+      "sha256": "cef4fb13d79f42d63319c7720378b15e0f3feb77d5075756fe36de6f420392af",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/assets/app-icons/zed.png",
+      "bytes": 16036,
+      "sha256": "b6e89c97515c0944d2dbbfeabe97bdd6948f846ba74641649384876ac37e1574",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/browser-control.html",
+      "bytes": 547,
+      "sha256": "047c69eec7fdd26fa97efe6d96e1b640f29ae981c63a8d6c8b05f19ed62aad96",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/browser-overlay.html",
+      "bytes": 560,
+      "sha256": "cb5c0b5fa9f005f2b66de09678920977f3051d8edd930d6445300387887f404c",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/capture-host/index.html",
+      "bytes": 274,
+      "sha256": "3d13b243275e3782a4580ab532eb057b7edd8e2b3e9f3f0d07bd845fc2e64158",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/chat/session-info-heading.css",
+      "bytes": 314,
+      "sha256": "a88660268e63ca566aa5042cef90d7f121dbf5da13aed25b85462063d941d0c9",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/add-media.svg",
+      "bytes": 677,
+      "sha256": "a0b048b97c7d26914d982c51ee37ce6b4147371d628fa5384b5baf213fde487d",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/checked-option.svg",
+      "bytes": 740,
+      "sha256": "9d90320953d1834887fb146cf764c4e5169421d9ccdc0cb47dd0f2ac346fd83c",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/dialog-close.svg",
+      "bytes": 723,
+      "sha256": "8c1bb701469a74f6064428bd91ac3531dffee9a4bee19f923a95501ba764e1e3",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/dislike.svg",
+      "bytes": 2019,
+      "sha256": "a77c1187acb7a88b4ed108d464a7916d822a706839f52858d48262c32d6582a8",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/drop-full.svg",
+      "bytes": 827,
+      "sha256": "21ed3a64feaec4152838efeaee074425d853fa09daf03c1a4b5cb91726161b81",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/drop-media.svg",
+      "bytes": 1374,
+      "sha256": "9e0e05f3afa4ff518bd09ca110e93de86bc70aa83a7e4d16ff7699f1bce000ae",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/help.svg",
+      "bytes": 1535,
+      "sha256": "ad69ee8e1971288f44f7502285ebbf9a29c91ac03dd08a0d441efb1cae3c22a0",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/like.svg",
+      "bytes": 2021,
+      "sha256": "f2a120e2ca627fd3a77284ba053bc3ae5c1fad8787f28120335960e93cb3b5a3",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/play-media.svg",
+      "bytes": 533,
+      "sha256": "74aa2395e77b6a38f0b95ab478dc4ba7574b29dd86408407a5f745abb8319932",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/remove-media.svg",
+      "bytes": 716,
+      "sha256": "2007ed1fd56e904db374feebfde2002909ec1e25a414c529ec635ad78ce4ad62",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/submit-error.svg",
+      "bytes": 830,
+      "sha256": "79a2d985b7f5ce2ec0e49229050127d46cdc5765c1e204b240bee97e6502eb4a",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/assets/unchecked-option.svg",
+      "bytes": 210,
+      "sha256": "9f842fc1e8b526d5b3ffd347481f71a4dbd42cd582a9305ea052f9042f79f2d7",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/feedback/global-feedback.css",
+      "bytes": 13690,
+      "sha256": "b5b488d64734b792fc29851aeef3a47d1a862023b8cc2a94a393e339694ee05a",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/mobile/mobile-shared.css",
+      "bytes": 2941,
+      "sha256": "b102f07066566e17a9c299067f6bedc7a4ab8904ff21a3af2b9f088325885508",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/index.html",
+      "bytes": 1085,
+      "sha256": "55d99a37ac32bf7a6ccd0354c65867f83603259914f453ca936703389e897a94",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/pin/index.html",
+      "bytes": 354,
+      "sha256": "2bf45742ee961bff9aed306a368f01dd9af9010b14c7ba78ef963bbfa88a8a5e",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/pin/pin.css",
+      "bytes": 145,
+      "sha256": "9c8d23a2e5d17d709e3bc71010cf9b5bb126e6db889564cf2babc0983a2cf574",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/public/favicon.ico",
+      "bytes": 36517,
+      "sha256": "f458251986756227af48875000242b1e694c720c7733f39fb996c5596887884b",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/screenshot/index.html",
+      "bytes": 355,
+      "sha256": "3eab6bbc9d4888c4efd33398eb462f3658bf14e80e1b6eca1b871cd7608a78dc",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/screenshot/screenshot.css",
+      "bytes": 1073,
+      "sha256": "cbc0fa7464b996aa1caacb3da3af516fb830bdd8858bf99de63519b765fdad5d",
+      "mode": "copied"
+    },
+    {
+      "path": "apps/desktop/src/renderer/style.css",
+      "bytes": 20193,
+      "sha256": "49b05eaa1bcec1f47a11a0cfd1874cbb8806df53a219e7f741f6db1a51c54375",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-client/src/lib/mediaPreview.css",
+      "bytes": 429,
+      "sha256": "0f1b61c6092f09d76080119a356101f56f5c142e6dbd8e38cd11afadefa81de2",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/assets/mascot/kimi_avatar_default.riv",
+      "bytes": 12502,
+      "sha256": "1947814d593b310b889b3126b8fff5eea08980869ca1bcd1fb644776bad25b6d",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/chat/clamp-toggle.css",
+      "bytes": 689,
+      "sha256": "6a5338ef90d6e02a5dc8ca65d425b8b7157364225790b3bc109d7b91dbd358cc",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/chat/markdown-wide-table.css",
+      "bytes": 459,
+      "sha256": "fcc02e382d1451570d65c66d2a826ee9f7a7295e56db2b9e4ef6743f5c3c22fd",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/composer/model-menu-caption.css",
+      "bytes": 202,
+      "sha256": "afe6cc84fe8f67f786ee9d75c7534557ef31cb706578a373214c5c8214d397db",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/lib/anchored-menu.css",
+      "bytes": 410,
+      "sha256": "ab5b7045892d8c09147eea14f28f196a36a97bf6da6f450aa1e0f4535d4329c2",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/lib/chip-trigger.css",
+      "bytes": 824,
+      "sha256": "d79dbd1647db5b42196e1e44c057d499fd54c5b72d4de1a6b25eda111b53a127",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/lib/disclosure-head.css",
+      "bytes": 339,
+      "sha256": "f0370a222728fb0b8c7720992233d2165e1d5f3babd64e8723ddfe26e7014589",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/lib/dock-card.css",
+      "bytes": 2983,
+      "sha256": "d2144b8b7ef7bee1319865e6b4ca30f8cf9840cb8b6d22f070df0ef68260b280",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/lib/drop-card.css",
+      "bytes": 345,
+      "sha256": "6aeea5e6558129658ffa8617f90da65b552106ee18097ac2a4b0985e2b0eb5c6",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/lib/hover-card.css",
+      "bytes": 211,
+      "sha256": "ad8c7ec66fd30b534ae46f2adfedc9bc492168e566798ed651b36da7b067b01b",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/lib/locate-flash.css",
+      "bytes": 697,
+      "sha256": "0fa3bf4ae69c20cf1fb1cc3d355be3b5d64b8179d6f0fcc173d14a23cfa02ad8",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/lib/panel-file-head.css",
+      "bytes": 356,
+      "sha256": "82dbd577e819149b12f62274850fe8e9682f8c9f0ae27169c8a8aad1b2d1a047",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/settings/assets/AdobeBlank2-OFL.txt",
+      "bytes": 4301,
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/settings/assets/AdobeBlank2.otf.woff",
+      "bytes": 1420,
+      "sha256": "db763763dee3f0a5c635a4b9df3f35606602ff322ccc7cc9425660e8410c7bc3",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/settings/plan-usage.css",
+      "bytes": 592,
+      "sha256": "64e6ee64497cee26b557963bc396d677e53fb7eb028a02576bbf12100979951c",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/settings/settings-common.css",
+      "bytes": 2717,
+      "sha256": "4de1e426b588af6929b4c704e26257fbb81530aa082af9291b543862bd516909",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/settings/settings-row-label.css",
+      "bytes": 194,
+      "sha256": "66f7045d3b28835f022c8b12c3b74837ec067c9277669ca2b3b56e176869b2ea",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/sidebar/sidebar-empty.css",
+      "bytes": 177,
+      "sha256": "329754a86edd5f4cd120b5f6f66984f6279f8353237c11154f17c9975b788c21",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-components/src/sidebar/sidebar-row-button.css",
+      "bytes": 525,
+      "sha256": "79dba15a6139a5db72888b92d5e55936000dac601812ceb0813996a5faf299da",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-markdown/src/codeScrollbars.css",
+      "bytes": 1862,
+      "sha256": "b647ae98e729a9c303386f39bcea54b1ecb561b646bbd1ce7f9f278e3aca9a37",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/add-conversation.svg",
+      "bytes": 840,
+      "sha256": "2526d2b5161f0f3d2e181001651807ca0f6021a6af4534058401cdf9c78f22ef",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/add.svg",
+      "bytes": 585,
+      "sha256": "a28bb6050d888af06b9933ade2924adb4758a87acead7fb40fdf70a5b21fc0ca",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/archive.svg",
+      "bytes": 991,
+      "sha256": "dfbdaf9acae3240ff87041412ab86e578a7de6fd0bf9a30eb9aeb5022d13fdf8",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/arrow-down.svg",
+      "bytes": 602,
+      "sha256": "1ae1082150e133a6f40445646457c90feecfcc6d62f25399980bcbff037346fd",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/arrow-left.svg",
+      "bytes": 587,
+      "sha256": "d85dca0afeac19ec31fcbf50f9283a9d77ba639e5a29bd1deb9638e4b6ebdc4e",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/arrow-right.svg",
+      "bytes": 590,
+      "sha256": "46aa3abbbf1ac5548a1fa3d25351b4b634d6203717226511fd5b57bf0df9decf",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/arrow-up.svg",
+      "bytes": 582,
+      "sha256": "0af9c6efe2617ae7128491e0dbb531109e76582501a8d126373c5228be864465",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/at.svg",
+      "bytes": 1165,
+      "sha256": "25b07e5fb200192d09fcf945e1c1eae07c700170a04f29a59a6f2739db260347",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/browser-pointer.svg",
+      "bytes": 2010,
+      "sha256": "9f9e60922b36508ebca6fd46349c03d7b5794be9145e5e2becb333972ff25c97",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/browser.svg",
+      "bytes": 2182,
+      "sha256": "bb4fc1f7ceed06632764f46992002dc99db90d12bcdded5a3fc6820be33c2ea2",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/check-check.svg",
+      "bytes": 344,
+      "sha256": "eb52de65b39d439445288a27f5366628a6279f4cf82ad5f2d7e8ce45b85e2d8d",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/check.svg",
+      "bytes": 450,
+      "sha256": "f171126b932be6d1ba35d1ef75d8d424797387704d039f10e45209455e083539",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/checkbox-checked.svg",
+      "bytes": 746,
+      "sha256": "8427a3374ff9b9c04ef4fb75765bbb28082eb92322356a792c1558567646cd42",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/chevron-down.svg",
+      "bytes": 494,
+      "sha256": "db31cc082f81dc7883129ebc2a787f69817da44723981533d2f63a40cc137761",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/chevron-right.svg",
+      "bytes": 494,
+      "sha256": "4aef935f0e927ac22231e79b552acef420141c32e3e87c14363e92923f2b16d7",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/chevron-up.svg",
+      "bytes": 494,
+      "sha256": "07081bd9d7a633f1d96d99be2e4e9c9ee62ee83d13127f5a0dae2b95cee99070",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/circle-check-filled.svg",
+      "bytes": 736,
+      "sha256": "1cc279907508055389b351d588f890dad04175d766fc2ed785819788e9bc54e9",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/circle-check.svg",
+      "bytes": 320,
+      "sha256": "4aafa26e82c590a800956e77a494f87c3c11b496129ac5ece6b871963de25f41",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/circle-empty.svg",
+      "bytes": 531,
+      "sha256": "e15db0ebeafd87c89a40e856383e8616afaeebc99173f7a7ce7c0caf0605127c",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/clip.svg",
+      "bytes": 2149,
+      "sha256": "dc0a418b20cd54b47a91ee3213512094b0862f6f0c4609d3052cc35e22d4857b",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/clock.svg",
+      "bytes": 891,
+      "sha256": "43acfe2b97b20745fb449e6dc764a5c66fe4cd13ea9128e7ab6dce497d1f321f",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/close.svg",
+      "bytes": 659,
+      "sha256": "62a8238c8a408cc48f336709327e1a2d32fdf4d9c48fb537b3f93ccc9a119416",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/collapse.svg",
+      "bytes": 837,
+      "sha256": "b8b6bd9ee93062a923a4036257de12ed7dae790a3f5c4beff804bab394538c6f",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/comment.svg",
+      "bytes": 1041,
+      "sha256": "6f1a22be70adba9a4d2e5db41f1ee2f1a53166825e7f712c35cd90c39c95c2e3",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/copy.svg",
+      "bytes": 1065,
+      "sha256": "b11668c71e763a9f879e7565a48424d4c67f2f2cdb45f483544e44053f8509ec",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/dark-mode.svg",
+      "bytes": 2349,
+      "sha256": "823d30b693ec44d78b17bbaec7e98e99db28d899ff7b312de2ce7453ad61ac9c",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/download.svg",
+      "bytes": 1237,
+      "sha256": "37e170a398b9d16a717f1147dab6b183386042980f6d33b4cf03fd28b606bdf0",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/edit.svg",
+      "bytes": 1466,
+      "sha256": "dd233671fa73a9488c57cd8f17720659bb4a0496aada42872fed0584cb5ca7a3",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/expand.svg",
+      "bytes": 693,
+      "sha256": "b668b994a3abf5947967eb25caf855566350f07add39cc7418fec678ca62f546",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/feedback.svg",
+      "bytes": 2371,
+      "sha256": "19746f5aa8b952f115efbd7f85eefa261fdb49e94617082d4c85d3dfa3a26e22",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/file-text.svg",
+      "bytes": 1334,
+      "sha256": "1e683f6c26c36979163710378c3fcb580dd1072c9a32eb10121929493e65b676",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/file.svg",
+      "bytes": 912,
+      "sha256": "a7aad30f56b4a82fc3f270eb670bbb25a0edbd73ffd05c3976b19d7bd1004b9b",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/folder-jump.svg",
+      "bytes": 1584,
+      "sha256": "4c39f6d7e3269ef353f5cbbf6791a458bb584dcfe3559d71dc6dd4064ffc0edb",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/folder-open.svg",
+      "bytes": 1547,
+      "sha256": "aa69448659438c56875cff7d5b1e73ac33a3b111a2749f885c45ff49af1cb4ba",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/folder-plus.svg",
+      "bytes": 1596,
+      "sha256": "786524d38414a8fc506c32e58b9d2033c108e9c9ba4500c906b05cb5a26a193b",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/folder-tree.svg",
+      "bytes": 1611,
+      "sha256": "318ae57295d40ee6282d269f7f6a74ae909810946b6c0c5fc97c73d54a3cf16e",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/folder.svg",
+      "bytes": 911,
+      "sha256": "6c24940f692a9ea1e08a5443aa995fa98b84c365382bfe63bc002614e18d04e5",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/follow-system.svg",
+      "bytes": 352,
+      "sha256": "9028036ee6c924ffd95bd99ea022bc68ae15ba39cb446fd30fd40207447803f2",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/full-access.svg",
+      "bytes": 1023,
+      "sha256": "e03214f1a88224472e02328068314ba9158a533dd15804e4df2c77652ce1f942",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/gen-title.svg",
+      "bytes": 322,
+      "sha256": "f59257c325dfaf397679b373d1b16bb97dce73c8646af0773fba3c52a5e60bed",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/git-branch-cloud.svg",
+      "bytes": 757,
+      "sha256": "eaeb69aef45e41141604499b42389d385c900f152ec2c97102b9c9124b939de2",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/git-fork-cloud.svg",
+      "bytes": 755,
+      "sha256": "0ea40d19ecbd6821b9ef30ba6cc8cbcd4fad31385565c016188a097cd2e18599",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/git-fork-off.svg",
+      "bytes": 642,
+      "sha256": "112487cae55e237d74a2117cd7adf1057bc00ebe5639d534690cb7cb875142b3",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/globe.svg",
+      "bytes": 1738,
+      "sha256": "6ae0652c5da05104ba7851ccf0b356ed14d04a0411a6e9cf85cbb64dd6e8f972",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/grip.svg",
+      "bytes": 921,
+      "sha256": "bc9b96fca20ff3521e27f3771357db39427bf06421ed3ad810f13d9568b29e7f",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/hand.svg",
+      "bytes": 3066,
+      "sha256": "ed2793bdd611b76244e7b01b3ecab7f325fbd56150d38084efa8bce5ae78381d",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/histogram.svg",
+      "bytes": 1059,
+      "sha256": "9ba3d0cbabfb95b15a302736ed91a786adbef899e2ea1440d6c3c672c0b058ba",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/image-failed.svg",
+      "bytes": 1938,
+      "sha256": "4e9120e2a9941db1a31c3e215c03ceb399be464407bb37e637790547c87c4d77",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/image.svg",
+      "bytes": 1479,
+      "sha256": "29113ba7f967dfd069b70fa0ec16aa5df3f6b2251d45b8e411c120238b558741",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/info.svg",
+      "bytes": 916,
+      "sha256": "2709b5347f35c191f2e846d977fc868a9bcc42b04f4759a0c7dcb30a5e131a6b",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-arrow-down.svg",
+      "bytes": 356,
+      "sha256": "6402b8b13dbe992d6434ef4ece376c08b774a3c888168b0eea71b31e24bb865f",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-arrow-left.svg",
+      "bytes": 357,
+      "sha256": "219bede156939270a728acaf5782970f988bc987115146eb28fb85b1e574cbf9",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-arrow-right.svg",
+      "bytes": 357,
+      "sha256": "75e7e6f3e8575b64f02c9d4ace771f20eaf718e350d1e1415de8735eedbfbb4d",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-arrow-up.svg",
+      "bytes": 341,
+      "sha256": "466b21761e1cbbf3a5ccdfae33aa5e842d36bae4783c100c13a45f42e0f38976",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-backspace.svg",
+      "bytes": 561,
+      "sha256": "d1698dac0a9ef77481770b045c3f1b3f80199031f6e3c40808392cef96409889",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-command.svg",
+      "bytes": 3905,
+      "sha256": "bc227496cd47b60b82655607a10ec1dc8915b6491bfa1fa6aadcdc8465833010",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-control.svg",
+      "bytes": 313,
+      "sha256": "064e49878751d0d066e13e3ad353c0e4555ea643ca346d5c47d5c7dce7de5092",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-enter.svg",
+      "bytes": 1061,
+      "sha256": "6894d9232dcb845cb58a567e01301a97e76e365af47b5997a6136defc2ccdd6a",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-option.svg",
+      "bytes": 406,
+      "sha256": "6084c10b91e9b37d6358e088dd0be76c75f0e931e05462587552c8b381fab252",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-plus.svg",
+      "bytes": 677,
+      "sha256": "384855c86b7a322621092a9ec174ae1424d1731965f88cc0711099a0f68cb775",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-shift.svg",
+      "bytes": 433,
+      "sha256": "bce700254696549026b5f8c1a5ba1a40dfe47e3862fe4d6c397ec8c894c764ce",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/key-tab.svg",
+      "bytes": 403,
+      "sha256": "fd2417f94e9754f368bda65ad78494f8ec92cab68b3f4928d81ed34919524b03",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/keyboard.svg",
+      "bytes": 2765,
+      "sha256": "7a81bd413bddc19e90bb36f715eab3d00fddd320883b22a71cd8d085eb84de7a",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/kimi.svg",
+      "bytes": 952,
+      "sha256": "ab671a970115ae9766e0f55328543836a95e891a3a31d7294d8b4a969ed67888",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/left-panel-expand.svg",
+      "bytes": 769,
+      "sha256": "ec419f2ed8004d64dace98f4451d4108e7fce0ce3706c585de23c8d1ac2c3a32",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/left-panel.svg",
+      "bytes": 762,
+      "sha256": "7ec71ab2192b88055e492473d63b3ca5c7dad3b00841c9ed1c8aa08412fc12f6",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/light-mode.svg",
+      "bytes": 2566,
+      "sha256": "10b5983fd2298bb9942399acad61cf04c7c1552b48a1df2161092561ecf8942b",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/link.svg",
+      "bytes": 1386,
+      "sha256": "ee1ceebbd9bdbd139a2c8fd8e705d67248cc1e33edba3cd1f112afa24b41d871",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/list.svg",
+      "bytes": 724,
+      "sha256": "ea3eb9de0862308545ffcce18e1ef4b7ab5353bec659ba6ed83ff4e08d72d261",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/mail.svg",
+      "bytes": 750,
+      "sha256": "3bca96890e41b8367f264c0815c503f0397548645872807db120f34ec79db783",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/mcp.svg",
+      "bytes": 1885,
+      "sha256": "e5f38998371c1b8c5865a6250ed2a6ac3f4da9f877dc1aae8c793b4de4ced71a",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/microscope.svg",
+      "bytes": 2313,
+      "sha256": "cc568324a145d94d96fec5abf5a1a6b8cafa8f6c2ede0a639a174548067f127c",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/minus.svg",
+      "bytes": 324,
+      "sha256": "ccdc3730522e91b12ff033eacdee845e999164fdcace335eb2fa2476ff902443",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/model.svg",
+      "bytes": 265,
+      "sha256": "e786c8094af9a35e2141a75e28f36fa8aafcd3dddc776d377299096d6651b323",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/more.svg",
+      "bytes": 631,
+      "sha256": "a754afd660d1082f54e9373e721439d90896fcf3c24bac7e5b8cfe0b88836b18",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/music.svg",
+      "bytes": 2276,
+      "sha256": "966fe4fbde854d59357f37df8e54a457569f7ee23de50d6e84abdb0be504f08d",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/pause.svg",
+      "bytes": 1127,
+      "sha256": "315d1a32619d93d73f5cc30834336ffa94e2449bd6de9d881f6b1df1eff3a652",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/pencil.svg",
+      "bytes": 1276,
+      "sha256": "3847c02ca1a72b5ac6cf742683a29e5e71928df20c82b444f37b6ccca6b5e426",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/pin-to-top.svg",
+      "bytes": 1335,
+      "sha256": "08103458d322eaaa0725e4b37355f68142b7407f21883d942b22591f4397706b",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/play.svg",
+      "bytes": 812,
+      "sha256": "e6bd4ef913c41f21823a6c17b60e5946aa2ec6d0f79b0e2551952fd8a5297893",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/plugin.svg",
+      "bytes": 1441,
+      "sha256": "8e120a9eef819444db210937fd2dde516ba8f040825c09131187cdb55d0870c1",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/power.svg",
+      "bytes": 338,
+      "sha256": "415fdacba5550e1744b47137af64bb8b14bfad5f0ff519051a3f5e35d1f0332f",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/question.svg",
+      "bytes": 1415,
+      "sha256": "983992679580f1f257c98dd5a7713ead2e31145bef88720915899816dff267aa",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/refresh.svg",
+      "bytes": 815,
+      "sha256": "bcc19ddb157f31470eedc42fc1a9835a8825e17e4053da62d8411d2cb8fb763e",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/right-panel-expand.svg",
+      "bytes": 774,
+      "sha256": "be8029186c96b1850462d96c56d3df69877f4fae80b9fc4ddee78496c31acc12",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/right-panel.svg",
+      "bytes": 767,
+      "sha256": "6865de7dcd2cc23c3cd1d6abfa8f4e313d2a325bcdeec6253af20e329ada0158",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/robot.svg",
+      "bytes": 1602,
+      "sha256": "31ff60f0fb34abb2552fa90913f5ba0fd038830a86e096433130f75063a48947",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/screenshot.svg",
+      "bytes": 571,
+      "sha256": "94790436fa351654f1f9491af3dde957fb7ff74a73965ea8496f560e7d6ae4ff",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/search.svg",
+      "bytes": 579,
+      "sha256": "8a0525bdc4ae6611ab063d4da3e53bf406f7e00d11505c83a2453097a194df01",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/send.svg",
+      "bytes": 526,
+      "sha256": "0914e01c3d970676bb3514114b428a428f43dd1dcdf93d97c02ced662cba01f3",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/server.svg",
+      "bytes": 516,
+      "sha256": "18f9214276ddd49c20a10788f1d9e65c4bf4e5cc66ce25b5c30839629a1e1efc",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/session-info.svg",
+      "bytes": 427,
+      "sha256": "38288765e82a7ef69293b94a46f40635e7f85a5344ea55b7e0cb5c5521e47b53",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/setting.svg",
+      "bytes": 3420,
+      "sha256": "1b3d546a958b89325350419691ff2d1227bb35309e0a4c6087c331f8510ef0d8",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/shield-question.svg",
+      "bytes": 1583,
+      "sha256": "7788bf874ef86c4aca2d8c9dea2f32aedc7fcdd938a21d275e5c36095e22af5b",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/side-chat.svg",
+      "bytes": 809,
+      "sha256": "8bd803ddd7f653befab63be25667a23fe38e9d1fa428b35db4c4e9070463d649",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/sign-in.svg",
+      "bytes": 1225,
+      "sha256": "c67d6d8b266e2c6a53c8ffb7f5f9690e8269ffc8b11a973cab16c50dabff9e8c",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/sign-out.svg",
+      "bytes": 1202,
+      "sha256": "beccb027d1009e068df01de19a47e1c00be261f6608aec74554824b0f72abccb",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/skill.svg",
+      "bytes": 2931,
+      "sha256": "2c3f985878cbfcd97f99fd317435bbf7a0982913161381b5ad20d8225b138cc1",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/sliders.svg",
+      "bytes": 947,
+      "sha256": "09e6a9ceb84d63c8a8a5be759dec8c0e2078a55dc3d955f85702fae7a39457fd",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/stop.svg",
+      "bytes": 727,
+      "sha256": "2eaf25220e53d880a95b605ad7cbc9d802d6e8e31b4683826c00b04dd6cfb20c",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/tab-close-others.svg",
+      "bytes": 433,
+      "sha256": "f1af5db87f245668efca5201aadef6d5cd0b89d2ec1ff7e771dfcea09550a94b",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/tab-close-right.svg",
+      "bytes": 408,
+      "sha256": "7a5c790395bae9c0553efc572e564cc90178e42998c9b218e3bad369c5ec0d92",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/tab-new-right.svg",
+      "bytes": 404,
+      "sha256": "b0b79305896a61682978f0960ac5759554107ff8519678a80b255721f99d43ce",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/target.svg",
+      "bytes": 1679,
+      "sha256": "8d51ccca0a5d9cfdd0f9be7b51f3e55fd484d95ad14f59ce6f1f582dadbce7b9",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/task.svg",
+      "bytes": 2171,
+      "sha256": "323acad1c9112449be1b2dd6f4bfdceb34dffe200dd8f2eab02efbfd97130bc5",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/terminal.svg",
+      "bytes": 1277,
+      "sha256": "6d4826b1aaab7505c107efb7660e480dac484e92378f1a84955c7c05840138f9",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/thinking.svg",
+      "bytes": 2690,
+      "sha256": "78b281ac72c5458fd459b7bc76f729deebc56355fe9bb8c78840323eb2b897d4",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/todo.svg",
+      "bytes": 2025,
+      "sha256": "fe5f46ec3491a360334306dc05f9c1773658ddcc4a0f124af7766040887df894",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/translate.svg",
+      "bytes": 3425,
+      "sha256": "74d93af9333c2edf15bf4ff85d04755e35b1d61ae00559714f9945b550da9680",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/trash.svg",
+      "bytes": 1309,
+      "sha256": "ba0fb625a935566b854f48bd462023d233d0271b21414b9a2300e8736170e882",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/undo.svg",
+      "bytes": 1323,
+      "sha256": "482ad268f54009adfcd4136597f258713751e9423879d548b00b4eba6198f366",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/unpin-from-top.svg",
+      "bytes": 1396,
+      "sha256": "bd6ec74791054efbe74553f33434dc52947b60d93c6fa853b08b3c29f2242b6d",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/user.svg",
+      "bytes": 934,
+      "sha256": "1e647ae40acc4dfc0eba8c27c0519f0642fe408b78de9d5006cbf7f9f0f5bafe",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/view-switch.svg",
+      "bytes": 1514,
+      "sha256": "efe6fb47d552db8158ec68feab9127b311f5b577dae6bef553b9830d77adb6af",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/icons/kimi/warning.svg",
+      "bytes": 1028,
+      "sha256": "e411cfbeae59a30d189e96a9b1ac70b4d40307a94bf68c3f0508616be593914a",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/markdown-tokens.css",
+      "bytes": 7257,
+      "sha256": "5ebd6de2da194fb1ca04a59854f96b9a3b3bb8b61ac0bf2f9e43274cfbb13fcb",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/menu-layer.css",
+      "bytes": 1008,
+      "sha256": "90203a465a9a176e43d8e938822962722c2aedf34c5017196bca0f09b01a8282",
+      "mode": "copied"
+    },
+    {
+      "path": "packages/app-ui/src/style.css",
+      "bytes": 79940,
+      "sha256": "ef606daf00ef118b24244b825da960e4b2c029c5202a8414d8bb8a496e2688f2",
+      "mode": "copied"
+    }
+  ]
+}

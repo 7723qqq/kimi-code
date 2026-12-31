@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AttachmentInventoryState {
     pub ordered_ids: Vec<String>,
     pub active_ids: BTreeSet<String>,
@@ -25,6 +25,35 @@ pub struct AttachmentDocNode {
     pub node_type: String,
     pub attrs: Value,
     pub children: Vec<AttachmentDocNode>,
+    pub text: String,
+}
+
+impl AttachmentDocNode {
+    pub fn node_size(&self) -> usize {
+        match self.node_type.as_str() {
+            "text" => self.text.encode_utf16().count(),
+            "doc" => self.children.iter().map(Self::node_size).sum(),
+            "paragraph" => 2 + self.children.iter().map(Self::node_size).sum::<usize>(),
+            _ if self.children.is_empty() => 1,
+            _ => 2 + self.children.iter().map(Self::node_size).sum::<usize>(),
+        }
+    }
+
+    pub fn from_document(doc: &crate::packages::app_composer::src::model::positionMapping::PmDoc) -> Self {
+        use crate::packages::app_composer::src::model::positionMapping::PmInline;
+        Self { node_type: "doc".into(), attrs: Value::Null, text: String::new(), children: doc.paragraphs.iter().map(|paragraph| {
+            Self { node_type: "paragraph".into(), attrs: Value::Null, text: String::new(), children: paragraph.children.iter().map(|child| {
+                let (node_type, attrs, text) = match child {
+                    PmInline::Text(text) => ("text", Value::Null, text.clone()),
+                    PmInline::Attachment { att_id, name, kind, comment } => ("attachment", serde_json::json!({
+                        "attId": att_id, "name": name, "kind": kind, "comment": comment,
+                    }), String::new()),
+                    _ => ("atom", Value::Null, String::new()),
+                };
+                Self { node_type: node_type.into(), attrs, children: Vec::new(), text }
+            }).collect() }
+        }).collect() }
+    }
 }
 
 fn clamp_index(index: i64, length: usize) -> usize {
@@ -205,6 +234,7 @@ mod tests {
             node_type: "attachment".to_string(),
             attrs: json!({"attId": att_id, "name": att_id, "kind": kind}),
             children: Vec::new(),
+            text: String::new(),
         }
     }
 
@@ -213,6 +243,7 @@ mod tests {
             node_type: "doc".to_string(),
             attrs: json!({}),
             children: nodes,
+            text: String::new(),
         }
     }
 
@@ -233,6 +264,7 @@ mod tests {
                 node_type: "paragraph".to_string(),
                 attrs: json!({}),
                 children: vec![attachment_node("a", "image"), attachment_node("b", "folder")],
+                text: String::new(),
             },
         ]);
         let counts = attachment_ref_counts(&doc);
@@ -271,6 +303,38 @@ mod tests {
     }
 
     #[core::prelude::v1::test]
+    fn inventory_steps_round_trip_and_invert_without_changing_document() {
+        let doc = doc_with(vec![attachment_node("a", "file")]);
+        for operation in [AttachmentInventoryOperation::Activate { att_id: "a".into(), index: 2 },
+            AttachmentInventoryOperation::Deactivate { att_id: "a".into(), index: 2 },
+            AttachmentInventoryOperation::Reorder { att_id: "a".into(), from: 2, to: 0 }] {
+            let step = AttachmentInventoryStep { operation };
+            assert_eq!(AttachmentInventoryStep::from_json(&step.to_json()).unwrap(), step);
+            assert_eq!(step.invert().invert(), step);
+            assert_eq!(step.map(), step);
+            assert_eq!(step.apply(&doc), doc);
+        }
+        assert!(AttachmentInventoryStep::from_json(&serde_json::json!({ "stepType": ATTACHMENT_INVENTORY_STEP_ID })).is_err());
+    }
+
+    #[core::prelude::v1::test]
+    fn inventory_plugin_releases_non_media_after_last_reference() {
+        let old = doc_with(vec![attachment_node("file", "file"), attachment_node("file", "file"), attachment_node("image", "image")]);
+        let partial = doc_with(vec![attachment_node("file", "file")]);
+        let empty = doc_with(Vec::new());
+        let mut plugin = create_attachment_inventory_plugin(&["file".into(), "image".into()], &old);
+        assert!(plugin.append_transaction(&old, &partial).is_empty());
+        plugin.apply(&[], false, &partial);
+        assert_eq!(plugin.state.ref_counts.get("file"), Some(&1));
+        assert!(plugin.state.active_ids.contains("image"));
+        let steps = plugin.append_transaction(&partial, &empty);
+        assert_eq!(steps, vec![AttachmentInventoryStep { operation: AttachmentInventoryOperation::Deactivate { att_id: "file".into(), index: 0 } }]);
+        plugin.apply(&steps, false, &empty);
+        assert_eq!(plugin.state.ordered_ids, vec!["image"]);
+        assert!(plugin.state.ref_counts.is_empty());
+    }
+
+    #[core::prelude::v1::test]
     fn appends_deactivation_for_removed_non_media_attachments_and_updates_refcounts() {
         let old_doc = doc_with(vec![attachment_node("a", "file"), attachment_node("b", "image")]);
         let mut inventory = init_attachment_inventory(&["a".to_string(), "b".to_string()], &old_doc);
@@ -284,4 +348,176 @@ mod tests {
         assert!(!inventory.ref_counts.contains_key("a"));
         assert_eq!(inventory.ref_counts.get("b"), Some(&1));
     }
+}
+
+pub const ATTACHMENT_INVENTORY_STEP_ID: &str = "composerAttachmentInventory";
+
+pub fn is_attachment_inventory_step(step_type: &str) -> bool {
+    step_type == ATTACHMENT_INVENTORY_STEP_ID
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentInventoryStep {
+    pub operation: AttachmentInventoryOperation,
+}
+
+impl AttachmentInventoryStep {
+    pub fn apply(&self, doc: &AttachmentDocNode) -> AttachmentDocNode { doc.clone() }
+    pub fn invert(&self) -> Self { Self { operation: invert_attachment_inventory_operation(&self.operation) } }
+    pub fn map(&self) -> Self { self.clone() }
+    pub fn to_json(&self) -> Value {
+        use AttachmentInventoryOperation::*;
+        let operation = match &self.operation {
+            Activate { att_id, index } => serde_json::json!({ "type": "activate", "attId": att_id, "index": index }),
+            Deactivate { att_id, index } => serde_json::json!({ "type": "deactivate", "attId": att_id, "index": index }),
+            Reorder { att_id, from, to } => serde_json::json!({ "type": "reorder", "attId": att_id, "from": from, "to": to }),
+        };
+        serde_json::json!({ "stepType": ATTACHMENT_INVENTORY_STEP_ID, "operation": operation })
+    }
+    pub fn from_json(value: &Value) -> Result<Self, String> {
+        let invalid = || "Invalid attachment inventory step".to_string();
+        let value = value.get("operation").ok_or_else(invalid)?;
+        let id = value.get("attId").and_then(Value::as_str).ok_or_else(invalid)?.to_string();
+        let number = |key: &str| value.get(key).and_then(Value::as_u64).and_then(|number| usize::try_from(number).ok()).ok_or_else(invalid);
+        let operation = match value.get("type").and_then(Value::as_str) {
+            Some("activate") => AttachmentInventoryOperation::Activate { att_id: id, index: number("index")? },
+            Some("deactivate") => AttachmentInventoryOperation::Deactivate { att_id: id, index: number("index")? },
+            Some("reorder") => AttachmentInventoryOperation::Reorder { att_id: id, from: number("from")?, to: number("to")? },
+            _ => return Err(invalid()),
+        };
+        Ok(Self { operation })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentInventoryPlugin {
+    pub state: AttachmentInventoryState,
+}
+
+impl AttachmentInventoryPlugin {
+    pub fn apply(&mut self, steps: &[AttachmentInventoryStep], resource_revision: bool, doc: &AttachmentDocNode) {
+        let operations: Vec<_> = steps.iter().map(|step| step.operation.clone()).collect();
+        self.state = apply_attachment_inventory_update(&self.state, &operations, resource_revision, doc);
+    }
+
+    pub fn append_transaction(&self, old_doc: &AttachmentDocNode, new_doc: &AttachmentDocNode) -> Vec<AttachmentInventoryStep> {
+        if old_doc == new_doc { return Vec::new(); }
+        removed_non_media_attachments(&self.state, old_doc, new_doc).into_iter().map(|operation| AttachmentInventoryStep { operation }).collect()
+    }
+}
+
+pub fn create_attachment_inventory_plugin(
+    initial_ids: &[String],
+    doc: &AttachmentDocNode,
+) -> AttachmentInventoryPlugin {
+    AttachmentInventoryPlugin { state: init_attachment_inventory(initial_ids, doc) }
+}
+
+pub fn attachment_inventory(state: &AttachmentInventoryState) -> &AttachmentInventoryState {
+    state
+}
+
+pub fn activate_attachment_step(
+    state: &AttachmentInventoryState,
+    att_id: &str,
+    index: Option<usize>,
+) -> AttachmentInventoryOperation {
+    let insertion_index = index.unwrap_or(state.ordered_ids.len());
+    AttachmentInventoryOperation::Activate {
+        att_id: att_id.to_string(),
+        index: insertion_index,
+    }
+}
+
+pub fn deactivate_attachment_step(
+    state: &AttachmentInventoryState,
+    att_id: &str,
+) -> Option<AttachmentInventoryOperation> {
+    let index = state.ordered_ids.iter().position(|id| id == att_id)?;
+    Some(AttachmentInventoryOperation::Deactivate {
+        att_id: att_id.to_string(),
+        index,
+    })
+}
+
+pub fn reorder_attachment_step(
+    state: &AttachmentInventoryState,
+    att_id: &str,
+    to: usize,
+) -> Option<AttachmentInventoryOperation> {
+    let from = state.ordered_ids.iter().position(|id| id == att_id)?;
+    let dest = clamp_index(to as i64, state.ordered_ids.len().saturating_sub(1));
+    if from == dest {
+        return None;
+    }
+    Some(AttachmentInventoryOperation::Reorder {
+        att_id: att_id.to_string(),
+        from,
+        to: dest,
+    })
+}
+
+pub fn attachment_reference_positions(doc: &AttachmentDocNode, att_id: &str) -> Vec<usize> {
+    let mut positions = Vec::new();
+    fn walk(node: &AttachmentDocNode, target: &str, position: usize, out: &mut Vec<usize>) {
+        if node.node_type == "attachment" {
+            if node.attrs.get("attId").and_then(Value::as_str) == Some(target) { out.push(position); }
+            return;
+        }
+        let mut cursor = position + usize::from(node.node_type != "doc");
+        for child in &node.children {
+            walk(child, target, cursor, out);
+            cursor += child.node_size();
+        }
+    }
+    walk(doc, att_id, 0, &mut positions);
+    positions
+}
+
+pub fn deactivate_attachment_transaction(
+    state: &mut AttachmentInventoryState,
+    att_id: &str,
+) -> Option<AttachmentInventoryOperation> {
+    let step = deactivate_attachment_step(state, att_id)?;
+    *state = apply_attachment_inventory_operation(state, &step);
+    Some(step)
+}
+
+pub fn remove_attachment_references_transaction(
+    doc: &mut AttachmentDocNode,
+    att_id: &str,
+) -> usize {
+    fn strip(node: &mut AttachmentDocNode, target: &str) -> usize {
+        let mut removed = 0usize;
+        let mut kept = Vec::with_capacity(node.children.len());
+        for mut child in std::mem::take(&mut node.children) {
+            if child.node_type == "attachment"
+                && child.attrs.get("attId").and_then(Value::as_str) == Some(target)
+            {
+                removed += 1;
+            } else {
+                removed += strip(&mut child, target);
+                kept.push(child);
+            }
+        }
+        node.children = kept;
+        removed
+    }
+    strip(doc, att_id)
+}
+
+pub fn insert_attachments_transaction(
+    state: &mut AttachmentInventoryState,
+    att_ids: &[String],
+) -> Vec<AttachmentInventoryOperation> {
+    let mut ops = Vec::new();
+    for att_id in att_ids {
+        if state.active_ids.contains(att_id) {
+            continue;
+        }
+        let step = activate_attachment_step(state, att_id, None);
+        *state = apply_attachment_inventory_operation(state, &step);
+        ops.push(step);
+    }
+    ops
 }

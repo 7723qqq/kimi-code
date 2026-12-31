@@ -92,6 +92,22 @@ fn finish_show(state: &mut CodeTooltipState, host: &mut dyn TooltipHost, el: u64
     state.visible = true;
 }
 
+fn tip_text(host: &mut dyn TooltipHost, el: u64) -> String {
+    host.read_tip_text(el).unwrap_or_default()
+}
+
+fn owner_of(host: &mut dyn TooltipHost, target: Option<u64>) -> Option<u64> {
+    target.and_then(|t| host.closest_tip_owner(t))
+}
+
+fn suppressed(host: &mut dyn TooltipHost) -> bool {
+    host.any_menu_open()
+}
+
+fn show(shared: &Rc<RefCell<CodeTooltipState>>, host: &mut dyn TooltipHost, el: u64) {
+    show_state(shared, host, el);
+}
+
 fn show_state(shared: &Rc<RefCell<CodeTooltipState>>, host: &mut dyn TooltipHost, el: u64) {
     let text = host.read_tip_text(el).unwrap_or_default();
     let suppressed = host.any_menu_open();

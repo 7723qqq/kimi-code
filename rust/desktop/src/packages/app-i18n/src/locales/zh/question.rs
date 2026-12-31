@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/question.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "back": "上一题",
   "nextQuestion": "下一题",
   "otherLabel": "其他",
@@ -17,7 +17,7 @@ pub fn locale_tree() -> Value {
   "minimize": "最小化",
   "expand": "展开",
   "hint": "↑↓ 选择 · Enter 确认"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

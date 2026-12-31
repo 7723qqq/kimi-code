@@ -1,4 +1,8 @@
-//! Port of packages/app-client/src/stores/effortSwitch.ts (pure pending state).
+//! Port of packages/app-client/src/stores/effortSwitch.ts.
+
+use std::sync::{Arc, Mutex, OnceLock};
+use super::client_config_loader::ClientConfigLoader;
+use crate::packages::app_core::src::lib::effort_switch::{EffortSwitchConfig, EFFORT_SWITCH_CONFIG_NAME, parse_effort_switch_config};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffortSwitchAction {
@@ -26,9 +30,11 @@ pub struct PendingEffortSwitch {
     pub request: EffortSwitchConfirmRequest,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct EffortSwitchState {
+    pub config: ClientConfigLoader<EffortSwitchConfig>,
     pending: Option<PendingEffortSwitch>,
+    pending_completion: Option<std::sync::mpsc::Sender<EffortSwitchAction>>,
 }
 
 impl EffortSwitchState {
@@ -41,16 +47,34 @@ impl EffortSwitchState {
     }
 
     pub fn request_confirm(&mut self, request: EffortSwitchConfirmRequest) -> Option<EffortSwitchAction> {
+        if let Some(completion) = self.pending_completion.take() { let _ = completion.send(EffortSwitchAction::Cancel); }
         let previous = self.pending.replace(PendingEffortSwitch { request });
         previous.map(|_| EffortSwitchAction::Cancel)
     }
 
-    pub fn settle(&mut self, _action: EffortSwitchAction) -> Option<EffortSwitchConfirmRequest> {
-        self.pending.take().map(|pending| pending.request)
+    pub fn request_confirm_with_completion(&mut self, request: EffortSwitchConfirmRequest) -> std::sync::mpsc::Receiver<EffortSwitchAction> {
+        self.request_confirm(request);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.pending_completion = Some(sender);
+        receiver
+    }
+
+    pub fn settle(&mut self, action: EffortSwitchAction) -> Option<EffortSwitchConfirmRequest> {
+        let pending = self.pending.take()?;
+        if let Some(completion) = self.pending_completion.take() { let _ = completion.send(action); }
+        Some(pending.request)
     }
 
     pub fn reset_for_test(&mut self) {
+        self.config.reset();
         self.pending = None;
+        self.pending_completion = None;
+    }
+
+    pub fn peek(&self) -> Option<&EffortSwitchConfig> { self.config.value() }
+    pub fn needs_load(&self) -> bool { self.config.needs_load() }
+    pub fn refresh(&mut self) -> Result<(), String> {
+        self.config.refresh(EFFORT_SWITCH_CONFIG_NAME, |raw| parse_effort_switch_config(Some(raw)), None, true, false)
     }
 }
 
@@ -83,3 +107,11 @@ mod tests {
         assert!(state.pending().is_none());
     }
 }
+
+
+pub fn effort_switch_store() -> Arc<Mutex<EffortSwitchState>> {
+    static STORE: OnceLock<Arc<Mutex<EffortSwitchState>>> = OnceLock::new();
+    STORE.get_or_init(|| Arc::new(Mutex::new(EffortSwitchState::new()))).clone()
+}
+
+pub fn effortSwitchStore() -> Arc<Mutex<EffortSwitchState>> { effort_switch_store() }

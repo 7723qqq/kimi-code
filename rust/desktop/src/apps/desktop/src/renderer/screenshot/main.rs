@@ -15,6 +15,25 @@ pub trait ScreenshotRendererHost {
     fn mount(&mut self, selector: &str);
 }
 
+#[derive(Default)]
+pub struct DesktopScreenshotRendererHost {
+    pub component: Option<String>,
+    pub title: Option<String>,
+    pub locale: Option<String>,
+    pub mounted_selector: Option<String>,
+    resolver: Option<Box<dyn Fn(&str) -> Option<String>>>,
+}
+
+impl ScreenshotRendererHost for DesktopScreenshotRendererHost {
+    fn create_app(&mut self, component: &str) { self.component = Some(component.to_string()); }
+    fn set_document_title(&mut self, title: &str) { self.title = Some(title.to_string()); }
+    fn use_i18n(&mut self, locale: &str) { self.locale = Some(locale.to_string()); }
+    fn provide_icon_resolver(&mut self, resolve: impl Fn(&str) -> Option<String> + 'static) {
+        self.resolver = Some(Box::new(resolve));
+    }
+    fn mount(&mut self, selector: &str) { self.mounted_selector = Some(selector.to_string()); }
+}
+
 pub fn icon_resolver(name: &str) -> Option<String> {
     Some(format!("icon:{name}"))
 }

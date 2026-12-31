@@ -60,13 +60,19 @@ pub struct ServerRegionSource {
 struct RegionState {
     cached: ServerRegion,
     source: Option<ServerRegionSource>,
+    refresh_seq: u64,
 }
 
 fn region_state() -> &'static Mutex<RegionState> {
     static STATE: std::sync::OnceLock<Mutex<RegionState>> = std::sync::OnceLock::new();
     STATE.get_or_init(|| {
-        Mutex::new(RegionState { cached: ServerRegion::MainlandCn, source: None })
+        Mutex::new(RegionState { cached: ServerRegion::MainlandCn, source: None, refresh_seq: 0 })
     })
+}
+
+fn region_cv() -> &'static std::sync::Condvar {
+    static CV: std::sync::OnceLock<std::sync::Condvar> = std::sync::OnceLock::new();
+    CV.get_or_init(std::sync::Condvar::new)
 }
 
 /// region.ts: getServerRegion
@@ -101,6 +107,43 @@ pub fn set_server_region_source(origin: &str, token: Option<String>) {
     }
     let mut state = region_state().lock().unwrap();
     state.source = Some(ServerRegionSource { origin: sanitized, token, basic_auth });
+    state.refresh_seq += 1;
+    region_cv().notify_all();
+}
+
+/// region.ts: whenServerRegionSource — waits until `regionSource` is set or `timeout_ms` elapses.
+pub fn when_server_region_source(timeout_ms: u64) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+    let mut state = region_state().lock().unwrap();
+    while state.source.is_none() {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let (next, _) = region_cv().wait_timeout(state, deadline - now).unwrap();
+        state = next;
+    }
+    true
+}
+
+pub fn begin_server_region_refresh() -> (u64, Option<ServerRegionSource>) {
+    let mut state = region_state().lock().unwrap();
+    state.refresh_seq += 1;
+    (state.refresh_seq, state.source.clone())
+}
+
+pub fn apply_server_region_response_if_current(
+    seq: u64,
+    source: &ServerRegionSource,
+    body: &Value,
+) -> Option<ServerRegion> {
+    let region = parse_server_region_envelope(body)?;
+    let mut state = region_state().lock().unwrap();
+    if state.refresh_seq != seq || state.source.as_ref() != Some(source) || region == state.cached {
+        return None;
+    }
+    state.cached = region;
+    Some(region)
 }
 
 /// region.ts: updateServerRegionToken
@@ -190,4 +233,8 @@ pub fn region_self_checks() -> Result<(), String> {
         return Err("unchanged region must not re-report".into());
     }
     Ok(())
+}
+
+pub fn refresh_server_region(payload: &Value) -> Option<ServerRegion> {
+    apply_server_region_response(payload)
 }

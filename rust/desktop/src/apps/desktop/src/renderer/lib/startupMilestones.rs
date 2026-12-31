@@ -46,6 +46,25 @@ pub fn report_startup_milestone(report: &dyn Fn(&str, Option<&str>), milestone: 
     report(milestone, stage);
 }
 
+/// `watchStartupMilestones`: reports `boot-stage` while not ready/initialized,
+/// then reports `ui-ready` and marks the renderer running once initialized.
+pub fn watch_startup_milestones(
+    initialized: bool,
+    boot_stage: &str,
+    ready: &mut bool,
+    report: &dyn Fn(&str, Option<&str>),
+    mark_running: &dyn Fn(),
+) {
+    if !*ready && !initialized {
+        report_startup_milestone(report, "boot-stage", Some(boot_stage));
+    }
+    if !*ready && initialized {
+        *ready = true;
+        report_startup_milestone(report, "ui-ready", None);
+        mark_running();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

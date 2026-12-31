@@ -233,6 +233,46 @@ pub trait OAuthLoginHost: OAuthLoginFlowCallbacks {
     fn log_warn(&mut self, message: &str, error: &Value);
 }
 
+#[derive(Default)]
+pub struct DesktopOAuthLoginHost {
+    pub next_id: u64,
+    pub active_timers: std::collections::BTreeSet<u64>,
+    pub active_intervals: std::collections::BTreeSet<u64>,
+}
+
+impl OAuthLoginFlowCallbacks for DesktopOAuthLoginHost {
+    fn start_oauth_login(&mut self, _region: Option<&OAuthRegion>) -> u64 { self.next_id += 1; self.next_id }
+    fn poll_oauth_login(&mut self) -> u64 { self.next_id += 1; self.next_id }
+    fn cancel_oauth_login(&mut self) -> u64 { self.next_id += 1; self.next_id }
+}
+
+impl OAuthLoginHost for DesktopOAuthLoginHost {
+    fn now_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+    fn set_timeout(&mut self, _delay_ms: u64) -> u64 {
+        self.next_id += 1;
+        self.active_timers.insert(self.next_id);
+        self.next_id
+    }
+    fn clear_timeout(&mut self, timer: u64) { self.active_timers.remove(&timer); }
+    fn set_interval(&mut self, _delay_ms: u64) -> u64 {
+        self.next_id += 1;
+        self.active_intervals.insert(self.next_id);
+        self.next_id
+    }
+    fn clear_interval(&mut self, timer: u64) { self.active_intervals.remove(&timer); }
+    fn track(&mut self, event: &str, payload: Value) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(event, payload);
+    }
+    fn log_warn(&mut self, message: &str, error: &Value) {
+        crate::apps::desktop::src::main::diagnostics::log::warn(&format!("{message}: {error}"));
+    }
+}
+
 /// `UseOAuthLoginFlowOptions` minus the daemon callbacks, which live on
 /// [`OAuthLoginHost`].
 pub struct UseOAuthLoginFlowOptions {

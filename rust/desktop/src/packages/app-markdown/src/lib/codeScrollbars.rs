@@ -335,3 +335,218 @@ mod tests {
         assert_eq!(inverted.length, 0.0);
     }
 }
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodeScrollbarStyles {
+    pub radius: f64,
+    pub gap: String,
+    pub gap_scale: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodeScrollbarDrag {
+    pub pointer_id: i64,
+    pub pointer: f64,
+    pub scroll: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodeScrollbarAxisState {
+    pub axis: String,
+    pub hidden: bool,
+    pub range: f64,
+    pub travel: f64,
+    pub previous_offset: f64,
+    pub drag: Option<CodeScrollbarDrag>,
+}
+
+impl CodeScrollbarAxisState {
+    pub fn position(&self, client_x: f64, client_y: f64) -> f64 {
+        if self.axis == "horizontal" {
+            client_x
+        } else {
+            client_y
+        }
+    }
+
+    pub fn scroll(&self, scroll_left: f64, scroll_top: f64) -> f64 {
+        if self.axis == "horizontal" {
+            scroll_left
+        } else {
+            scroll_top
+        }
+    }
+
+    pub fn set_scroll(&self, scroll_left: &mut f64, scroll_top: &mut f64, value: f64) {
+        if self.axis == "horizontal" {
+            *scroll_left = value;
+        } else {
+            *scroll_top = value;
+        }
+    }
+
+    pub fn finish(&mut self) {
+        self.drag = None;
+    }
+}
+
+pub fn resolve_code_block_viewport<'a>(
+    editor_hidden: bool,
+    enhanced_code_id: Option<&'a str>,
+    fallback_pre_id: Option<&'a str>,
+    plain_pre_id: Option<&'a str>,
+) -> Option<&'a str> {
+    let enhanced = if editor_hidden { None } else { enhanced_code_id };
+    enhanced.or(fallback_pre_id).or(plain_pre_id)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodeScrollbarEntry {
+    pub is_table: bool,
+    pub is_plain: bool,
+    pub viewport_id: Option<String>,
+    pub frame: u64,
+    pub disposed: bool,
+    pub layout_dirty: bool,
+    pub table_scrolling: bool,
+    pub table_overflow: bool,
+    pub styles: Option<CodeScrollbarStyles>,
+    pub fade: TableFadeValues,
+    pub horizontal: CodeScrollbarAxisState,
+    pub vertical: CodeScrollbarAxisState,
+}
+
+impl CodeScrollbarEntry {
+    pub fn attach(is_table: bool, is_plain: bool) -> Self {
+        Self {
+            is_table,
+            is_plain,
+            layout_dirty: true,
+            horizontal: CodeScrollbarAxisState {
+                axis: "horizontal".to_string(),
+                previous_offset: -1.0,
+                ..CodeScrollbarAxisState::default()
+            },
+            vertical: CodeScrollbarAxisState {
+                axis: "vertical".to_string(),
+                previous_offset: -1.0,
+                ..CodeScrollbarAxisState::default()
+            },
+            ..Self::default()
+        }
+    }
+
+    pub fn paint_table_fade(&mut self, scroll_left: f64, client_width: f64, scroll_width: f64) {
+        if !self.is_table {
+            return;
+        }
+        self.fade = table_fade_values(scroll_left, client_width, scroll_width);
+    }
+
+    pub fn read_styles(&mut self, radius: f64, gap: &str, root_font_size: f64) -> CodeScrollbarStyles {
+        let gap_scale = if gap.trim().ends_with("rem") {
+            root_font_size
+        } else {
+            1.0
+        };
+        let styles = CodeScrollbarStyles {
+            radius,
+            gap: gap.trim().to_string(),
+            gap_scale,
+        };
+        self.styles = Some(styles.clone());
+        styles
+    }
+
+    pub fn schedule_scroll(&mut self, next_frame_id: u64) {
+        if !self.disposed && self.frame == 0 {
+            self.frame = next_frame_id;
+        }
+    }
+
+    pub fn schedule(&mut self, next_frame_id: u64) {
+        self.layout_dirty = true;
+        self.schedule_scroll(next_frame_id);
+    }
+
+    pub fn on_viewport_scroll(&mut self, next_frame_id: u64) {
+        if self.is_table {
+            self.table_scrolling = true;
+        }
+        self.schedule_scroll(next_frame_id);
+    }
+
+    pub fn sync_table_overflow(&mut self, scroll_width: f64, client_width: f64) {
+        self.table_overflow = scroll_width > client_width + 1.0;
+    }
+
+    pub fn update(
+        &mut self,
+        scroll_left: f64,
+        scroll_top: f64,
+        client_width: f64,
+        client_height: f64,
+        scroll_width: f64,
+        scroll_height: f64,
+        track_width: f64,
+        track_height: f64,
+        inset: f64,
+    ) {
+        self.frame = 0;
+        if self.disposed {
+            return;
+        }
+        if !self.layout_dirty {
+            self.paint_table_fade(scroll_left, client_width, scroll_width);
+            return;
+        }
+        self.layout_dirty = false;
+        if self.is_table {
+            self.sync_table_overflow(scroll_width, client_width);
+        }
+        self.paint_table_fade(scroll_left, client_width, scroll_width);
+        let h = bar_metrics(scroll_left, scroll_width, client_width, track_width, inset);
+        self.horizontal.hidden = h.hidden;
+        self.horizontal.range = h.range;
+        self.horizontal.travel = h.travel;
+        self.horizontal.previous_offset = thumb_offset(scroll_left, h.range, h.travel);
+        let v = bar_metrics(scroll_top, scroll_height, client_height, track_height, inset);
+        self.vertical.hidden = v.hidden;
+        self.vertical.range = v.range;
+        self.vertical.travel = v.travel;
+        self.vertical.previous_offset = thumb_offset(scroll_top, v.range, v.travel);
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodeScrollbarsController {
+    pub options: CodeScrollbarOptions,
+    pub entries: std::collections::BTreeMap<String, CodeScrollbarEntry>,
+}
+
+impl CodeScrollbarsController {
+    pub fn sync(&mut self, active_ids: &[(String, bool, bool)]) {
+        let keep: std::collections::BTreeSet<&str> =
+            active_ids.iter().map(|(id, _, _)| id.as_str()).collect();
+        self.entries.retain(|k, _| keep.contains(k.as_str()));
+        for (id, is_table, is_plain) in active_ids {
+            self.entries
+                .entry(id.clone())
+                .or_insert_with(|| CodeScrollbarEntry::attach(*is_table, *is_plain));
+        }
+    }
+
+    pub fn destroy(&mut self) {
+        for entry in self.entries.values_mut() {
+            entry.disposed = true;
+        }
+        self.entries.clear();
+    }
+}
+
+pub fn create_code_scrollbars(options: CodeScrollbarOptions) -> CodeScrollbarsController {
+    CodeScrollbarsController {
+        options,
+        entries: std::collections::BTreeMap::new(),
+    }
+}

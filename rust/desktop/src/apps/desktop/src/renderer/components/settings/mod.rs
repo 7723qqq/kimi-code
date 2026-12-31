@@ -1,8 +1,17 @@
 #[path = "PlanUsageCard.rs"]
 pub mod plan_usage_card;
 pub use plan_usage_card::*;
+#[path = "QuotaResetCardsSection.rs"]
+pub mod quota_reset_cards_section;
+#[path = "QuotaResetHistoryPage.rs"]
+pub mod quota_reset_history_page;
+
 #[path = "SettingsDialog.rs"]
 pub mod settings_dialog;
+#[path = "SettingsDialogHost.rs"]
+pub mod settings_host;
+#[path = "NativeDockIconPicker.rs"]
+pub mod native_dock_icon_picker;
 #[path = "ShortcutsPanel.rs"]
 pub mod shortcuts_panel;
 #[path = "LanguageSwitcher.rs"]

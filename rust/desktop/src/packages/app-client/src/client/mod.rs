@@ -9,6 +9,9 @@ pub mod app_types;
 
 pub use promptId::*;
 pub use usePromptPipeline::*;
+#[path = "queueActions.rs"]
+pub mod queue_actions;
+pub use queue_actions::*;
 pub use types::*;
 pub use app_types::*;
 
@@ -60,3 +63,7 @@ pub mod useModelProviderState;
 pub mod useSessionAdmin;
 pub mod useSideChat;
 pub mod useTaskOutputStream;
+pub mod connectionRecovery;
+pub use connectionRecovery::*;
+pub mod api;
+pub use api::*;

@@ -28,6 +28,23 @@ pub trait AnchoredMenuDom {
     fn remove_window_blur(&mut self);
 }
 
+#[derive(Default)]
+pub struct DesktopAnchoredMenuDom;
+
+impl AnchoredMenuDom for DesktopAnchoredMenuDom {
+    fn menu_size(&self, _menu: Option<u64>, _additional: Option<u64>) -> (f64, f64) { (0.0, 0.0) }
+    fn viewport(&self) -> (f64, f64) { (1280.0, 800.0) }
+    fn node_contains(&self, _container: u64, _node: u64) -> bool { false }
+    fn add_document_mousedown(&mut self) {}
+    fn remove_document_mousedown(&mut self) {}
+    fn add_document_keydown(&mut self) {}
+    fn remove_document_keydown(&mut self) {}
+    fn add_window_resize(&mut self) {}
+    fn remove_window_resize(&mut self) {}
+    fn add_window_blur(&mut self) {}
+    fn remove_window_blur(&mut self) {}
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AnchoredMenu {
     pub open: bool,
@@ -48,7 +65,7 @@ impl AnchoredMenu {
         self.additional_menu_node = additional;
     }
 
-    fn remove_listeners(&mut self, dom: &mut impl AnchoredMenuDom) {
+    fn remove_listeners(&mut self, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         if !self.listeners { return; }
         dom.remove_document_mousedown();
         dom.remove_document_keydown();
@@ -57,7 +74,7 @@ impl AnchoredMenu {
         self.listeners = false;
     }
 
-    fn add_listeners(&mut self, dom: &mut impl AnchoredMenuDom) {
+    fn add_listeners(&mut self, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         if self.listeners { return; }
         dom.add_document_mousedown();
         dom.add_document_keydown();
@@ -66,16 +83,16 @@ impl AnchoredMenu {
         self.listeners = true;
     }
 
-    pub fn close(&mut self, dom: &mut impl AnchoredMenuDom) {
+    pub fn close(&mut self, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         if !self.open { return; }
         self.open = false;
         self.trigger = None;
         self.remove_listeners(dom);
     }
 
-    pub fn on_resize_or_blur(&mut self, dom: &mut impl AnchoredMenuDom) { self.close(dom); }
+    pub fn on_resize_or_blur(&mut self, dom: &mut (impl AnchoredMenuDom + ?Sized)) { self.close(dom); }
 
-    pub fn on_doc_mousedown(&mut self, target: u64, dom: &mut impl AnchoredMenuDom) {
+    pub fn on_doc_mousedown(&mut self, target: u64, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         if let Some(menu) = self.menu_node {
             if dom.node_contains(menu, target) { return; }
         }
@@ -88,11 +105,11 @@ impl AnchoredMenu {
         self.close(dom);
     }
 
-    pub fn on_doc_keydown(&mut self, key: &str, dom: &mut impl AnchoredMenuDom) {
+    pub fn on_doc_keydown(&mut self, key: &str, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         if key == "Escape" { self.close(dom); }
     }
 
-    pub fn place(&mut self, x: f64, y: f64, opts: MenuPlacementOptions, dom: &mut impl AnchoredMenuDom) {
+    pub fn place(&mut self, x: f64, y: f64, opts: MenuPlacementOptions, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         if !self.open {
             self.open = true;
             self.add_listeners(dom);
@@ -119,32 +136,32 @@ impl AnchoredMenu {
         self.menu_style = style;
     }
 
-    pub fn show(&mut self, trigger: u64, rect: MenuRect, dom: &mut impl AnchoredMenuDom) {
+    pub fn show(&mut self, trigger: u64, rect: MenuRect, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         self.trigger = Some(trigger);
         self.place(rect.left, rect.bottom + GAP, MenuPlacementOptions { flip_above_gap: Some(rect.height + GAP * 2.0), ..Default::default() }, dom);
     }
 
-    pub fn show_anchored(&mut self, trigger: u64, rect: MenuRect, align_right: bool, dom: &mut impl AnchoredMenuDom) {
+    pub fn show_anchored(&mut self, trigger: u64, rect: MenuRect, align_right: bool, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         self.trigger = Some(trigger);
         self.place(rect.left, rect.bottom + GAP, MenuPlacementOptions { flip_above_gap: Some(rect.height + GAP * 2.0), align_right_to: if align_right { Some(rect.right) } else { None } }, dom);
     }
 
-    pub fn toggle(&mut self, trigger: u64, rect: MenuRect, dom: &mut impl AnchoredMenuDom) {
+    pub fn toggle(&mut self, trigger: u64, rect: MenuRect, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         if self.open { self.close(dom); return; }
         self.show(trigger, rect, dom);
     }
 
-    pub fn toggle_anchored(&mut self, trigger: u64, rect: MenuRect, align_right: bool, dom: &mut impl AnchoredMenuDom) {
+    pub fn toggle_anchored(&mut self, trigger: u64, rect: MenuRect, align_right: bool, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         if self.open { self.close(dom); return; }
         self.show_anchored(trigger, rect, align_right, dom);
     }
 
-    pub fn open_at(&mut self, x: f64, y: f64, dom: &mut impl AnchoredMenuDom) {
+    pub fn open_at(&mut self, x: f64, y: f64, dom: &mut (impl AnchoredMenuDom + ?Sized)) {
         self.trigger = None;
         self.place(x, y, MenuPlacementOptions::default(), dom);
     }
 
-    pub fn dispose(&mut self, dom: &mut impl AnchoredMenuDom) { self.remove_listeners(dom); }
+    pub fn dispose(&mut self, dom: &mut (impl AnchoredMenuDom + ?Sized)) { self.remove_listeners(dom); }
 }
 
 #[cfg(test)]

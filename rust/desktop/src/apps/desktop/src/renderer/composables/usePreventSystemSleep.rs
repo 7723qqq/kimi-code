@@ -19,6 +19,82 @@ pub struct PreventSystemSleepModel {
     pub lid_sleep_stopped: bool,
 }
 
+fn bridge(available: bool) -> bool {
+    available
+}
+
+pub fn use_prevent_system_sleep(
+    b: Option<Arc<std::sync::Mutex<dyn PreventSleepBridge + Send + Sync>>>,
+) -> PreventSystemSleepController {
+    PreventSystemSleepController::new(b)
+}
+
+pub struct DesktopPreventSleepBridge {
+    blocker: crate::apps::desktop::src::main::system::power_save_blocker::PowerSaveBlocker,
+    pub state_file: std::path::PathBuf,
+}
+
+impl Default for DesktopPreventSleepBridge {
+    fn default() -> Self {
+        use crate::apps::desktop::src::main::app::ui_state;
+        use crate::apps::desktop::src::main::system::power_save_blocker::{PowerSaveBlocker, SleepPreventionMode as BlockerMode};
+        let state_file = ui_state::default_ui_state_file();
+        let mut blocker = PowerSaveBlocker::new();
+        let stored_mode = match ui_state::get_prevent_system_sleep(&state_file) {
+            SleepPreventionMode::AllowSleep => BlockerMode::AllowSleep,
+            SleepPreventionMode::PreventDisplaySleep => BlockerMode::PreventDisplaySleep,
+            SleepPreventionMode::PreventAppSuspension => BlockerMode::PreventAppSuspension,
+        };
+        blocker.set_mode(stored_mode);
+        Self { blocker, state_file }
+    }
+}
+
+impl DesktopPreventSleepBridge {
+    fn snapshot(&self) -> PreventSleepState {
+        use crate::apps::desktop::src::main::app::ui_state;
+        use crate::apps::desktop::src::main::system::power_save_blocker::SleepPreventionMode as BlockerMode;
+        let mode = match self.blocker.get_mode() {
+            BlockerMode::AllowSleep => SleepPreventionMode::AllowSleep,
+            BlockerMode::PreventDisplaySleep => SleepPreventionMode::PreventDisplaySleep,
+            BlockerMode::PreventAppSuspension => SleepPreventionMode::PreventAppSuspension,
+        };
+        let lid_supported =
+            crate::apps::desktop::src::main::system::prevent_lid_sleep::detect_lid_supported();
+        let prevent_lid_sleep = ui_state::get_prevent_lid_sleep(&self.state_file);
+        PreventSleepState {
+            system: mode,
+            lid: prevent_lid_sleep,
+            lid_supported,
+            lid_needs_repair: None,
+        }
+    }
+}
+
+impl PreventSleepBridge for DesktopPreventSleepBridge {
+    fn get_prevent_sleep_state(&mut self) -> Result<PreventSleepState, String> {
+        Ok(self.snapshot())
+    }
+
+    fn set_prevent_system_sleep(&mut self, mode: SleepPreventionMode) -> Result<PreventSleepState, String> {
+        use crate::apps::desktop::src::main::app::ui_state;
+        use crate::apps::desktop::src::main::system::power_save_blocker::SleepPreventionMode as BlockerMode;
+        let next = match mode {
+            SleepPreventionMode::AllowSleep => BlockerMode::AllowSleep,
+            SleepPreventionMode::PreventDisplaySleep => BlockerMode::PreventDisplaySleep,
+            SleepPreventionMode::PreventAppSuspension => BlockerMode::PreventAppSuspension,
+        };
+        self.blocker.set_mode(next);
+        ui_state::set_prevent_system_sleep(mode, &self.state_file);
+        Ok(self.snapshot())
+    }
+
+    fn set_prevent_lid_sleep(&mut self, enabled: bool) -> Result<PreventSleepState, String> {
+        crate::apps::desktop::src::main::app::ui_state::set_prevent_lid_sleep(enabled, &self.state_file);
+        Ok(self.snapshot())
+    }
+}
+
 pub struct PreventSystemSleepController {
     bridge: Option<Arc<std::sync::Mutex<dyn PreventSleepBridge + Send + Sync>>>,
     state: PreventSleepState,

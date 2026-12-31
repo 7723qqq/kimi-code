@@ -25,6 +25,22 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
 
 pub const UI_PREFERENCES_IMPORT_VERSION: i64 = 2;
 
+pub type OperationFailureHook = std::sync::Arc<dyn Fn(&str, &str) + Send + Sync>;
+fn operation_failure_hook() -> &'static std::sync::Mutex<Option<OperationFailureHook>> {
+    static HOOK: std::sync::OnceLock<std::sync::Mutex<Option<OperationFailureHook>>> = std::sync::OnceLock::new();
+    HOOK.get_or_init(|| std::sync::Mutex::new(None))
+}
+pub fn install_operation_failure_hook(hook: Option<OperationFailureHook>) {
+    *operation_failure_hook().lock().unwrap_or_else(|error| error.into_inner()) = hook;
+}
+fn report_operation_failure(operation: &str, error: &UiPreferencesLoadError) {
+    let hook = operation_failure_hook().lock().unwrap_or_else(|error| error.into_inner()).clone();
+    if let Some(hook) = hook {
+        let message = match error { UiPreferencesLoadError::Api { message, .. } | UiPreferencesLoadError::Network { message, .. } | UiPreferencesLoadError::Other(message) => message };
+        hook(operation, message);
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiPreferencesHooks {
     pub has_operation_failure: bool,
@@ -68,6 +84,15 @@ pub trait LegacyPreferenceSource {
     fn legacy_values(&self) -> Value;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct EmptyLegacyPreferenceSource;
+
+impl LegacyPreferenceSource for EmptyLegacyPreferenceSource {
+    fn legacy_values(&self) -> Value {
+        serde_json::json!({})
+    }
+}
+
 pub trait UiPreferencesApi {
     fn get_ui_preferences(&mut self) -> Result<UiSnapshot, UiPreferencesLoadError>;
     fn import_ui_preferences(&mut self, legacy: &Map<String, Value>, client_id: &str) -> Result<(), UiPreferencesLoadError>;
@@ -76,6 +101,60 @@ pub trait UiPreferencesApi {
         ops: &[Value],
         client_id: &str,
     ) -> Result<Option<(i64, Map<String, Value>)>, UiPreferencesLoadError>;
+}
+
+#[derive(Default)]
+pub struct DesktopUiPreferencesApi;
+
+fn preference_api_error(message: String) -> UiPreferencesLoadError {
+    if let Some(code) = message.strip_prefix("api code ").and_then(|rest| rest.split_once(':')).and_then(|(code, _)| code.parse::<i64>().ok()) {
+        UiPreferencesLoadError::Api { code, message }
+    } else if let Some(status) = message.strip_prefix("HTTP ").and_then(|rest| rest.split_whitespace().next()).and_then(|status| status.parse::<f64>().ok()) {
+        UiPreferencesLoadError::Network { status: Some(status), message }
+    } else if message.starts_with("connect ") || message.starts_with("read:") || message.starts_with("write:") {
+        UiPreferencesLoadError::Network { status: None, message }
+    } else { UiPreferencesLoadError::Other(message) }
+}
+
+fn preference_api_call(method: &str, params: Value) -> Result<Value, UiPreferencesLoadError> {
+    crate::packages::app_client::src::client::deps::get_kimi_web_api().and_then(|api| api.call(method, &params)).map_err(preference_api_error)
+}
+
+impl UiPreferencesApi for DesktopUiPreferencesApi {
+    fn get_ui_preferences(&mut self) -> Result<UiSnapshot, UiPreferencesLoadError> {
+        let data = preference_api_call("getUiPreferences", serde_json::json!([]))?;
+        Ok(UiSnapshot { revision: data.get("revision").and_then(Value::as_i64).ok_or_else(|| UiPreferencesLoadError::Other("getUiPreferences: missing revision".into()))?,
+            values: data.get("values").and_then(Value::as_object).cloned().ok_or_else(|| UiPreferencesLoadError::Other("getUiPreferences: missing values".into()))? })
+    }
+    fn import_ui_preferences(&mut self, legacy: &Map<String, Value>, client_id: &str) -> Result<(), UiPreferencesLoadError> {
+        preference_api_call("importUiPreferences", serde_json::json!([legacy, client_id])).map(|_| ())
+    }
+    fn patch_ui_preferences(&mut self, ops: &[Value], client_id: &str) -> Result<Option<(i64, Map<String, Value>)>, UiPreferencesLoadError> {
+        let data = preference_api_call("patchUiPreferences", serde_json::json!([ops, client_id]))?;
+        if data.is_null() { return Ok(None); }
+        let revision = data.get("revision").and_then(Value::as_i64).ok_or_else(|| UiPreferencesLoadError::Other("patchUiPreferences: missing revision".into()))?;
+        let changed = data.get("changed").and_then(Value::as_object).cloned().ok_or_else(|| UiPreferencesLoadError::Other("patchUiPreferences: missing changed".into()))?;
+        Ok(Some((revision, changed)))
+    }
+}
+
+pub fn set_ui_preferences_hooks<F>(hooks: UiPreferencesHooks, f: F) -> UiPreferencesHooks
+where
+    F: FnOnce(&UiPreferencesHooks),
+{
+    f(&hooks);
+    hooks
+}
+
+pub fn ui_preferences_store<'a>(
+    sync: &'a mut UiPrefSync,
+    api: &'a mut dyn UiPreferencesApi,
+    hooks: UiPreferencesHooks,
+    client_id: &str,
+    imported_version: i64,
+    bound: bool,
+) -> UiPreferencesStore<'a> {
+    UiPreferencesStore::new(sync, api, hooks, client_id, imported_version, bound)
 }
 
 pub struct UiPreferencesStore<'a> {
@@ -177,6 +256,7 @@ impl<'a> UiPreferencesStore<'a> {
                     self.sync.fall_back_to_local();
                 } else if !is_unreachable(&error) {
                     self.hooks.has_operation_failure = true;
+                    report_operation_failure("loadUiPreferences", &error);
                 }
             }
         }
@@ -261,6 +341,7 @@ impl<'a> UiPreferencesStore<'a> {
                     return;
                 }
                 self.hooks.has_operation_failure = true;
+                report_operation_failure("patchUiPreferences", &error);
                 let _ = self.refresh();
                 return;
             }

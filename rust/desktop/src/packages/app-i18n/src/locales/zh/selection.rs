@@ -7,14 +7,14 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/selection.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "comment": "评论",
   "addToChat": "添加到对话",
   "commentPlaceholder": "写一句评论…",
   "copyQuote": "复制引用",
   "copyComment": "复制评论",
   "quoteLabel": "引用"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

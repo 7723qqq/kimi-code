@@ -15,6 +15,8 @@ pub use configured_channel::*;
 pub use stable_settings_import::*;
 pub use pr_preview_state::*;
 pub mod updater;
+#[path = "native-update-installer.rs"]
+pub mod native_update_installer;
 pub use updater::*;
 pub mod configuredChannel;
 #[path = "pr-preview.rs"]
@@ -25,5 +27,11 @@ pub mod pr_preview_boot;
 pub mod pr_preview_runtime;
 #[path = "pr-preview-tgz.rs"]
 pub mod pr_preview_tgz;
+#[path = "pr-preview-native.rs"]
+pub mod pr_preview_native;
+#[path = "pr-preview-launcher.rs"]
+pub mod pr_preview_launcher;
+#[path = "pr-preview-processes.rs"]
+pub mod pr_preview_processes;
 #[path = "update-rollout.rs"]
 pub mod update_rollout;

@@ -27,6 +27,7 @@ pub struct SettingsSubpageHostOps<'a> {
     pub header: &'a mut dyn FnMut() -> Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct SettingsSubpage<T: Clone + PartialEq> {
     pub page: Option<T>,
     pub fit_height: Option<f64>,

@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/panel.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "compactionUnavailable": "Summary content is not loaded. Load the corresponding history in the conversation.",
   "terminalRestoreFailed": "Could not create terminal",
   "closeOthers": "Close Other Tabs",
@@ -90,7 +90,7 @@ pub fn locale_tree() -> Value {
   "hide": "Close right panel",
   "openPanel": "Open right panel",
   "launcherAria": "Quick open"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

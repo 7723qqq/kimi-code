@@ -11,7 +11,255 @@ use crate::api::*;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
+#[derive(Clone, Debug)]
+pub struct BrowserAnnotationDiscardPending {
+    pub request_id: u64,
+    pub dialog_id: String,
+    pub action: String,
+    pub reason: String,
+    pub value: Option<String>,
+    pub checked: Option<bool>,
+}
+
+static NEXT_ANNOTATION_DISCARD_REQUEST: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
+pub fn annotation_draft_changed(base: Option<&str>, current: &str, read_only: bool) -> bool {
+    !read_only && base.is_some_and(|base| base != current)
+}
+
 impl Desktop {
+
+    pub fn dialog(
+        &mut self,
+        dialog_id: &str,
+        action: &str,
+        reason: &str,
+        value: Option<String>,
+        checked: Option<bool>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.browser_annotation_request_discard(dialog_id, action, reason, value, checked, cx)
+    }
+
+    pub fn sync_markers(&mut self, cx: &mut Context<Self>) {
+        self.browser_annotation_sync_markers(cx);
+    }
+
+    pub fn cancel_all(&mut self, cx: &mut Context<Self>) {
+        self.browser_cancel_annotation_pick(cx);
+        self.browser_annotation_clear_discard(cx);
+    }
+
+    pub fn create_browser_annotation_host(&mut self, cx: &mut Context<Self>) -> bool {
+        self.browser_annotation_collect_assets();
+        self.sync_markers(cx);
+        !self.browser_tabs.is_empty()
+    }
+
+    pub fn browser_annotation_has_draft(
+        &self,
+        d: &BrowserOverlayDialogData,
+        value: Option<&str>,
+    ) -> bool {
+        if !d.dialog_id.starts_with("browser-annotation-") {
+            return false;
+        }
+        if d.annotation.is_none() {
+            return false;
+        }
+        let Some(input) = &d.input else {
+            return false;
+        };
+        if input.read_only {
+            return false;
+        }
+        let Some(base) = self.browser_annotation_draft_base.as_deref() else {
+            return false;
+        };
+        let current = value.unwrap_or(input.value.as_str());
+        annotation_draft_changed(Some(base), current, false)
+    }
+
+    pub fn browser_annotation_request_discard(
+        &mut self,
+        dialog_id: &str,
+        action: &str,
+        reason: &str,
+        value: Option<String>,
+        checked: Option<bool>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.browser_annotation_discard_pending.is_some() {
+            return false;
+        }
+        let request_id = NEXT_ANNOTATION_DISCARD_REQUEST
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let fallback = browser_overlay_current().and_then(|(_, cfg)| match cfg {
+            BrowserOverlayConfigData::Dialog(d) => {
+                d.input.as_ref().map(|input| input.value.clone())
+            }
+            _ => None,
+        });
+        self.browser_annotation_discard_pending = Some(BrowserAnnotationDiscardPending {
+            request_id,
+            dialog_id: dialog_id.to_string(),
+            action: action.to_string(),
+            reason: reason.to_string(),
+            value: value.or(fallback),
+            checked,
+        });
+        crate::apps::desktop::src::renderer::lib::browserOverlayDialog::handle_host_confirm_payload(
+            json!({ "open": true, "requestId": request_id }),
+        );
+        self.browser_overlay_refresh_window(cx);
+        cx.notify();
+        true
+    }
+
+    pub fn browser_annotation_resolve_discard(
+        &mut self,
+        confirmed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pending) = self.browser_annotation_discard_pending.take() else {
+            return;
+        };
+        let _ =
+            crate::apps::desktop::src::renderer::lib::browserOverlayDialog::handle_host_confirm_payload(
+                json!({ "open": false, "requestId": pending.request_id }),
+            );
+        if confirmed {
+            self.browser_annotation_draft_base = None;
+            self.browser_settle_annotation_dialog("cancel", pending.value.clone(), pending.checked, cx);
+            if pending.action == "cancel" && pending.reason.is_empty() {
+                self.browser_overlay_close("action", cx);
+            } else {
+                self.browser_overlay_close(&pending.reason, cx);
+            }
+        } else {
+            if let Some(handle) = self.browser_overlay_handle {
+                let _ = handle.update(cx, |_, window, _| {
+                    window.activate_window();
+                });
+            }
+            self.browser_overlay_refresh_window(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn browser_annotation_clear_discard(&mut self, cx: &mut Context<Self>) {
+        self.browser_annotation_draft_base = None;
+        if let Some(pending) = self.browser_annotation_discard_pending.take() {
+            let _ =
+                crate::apps::desktop::src::renderer::lib::browserOverlayDialog::handle_host_confirm_payload(
+                    json!({ "open": false, "requestId": pending.request_id }),
+                );
+        }
+        cx.notify();
+    }
+
+    pub fn browser_annotation_discard_confirm_el(
+        &mut self,
+        th: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.browser_annotation_discard_pending.as_ref()?;
+        let loc = self.locale();
+        let title = t(loc, "browserReference.discardDraftTitle").to_string();
+        let message = t(loc, "browserReference.discardDraftMessage").to_string();
+        let confirm = t(loc, "browserReference.discardDraftConfirm").to_string();
+        let cancel = t(loc, "browserReference.discardDraftCancel").to_string();
+        let card = div()
+            .id("browser-annotation-discard-card")
+            .w(px(360.))
+            .rounded(px(12.))
+            .bg(th.bg)
+            .border(px(1.))
+            .border_color(th.line)
+            .p(px(18.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _ev, _w, cx| {
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .text_color(th.text)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(th.muted)
+                    .child(message),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("browser-annotation-discard-cancel")
+                            .px(px(12.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .border(px(1.))
+                            .border_color(th.line)
+                            .bg(th.bg)
+                            .cursor_pointer()
+                            .hover(|h| h.bg(th.hover))
+                            .text_size(px(13.))
+                            .text_color(th.text)
+                            .child(cancel)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _w, cx| {
+                                    cx.stop_propagation();
+                                    this.browser_annotation_resolve_discard(false, cx);
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("browser-annotation-discard-confirm")
+                            .px(px(14.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .bg(th.danger)
+                            .cursor_pointer()
+                            .text_size(px(13.))
+                            .text_color(hsla(0.0, 0.0, 1.0, 1.0))
+                            .child(confirm)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _w, cx| {
+                                    cx.stop_propagation();
+                                    this.browser_annotation_resolve_discard(true, cx);
+                                }),
+                            ),
+                    ),
+            );
+        Some(
+            div()
+                .id("browser-annotation-discard-overlay")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(hsla(0.0, 0.0, 0.0, 0.28))
+                .child(card)
+                .into_any_element(),
+        )
+    }
 
     pub fn browser_annotation_asset_path(&self, capture_id: &str) -> std::path::PathBuf {
         kimi_home()
@@ -130,6 +378,8 @@ impl Desktop {
             "labelGap": "6px",
             "labelMaxWidth": "320px",
             "regionLabel": t(loc, "browserReference.kind.region"),
+            "hintLabel": t(loc, "browserReference.pickHint"),
+            "modifierKey": if cfg!(target_os = "macos") { "Meta" } else { "Alt" },
             "ordinal": ordinal,
         });
         self.browser_annotation_picking = Some((tab.id.clone(), capture_id.clone()));
@@ -250,12 +500,14 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let loc = self.locale();
+        self.browser_annotation_draft_base = Some(comment.clone());
+        self.browser_annotation_discard_pending = None;
         let is_region = capture.is_region;
         let has_shot = capture.screenshot.is_some();
         let mut message = String::new();
         if let Some(existing) = &existing_ref {
             if let Some(reference) = self.browser_references.iter().find(|r| &r.id == existing) {
-                if has_shot && !self.browser_capture_uploads.contains_key(&capture.id) {
+                if has_shot && !self.browser_capture_uploads.contains_key(&self.attachment_origin().media_key(&capture.id)) {
                     message = t(loc, "browserReference.screenshotUploading").to_string();
                 }
             }
@@ -395,7 +647,7 @@ impl Desktop {
         if let Some(tab) = self.browser_tabs.get(ix) {
             capture.viewport.4 = tab.zoom_factor;
         }
-        let Some(clip) = browser_annotation_crop(
+        let Some(clip) = clip_browser_annotation_bounds(
             capture.bounds,
             capture.viewport.0,
             capture.viewport.1,
@@ -486,6 +738,7 @@ impl Desktop {
         checked: Option<bool>,
         cx: &mut Context<Self>,
     ) {
+        self.browser_annotation_clear_discard(cx);
         let Some(pending) = self.browser_annotation_pending.take() else {
             return;
         };
@@ -573,9 +826,7 @@ impl Desktop {
                 });
                 if capture.screenshot.is_some() && include != Some(false) {
                     let path = self.browser_annotation_asset_path(&capture_id);
-                    let _ = self.cmd_tx.send(UiCmd::UploadFile(
-                        path.to_string_lossy().to_string(),
-                    ));
+                    self.enqueue_attachment_upload(path.to_string_lossy().to_string());
                 }
                 self.browser_annotation_sync_markers(cx);
             }
@@ -584,5 +835,19 @@ impl Desktop {
             self.browser_annotation_locate(&capture, cx);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod browser_annotation_discard_tests {
+    use super::annotation_draft_changed;
+
+    #[core::prelude::v1::test]
+    fn detects_dirty_annotation_draft() {
+        assert!(!annotation_draft_changed(None, "changed", false));
+        assert!(!annotation_draft_changed(Some("same"), "same", false));
+        assert!(annotation_draft_changed(Some("base"), "changed", false));
+        assert!(!annotation_draft_changed(Some("base"), "changed", true));
+        assert!(annotation_draft_changed(Some(""), "x", false));
     }
 }

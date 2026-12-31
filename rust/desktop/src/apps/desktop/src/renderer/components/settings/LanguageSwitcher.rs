@@ -40,7 +40,7 @@ impl Desktop {
             .gap(px(2.))
             .p(px(2.))
             .rounded(px(7.))
-            .border(px(0.5))
+            .border(px(1.))
             .border_color(th.line)
             .bg(th.sunken);
         for (ix, (code, label)) in AVAILABLE_LOCALES.iter().enumerate() {
@@ -53,7 +53,7 @@ impl Desktop {
                     .py(px(3.))
                     .rounded(px(5.))
                     .cursor_pointer()
-                    .when(active, |d| d.bg(th.raised).text_color(th.text))
+                    .when(active, |d| d.bg(th.bg).text_color(th.text))
                     .when(!active, |d| d.text_color(th.muted))
                     .hover(|d| d.bg(th.hover))
                     .text_size(px(12.))
@@ -68,6 +68,13 @@ impl Desktop {
         }
         row.into_any_element()
     }
+}
+
+fn choose(current_locale: &str, code: &str) -> Option<String> {
+    if !matches!(code, "en" | "zh") || current_locale == code {
+        return None;
+    }
+    Some(code.to_string())
 }
 
 #[cfg(test)]

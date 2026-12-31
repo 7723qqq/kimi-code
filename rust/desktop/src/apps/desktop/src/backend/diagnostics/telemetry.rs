@@ -432,6 +432,7 @@ mod tests {
     #[core::prelude::v1::test]
     fn telemetry_wires_tracks_replays_and_shuts_down_once() {
         let _guard = crate::apps::desktop::src::backend::diagnostics::track::test_lock();
+        crate::apps::desktop::src::backend::diagnostics::track::set_desktop_track_impl(None);
         reset_days_since_install_cache_for_tests();
         let (core, events, shutdowns) = fake_core(json!({"telemetry": true}));
         let first_launch_calls = Arc::new(AtomicUsize::new(0));

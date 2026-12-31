@@ -11,7 +11,7 @@ use crate::apps::desktop::src::backend::browser::host::{
 };
 use crate::apps::desktop::src::shared::browser_run::BrowserSubagentRun;
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-subagent-control.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/browser-subagent-control.ts";
 pub const TS_LINES: usize = 113;
 
 pub const TS_FUNCTIONS: &[&str] = &[];

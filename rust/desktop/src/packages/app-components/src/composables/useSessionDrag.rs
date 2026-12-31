@@ -105,6 +105,27 @@ pub trait SessionDragHost {
     fn closest(&self, element: u64, selector: &str) -> Option<u64>;
 }
 
+#[derive(Default)]
+pub struct DesktopSessionDragHost {
+    pub data: std::collections::BTreeMap<(u64, String), String>,
+}
+
+impl SessionDragHost for DesktopSessionDragHost {
+    fn set_data(&mut self, transfer: u64, mime: &str, value: &str) {
+        self.data.insert((transfer, mime.to_string()), value.to_string());
+    }
+    fn get_data(&self, transfer: u64, mime: &str) -> String {
+        self.data.get(&(transfer, mime.to_string())).cloned().unwrap_or_default()
+    }
+    fn set_effect_allowed(&mut self, _transfer: u64, _effect: &str) {}
+    fn set_drop_effect(&mut self, _transfer: u64, _effect: &str) {}
+    fn prevent_default(&mut self, _event: u64) {}
+    fn stop_propagation(&mut self, _event: u64) {}
+    fn contains(&self, _container: u64, _node: u64) -> bool { false }
+    fn bounding_rect(&self, _element: u64) -> DragRect { DragRect::default() }
+    fn closest(&self, _element: u64, _selector: &str) -> Option<u64> { None }
+}
+
 #[derive(Clone, Debug, Default)]
 struct SessionDragState {
     pinned_drag_session: Option<PinnedDragSession>,

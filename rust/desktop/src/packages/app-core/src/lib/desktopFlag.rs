@@ -29,6 +29,22 @@ pub const STORAGE_KEY: &str = "kimi-desktop";
 pub const PLATFORM_STORAGE_KEY: &str = "kimi-desktop-platform";
 pub const NATIVE_TITLEBAR_STORAGE_KEY: &str = "kimi-native-titlebar";
 
+fn has_desktop_bridge(available: bool) -> bool {
+    available
+}
+
+fn detect(
+    initial_desktop: bool,
+    query: &HashMap<String, String>,
+    storage: &mut HashMap<String, String>,
+) -> DesktopEnvFlags {
+    detect_desktop_env(initial_desktop, query, storage)
+}
+
+pub fn session_links_supported(flags: &DesktopEnvFlags) -> bool {
+    !flags.is_desktop
+}
+
 pub fn detect_desktop_env(
     initial_desktop: bool,
     query: &HashMap<String, String>,

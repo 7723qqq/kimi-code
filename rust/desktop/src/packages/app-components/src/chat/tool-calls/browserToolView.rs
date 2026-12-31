@@ -622,7 +622,7 @@ fn element_states(result: &mut Fields<'_>, path: &[Segment]) -> Vec<String> {
         return packed.split_whitespace().map(str::to_string).collect();
     }
     let mut states = Vec::new();
-    let mut probe = |name: &str| -> Vec<Segment> {
+    let probe = |name: &str| -> Vec<Segment> {
         let mut out = path.to_vec();
         out.push(key(name));
         out
@@ -649,7 +649,7 @@ fn elements_section(result: &mut Fields<'_>) -> Option<BrowserSection> {
     let count = result.count_path(&[key("elements"), key("elements")])?;
     let mut rows = Vec::new();
     for idx in 0..count {
-        let mut path = vec![key("elements"), key("elements"), index(idx)];
+        let path = vec![key("elements"), key("elements"), index(idx)];
         let reference = result.str_path(&{
             let mut p = path.clone();
             p.push(key("ref"));

@@ -5,3 +5,13 @@ pub const TS_SOURCE: &str = "packages/product/src/client-configs/node/index.ts";
 
 pub use super::client_configs::*;
 pub use super::upgrade_policy::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::client_configs::*",
+    "super::upgrade_policy::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

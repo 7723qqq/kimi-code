@@ -120,6 +120,24 @@ pub fn is_stale_since(
     keys.iter().any(|key| markers.get(key) != snapshot.get(key).and_then(|v| v.as_ref()))
 }
 
+pub fn edited_file_markers(turns: &[(String, Vec<EditToolBlock>)]) -> HashMap<String, String> {
+    let mut markers = HashMap::new();
+    for (turn_id, blocks) in turns {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for block in blocks {
+            if is_edit_kind(&block.name) {
+                if let Some(path) = tool_file_path(&block.arg) {
+                    *counts.entry(normalize_path_key(&path)).or_insert(0) += 1;
+                }
+            }
+        }
+        for (path_key, count) in counts {
+            markers.insert(path_key, format!("{turn_id}:{count}"));
+        }
+    }
+    markers
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

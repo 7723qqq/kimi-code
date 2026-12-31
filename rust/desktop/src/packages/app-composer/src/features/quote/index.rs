@@ -4,3 +4,12 @@
 pub const TS_SOURCE: &str = "packages/app-composer/src/features/quote/index.ts";
 
 pub use super::pill::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::pill::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

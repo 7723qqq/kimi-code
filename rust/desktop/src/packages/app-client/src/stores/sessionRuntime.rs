@@ -13,6 +13,8 @@ pub struct SessionRuntimeStore {
     pub runtimes: HashMap<String, SessionRuntime>,
     pub last_turn_reason_change_by_session: HashMap<String, u32>,
     pub fork_in_flight_by_session: HashMap<String, bool>,
+    pub session_status_settled_by_session: HashMap<String, bool>,
+    pub unavailable_model_by_session: HashMap<String, String>,
     model_write_seq: u64,
 }
 
@@ -51,6 +53,8 @@ impl SessionRuntimeStore {
         self.runtimes.remove(session_id);
         self.last_turn_reason_change_by_session.remove(session_id);
         self.fork_in_flight_by_session.remove(session_id);
+        self.session_status_settled_by_session.remove(session_id);
+        self.unavailable_model_by_session.remove(session_id);
     }
 
     pub fn note_last_turn_reason_change(&mut self, session_id: &str) {
@@ -59,6 +63,13 @@ impl SessionRuntimeStore {
             .entry(session_id.to_string())
             .or_insert(0);
         *count += 1;
+    }
+}
+
+fn create_session_runtime() -> SessionRuntime {
+    SessionRuntime {
+        pending_model: None,
+        subagent_card_serials: None,
     }
 }
 
@@ -91,4 +102,14 @@ mod tests {
         assert!(!store.last_turn_reason_change_by_session.contains_key("s1"));
         assert!(!store.fork_in_flight_by_session.contains_key("s1"));
     }
+}
+
+
+pub fn session_runtime_store() -> std::sync::Arc<std::sync::Mutex<SessionRuntimeStore>> {
+    static STORE: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<SessionRuntimeStore>>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(SessionRuntimeStore::new()))).clone()
+}
+
+pub fn sessionRuntimeStore() -> std::sync::Arc<std::sync::Mutex<SessionRuntimeStore>> {
+    session_runtime_store()
 }

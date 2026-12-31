@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/status.ts` (locale data, 88 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/status.ts` (locale data, 85 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/status.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "connectionConnected": "Connected",
   "connectionConnecting": "Connecting…",
   "connectionDisconnected": "Disconnected",
@@ -27,9 +27,6 @@ pub fn locale_tree() -> Value {
   "planTooltip": "Toggle plan mode (research before editing)",
   "workModeDismiss": "Exit mode",
   "goalLabel": "Goal",
-  "timeUnitHour": "h",
-  "timeUnitMinute": "m",
-  "timeUnitSecond": "s",
   "planEmptyArmed": "Plan mode is on — the plan the agent writes will show up here.",
   "planEmptyIdle": "No plan yet — turn plan mode on and the agent’s plan will show up here.",
   "swarmLabel": "Swarm",
@@ -95,8 +92,26 @@ pub fn locale_tree() -> Value {
   "activityAwaitingApproval": "Awaiting approval",
   "activityAwaitingQuestion": "Awaiting answer",
   "interrupt": "Interrupt",
-  "runningShort": "in progress"
-}"###).unwrap_or(Value::Null)
+  "runningShort": "in progress",
+  "goalOptimize": "Optimize objective",
+  "goalOptimizeTooltip": "Rewrite this objective with the goal optimizer",
+  "goalOptimizeTitle": "Optimize objective",
+  "goalOptimizeRunning": "Optimizing the objective…",
+  "goalOptimizeCancel": "Cancel",
+  "goalOptimizeClarify": "Answer these questions so the optimizer can sharpen the objective.",
+  "goalOptimizeSkip": "Skip questions",
+  "goalOptimizeReviewOriginal": "Original objective",
+  "goalOptimizeReviewOptimized": "Optimized objective",
+  "goalOptimizeReviewCriterion": "Done when",
+  "goalOptimizeReviewHint": "Applying replaces the current objective and completion criterion; discarding keeps them.",
+  "goalOptimizeAccept": "Apply",
+  "goalOptimizeDiscard": "Discard",
+  "goalOptimizeReask": "Ask again",
+  "goalOptimizeRetry": "Retry",
+  "goalOptimizeNoSession": "There is no active session to optimize.",
+  "goalOptimizeFailed": "Goal optimization failed: {message}",
+  "goalOptimizeApplyFailed": "The optimized objective could not be applied."
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -121,9 +136,6 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("planTooltip", "Toggle plan mode (research before editing)"),
         ("workModeDismiss", "Exit mode"),
         ("goalLabel", "Goal"),
-        ("timeUnitHour", "h"),
-        ("timeUnitMinute", "m"),
-        ("timeUnitSecond", "s"),
         ("planEmptyArmed", "Plan mode is on — the plan the agent writes will show up here."),
         ("planEmptyIdle", "No plan yet — turn plan mode on and the agent’s plan will show up here."),
         ("swarmLabel", "Swarm"),
@@ -190,5 +202,23 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("activityAwaitingQuestion", "Awaiting answer"),
         ("interrupt", "Interrupt"),
         ("runningShort", "in progress"),
+        ("goalOptimize", "Optimize objective"),
+        ("goalOptimizeTooltip", "Rewrite this objective with the goal optimizer"),
+        ("goalOptimizeTitle", "Optimize objective"),
+        ("goalOptimizeRunning", "Optimizing the objective…"),
+        ("goalOptimizeCancel", "Cancel"),
+        ("goalOptimizeClarify", "Answer these questions so the optimizer can sharpen the objective."),
+        ("goalOptimizeSkip", "Skip questions"),
+        ("goalOptimizeReviewOriginal", "Original objective"),
+        ("goalOptimizeReviewOptimized", "Optimized objective"),
+        ("goalOptimizeReviewCriterion", "Done when"),
+        ("goalOptimizeReviewHint", "Applying replaces the current objective and completion criterion; discarding keeps them."),
+        ("goalOptimizeAccept", "Apply"),
+        ("goalOptimizeDiscard", "Discard"),
+        ("goalOptimizeReask", "Ask again"),
+        ("goalOptimizeRetry", "Retry"),
+        ("goalOptimizeNoSession", "There is no active session to optimize."),
+        ("goalOptimizeFailed", "Goal optimization failed: {message}"),
+        ("goalOptimizeApplyFailed", "The optimized objective could not be applied."),
     ]
 }

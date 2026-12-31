@@ -45,4 +45,12 @@ pub fn workspace_root() -> String {
 // packages/oauth/src/region.ts telemetryEndpoint (external, by region).
 // kap-server exposes no /track route; the only local /track is the desktop
 // backend inbox forwarding into the backend queue (diagnostics/inbox.ts),
-// which has no Rust counterpart, so the sender below posts the
+// which has no Rust counterpart.
+pub fn resolve_kimi_home() -> std::path::PathBuf {
+    if let Ok(configured) = std::env::var("KIMI_CODE_HOME") {
+        if !configured.is_empty() {
+            return std::path::PathBuf::from(configured);
+        }
+    }
+    kimi_home()
+}

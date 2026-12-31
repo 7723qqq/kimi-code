@@ -601,6 +601,34 @@ pub fn mention_action_suffix(path: &str) -> String {
     }
 }
 
+pub fn may_contain_session_link(text: &str) -> bool {
+    text.contains(SESSION_LINK_PREFIX) || text.contains(LEGACY_SESSION_LINK_BASE)
+}
+
+pub fn decode_skill_mention(dest: &str) -> (String, String) {
+    let tail = dest.strip_prefix(SKILL_LINK_BASE).unwrap_or(dest);
+    let (raw_name, raw_query) = match tail.find('?') {
+        Some(idx) => (&tail[..idx], &tail[idx + 1..]),
+        None => (tail, ""),
+    };
+    let name = super::link_codec::decode_uri_component_or_raw(raw_name);
+    let mut path = String::new();
+    for pair in raw_query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == "path" {
+                let plus_spaced = v.replace('+', " ");
+                path = super::link_codec::decode_uri_component_or_raw(&plus_spaced);
+                break;
+            }
+        }
+    }
+    (name, path)
+}
+
+pub fn decode_skill_name(dest: &str) -> String {
+    decode_skill_mention(dest).0
+}
+
 #[cfg(test)]
 mod mention_tests {
     use super::*;
@@ -641,3 +669,119 @@ mod mention_tests {
 }
 
 pub use task_notification::*;
+
+pub const COMPOSER_LINK_SCHEME: &str = "kimi-code-composer://";
+pub const ATTACHMENT_LINK_BASE: &str = "kimi-code-composer://attachments/";
+pub const BROWSER_REFERENCE_LINK_BASE: &str = "kimi-code-composer://browser-references/";
+pub const QUOTE_LINK_BASE: &str = "kimi-code-composer://quote/";
+pub const PASTED_TEXT_LINK_BASE: &str = "kimi-code-composer://pasted-text/";
+
+pub fn decode_legacy_session_mention(dest: &str) -> Option<String> {
+    let base = "kimi-code://session/";
+    let tail = dest.strip_prefix(base)?;
+    let segments: Vec<String> = tail.split('/').map(percent_decode).collect();
+    if segments.len() == 2 && segments.iter().all(|s| !s.is_empty() && !s.contains('/')) {
+        Some(segments[1].clone())
+    } else {
+        None
+    }
+}
+
+pub fn serialize_mention(kind: &str, name: &str, path: &str, raw_dest: Option<&str>) -> String {
+    let text = escape_link_text(name);
+    if kind == "skill" {
+        let suffix = if path.is_empty() {
+            String::new()
+        } else {
+            format!("?path={}", encode_wire_component(path))
+        };
+        return format!("[{text}](kimi-code://skill/{}{suffix})", encode_wire_component(name));
+    }
+    if kind == "session" {
+        return format!("[{text}](kimi-code://sessions/{})", encode_wire_component(path));
+    }
+    if let Some(raw) = raw_dest {
+        let dest = if raw.chars().any(char::is_whitespace) {
+            format!("<{raw}>")
+        } else {
+            raw.to_string()
+        };
+        return format!("[{text}]({dest})");
+    }
+    let normalized = if kind == "folder" && !path.ends_with('/') && !path.ends_with('\\') {
+        format!("{path}/")
+    } else {
+        path.to_string()
+    };
+    format!("[{text}]({})", escape_link_dest(&normalized))
+}
+
+pub fn serialize_browser_reference(ref_id: &str, label: &str) -> String {
+    format!(
+        "[{}]({BROWSER_REFERENCE_LINK_BASE}{})",
+        escape_link_text(label),
+        encode_wire_component(ref_id)
+    )
+}
+
+pub fn serialize_quote(text: &str, comment: Option<&str>, source: Option<&str>) -> String {
+    let first_line = text
+        .split('\n')
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    let label = if first_line.is_empty() {
+        "…".to_string()
+    } else {
+        let count = first_line.chars().count();
+        if count <= 12 {
+            first_line.to_string()
+        } else {
+            format!("{}…", first_line.chars().take(11).collect::<String>())
+        }
+    };
+    let src_part = source
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("?source={}", encode_wire_component(s)))
+        .unwrap_or_default();
+    let comment_part = comment
+        .filter(|c| !c.is_empty())
+        .map(|c| format!("?comment={}", encode_wire_component(c)))
+        .unwrap_or_default();
+    format!(
+        "[{}]({QUOTE_LINK_BASE}{}{src_part}{comment_part})",
+        escape_link_text(&label),
+        encode_wire_component(text)
+    )
+}
+
+pub fn serialize_attachment(att_id: &str, name: &str, comment: Option<&str>) -> String {
+    let text = format!("[{}]({ATTACHMENT_LINK_BASE}{att_id})", escape_link_text(name));
+    match comment.filter(|c| !c.is_empty()) {
+        Some(c) => serialize_quote(&text, Some(c), None),
+        None => text,
+    }
+}
+
+pub fn decode_quote_attrs(encoded: &str) -> (String, Option<String>, Option<String>) {
+    let source_at = encoded.find("?source=");
+    let comment_at = encoded.find("?comment=");
+    let first_param = [source_at, comment_at].into_iter().flatten().min();
+    let text = match first_param {
+        Some(idx) => percent_decode(&encoded[..idx]),
+        None => percent_decode(encoded),
+    };
+    let source = source_at.map(|idx| {
+        let end = comment_at.filter(|c| *c > idx).unwrap_or(encoded.len());
+        percent_decode(&encoded[idx + "?source=".len()..end])
+    });
+    let comment = comment_at.map(|idx| {
+        let end = source_at.filter(|s| *s > idx).unwrap_or(encoded.len());
+        percent_decode(&encoded[idx + "?comment=".len()..end])
+    });
+    (text, source, comment)
+}
+
+pub fn pasted_text_char_count(text: &str) -> usize {
+    text.chars().count()
+}

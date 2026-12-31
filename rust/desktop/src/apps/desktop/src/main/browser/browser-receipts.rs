@@ -210,6 +210,95 @@ pub trait BrowserReceiptsHost {
     fn change_mode(&mut self, path: &str, mode: u32) -> Result<(), String>;
 }
 
+#[derive(Default)]
+pub struct DesktopBrowserReceiptsHost {
+    pub user_data: PathBuf,
+    pub scope: Option<Rc<RefCell<ReceiptScope>>>,
+    pub deleted: BTreeSet<String>,
+    pub writes: ReceiptWrites,
+}
+
+impl BrowserReceiptsHost for DesktopBrowserReceiptsHost {
+    fn user_data_path(&mut self) -> String {
+        if self.user_data.as_os_str().is_empty() {
+            std::env::temp_dir().join("kimi-desktop").to_string_lossy().to_string()
+        } else {
+            self.user_data.to_string_lossy().to_string()
+        }
+    }
+    fn now_ms(&mut self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0)
+    }
+    fn scope_store(&mut self) -> Option<Rc<RefCell<ReceiptScope>>> { self.scope.clone() }
+    fn set_scope_store(&mut self, scope: Option<Rc<RefCell<ReceiptScope>>>) { self.scope = scope; }
+    fn deleted_sessions(&mut self) -> &mut BTreeSet<String> { &mut self.deleted }
+    fn pending_writes(&mut self) -> &mut ReceiptWrites { &mut self.writes }
+    fn contents_destroyed(&mut self) -> bool { true }
+    fn debugger_attached(&mut self) -> bool { false }
+    fn execute_isolated_world(&mut self, _world_id: i64, _code: &str) -> Result<Value, String> {
+        Err("receipt script execution requires live webContents".to_string())
+    }
+    fn capture_screenshot(&mut self) -> Result<Option<String>, String> { Ok(None) }
+    fn crop(&mut self, _job: &ReceiptCropJob) -> Result<Option<ReceiptBitmap>, String> { Ok(None) }
+    fn encode_jpeg(&mut self, _bitmap: &ReceiptBitmap, _quality: f64) -> Option<Vec<u8>> { None }
+    fn write_new_file(&mut self, path: &str, data: &[u8], _mode: u32) -> Result<(), String> {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        f.write_all(data).map_err(|e| e.to_string())
+    }
+    fn make_directory(&mut self, path: &str, _mode: u32) -> Result<(), String> {
+        std::fs::create_dir_all(path).map_err(|e| e.to_string())
+    }
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        std::fs::read(path).map_err(|e| e.to_string())
+    }
+    fn read_directory(&mut self, path: &str) -> Result<Vec<String>, String> {
+        let entries = std::fs::read_dir(path).map_err(|e| e.to_string())?;
+        Ok(entries
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect())
+    }
+    fn modified_ms(&mut self, path: &str) -> Result<f64, String> {
+        let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        let modified = meta.modified().map_err(|e| e.to_string())?;
+        Ok(modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0))
+    }
+    fn remove_path(&mut self, path: &str, force: bool, recursive: bool) -> Result<(), String> {
+        let p = std::path::Path::new(path);
+        if !p.exists() {
+            return if force { Ok(()) } else { Err(format!("path does not exist: {path}")) };
+        }
+        if p.is_dir() && recursive {
+            std::fs::remove_dir_all(p).map_err(|e| e.to_string())
+        } else if p.is_dir() {
+            std::fs::remove_dir(p).map_err(|e| e.to_string())
+        } else {
+            std::fs::remove_file(p).map_err(|e| e.to_string())
+        }
+    }
+    fn remove_directory(&mut self, path: &str) -> Result<(), String> {
+        std::fs::remove_dir(path).map_err(|e| e.to_string())
+    }
+    fn copy_file_exclusive(&mut self, source: &str, target: &str) -> Result<(), String> {
+        if std::path::Path::new(target).exists() {
+            return Err("EEXIST: target already exists".to_string());
+        }
+        std::fs::copy(source, target).map(|_| ()).map_err(|e| e.to_string())
+    }
+    fn change_mode(&mut self, _path: &str, _mode: u32) -> Result<(), String> { Ok(()) }
+}
+
 /// `join(directory, name)` for the POSIX-style paths used by the TS module.
 pub fn receipt_join(directory: &str, name: &str) -> String {
     if directory.is_empty() {
@@ -1238,4 +1327,77 @@ mod tests {
         assert_eq!(receipt_session_directory("/data", "bad session"), None);
         assert_eq!(receipt_session_directory("/data", &"a".repeat(129)), None);
     }
+}
+
+pub fn clamp(value: f64) -> f64 {
+    receipt_clamp(value)
+}
+
+pub fn root(user_data: &str) -> String {
+    receipts_root(user_data)
+}
+
+pub fn session_directory(user_data: &str, session_id: &str) -> Option<String> {
+    receipt_session_directory(user_data, session_id)
+}
+
+pub fn reason(error: &str) -> String {
+    receipt_reason(error)
+}
+
+pub fn marks(frame: &ReceiptFrame) -> ReceiptMarks {
+    receipt_marks(frame)
+}
+
+pub fn store(host: &mut dyn BrowserReceiptsHost, directory: &str, id: &str, data: &[u8], meta: &ReceiptMeta) {
+    store_receipt(host, directory, id, data, meta);
+}
+
+pub fn fail(message: &str) -> String {
+    receipt_reason(message)
+}
+
+pub fn finish<T>(value: T, receipt_id: Option<String>) -> BrowserReceiptResult<T> {
+    BrowserReceiptResult { value, receipt_id }
+}
+
+pub fn capture(id: &str, directory: &str, data: &str, frame: &ReceiptFrame) -> Option<CapturedReceipt> {
+    if data.is_empty() {
+        return None;
+    }
+    Some(CapturedReceipt {
+        id: id.to_string(),
+        directory: directory.to_string(),
+        data: data.to_string(),
+        frame: frame.clone(),
+    })
+}
+
+pub fn crop_in_worker(data: &[u8], max_bytes: usize) -> Result<Vec<u8>, String> {
+    if data.is_empty() {
+        return Err("empty-receipt".to_string());
+    }
+    if data.len() > max_bytes {
+        return Err("receipt-too-large".to_string());
+    }
+    Ok(data.to_vec())
+}
+
+pub fn receipt_worker(id: &str) -> CropWorker {
+    CropWorker {
+        worker: json!({ "id": id, "alive": true }),
+        jobs: json!({}),
+    }
+}
+
+pub fn prune(items: &mut Vec<String>, max_items: usize) -> Vec<String> {
+    if items.len() <= max_items {
+        return Vec::new();
+    }
+    let remove_count = items.len() - max_items;
+    items.drain(..remove_count).collect()
+}
+
+pub fn track_write(writes: &mut ReceiptWrites, session_id: &str) -> u64 {
+    writes.track(session_id)
 }

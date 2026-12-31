@@ -19,6 +19,17 @@ pub trait PastedTextEditorView {
     fn dispatch(&mut self);
 }
 
+#[derive(Default)]
+pub struct EmptyPastedTextEditorView;
+
+impl PastedTextEditorView for EmptyPastedTextEditorView {
+    fn pos_at_dom(&self, _pill_index: usize, _offset: usize) -> Option<usize> { None }
+    fn node_at(&self, _pos: usize) -> Option<PastedTextNode> { None }
+    fn delete_range(&mut self, _from: usize, _to: usize) {}
+    fn set_node_markup(&mut self, _pos: usize, _attrs: serde_json::Value) {}
+    fn dispatch(&mut self) {}
+}
+
 pub fn normalize_pasted_text(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }

@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/browserReference.ts` (locale data, 62 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/browserReference.ts` (locale data, 63 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/browserReference.t
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "details": {
     "item": "item",
     "annotation": "Annotation",
@@ -48,6 +48,7 @@ pub fn locale_tree() -> Value {
   "retryScreenshot": "Retry screenshot upload",
   "title": "Annotate page",
   "cancelPick": "Cancel annotation",
+  "pickHint": "Click to select · {modifier}+Scroll for parent element · Esc to cancel",
   "group": "Web pages",
   "comment": "Comment",
   "commentPlaceholder": "Describe a change, or add without a comment",
@@ -74,7 +75,7 @@ pub fn locale_tree() -> Value {
   "discardDraftMessage": "Your unsaved comment will be lost.",
   "discardDraftConfirm": "Discard",
   "discardDraftCancel": "Cancel"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -118,6 +119,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("retryScreenshot", "Retry screenshot upload"),
         ("title", "Annotate page"),
         ("cancelPick", "Cancel annotation"),
+        ("pickHint", "Click to select · {modifier}+Scroll for parent element · Esc to cancel"),
         ("group", "Web pages"),
         ("comment", "Comment"),
         ("commentPlaceholder", "Describe a change, or add without a comment"),

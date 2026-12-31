@@ -5,3 +5,13 @@ pub const TS_SOURCE: &str = "packages/app-core/src/conversation/index.ts";
 
 pub use super::types::*;
 pub use super::reducer::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::types::*",
+    "super::reducer::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

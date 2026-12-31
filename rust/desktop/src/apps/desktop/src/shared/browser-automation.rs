@@ -1655,14 +1655,13 @@ fn format_union_errors(root: &Value, value: &Value, base: &str, errors: &[Schema
             js_json_stringify_opt(actual.as_ref())
         )];
     }
-    let mut variant: Option<usize> = None;
-    if actual.as_ref().map(is_record).unwrap_or(false) && !kinds.is_empty() {
+    let variant: Option<usize> = if actual.as_ref().map(is_record).unwrap_or(false) && !kinds.is_empty() {
         let kind = actual.as_ref().and_then(|value| value.get("kind"));
-        variant = variants.iter().position(|candidate| match kind {
+        let found = variants.iter().position(|candidate| match kind {
             Some(kind) => kinds_of(candidate).iter().any(|candidate_kind| js_deep_equal(candidate_kind, kind)),
             None => false,
         });
-        if variant.is_none() {
+        if found.is_none() {
             return vec![format!(
                 "{path}/kind: expected one of {}, got {}",
                 kinds.iter().map(js_json_stringify).collect::<Vec<_>>().join(", "),
@@ -1672,6 +1671,7 @@ fn format_union_errors(root: &Value, value: &Value, base: &str, errors: &[Schema
                 }
             )];
         }
+        found
     } else {
         let mut candidates: Vec<(usize, usize, usize)> = variants
             .iter()
@@ -1684,8 +1684,8 @@ fn format_union_errors(root: &Value, value: &Value, base: &str, errors: &[Schema
             .filter(|(index, _, _)| matches_type(&variants[*index], actual.as_ref()))
             .collect();
         candidates.sort_by(|left, right| left.1.cmp(&right.1).then(left.2.cmp(&right.2)));
-        variant = candidates.first().map(|candidate| candidate.0);
-    }
+        candidates.first().map(|candidate| candidate.0)
+    };
     let nested = variant.map(in_variant).unwrap_or_default();
     if nested.is_empty() {
         return vec![format!("{path}: expected {}, got {}", expectation(&node), json_type(actual.as_ref()))];

@@ -3,3 +3,7 @@ pub mod index;
 pub mod workspaceRig;
 pub mod worktreeFixtures;
 pub mod worktreeManageFixtures;
+pub mod workspaceNavigation;
+pub use workspaceNavigation::*;
+pub mod operationFailures;
+pub mod workspaceViews;

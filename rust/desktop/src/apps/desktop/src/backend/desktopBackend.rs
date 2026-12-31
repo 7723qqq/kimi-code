@@ -446,6 +446,37 @@ pub trait NativeBrowserHost: Send + Sync {
     }
 }
 
+#[derive(Default)]
+pub struct DesktopNativeBrowserHost {
+    pub disposed: AtomicBool,
+    pub delegate: Option<Arc<dyn NativeBrowserHost>>,
+}
+
+impl NativeBrowserHost for DesktopNativeBrowserHost {
+    fn dispose(&self) {
+        self.disposed.store(true, Ordering::SeqCst);
+        if let Some(inner) = &self.delegate {
+            inner.dispose();
+        }
+    }
+    fn run(
+        &self,
+        session_id: &str,
+        args: Value,
+        signal: &AtomicBool,
+        image_max_edge_px: u32,
+    ) -> Result<Value, String> {
+        if self.disposed.load(Ordering::SeqCst) {
+            return Err("browser host has been disposed".to_string());
+        }
+        if let Some(inner) = &self.delegate {
+            inner.run(session_id, args, signal, image_max_edge_px)
+        } else {
+            Err("browser host run is unavailable".to_string())
+        }
+    }
+}
+
 /// `DesktopBrowserAgentControl` (`browser-tool.ts`).
 pub trait BrowserAgentControl: Send + Sync {
     fn enabled(&self) -> bool;
@@ -929,6 +960,15 @@ pub trait DesktopBackendHost {
     }
 }
 
+#[derive(Default)]
+pub struct DefaultDesktopBackendHost;
+
+impl DesktopBackendHost for DefaultDesktopBackendHost {
+    fn start_server(&mut self, _options: ServerStartOptions) -> Result<Arc<dyn BackendServerHandle>, String> {
+        Err("desktop backend HTTP/WS server launcher is not configured".to_string())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // startDesktopBackend.
 // ---------------------------------------------------------------------------
@@ -1055,6 +1095,29 @@ pub fn startDesktopBackend(
     options: DesktopBackendOptions,
 ) -> Result<DesktopBackend, String> {
     start_desktop_backend(host, options)
+}
+
+/// `parseWindowsBashEnv(raw)`: parses a JSON object of string->string env vars
+/// requiring a non-empty `KIMI_SHELL_PATH`.
+pub fn parse_windows_bash_env(raw: Option<&str>) -> Option<std::collections::HashMap<String, String>> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let Value::Object(map) = serde_json::from_str::<Value>(raw).ok()? else {
+        return None;
+    };
+    let mut env = std::collections::HashMap::with_capacity(map.len());
+    for (key, entry) in map {
+        let Value::String(value) = entry else {
+            return None;
+        };
+        env.insert(key, value);
+    }
+    if env.get("KIMI_SHELL_PATH").map(|s| s.trim()).unwrap_or("").is_empty() {
+        return None;
+    }
+    Some(env)
 }
 
 #[cfg(test)]

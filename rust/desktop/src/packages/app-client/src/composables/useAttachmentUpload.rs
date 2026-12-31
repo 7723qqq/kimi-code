@@ -218,6 +218,366 @@ pub fn drop_consumption(folder_paths: usize, consumes_files: bool, window_level:
     DropConsumption { prevent_default, stop_propagation: !window_level && prevent_default }
 }
 
+pub fn window_drag_has_files(item_kinds: &[&str]) -> bool {
+    item_kinds.iter().any(|kind| *kind == "file")
+}
+
+pub fn drop_surface_hidden(visible: Option<bool>) -> bool {
+    visible == Some(false)
+}
+
+pub fn reset_all_drag_over(depth: &mut WindowDragDepth) {
+    depth.reset();
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AttachmentUploadFile {
+    pub name: String,
+    pub mime_type: String,
+    pub size: f64,
+    pub resolved_path: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AttachmentInputContext {
+    pub source: String,
+    pub client_x: Option<f64>,
+    pub client_y: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttachmentTrackedEvent {
+    pub event: String,
+    pub payload: serde_json::Value,
+}
+
+pub trait AttachmentUploadDeps {
+    fn has_upload_image(&self) -> bool;
+    fn session_id(&self) -> Option<String>;
+    fn paste_target(&self) -> &'static str {
+        "editor"
+    }
+    fn window_drop_enabled(&self) -> bool {
+        true
+    }
+    fn drop_surface_visible(&self) -> bool {
+        true
+    }
+    fn load_stored_draft(&self, key: &str) -> Option<serde_json::Value>;
+    fn remove_stored_draft(&mut self, key: &str);
+    fn adopt_file_attachment(&mut self, draft: &PersistedAttachmentDraft);
+    fn adopt_media_attachment(&mut self, draft: &PersistedAttachmentDraft);
+    fn supports_batch_insert(&self) -> bool {
+        false
+    }
+    fn insert_folder_paths(&mut self, paths: &[String]);
+    fn insert_file_attachment(&mut self, file: &AttachmentUploadFile, ctx: &AttachmentInputContext) -> bool;
+    fn insert_file_attachments(
+        &mut self,
+        files: &[AttachmentUploadFile],
+        ctx: &AttachmentInputContext,
+    ) -> Vec<bool> {
+        let mut results = Vec::with_capacity(files.len());
+        let mut seam_taken = false;
+        for file in files {
+            let item_ctx = if seam_taken {
+                AttachmentInputContext {
+                    source: ctx.source.clone(),
+                    client_x: None,
+                    client_y: None,
+                }
+            } else {
+                ctx.clone()
+            };
+            let ok = self.insert_file_attachment(file, &item_ctx);
+            if ok {
+                seam_taken = true;
+            }
+            results.push(ok);
+        }
+        results
+    }
+    fn track(&mut self, event: &str, payload: serde_json::Value);
+    fn trigger_file_picker(&mut self);
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopAttachmentUploadDeps {
+    pub active_session: Option<String>,
+    pub drafts: std::collections::BTreeMap<String, serde_json::Value>,
+    pub picker_calls: u64,
+}
+
+impl AttachmentUploadDeps for DesktopAttachmentUploadDeps {
+    fn has_upload_image(&self) -> bool { false }
+    fn session_id(&self) -> Option<String> { self.active_session.clone() }
+    fn load_stored_draft(&self, key: &str) -> Option<serde_json::Value> { self.drafts.get(key).cloned() }
+    fn remove_stored_draft(&mut self, key: &str) { self.drafts.remove(key); }
+    fn adopt_file_attachment(&mut self, _draft: &PersistedAttachmentDraft) {}
+    fn adopt_media_attachment(&mut self, _draft: &PersistedAttachmentDraft) {}
+    fn insert_folder_paths(&mut self, _paths: &[String]) {}
+    fn insert_file_attachment(&mut self, _file: &AttachmentUploadFile, _ctx: &AttachmentInputContext) -> bool { false }
+    fn track(&mut self, event: &str, payload: serde_json::Value) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(event, payload);
+    }
+    fn trigger_file_picker(&mut self) { self.picker_calls += 1; }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AttachmentUploadController {
+    pub drag_depth: WindowDragDepth,
+    pub deferred_drafts: Option<(String, Vec<PersistedAttachmentDraft>)>,
+    pub window_drop_registered: bool,
+    pub mounted: bool,
+}
+
+impl AttachmentUploadController {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_drag_over(&self) -> bool {
+        self.drag_depth.is_drag_over
+    }
+
+    pub fn read_stored_draft(&self, deps: &dyn AttachmentUploadDeps, sid: &str) -> Option<Vec<PersistedAttachmentDraft>> {
+        let key = draft_storage_key(sid);
+        let stored = deps.load_stored_draft(&key)?;
+        read_stored_draft(&stored)
+    }
+
+    pub fn adopt_drafts(&self, deps: &mut dyn AttachmentUploadDeps, drafts: &[PersistedAttachmentDraft]) {
+        for att in drafts {
+            if att.kind == "file" {
+                deps.adopt_file_attachment(att);
+            } else {
+                deps.adopt_media_attachment(att);
+            }
+        }
+    }
+
+    pub fn hydrate_draft(&mut self, deps: &mut dyn AttachmentUploadDeps, sid: &str) {
+        let Some(stored) = self.read_stored_draft(deps, sid) else {
+            return;
+        };
+        self.deferred_drafts = Some((sid.to_string(), stored));
+        deps.remove_stored_draft(&draft_storage_key(sid));
+    }
+
+    pub fn adopt_stored_drafts(&mut self, deps: &mut dyn AttachmentUploadDeps) {
+        let Some((deferred_sid, drafts)) = self.deferred_drafts.take() else {
+            return;
+        };
+        let current = deps.session_id();
+        if !should_adopt_stored_drafts(Some(&deferred_sid), current.as_deref()) {
+            return;
+        }
+        self.adopt_drafts(deps, &drafts);
+    }
+
+    pub fn route_files(
+        &self,
+        deps: &mut dyn AttachmentUploadDeps,
+        files: &[AttachmentUploadFile],
+        via: &str,
+        source: &str,
+        at: Option<(f64, f64)>,
+    ) {
+        if !deps.has_upload_image() || files.is_empty() {
+            return;
+        }
+        let ctx = AttachmentInputContext {
+            source: source.to_string(),
+            client_x: at.map(|(x, _)| x),
+            client_y: at.map(|(_, y)| y),
+        };
+        let accepted = deps.insert_file_attachments(files, &ctx);
+        for (index, file) in files.iter().enumerate() {
+            if accepted.get(index).copied() == Some(true) {
+                deps.track(
+                    "attachment_added",
+                    attachment_added_payload(via, &file.mime_type, file.size, files.len()),
+                );
+            }
+        }
+    }
+
+    pub fn open_file_picker(&self, deps: &mut dyn AttachmentUploadDeps) {
+        deps.trigger_file_picker();
+    }
+
+    pub fn add_files(&self, deps: &mut dyn AttachmentUploadDeps, files: &[AttachmentUploadFile]) {
+        self.route_files(deps, files, "screenshot", "screenshot", None);
+    }
+
+    pub fn handle_file_input_change(&self, deps: &mut dyn AttachmentUploadDeps, files: &[AttachmentUploadFile]) {
+        self.route_files(deps, files, "click", "picker", None);
+    }
+
+    pub fn rename_pasted_blobs(&self, files: &[AttachmentUploadFile], now_ms: u64) -> Vec<AttachmentUploadFile> {
+        files
+            .iter()
+            .map(|file| match rename_pasted_blob(&file.name, &file.mime_type, file.resolved_path.as_deref(), now_ms) {
+                Some(new_name) => AttachmentUploadFile {
+                    name: new_name,
+                    ..file.clone()
+                },
+                None => file.clone(),
+            })
+            .collect()
+    }
+
+    pub fn handle_document_paste(
+        &self,
+        deps: &mut dyn AttachmentUploadDeps,
+        items: &[(Option<String>, Option<AttachmentUploadFile>)],
+        now_ms: u64,
+    ) -> bool {
+        let paste_target = deps.paste_target();
+        if paste_target == "ignore" {
+            return false;
+        }
+        let has_files = items.iter().any(|(_, f)| f.is_some());
+        let has_folders = items.iter().any(|(folder, _)| folder.is_some());
+        let consumes_files = has_files && deps.has_upload_image();
+        let prevent_default = has_folders || consumes_files;
+        let source = if paste_target == "editor" { "paste-editor" } else { "paste-composer" };
+        let mut file_run: Vec<AttachmentUploadFile> = Vec::new();
+        for (folder, file) in items {
+            if let Some(path) = folder {
+                if !file_run.is_empty() {
+                    let renamed = self.rename_pasted_blobs(&file_run, now_ms);
+                    self.route_files(deps, &renamed, "paste", source, None);
+                    file_run.clear();
+                }
+                deps.insert_folder_paths(std::slice::from_ref(path));
+            } else if let (true, Some(f)) = (consumes_files, file) {
+                file_run.push(f.clone());
+            }
+        }
+        if !file_run.is_empty() {
+            let renamed = self.rename_pasted_blobs(&file_run, now_ms);
+            self.route_files(deps, &renamed, "paste", source, None);
+        }
+        prevent_default
+    }
+
+    pub fn route_dropped_items(
+        &self,
+        deps: &mut dyn AttachmentUploadDeps,
+        items: &[(Option<String>, Option<AttachmentUploadFile>)],
+        at: (f64, f64),
+        consumes_files: bool,
+    ) {
+        let mut file_run: Vec<AttachmentUploadFile> = Vec::new();
+        let mut coords: Option<(f64, f64)> = Some(at);
+        for (folder, file) in items {
+            if let Some(path) = folder {
+                if !file_run.is_empty() {
+                    self.route_files(deps, &file_run, "drop", "drop", coords);
+                    file_run.clear();
+                }
+                deps.insert_folder_paths(std::slice::from_ref(path));
+                coords = None;
+            } else if let (true, Some(f)) = (consumes_files, file) {
+                file_run.push(f.clone());
+            }
+        }
+        if !file_run.is_empty() {
+            self.route_files(deps, &file_run, "drop", "drop", coords);
+        }
+    }
+
+    pub fn handle_drag_over(&mut self, deps: &dyn AttachmentUploadDeps, item_kinds: &[&str]) -> DropConsumption {
+        if !deps.has_upload_image() || !window_drag_has_files(item_kinds) {
+            return DropConsumption::default();
+        }
+        self.drag_depth.is_drag_over = true;
+        DropConsumption {
+            prevent_default: true,
+            stop_propagation: true,
+        }
+    }
+
+    pub fn handle_drag_leave(&mut self) {
+        self.drag_depth.is_drag_over = false;
+    }
+
+    pub fn handle_drop(
+        &mut self,
+        deps: &mut dyn AttachmentUploadDeps,
+        items: &[(Option<String>, Option<AttachmentUploadFile>)],
+        at: (f64, f64),
+    ) -> DropConsumption {
+        reset_all_drag_over(&mut self.drag_depth);
+        let folder_count = items.iter().filter(|(f, _)| f.is_some()).count();
+        let consumes_files = deps.has_upload_image();
+        self.route_dropped_items(deps, items, at, consumes_files);
+        drop_consumption(folder_count, consumes_files, false)
+    }
+
+    pub fn handle_window_drag_enter(&mut self, deps: &dyn AttachmentUploadDeps, item_kinds: &[&str]) -> bool {
+        if drop_surface_hidden(Some(deps.drop_surface_visible()))
+            || !deps.has_upload_image()
+            || !window_drag_has_files(item_kinds)
+        {
+            return false;
+        }
+        self.drag_depth.enter();
+        true
+    }
+
+    pub fn handle_window_drag_over(&self, deps: &dyn AttachmentUploadDeps, item_kinds: &[&str]) -> bool {
+        !drop_surface_hidden(Some(deps.drop_surface_visible()))
+            && deps.has_upload_image()
+            && window_drag_has_files(item_kinds)
+    }
+
+    pub fn handle_window_drag_leave(&mut self, deps: &dyn AttachmentUploadDeps, item_kinds: &[&str]) {
+        if !deps.has_upload_image() || !window_drag_has_files(item_kinds) {
+            return;
+        }
+        self.drag_depth.leave();
+    }
+
+    pub fn handle_window_drop(
+        &mut self,
+        deps: &mut dyn AttachmentUploadDeps,
+        items: &[(Option<String>, Option<AttachmentUploadFile>)],
+        at: (f64, f64),
+    ) -> DropConsumption {
+        reset_all_drag_over(&mut self.drag_depth);
+        if drop_surface_hidden(Some(deps.drop_surface_visible())) {
+            return DropConsumption::default();
+        }
+        let folder_count = items.iter().filter(|(f, _)| f.is_some()).count();
+        let consumes_files = deps.has_upload_image();
+        self.route_dropped_items(deps, items, at, consumes_files);
+        drop_consumption(folder_count, consumes_files, true)
+    }
+
+    pub fn reset_drag_over(&mut self) {
+        self.drag_depth.reset();
+    }
+
+    pub fn mount(&mut self, deps: &mut dyn AttachmentUploadDeps) {
+        self.mounted = true;
+        self.window_drop_registered = deps.window_drop_enabled();
+        let sid = deps.session_id().unwrap_or_default();
+        self.hydrate_draft(deps, &sid);
+    }
+
+    pub fn unmount(&mut self) {
+        self.mounted = false;
+        self.window_drop_registered = false;
+        self.drag_depth.reset();
+    }
+}
+
+pub fn use_attachment_upload() -> AttachmentUploadController {
+    AttachmentUploadController::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,5 +670,19 @@ mod tests {
         assert_eq!(drop_consumption(1, false, false), DropConsumption { prevent_default: true, stop_propagation: true });
         assert_eq!(drop_consumption(0, true, true), DropConsumption { prevent_default: true, stop_propagation: false });
         assert_eq!(drop_consumption(0, false, true), DropConsumption::default());
+    }
+
+    #[core::prelude::v1::test]
+    fn checks_window_drag_files_drop_surface_and_resets_drag_over() {
+        assert!(window_drag_has_files(&["text", "file"]));
+        assert!(!window_drag_has_files(&["text", "string"]));
+        assert!(drop_surface_hidden(Some(false)));
+        assert!(!drop_surface_hidden(Some(true)));
+        assert!(!drop_surface_hidden(None));
+        let mut depth = WindowDragDepth::default();
+        depth.enter();
+        reset_all_drag_over(&mut depth);
+        assert_eq!(depth.depth(), 0);
+        assert!(!depth.is_drag_over);
     }
 }

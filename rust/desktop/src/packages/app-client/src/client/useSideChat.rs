@@ -241,6 +241,354 @@ pub fn side_chat_turn_error(running: bool, last_turn_error: Option<String>) -> O
     last_turn_error
 }
 
+/// Bookkeeping state matching `useSideChat.ts`: pending close requests,
+/// clear generations, per-agent pending messages, and submitting counters.
+#[derive(Clone, Debug, Default)]
+pub struct SideChatState {
+    pub targets: SideChatTargets,
+    pub pending_closes: std::collections::BTreeMap<String, PendingClose>,
+    pub clear_generations: std::collections::BTreeMap<String, u64>,
+    pub pending_messages: std::collections::BTreeMap<String, Vec<Value>>,
+    pub submitting: std::collections::BTreeMap<String, u64>,
+    pub drafts: std::collections::BTreeMap<String, String>,
+}
+
+impl SideChatState {
+    pub fn add_pending_close(&mut self, session_id: &str, agent_id: &str) {
+        let key = side_agent_key(session_id, agent_id);
+        self.pending_closes.insert(
+            key,
+            PendingClose { sessionId: session_id.to_string(), agentId: agent_id.to_string() },
+        );
+        self.targets.mark_closed(session_id, agent_id);
+    }
+
+    pub fn remove_pending_closes(&mut self, keys: &[String]) -> Vec<String> {
+        let mut removed = Vec::new();
+        for key in keys {
+            if self.pending_closes.remove(key).is_some() {
+                removed.push(key.clone());
+            }
+        }
+        removed
+    }
+
+    pub fn clear_generation(&self, session_id: &str) -> u64 {
+        self.clear_generations.get(session_id).copied().unwrap_or(0)
+    }
+
+    pub fn bump_clear_generation(&mut self, session_id: &str) -> u64 {
+        let next = self.clear_generation(session_id) + 1;
+        self.clear_generations.insert(session_id.to_string(), next);
+        next
+    }
+
+    pub fn set_pending_messages(&mut self, session_id: &str, agent_id: &str, messages: Vec<Value>) {
+        if !self.targets.has(session_id, agent_id) {
+            return;
+        }
+        self.pending_messages.insert(side_agent_key(session_id, agent_id), messages);
+    }
+
+    pub fn unacknowledged_messages_of(&self, session_id: &str, agent_id: &str) -> Vec<Value> {
+        self.pending_messages
+            .get(&side_agent_key(session_id, agent_id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn side_chat_sending_of(&self, session_id: &str, agent_id: &str) -> bool {
+        self.submitting.get(&side_agent_key(session_id, agent_id)).copied().unwrap_or(0) > 0
+    }
+
+    pub fn adjust_submitting_for(&mut self, session_id: &str, agent_id: &str, delta: i64) {
+        let key = side_agent_key(session_id, agent_id);
+        let current = self.submitting.get(&key).copied().unwrap_or(0);
+        match adjust_submitting(current, delta) {
+            Some(next) => {
+                self.submitting.insert(key, next);
+            }
+            None => {
+                self.submitting.remove(&key);
+            }
+        }
+    }
+
+    pub fn clear_side_chat_for_session(&mut self, session_id: &str) {
+        let agents: Vec<String> = self
+            .targets
+            .of_session(session_id)
+            .into_iter()
+            .map(|t| t.agentId)
+            .collect();
+        for agent_id in agents {
+            let key = side_agent_key(session_id, &agent_id);
+            self.pending_messages.remove(&key);
+            self.submitting.remove(&key);
+        }
+        self.targets.targetsBySession.remove(session_id);
+        self.drafts.remove(session_id);
+        self.bump_clear_generation(session_id);
+    }
+}
+
+pub fn refused_while_worktree_held(holds_prompts: bool, blocks_send: bool) -> bool {
+    holds_prompts || blocks_send
+}
+
+impl SideChatState {
+    pub fn side_chat_targets_of_session(&self, session_id: &str) -> Vec<SideChatTarget> {
+        self.targets.of_session(session_id)
+    }
+
+    pub fn has_side_chat_target(&self, session_id: &str, agent_id: &str) -> bool {
+        self.targets.has(session_id, agent_id)
+    }
+
+    pub fn add_side_chat_target(&mut self, session_id: &str, target: SideChatTarget) {
+        self.targets.add(session_id, target);
+    }
+
+    pub fn restore_side_chat_target(&mut self, session_id: &str, target: SideChatTarget) {
+        self.targets.add(session_id, target);
+    }
+
+    pub fn side_chat_parent_of(&self, agent_id: &str, active_session: Option<&str>) -> Option<String> {
+        self.targets.parent_of(agent_id, active_session)
+    }
+
+    pub fn is_closed_side_chat_agent(&self, session_id: &str, agent_id: &str) -> bool {
+        let key = side_agent_key(session_id, agent_id);
+        !self.targets.has(session_id, agent_id) && !self.pending_messages.contains_key(&key)
+    }
+
+    pub fn open_side_chat(
+        &mut self,
+        session_id: &str,
+        create_agent: &mut dyn FnMut(&str) -> Result<SideChatTarget, String>,
+    ) -> Result<SideChatTarget, String> {
+        let target = create_agent(session_id)?;
+        self.add_side_chat_target(session_id, target.clone());
+        Ok(target)
+    }
+
+    pub fn open_side_chat_on(
+        &mut self,
+        session_id: &str,
+        create_agent: &mut dyn FnMut(&str) -> Result<SideChatTarget, String>,
+    ) -> Result<SideChatTarget, String> {
+        self.open_side_chat(session_id, create_agent)
+    }
+
+    pub fn turns_of<'a>(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        get_turns: &'a dyn Fn(&str, &str) -> &'a [Value],
+    ) -> &'a [Value] {
+        get_turns(session_id, agent_id)
+    }
+
+    pub fn side_chat_turns_of<'a>(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        get_turns: &'a dyn Fn(&str, &str) -> &'a [Value],
+    ) -> &'a [Value] {
+        self.turns_of(session_id, agent_id, get_turns)
+    }
+
+    pub fn side_chat_running_of(&self, session_id: &str, agent_id: &str, running_lookup: &dyn Fn(&str, &str) -> bool) -> bool {
+        running_lookup(session_id, agent_id)
+    }
+
+    pub fn side_chat_turn_error_of(&self, turns: &[Value]) -> Option<Value> {
+        turns
+            .last()
+            .and_then(|t| t.get("error"))
+            .filter(|e| !e.is_null())
+            .cloned()
+    }
+
+    pub fn clear_close_retry(&mut self, retry_counts: &mut std::collections::HashMap<String, u32>, key: &str) {
+        retry_counts.remove(key);
+    }
+
+    pub fn evict_side_chat_agent(&mut self, session_id: &str, agent_id: &str, on_closed: &mut dyn FnMut(&str, &str)) {
+        let key = side_agent_key(session_id, agent_id);
+        self.pending_messages.remove(&key);
+        self.submitting.remove(&key);
+        on_closed(session_id, agent_id);
+    }
+
+    pub fn request_daemon_close(
+        &mut self,
+        session_id: &str,
+        agent_id: &str,
+        close_api: &mut dyn FnMut(&str, &str) -> Result<(), Option<i64>>,
+        retry_counts: &mut std::collections::HashMap<String, u32>,
+    ) -> Option<u64> {
+        let key = side_agent_key(session_id, agent_id);
+        match close_api(session_id, agent_id) {
+            Ok(()) => {
+                self.clear_close_retry(retry_counts, &key);
+                None
+            }
+            Err(code) => {
+                if matches!(code, Some(40401) | Some(40939)) {
+                    self.clear_close_retry(retry_counts, &key);
+                    return None;
+                }
+                let is_server_err = code.is_some_and(|c| c >= 50000 || (500..600).contains(&c));
+                if let Some(c) = code {
+                    if !is_server_err && c != 401 && c != 429 && c != 40101 {
+                        self.clear_close_retry(retry_counts, &key);
+                        return None;
+                    }
+                }
+                let attempt = retry_counts.get(&key).copied().unwrap_or(0) + 1;
+                retry_counts.insert(key, attempt);
+                let shift = (attempt - 1).min(5);
+                Some((1_000u64 << shift).min(30_000))
+            }
+        }
+    }
+
+    pub fn flush_pending_closes(
+        &mut self,
+        pending: &[PendingClose],
+        close_api: &mut dyn FnMut(&str, &str) -> Result<(), Option<i64>>,
+        retry_counts: &mut std::collections::HashMap<String, u32>,
+    ) {
+        for item in pending {
+            self.targets.mark_closed(&item.sessionId, &item.agentId);
+            let _ = self.request_daemon_close(&item.sessionId, &item.agentId, close_api, retry_counts);
+        }
+    }
+
+    pub fn close_side_chat(
+        &mut self,
+        agent_id: Option<&str>,
+        session_id: Option<&str>,
+        active_session_id: Option<&str>,
+        close_api: &mut dyn FnMut(&str, &str) -> Result<(), Option<i64>>,
+        on_closed: &mut dyn FnMut(&str, &str),
+        retry_counts: &mut std::collections::HashMap<String, u32>,
+    ) {
+        if let Some(aid) = agent_id {
+            let parent_id = match session_id {
+                Some(sid) if self.has_side_chat_target(sid, aid) => Some(sid.to_string()),
+                Some(_) => None,
+                None => self.side_chat_parent_of(aid, active_session_id),
+            };
+            let Some(pid) = parent_id else { return };
+            self.evict_side_chat_agent(&pid, aid, on_closed);
+            self.targets.mark_closed(&pid, aid);
+            let _ = self.request_daemon_close(&pid, aid, close_api, retry_counts);
+            if let Some(list) = self.targets.targetsBySession.get_mut(&pid) {
+                list.retain(|t| t.agentId != aid);
+            }
+            return;
+        }
+        let Some(sid) = active_session_id else { return };
+        let targets = self.side_chat_targets_of_session(sid);
+        for target in targets {
+            self.evict_side_chat_agent(sid, &target.agentId, on_closed);
+            self.targets.mark_closed(sid, &target.agentId);
+            let _ = self.request_daemon_close(sid, &target.agentId, close_api, retry_counts);
+        }
+        self.targets.targetsBySession.remove(sid);
+    }
+
+    pub fn handle_agent_ended(
+        &mut self,
+        session_id: &str,
+        agent_id: &str,
+        retry_counts: &mut std::collections::HashMap<String, u32>,
+        on_closed: &mut dyn FnMut(&str, &str),
+        destroy_btw_tab: &mut dyn FnMut(&str, &str) -> bool,
+    ) {
+        let key = side_agent_key(session_id, agent_id);
+        self.clear_close_retry(retry_counts, &key);
+        if self.has_side_chat_target(session_id, agent_id) {
+            self.targets.mark_closed(session_id, agent_id);
+            self.evict_side_chat_agent(session_id, agent_id, on_closed);
+            if let Some(list) = self.targets.targetsBySession.get_mut(session_id) {
+                list.retain(|t| t.agentId != agent_id);
+            }
+            let _ = destroy_btw_tab(session_id, agent_id);
+            return;
+        }
+        if destroy_btw_tab(session_id, agent_id) {
+            self.targets.mark_closed(session_id, agent_id);
+            on_closed(session_id, agent_id);
+        }
+    }
+
+    pub fn send_side_chat_prompt_on(
+        &mut self,
+        parent: &str,
+        agent_id: &str,
+        text: &str,
+        holds_prompts: bool,
+        blocks_send: bool,
+        submit: &mut dyn FnMut(&str, &str, &str) -> Result<(), String>,
+    ) -> bool {
+        let trimmed = text.trim();
+        if trimmed.is_empty() || refused_while_worktree_held(holds_prompts, blocks_send) {
+            return false;
+        }
+        self.adjust_submitting_for(parent, agent_id, 1);
+        let ok = submit(parent, agent_id, trimmed).is_ok();
+        self.adjust_submitting_for(parent, agent_id, -1);
+        ok
+    }
+
+    pub fn send_side_chat_prompt(
+        &mut self,
+        active_session_id: Option<&str>,
+        text: &str,
+        holds_prompts: bool,
+        blocks_send: bool,
+        submit: &mut dyn FnMut(&str, &str, &str) -> Result<(), String>,
+    ) -> bool {
+        let Some(sid) = active_session_id else { return false };
+        let Some(target) = self.targets.active_of(sid) else { return false };
+        self.send_side_chat_prompt_on(sid, &target.agentId, text, holds_prompts, blocks_send, submit)
+    }
+
+    pub fn cancel_side_chat_on(
+        &self,
+        parent: &str,
+        agent_id: &str,
+        is_running: bool,
+        cancel_api: &mut dyn FnMut(&str, &str) -> Result<bool, String>,
+    ) -> bool {
+        if parent.is_empty() || agent_id.is_empty() {
+            return false;
+        }
+        if !is_running && !self.side_chat_sending_of(parent, agent_id) {
+            return false;
+        }
+        cancel_api(parent, agent_id).unwrap_or(false)
+    }
+
+    pub fn cancel_side_chat(
+        &self,
+        active_session_id: Option<&str>,
+        is_running: bool,
+        cancel_api: &mut dyn FnMut(&str, &str) -> Result<bool, String>,
+    ) -> bool {
+        let Some(sid) = active_session_id else { return false };
+        let Some(target) = self.targets.active_of(sid) else { return false };
+        self.cancel_side_chat_on(sid, &target.agentId, is_running, cancel_api)
+    }
+}
+
+pub fn use_side_chat() -> SideChatState {
+    SideChatState::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,5 +682,32 @@ mod tests {
         assert_eq!(side_chat_turn_error(true, Some("boom".into())), None);
         assert_eq!(side_chat_turn_error(false, Some("boom".into())), Some("boom".into()));
         assert_eq!(side_chat_turn_error(false, None), None);
+    }
+
+    #[core::prelude::v1::test]
+    fn manages_side_chat_pending_closes_generations_and_sending() {
+        let mut sc = SideChatState::default();
+        sc.targets.add("s1", SideChatTarget { agentId: "a1".into(), seq: 1 });
+        sc.set_pending_messages("s1", "a1", vec![json!({"id": "m1"})]);
+        sc.set_pending_messages("s1", "unknown", vec![json!({"id": "drop"})]);
+        assert_eq!(sc.unacknowledged_messages_of("s1", "a1").len(), 1);
+        assert!(sc.unacknowledged_messages_of("s1", "unknown").is_empty());
+
+        sc.adjust_submitting_for("s1", "a1", 1);
+        assert!(sc.side_chat_sending_of("s1", "a1"));
+        sc.adjust_submitting_for("s1", "a1", -1);
+        assert!(!sc.side_chat_sending_of("s1", "a1"));
+
+        sc.add_pending_close("s1", "a1");
+        assert!(sc.targets.is_closed("s1", "a1"));
+        let removed = sc.remove_pending_closes(&[side_agent_key("s1", "a1")]);
+        assert_eq!(removed.len(), 1);
+
+        assert_eq!(sc.clear_generation("s1"), 0);
+        sc.clear_side_chat_for_session("s1");
+        assert_eq!(sc.clear_generation("s1"), 1);
+        assert!(sc.targets.of_session("s1").is_empty());
+        assert!(refused_while_worktree_held(true, false));
+        assert!(!refused_while_worktree_held(false, false));
     }
 }

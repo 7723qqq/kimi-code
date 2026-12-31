@@ -9,3 +9,16 @@ pub use super::runtime::editorRegistry::*;
 pub use super::runtime::contracts::*;
 pub use super::transcript::ComposerText::*;
 pub use super::transcript::mentionTooltip::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::runtime::createEditor::*",
+    "super::runtime::editorRegistry::*",
+    "super::runtime::contracts::*",
+    "super::transcript::ComposerText::*",
+    "super::transcript::mentionTooltip::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

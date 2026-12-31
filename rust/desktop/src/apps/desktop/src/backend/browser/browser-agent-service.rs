@@ -27,8 +27,9 @@ use crate::apps::desktop::src::backend::browser::browser_host_contract::{
     ISessionHostBrowserService,
 };
 use crate::apps::desktop::src::backend::browser::host_client::BrowserAbortSignal;
+use crate::apps::desktop::src::main::browser::browser_main_turn::BrowserMainTurns;
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-agent-service.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/browser-agent-service.ts";
 pub const TS_LINES: usize = 214;
 
 pub const TS_FUNCTIONS: &[&str] = &["withDeadline", "blockedHostBrowserGuidance"];
@@ -405,7 +406,7 @@ impl CombinedAbortSignal {
             return signal;
         }
         let derived = signal.clone();
-        self.add_abort_listener(Arc::new(move || derived.abort()));
+        let _ = self.add_abort_listener(Arc::new(move || derived.abort()));
         signal
     }
 }
@@ -708,6 +709,17 @@ pub struct BrowserToolExecuteContext {
 /// The executor hook installed by the constructor.
 pub type AfterExecuteHook = Rc<dyn Fn(&ToolDidExecuteContext) -> Option<Value>>;
 
+#[derive(Clone)]
+pub struct ToolDecisionContext {
+    pub toolName: String,
+    pub toolCallId: Option<String>,
+    pub args: Value,
+    pub turnId: u64,
+    pub signal: Arc<BrowserAbortSignal>,
+}
+
+pub type StartingHook = Rc<dyn Fn(&ToolDecisionContext) -> Option<Value>>;
+
 pub trait IAgentReminderServiceLike {
     fn register(
         &self,
@@ -722,6 +734,9 @@ pub trait IAgentReminderServiceLike {
 
 pub trait IAgentToolExecutorServiceLike {
     fn registerHook(&self, hook: AfterExecuteHook) -> Box<dyn Fn()>;
+    fn registerStartingHook(&self, _hook: StartingHook) -> Box<dyn Fn()> {
+        Box::new(|| {})
+    }
 }
 
 pub trait IAgentToolRegistryServiceLike {
@@ -826,6 +841,7 @@ struct ServiceState {
     attachmentStore: Option<Value>,
     telemetry: Option<Value>,
     timers: Rc<dyn DeadlineTimer>,
+    main_turns: Rc<RefCell<BrowserMainTurns>>,
     registration: RefCell<Option<Box<dyn Fn()>>>,
     disposables: RefCell<Vec<Box<dyn Fn()>>>,
     disposed: Cell<bool>,
@@ -884,6 +900,8 @@ impl ServiceState {
         let timers = self.timers.clone();
         let attachmentStore = self.attachmentStore.clone();
         let telemetry = self.telemetry.clone();
+        let main_turns = self.main_turns.clone();
+        let is_main_agent = self.scope.agentId == MAIN_AGENT_ID;
         HostBrowserExecutableTool {
             name: name.clone(),
             description: definition.description,
@@ -894,6 +912,7 @@ impl ServiceState {
                 let request = HostBrowserRunRequest {
                     session_id: sessionId.clone(),
                     args: args.clone(),
+                    main_turn_number: None,
                     run: if subagent {
                         Some(HostBrowserRun {
                             agent_id: agentId.clone(),
@@ -912,9 +931,20 @@ impl ServiceState {
                     &context.signal,
                     &*timers,
                     &mut |combined| {
-                        let request = HostBrowserRunRequest {
-                            signal: Some(combined.derived_signal()),
-                            ..request.clone()
+                        let deadline_signal = combined.derived_signal();
+                        let request = if !subagent && is_main_agent {
+                            let binding =
+                                main_turns.borrow_mut().bind(context.turnId, &deadline_signal);
+                            HostBrowserRunRequest {
+                                main_turn_number: binding.main_turn_number,
+                                signal: Some(binding.signal),
+                                ..request.clone()
+                            }
+                        } else {
+                            HostBrowserRunRequest {
+                                signal: Some(deadline_signal),
+                                ..request.clone()
+                            }
                         };
                         DeadlineStep::Ran(host.run(request))
                     },
@@ -976,6 +1006,7 @@ impl AgentHostBrowserService {
             attachmentStore: deps.attachmentStore,
             telemetry: deps.telemetry,
             timers: deps.timers,
+            main_turns: Rc::new(RefCell::new(BrowserMainTurns::new())),
             registration: RefCell::new(None),
             disposables: RefCell::new(Vec::new()),
             disposed: Cell::new(false),
@@ -1003,6 +1034,58 @@ impl AgentHostBrowserService {
         let registration = state.reminders.register(HOST_BROWSER_REMINDER_VARIANT, provider);
         state.push(registration);
 
+        let weak = Rc::downgrade(&state);
+        let starting_hook: StartingHook = Rc::new(move |context| {
+            let state = weak.upgrade()?;
+            let host = state.session.host();
+            if context.toolName != host.tool().name {
+                return None;
+            }
+            let run = if state.is_subagent() {
+                Some(HostBrowserRun {
+                    agent_id: state.scope.agentContext.agentId.clone(),
+                    generation: state.scope.agentContext.generation,
+                    turn_id: context.turnId,
+                })
+            } else {
+                None
+            };
+            let request = HostBrowserRunRequest {
+                session_id: state.sessionId.clone(),
+                args: context.args.clone(),
+                main_turn_number: None,
+                run,
+                signal: Some(context.signal.clone()),
+                image_max_edge_px: state.imageLimits.maxEdgePx(),
+            };
+            let refusal = host.refuse_before_approval(request).ok().flatten()?;
+            let text = refusal
+                .content
+                .iter()
+                .filter_map(|block| {
+                    if block.get("type").and_then(Value::as_str) == Some("text") {
+                        block.get("text").and_then(Value::as_str)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let did_ctx = ToolDidExecuteContext {
+                toolCall: ToolCallInfo {
+                    name: context.toolName.clone(),
+                },
+                outcome: Some(ToolExecutionOutcome::Vetoed),
+                result: ToolResultInfo {
+                    output: Value::String(text.clone()),
+                    toolCallId: context.toolCallId.clone(),
+                },
+            };
+            Some(legacy_rejected_result(&did_ctx, &text))
+        });
+        let unregister_starting = state.executor.registerStartingHook(starting_hook);
+        state.push(unregister_starting);
+
         let session = state.session.clone();
         let hook_host = state.session.host();
         let hook: AfterExecuteHook = Rc::new(move |context| {
@@ -1027,6 +1110,38 @@ impl AgentHostBrowserService {
                 .reminders
                 .registerDialog(HOST_BROWSER_DIALOGS_REMINDER_VARIANT, provider);
             state.push(registration);
+
+            let weak = Rc::downgrade(&state);
+            let sessionId = state.sessionId.clone();
+            let unsubscribe = state
+                .eventBus
+                .subscribeCoreLoopEvent(Rc::new(move |envelope| {
+                    let Some(state) = weak.upgrade() else {
+                        return;
+                    };
+                    match envelope.eventType.as_str() {
+                        "turn.started" | "turn.resumed" | "step.started" => {
+                            if !state.main_turns.borrow().is_active(envelope.turnId) {
+                                state.main_turns.borrow_mut().start(envelope.turnId);
+                                state.session.host().observe_main_turn(&sessionId, envelope.turnId);
+                            }
+                        }
+                        "turn.ended" => {
+                            if state.main_turns.borrow().is_active(envelope.turnId) {
+                                state.main_turns.borrow_mut().finish(Some(envelope.turnId));
+                            }
+                        }
+                        _ => {}
+                    }
+                }));
+            state.push(unsubscribe);
+
+            let weak = Rc::downgrade(&state);
+            state.push(Box::new(move || {
+                if let Some(state) = weak.upgrade() {
+                    state.main_turns.borrow_mut().finish(None);
+                }
+            }));
         }
 
         if state.is_subagent() {
@@ -1420,7 +1535,7 @@ mod tests {
         assert_eq!(already.reason().as_deref(), Some("first"));
         let late = Arc::new(Mutex::new(false));
         let late_flag = late.clone();
-        already.add_abort_listener(Arc::new(move || *late_flag.lock().unwrap() = true));
+        let _ = already.add_abort_listener(Arc::new(move || *late_flag.lock().unwrap() = true));
         assert!(*late.lock().unwrap());
 
         let parent = BrowserAbortSignal::new();
@@ -1722,6 +1837,7 @@ mod tests {
         attached: RefCell<Vec<(String, Rc<dyn HostBrowserSubagent>)>>,
         finished: RefCell<Vec<(String, HostBrowserRun)>>,
         closed: RefCell<Vec<(String, String, u64)>>,
+        observed_main_turns: RefCell<Vec<(String, u64)>>,
         dialog: RefCell<Option<String>>,
     }
 
@@ -1741,6 +1857,7 @@ mod tests {
                 attached: RefCell::new(Vec::new()),
                 finished: RefCell::new(Vec::new()),
                 closed: RefCell::new(Vec::new()),
+                observed_main_turns: RefCell::new(Vec::new()),
                 dialog: RefCell::new(None),
             }
         }
@@ -1760,6 +1877,11 @@ mod tests {
             true
         }
         fn keep_session(&self, _session_id: &str) {}
+        fn observe_main_turn(&self, session_id: &str, turn_id: u64) {
+            self.observed_main_turns
+                .borrow_mut()
+                .push((session_id.to_string(), turn_id));
+        }
         fn run(&self, request: HostBrowserRunRequest) -> Result<HostBrowserRunResult, String> {
             let during = self.duringRun.borrow_mut().take();
             if let Some(during) = during {
@@ -2298,5 +2420,103 @@ mod tests {
             })
         );
         service.dispose();
+    }
+
+    #[core::prelude::v1::test]
+    fn main_turn_binding_tracks_the_active_turn() {
+        let harness = Harness::new(main_scope());
+        let service = harness.build();
+        let listener = harness.eventBus.listener.borrow().clone().unwrap();
+        let tool = harness.registry.registered.borrow()[0].clone();
+
+        // No active turn: the run gets a pre-aborted signal and no turn number.
+        (tool.execute)(
+            &json!({}),
+            &BrowserToolExecuteContext {
+                signal: BrowserAbortSignal::new(),
+                turnId: 5,
+            },
+        )
+        .unwrap();
+        {
+            let runs = harness.host.runs.borrow();
+            assert_eq!(runs[0].main_turn_number, None);
+            assert!(runs[0].signal.as_ref().unwrap().aborted());
+        }
+
+        listener(&CoreLoopEnvelope {
+            agentId: MAIN_AGENT_ID.to_string(),
+            eventType: "turn.started".to_string(),
+            turnId: 5,
+        });
+        assert_eq!(
+            harness.host.observed_main_turns.borrow().as_slice(),
+            [("s1".to_string(), 5)]
+        );
+        // A repeated start of the same turn does not observe it again.
+        listener(&CoreLoopEnvelope {
+            agentId: MAIN_AGENT_ID.to_string(),
+            eventType: "step.started".to_string(),
+            turnId: 5,
+        });
+        assert_eq!(harness.host.observed_main_turns.borrow().len(), 1);
+
+        (tool.execute)(
+            &json!({}),
+            &BrowserToolExecuteContext {
+                signal: BrowserAbortSignal::new(),
+                turnId: 5,
+            },
+        )
+        .unwrap();
+        let bound_signal = {
+            let runs = harness.host.runs.borrow();
+            assert_eq!(runs[1].main_turn_number, Some(5));
+            let signal = runs[1].signal.as_ref().unwrap().clone();
+            assert!(!signal.aborted());
+            signal
+        };
+
+        listener(&CoreLoopEnvelope {
+            agentId: MAIN_AGENT_ID.to_string(),
+            eventType: "turn.ended".to_string(),
+            turnId: 5,
+        });
+        assert!(bound_signal.aborted());
+
+        // A run for another turn while turn 5 is gone stays unbound.
+        (tool.execute)(
+            &json!({}),
+            &BrowserToolExecuteContext {
+                signal: BrowserAbortSignal::new(),
+                turnId: 5,
+            },
+        )
+        .unwrap();
+        let runs = harness.host.runs.borrow();
+        assert_eq!(runs[2].main_turn_number, None);
+        assert!(runs[2].signal.as_ref().unwrap().aborted());
+        drop(runs);
+
+        listener(&CoreLoopEnvelope {
+            agentId: MAIN_AGENT_ID.to_string(),
+            eventType: "turn.started".to_string(),
+            turnId: 6,
+        });
+        (tool.execute)(
+            &json!({}),
+            &BrowserToolExecuteContext {
+                signal: BrowserAbortSignal::new(),
+                turnId: 6,
+            },
+        )
+        .unwrap();
+        let active_signal = {
+            let runs = harness.host.runs.borrow();
+            assert_eq!(runs[3].main_turn_number, Some(6));
+            runs[3].signal.as_ref().unwrap().clone()
+        };
+        service.dispose();
+        assert!(active_signal.aborted());
     }
 }

@@ -65,6 +65,13 @@ impl std::error::Error for BrowserControlError {}
 const USER_TAKEOVER_MESSAGE: &str = "The user has manually taken over the browser. Stop browser actions and ask the user what they would like to do next. Do not retry or reacquire control during this turn. Browser control is available again when the user starts a new turn.";
 const TAB_NOT_ACTIVE_MESSAGE: &str = "Browser control changed; request a new operation under the current control.";
 
+pub fn browser_user_takeover_error() -> BrowserControlError {
+    BrowserControlError::new(
+        BrowserControlErrorCode::BrowserUserTakeover,
+        USER_TAKEOVER_MESSAGE,
+    )
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockedController {
     pub session_id: String,
@@ -308,6 +315,14 @@ impl BrowserControlOwnershipState {
         inner.blocked.iter().any(|(k, _)| k == &key)
     }
 
+    pub fn is_taken_over(&self, session_id: &str, run: Option<&BrowserSubagentRun>) -> bool {
+        let inner = self.inner.lock().unwrap();
+        let key = Inner::key(session_id, run);
+        om_get(&inner.blocked, &key)
+            .map(|item| item.user_takeover)
+            .unwrap_or(false)
+    }
+
     pub fn take_over(&self, browser_id: &str) -> bool {
         let mut inner = self.inner.lock().unwrap();
         let Some(session_id) = om_get(&inner.sessions, browser_id).cloned() else { return false; };
@@ -439,10 +454,7 @@ impl BrowserControlOwnershipState {
                 && takeover_revision.is_some()
                 && revision.unwrap() < takeover_revision.unwrap())
         {
-            return Err(BrowserControlError::new(
-                BrowserControlErrorCode::BrowserUserTakeover,
-                USER_TAKEOVER_MESSAGE,
-            ));
+            return Err(browser_user_takeover_error());
         }
         if revision.is_some() && revision.unwrap() != current_revision && !own_release {
             return Err(BrowserControlError::new(
@@ -535,6 +547,7 @@ mod tests {
         assert!(state.assert_allowed(Some("s1"), Some(0), None, false).is_ok());
         assert!(state.take_over("b1"));
         assert!(state.is_blocked(Some("s1"), None));
+        assert!(state.is_taken_over("s1", None));
         let err = state.assert_allowed(Some("s1"), Some(1), None, false).unwrap_err();
         assert_eq!(err.code, BrowserControlErrorCode::BrowserUserTakeover);
         assert!(state.take_over("missing") == false);
@@ -542,6 +555,7 @@ mod tests {
         state.observe_turn("s1", Some("t1"));
         state.observe_turn("s1", Some("t2"));
         assert!(!state.is_blocked(Some("s1"), None));
+        assert!(!state.is_taken_over("s1", None));
         assert_eq!(state.revision(Some("s1"), None), 2);
         // Old revisions below takeoverRevision still fail after turn change? takeover revision recorded at take_over (1), rev 2 >= 1.
     }

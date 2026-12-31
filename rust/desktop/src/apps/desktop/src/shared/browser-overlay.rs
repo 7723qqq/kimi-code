@@ -192,6 +192,7 @@ pub enum BrowserOverlayActionMsg {
     },
     Dismiss {
     reason: String,
+    value: Option<String>,
     },
 }
 
@@ -695,9 +696,6 @@ pub fn as_browser_overlay_host_confirm_result(value: &Value) -> Option<Value> {
 
 pub fn as_browser_overlay_rendered(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
-    if !record.keys().all(|k| matches!(k.as_str(), "requestId" | "width" | "height")) {
-        return None;
-    }
     let request_id = record.get("requestId")?;
     if !is_browser_request_id(request_id) {
         return None;
@@ -735,6 +733,446 @@ pub fn as_browser_overlay_activate_request(value: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+const BROWSER_OVERLAY_CLOSE_REASONS: [&str; 9] = [
+    "action",
+    "dismiss",
+    "escape",
+    "replaced",
+    "window-blur",
+    "window-move",
+    "window-resize",
+    "host-closed",
+    "programmatic",
+];
+const BROWSER_OVERLAY_DIALOG_ACTIONS: [&str; 3] = ["confirm", "cancel", "auxiliary"];
+const BROWSER_OVERLAY_TEXT_MAX: usize = 10_000;
+const BROWSER_OVERLAY_ITEMS_MAX: usize = 2048;
+
+/// `Action = { menuId, itemId, keepOpen?, modelAction? }`.
+pub fn is_browser_overlay_action(value: &Value) -> bool {
+    let Some(record) = value.as_object() else {
+        return false;
+    };
+    let Some(menu_id) = record.get("menuId").and_then(Value::as_str) else {
+        return false;
+    };
+    if !is_valid_overlay_id(menu_id) {
+        return false;
+    }
+    let Some(item_id) = record.get("itemId").and_then(Value::as_str) else {
+        return false;
+    };
+    if !is_valid_overlay_id(item_id) {
+        return false;
+    }
+    if let Some(keep_open) = record.get("keepOpen") {
+        if !keep_open.is_boolean() {
+            return false;
+        }
+    }
+    if let Some(model_action) = record.get("modelAction") {
+        if !is_valid_model_action(model_action) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `Closed = { menuId, reason: CloseReason }`.
+pub fn is_browser_overlay_closed(value: &Value) -> bool {
+    let Some(record) = value.as_object() else {
+        return false;
+    };
+    let Some(menu_id) = record.get("menuId").and_then(Value::as_str) else {
+        return false;
+    };
+    if !is_valid_overlay_id(menu_id) {
+        return false;
+    }
+    record
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(|reason| BROWSER_OVERLAY_CLOSE_REASONS.contains(&reason))
+        .unwrap_or(false)
+}
+
+/// `DialogAction = { dialogId, action, value?, checked? }`.
+pub fn is_browser_overlay_dialog_action(value: &Value) -> bool {
+    let Some(record) = value.as_object() else {
+        return false;
+    };
+    let Some(dialog_id) = record.get("dialogId").and_then(Value::as_str) else {
+        return false;
+    };
+    if !is_valid_overlay_id(dialog_id) {
+        return false;
+    }
+    if !record
+        .get("action")
+        .and_then(Value::as_str)
+        .map(|action| BROWSER_OVERLAY_DIALOG_ACTIONS.contains(&action))
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if let Some(value) = record.get("value") {
+        let Some(text) = value.as_str() else {
+            return false;
+        };
+        if text.encode_utf16().count() > BROWSER_OVERLAY_TEXT_MAX {
+            return false;
+        }
+    }
+    if let Some(checked) = record.get("checked") {
+        if !checked.is_boolean() {
+            return false;
+        }
+    }
+    true
+}
+
+/// `DialogClosed = { dialogId, reason: CloseReason }`.
+pub fn is_browser_overlay_dialog_closed(value: &Value) -> bool {
+    let Some(record) = value.as_object() else {
+        return false;
+    };
+    let Some(dialog_id) = record.get("dialogId").and_then(Value::as_str) else {
+        return false;
+    };
+    if !is_valid_overlay_id(dialog_id) {
+        return false;
+    }
+    record
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(|reason| BROWSER_OVERLAY_CLOSE_REASONS.contains(&reason))
+        .unwrap_or(false)
+}
+
+/// `HostConfirm = Object({ requestId, open }, { additionalProperties: false })`.
+pub fn is_browser_overlay_host_confirm(value: &Value) -> bool {
+    let Some(record) = value.as_object() else {
+        return false;
+    };
+    if !record.keys().all(|key| matches!(key.as_str(), "requestId" | "open")) {
+        return false;
+    }
+    if !record.get("requestId").map(is_browser_request_id).unwrap_or(false) {
+        return false;
+    }
+    record.get("open").map(Value::is_boolean).unwrap_or(false)
+}
+
+/// `isBrowserOverlayMenuOpenInput`.
+/// `asBrowserOverlayAnchor`: the rounded bounds or null.
+pub fn as_browser_overlay_anchor(value: &Value) -> Option<Value> {
+    as_browser_bounds(value).map(|bounds| browser_bounds_to_json(&bounds))
+}
+
+pub fn as_browser_overlay_menu_id(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    is_valid_overlay_id(text).then(|| text.to_string())
+}
+
+fn is_record(value: &Value) -> bool {
+    value.is_object()
+}
+
+fn as_menu_item(value: &Value) -> Option<Value> {
+    if !is_valid_overlay_menu_item(value) {
+        return None;
+    }
+    let mut item = value.as_object()?.clone();
+    match item.get("kind").and_then(Value::as_str)? {
+        "choices" => {
+            let options = item.get("options")?.as_array()?;
+            let mut normalized = Vec::with_capacity(options.len());
+            let mut option_ids = std::collections::HashSet::new();
+            for option in options {
+                let opt = option.as_object()?;
+                let id = opt.get("id")?.as_str()?.to_string();
+                let label = opt.get("label")?.as_str()?.to_string();
+                if !option_ids.insert(id.clone()) {
+                    return None;
+                }
+                normalized.push(json!({ "id": id, "label": label }));
+            }
+            let selected = item.get("value")?.as_str()?;
+            if !selected.is_empty() && !option_ids.contains(selected) {
+                return None;
+            }
+            item.insert("options".into(), Value::Array(normalized));
+            if item.get("disabled").and_then(Value::as_bool) != Some(true) {
+                item.remove("disabled");
+            }
+            if let Some(notice) = item.get("notice").and_then(Value::as_object) {
+                item.insert(
+                    "notice".into(),
+                    json!({
+                        "message": notice.get("message")?,
+                        "linkLabel": notice.get("linkLabel")?,
+                        "action": notice.get("action")?,
+                    }),
+                );
+            }
+        }
+        "zoom" => {
+            for flag in ["decreaseDisabled", "increaseDisabled", "resetDisabled"] {
+                if item.get(flag).and_then(Value::as_bool) != Some(true) {
+                    item.remove(flag);
+                }
+            }
+        }
+        "item" => {
+            if let Some(favicon) = item.get("favicon") {
+                if crate::apps::desktop::src::shared::browser::as_browser_favicon(favicon).is_none() {
+                    return None;
+                }
+            }
+            for flag in ["disabled", "danger", "starred", "keepOpen"] {
+                if item.get(flag).and_then(Value::as_bool) != Some(true) {
+                    item.remove(flag);
+                }
+            }
+            if let Some(actions) = item.get("actions").and_then(Value::as_array) {
+                let mut normalized = Vec::with_capacity(actions.len());
+                for action in actions {
+                    let act = action.as_object()?;
+                    let mut entry = serde_json::Map::new();
+                    entry.insert("id".into(), act.get("id")?.clone());
+                    entry.insert("label".into(), act.get("label")?.clone());
+                    entry.insert("icon".into(), act.get("icon")?.clone());
+                    if act.get("keepOpen").and_then(Value::as_bool) == Some(true) {
+                        entry.insert("keepOpen".into(), json!(true));
+                    }
+                    normalized.push(Value::Object(entry));
+                }
+                item.insert("actions".into(), Value::Array(normalized));
+            }
+            if let Some(progress) = item.get("progress").and_then(Value::as_object) {
+                let mut entry = serde_json::Map::new();
+                entry.insert("label".into(), progress.get("label")?.clone());
+                if let Some(val) = progress.get("value") {
+                    entry.insert("value".into(), val.clone());
+                }
+                if progress.get("paused").and_then(Value::as_bool) == Some(true) {
+                    entry.insert("paused".into(), json!(true));
+                }
+                item.insert("progress".into(), Value::Object(entry));
+            }
+        }
+        _ => {}
+    }
+    Some(Value::Object(item))
+}
+
+pub fn as_browser_overlay_menu_request(value: &Value) -> Option<Value> {
+    if !is_record(value) {
+        return None;
+    }
+    let obj = value.as_object()?;
+    let menu_id = as_browser_overlay_menu_id(obj.get("menuId")?)?;
+    let anchor = as_browser_bounds(obj.get("anchor")?)?;
+    let raw_items = obj.get("items")?.as_array()?;
+    if raw_items.len() > BROWSER_OVERLAY_ITEMS_MAX {
+        return None;
+    }
+    let preserve_focus = obj.get("preserveFocus").and_then(Value::as_bool) == Some(true);
+    let width = match obj.get("width") {
+        Some(v) => {
+            let w = v.as_f64()?;
+            if !w.is_finite() {
+                return None;
+            }
+            let cap = 640.0_f64.max(if preserve_focus { anchor.width.ceil() } else { 0.0 });
+            if w > cap {
+                return None;
+            }
+            w.round()
+        }
+        None => 220.0,
+    };
+    let footer_start = match obj.get("footerStart") {
+        Some(v) => {
+            let n = v.as_u64()? as usize;
+            if n > raw_items.len() {
+                return None;
+            }
+            Some(n)
+        }
+        None => None,
+    };
+    let model_menu = match obj.get("modelMenu") {
+        Some(v) => Some(crate::apps::desktop::src::shared::browser_overlay_model::as_model_select_menu_payload(v)?),
+        None => None,
+    };
+    let mut items = Vec::with_capacity(raw_items.len());
+    let mut ids = std::collections::HashSet::new();
+    for raw in raw_items {
+        let item = as_menu_item(raw)?;
+        let map = item.as_object()?;
+        let kind = map.get("kind").and_then(Value::as_str)?;
+        if kind != "separator" {
+            let mut item_ids: Vec<String> = Vec::new();
+            match kind {
+                "zoom" => {
+                    for key in ["id", "decreaseAction", "increaseAction", "resetAction"] {
+                        item_ids.push(map.get(key)?.as_str()?.to_string());
+                    }
+                }
+                "choices" => {
+                    item_ids.push(map.get("id")?.as_str()?.to_string());
+                    if let Some(opts) = map.get("options").and_then(Value::as_array) {
+                        for opt in opts {
+                            item_ids.push(opt.get("id")?.as_str()?.to_string());
+                        }
+                    }
+                    if let Some(action) = map.get("notice").and_then(|n| n.get("action")).and_then(Value::as_str) {
+                        item_ids.push(action.to_string());
+                    }
+                }
+                "item" => {
+                    item_ids.push(map.get("id")?.as_str()?.to_string());
+                    if let Some(actions) = map.get("actions").and_then(Value::as_array) {
+                        for act in actions {
+                            item_ids.push(act.get("id")?.as_str()?.to_string());
+                        }
+                    }
+                }
+                _ => {
+                    item_ids.push(map.get("id")?.as_str()?.to_string());
+                }
+            }
+            let unique_count = item_ids.iter().collect::<std::collections::HashSet<_>>().len();
+            if unique_count != item_ids.len() {
+                return None;
+            }
+            if item_ids.iter().any(|id| ids.contains(id)) {
+                return None;
+            }
+            for id in item_ids {
+                ids.insert(id);
+            }
+        }
+        items.push(item);
+    }
+    if model_menu.is_none()
+        && items
+            .iter()
+            .all(|item| item.get("kind").and_then(Value::as_str) == Some("separator"))
+    {
+        return None;
+    }
+    let placement = match obj.get("placement") {
+        Some(p) => {
+            if !is_valid_overlay_placement(p) {
+                return None;
+            }
+            p.as_str()?.to_string()
+        }
+        None => "bottom-end".to_string(),
+    };
+    let offset = match obj.get("offset") {
+        Some(v) => {
+            let n = v.as_f64()?;
+            if !n.is_finite() {
+                return None;
+            }
+            n.round()
+        }
+        None => 4.0,
+    };
+    let mut out = serde_json::Map::new();
+    out.insert("menuId".into(), json!(menu_id));
+    out.insert("anchor".into(), browser_bounds_to_json(&anchor));
+    out.insert("items".into(), Value::Array(items));
+    out.insert("placement".into(), json!(placement));
+    out.insert("offset".into(), json!(offset));
+    out.insert("width".into(), json!(width));
+    if let Some(mm) = model_menu {
+        out.insert("modelMenu".into(), mm);
+    }
+    if let Some(mh) = obj.get("maxHeight") {
+        out.insert("maxHeight".into(), mh.clone());
+    }
+    if obj.get("refresh").and_then(Value::as_bool) == Some(true) {
+        out.insert("refresh".into(), json!(true));
+    }
+    if let Some(initial_focus) = obj.get("initialFocus") {
+        out.insert("initialFocus".into(), initial_focus.clone());
+    }
+    if obj.get("autoWidth").and_then(Value::as_bool) == Some(true) {
+        out.insert("autoWidth".into(), json!(true));
+    }
+    if preserve_focus {
+        out.insert("preserveFocus".into(), json!(true));
+    }
+    if obj.get("submitOnCtrlEnter").and_then(Value::as_bool) == Some(true) {
+        out.insert("submitOnCtrlEnter".into(), json!(true));
+    }
+    if let Some(fs) = footer_start {
+        out.insert("footerStart".into(), json!(fs));
+    }
+    if let Some(q) = obj.get("query").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        out.insert("query".into(), json!(q));
+    }
+    Some(Value::Object(out))
+}
+
+pub fn is_browser_overlay_menu_open_input(value: &Value) -> bool {
+    let Some(record) = value.as_object() else {
+        return false;
+    };
+    let Some(menu_id) = record.get("menuId").and_then(Value::as_str) else {
+        return false;
+    };
+    if !is_valid_overlay_id(menu_id) {
+        return false;
+    }
+    if record.get("anchor").map(|anchor| as_browser_bounds(anchor).is_none()).unwrap_or(true) {
+        return false;
+    }
+    let Some(items) = record.get("items").and_then(Value::as_array) else {
+        return false;
+    };
+    if items.len() > BROWSER_OVERLAY_ITEMS_MAX {
+        return false;
+    }
+    if let Some(model_menu) = record.get("modelMenu") {
+        let Some(model_menu) = model_menu.as_object() else {
+            return false;
+        };
+        return model_menu.get("models").map(Value::is_array).unwrap_or(false);
+    }
+    !items.is_empty()
+}
+
+/// `asBrowserOverlayFormAction` (`FormAction.Parse`): `value` is required.
+pub fn as_browser_overlay_form_action(value: &Value) -> Option<Value> {
+    let record = value.as_object()?;
+    let request_id = record.get("requestId")?;
+    if !is_browser_request_id(request_id) {
+        return None;
+    }
+    let action = record.get("action")?.as_str()?;
+    if !BROWSER_OVERLAY_DIALOG_ACTIONS.contains(&action) {
+        return None;
+    }
+    let text = record.get("value")?.as_str()?;
+    if text.encode_utf16().count() > BROWSER_OVERLAY_TEXT_MAX {
+        return None;
+    }
+    let mut out = serde_json::Map::new();
+    out.insert("requestId".into(), request_id.clone());
+    out.insert("action".into(), json!(action));
+    out.insert("value".into(), json!(text));
+    if let Some(checked) = record.get("checked") {
+        let checked = checked.as_bool()?;
+        out.insert("checked".into(), json!(checked));
+    }
+    Some(Value::Object(out))
+}
+
 #[cfg(test)]
 mod overlay_validator_tests {
     use super::*;
@@ -766,7 +1204,11 @@ mod overlay_validator_tests {
         );
         assert_eq!(as_browser_overlay_rendered(&json!({ "requestId": 4, "width": 0, "height": 20 })), None);
         assert_eq!(as_browser_overlay_rendered(&json!({ "requestId": 4, "width": 10, "height": 20000 })), None);
-        assert_eq!(as_browser_overlay_rendered(&json!({ "requestId": 4, "width": 10, "height": 20, "extra": true })), None);
+        // `Rendered` allows unknown top-level properties; `Parse` keeps only its keys.
+        assert_eq!(
+            as_browser_overlay_rendered(&json!({ "requestId": 4, "width": 10, "height": 20, "extra": true })),
+            Some(json!({ "requestId": 4, "width": 10.0, "height": 20.0 }))
+        );
         assert_eq!(as_browser_overlay_rendered(&json!({ "requestId": 4 })), None);
         assert_eq!(
             as_browser_overlay_activate_request(&json!({ "requestId": 5, "itemId": "a", "modelAction": { "type": "select-effort", "effort": "high" } })),
@@ -776,5 +1218,304 @@ mod overlay_validator_tests {
         assert_eq!(as_browser_overlay_activate_request(&json!({ "requestId": 5, "itemId": "a", "modelAction": { "kind": "pick" } })), None);
         assert_eq!(as_browser_overlay_activate_request(&json!({ "requestId": 5, "itemId": "a", "extra": true })), None);
     }
+
+    #[core::prelude::v1::test]
+    fn validates_shown_dialog_and_config_payloads() {
+        assert!(is_browser_overlay_shown(&json!({
+            "requestId": 1,
+            "placement": "bottom-end",
+            "menuOffset": { "x": 1, "y": 2 },
+            "menuBottom": 100,
+            "menuFrame": { "x": 0, "y": 0, "viewportWidth": 800, "viewportHeight": 600 }
+        })));
+        assert!(!is_browser_overlay_shown(&json!({
+            "requestId": 1,
+            "menuOffset": { "x": 1, "y": 2, "z": 3 }
+        })));
+        assert!(!is_browser_overlay_shown(&json!({ "requestId": 0 })));
+
+        let dialog = json!({
+            "kind": "dialog",
+            "requestId": 7,
+            "dialogId": "dlg-1",
+            "title": "Confirm",
+            "confirmLabel": "OK",
+            "cancelLabel": "Cancel",
+            "closeLabel": "Close",
+            "variant": "primary",
+            "files": ["/tmp/a.png"]
+        });
+        assert!(as_browser_overlay_dialog_config(&dialog).is_some());
+        assert!(is_browser_overlay_config(&dialog));
+
+        let mut bad_dialog = dialog.clone();
+        bad_dialog.as_object_mut().unwrap().insert("extra".into(), json!(true));
+        assert!(as_browser_overlay_dialog_config(&bad_dialog).is_none());
+
+        let menu = json!({
+            "kind": "menu",
+            "requestId": 8,
+            "menuId": "m-1",
+            "anchor": { "x": 10, "y": 20, "width": 100, "height": 30 },
+            "items": [{ "kind": "item", "id": "i1", "label": "Open" }]
+        });
+        assert!(is_browser_overlay_config(&menu));
+        let mut empty_menu = menu.clone();
+        empty_menu["items"] = json!([]);
+        assert!(!is_browser_overlay_config(&empty_menu));
+    }
+}
+
+fn is_valid_overlay_placement(value: &Value) -> bool {
+    matches!(
+        value.as_str(),
+        Some("bottom-start" | "bottom-end" | "top-start" | "top-end")
+    )
+}
+
+fn is_finite_num(value: &Value) -> bool {
+    value.as_f64().is_some_and(f64::is_finite)
+}
+
+fn is_overlay_str_len(value: &Value, min: usize, max: usize) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| {
+            let n = s.encode_utf16().count();
+            n >= min && n <= max
+        })
+}
+
+fn is_overlay_icon_name(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| {
+        let n = s.encode_utf16().count();
+        (1..=64).contains(&n)
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'.' | b'-'))
+    })
+}
+
+fn is_overlay_dialog_bounds(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    ["x", "y", "width", "height"].iter().all(|k| {
+        obj.get(*k)
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n.is_finite() && (0.0..=32768.0).contains(&n))
+    })
+}
+
+fn is_overlay_viewport(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if !obj.keys().all(|k| matches!(k.as_str(), "width" | "height")) {
+        return false;
+    }
+    ["width", "height"].iter().all(|k| {
+        obj.get(*k)
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n.is_finite() && (1.0..=16384.0).contains(&n))
+    })
+}
+
+fn is_valid_overlay_menu_item(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    match obj.get("kind").and_then(Value::as_str) {
+        Some("separator") => true,
+        Some("section" | "note") => {
+            obj.get("id").and_then(Value::as_str).is_some_and(is_valid_overlay_id)
+                && obj.get("label").is_some_and(|v| is_overlay_str_len(v, 0, 1024))
+                && obj.get("size").map_or(true, |v| v.as_str() == Some("xs"))
+        }
+        Some("choices") => {
+            obj.get("id").and_then(Value::as_str).is_some_and(is_valid_overlay_id)
+                && obj.get("label").is_some_and(|v| is_overlay_str_len(v, 0, 1024))
+                && obj.get("icon").map_or(true, is_overlay_icon_name)
+                && obj.get("value").is_some_and(Value::is_string)
+                && obj.get("options").and_then(Value::as_array).is_some_and(|opts| {
+                    (1..=8).contains(&opts.len())
+                        && opts.iter().all(|o| {
+                            o.as_object().is_some_and(|m| {
+                                m.get("id").and_then(Value::as_str).is_some_and(is_valid_overlay_id)
+                                    && m.get("label").is_some_and(|v| is_overlay_str_len(v, 0, 256))
+                            })
+                        })
+                })
+        }
+        Some("zoom") => {
+            ["id", "decreaseAction", "increaseAction", "resetAction"]
+                .iter()
+                .all(|k| obj.get(*k).and_then(Value::as_str).is_some_and(is_valid_overlay_id))
+                && ["label", "value", "decreaseLabel", "increaseLabel", "resetLabel"]
+                    .iter()
+                    .all(|k| obj.get(*k).is_some_and(|v| is_overlay_str_len(v, 1, 256)))
+        }
+        Some("item") => {
+            obj.get("id").and_then(Value::as_str).is_some_and(is_valid_overlay_id)
+                && obj.get("label").is_some_and(|v| is_overlay_str_len(v, 1, 256))
+                && obj.get("icon").map_or(true, is_overlay_icon_name)
+                && obj.get("favicon").map_or(true, Value::is_string)
+                && obj.get("description").map_or(true, |v| is_overlay_str_len(v, 0, 1024))
+                && obj.get("detail").map_or(true, |v| is_overlay_str_len(v, 0, 1024))
+                && obj.get("tone").map_or(true, |v| matches!(v.as_str(), Some("warning" | "danger")))
+        }
+        _ => false,
+    }
+}
+
+/// TS `isBrowserOverlayShown`.
+pub fn is_browser_overlay_shown(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if !obj.get("requestId").is_some_and(is_browser_request_id) {
+        return false;
+    }
+    if let Some(p) = obj.get("placement") {
+        if !is_valid_overlay_placement(p) {
+            return false;
+        }
+    }
+    if let Some(off) = obj.get("menuOffset") {
+        let Some(m) = off.as_object() else { return false; };
+        if !m.keys().all(|k| matches!(k.as_str(), "x" | "y"))
+            || !m.get("x").is_some_and(is_finite_num)
+            || !m.get("y").is_some_and(is_finite_num)
+        {
+            return false;
+        }
+    }
+    if let Some(b) = obj.get("menuBottom") {
+        if !is_finite_num(b) {
+            return false;
+        }
+    }
+    if let Some(frame) = obj.get("menuFrame") {
+        let Some(m) = frame.as_object() else { return false; };
+        if !m.keys().all(|k| matches!(k.as_str(), "x" | "y" | "viewportWidth" | "viewportHeight"))
+            || !["x", "y", "viewportWidth", "viewportHeight"]
+                .iter()
+                .all(|k| m.get(*k).is_some_and(is_finite_num))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// TS `asBrowserOverlayDialogRequest` (validates `DialogInput` fields strictly).
+pub fn as_browser_overlay_dialog_request(value: &Value) -> Option<Value> {
+    const ALLOWED: &[&str] = &[
+        "preserveFocus", "dismissible", "dialogId", "title", "message",
+        "confirmLabel", "cancelLabel", "closeLabel", "variant", "loading",
+        "initialFocus", "anchor", "boundary", "annotation", "placementSource",
+        "viewport", "input", "checkbox", "preview", "auxiliary", "agent",
+        "singleAction", "files", "kind", "requestId",
+    ];
+    let obj = value.as_object()?;
+    if !obj.keys().all(|k| ALLOWED.contains(&k.as_str())) {
+        return None;
+    }
+    if !obj.get("dialogId")?.as_str().is_some_and(is_valid_overlay_id) {
+        return None;
+    }
+    if !is_overlay_str_len(obj.get("title")?, 1, 256)
+        || !is_overlay_str_len(obj.get("confirmLabel")?, 1, 128)
+        || !is_overlay_str_len(obj.get("cancelLabel")?, 1, 128)
+        || !is_overlay_str_len(obj.get("closeLabel")?, 1, 128)
+    {
+        return None;
+    }
+    if let Some(msg) = obj.get("message") {
+        if !is_overlay_str_len(msg, 0, 4096) { return None; }
+    }
+    if let Some(v) = obj.get("variant") {
+        if !matches!(v.as_str(), Some("primary" | "danger")) { return None; }
+    }
+    if let Some(v) = obj.get("initialFocus") {
+        if !matches!(v.as_str(), Some("confirm" | "cancel")) { return None; }
+    }
+    if let Some(v) = obj.get("placementSource") {
+        if !matches!(v.as_str(), Some("page" | "anchor")) { return None; }
+    }
+    if let Some(v) = obj.get("anchor") {
+        if !is_overlay_dialog_bounds(v) { return None; }
+    }
+    if let Some(v) = obj.get("boundary") {
+        if !is_overlay_dialog_bounds(v) { return None; }
+    }
+    if let Some(v) = obj.get("viewport") {
+        if !is_overlay_viewport(v) { return None; }
+    }
+    if let Some(files) = obj.get("files") {
+        let arr = files.as_array()?;
+        if arr.len() > 32 || !arr.iter().all(|f| is_overlay_str_len(f, 0, 4096)) {
+            return None;
+        }
+    }
+    if let Some(ann) = obj.get("annotation") {
+        crate::apps::desktop::src::shared::browser_annotation_details::parse_browser_annotation_details(ann)?;
+    }
+    let mut out = obj.clone();
+    out.remove("kind");
+    out.remove("requestId");
+    let variant = if obj.get("variant").and_then(Value::as_str) == Some("primary") {
+        "primary"
+    } else {
+        "danger"
+    };
+    out.insert("variant".into(), json!(variant));
+    Some(Value::Object(out))
+}
+
+/// TS `asBrowserOverlayDialogConfig`.
+pub fn as_browser_overlay_dialog_config(value: &Value) -> Option<Value> {
+    let obj = value.as_object()?;
+    if obj.get("kind").and_then(Value::as_str) != Some("dialog") {
+        return None;
+    }
+    let vis = as_browser_overlay_visibility_request(value)?;
+    let mut dialog = as_browser_overlay_dialog_request(value)?;
+    let map = dialog.as_object_mut()?;
+    map.insert("kind".into(), json!("dialog"));
+    map.insert("requestId".into(), vis["requestId"].clone());
+    Some(dialog)
+}
+
+/// TS `isBrowserOverlayConfig`.
+pub fn is_browser_overlay_config(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if obj.get("kind").and_then(Value::as_str) == Some("menu") {
+        if !obj.get("requestId").is_some_and(is_browser_request_id) {
+            return false;
+        }
+        if !obj.get("menuId").and_then(Value::as_str).is_some_and(is_valid_overlay_id) {
+            return false;
+        }
+        if obj
+            .get("anchor")
+            .and_then(crate::apps::desktop::src::shared::browser_bounds::as_browser_bounds)
+            .is_none()
+        {
+            return false;
+        }
+        let Some(items) = obj.get("items").and_then(Value::as_array) else {
+            return false;
+        };
+        if items.len() > 2048 || !items.iter().all(is_valid_overlay_menu_item) {
+            return false;
+        }
+        if let Some(model_menu) = obj.get("modelMenu") {
+            return crate::apps::desktop::src::shared::browser_overlay_model::as_model_select_menu_payload(model_menu).is_some();
+        }
+        return !items.is_empty();
+    }
+    as_browser_overlay_dialog_config(value).is_some()
 }
 

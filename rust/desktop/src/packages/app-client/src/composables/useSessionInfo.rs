@@ -204,6 +204,100 @@ pub fn folders_for_session(session: Option<&InfoSession>, panel_roots: Option<(S
     folders
 }
 
+use crate::packages::app_client::src::stores::models::ReadRequestOptions;
+use crate::packages::app_client::src::stores::sessionInfo::{
+    SessionContextInfoState, SessionFolderInfoRow, SessionInfoApi, SessionInfoRefreshError,
+    SessionInfoSessions, SessionInfoStore,
+};
+use crate::packages::app_core::src::client::workspace_folders::WorkspaceFolder as CoreWorkspaceFolder;
+
+pub struct UseSessionInfo<'a> {
+    store: SessionInfoStore<'a>,
+}
+
+impl<'a> UseSessionInfo<'a> {
+    pub fn new(api: &'a mut dyn SessionInfoApi, sessions: &'a mut dyn SessionInfoSessions) -> Self {
+        Self {
+            store: SessionInfoStore::new(api, sessions),
+        }
+    }
+
+    pub fn folders_for_session(&self, session_id: &str) -> Vec<CoreWorkspaceFolder> {
+        self.store.folders_for_session(session_id)
+    }
+
+    pub fn rows(&self, session_id: &str) -> Vec<SessionFolderInfoRow> {
+        self.store.rows(session_id)
+    }
+
+    pub fn context_state(&self, session_id: &str) -> Option<SessionContextInfoState> {
+        self.store.context_state(session_id)
+    }
+
+    pub fn refreshing(&self, session_id: &str) -> bool {
+        self.store.refreshing(session_id)
+    }
+
+    pub fn refresh_error(&self, session_id: &str) -> Option<SessionInfoRefreshError> {
+        self.store.refresh_error(session_id)
+    }
+
+    pub fn sync_worktree_missing(&mut self, session_id: &str, folders: &[CoreWorkspaceFolder]) {
+        self.store.sync_worktree_missing(session_id, folders);
+    }
+
+    pub fn load(&mut self, session_id: &str, generation: u64, options: Option<&ReadRequestOptions>) {
+        self.store.load(session_id, generation, options);
+    }
+
+    pub fn observe(&mut self, session_id: &str, folders: &[CoreWorkspaceFolder]) -> Option<u64> {
+        self.store.observe(session_id, folders)
+    }
+
+    pub fn unobserve(&mut self, session_id: &str) {
+        self.store.unobserve(session_id);
+    }
+
+    pub fn refresh(&mut self, session_id: &str, options: Option<&ReadRequestOptions>) {
+        let _ = self.store.refresh(session_id, options);
+    }
+
+    pub fn load_context(&mut self, session_id: &str, generation: u64, options: Option<&ReadRequestOptions>) {
+        self.store.load_context(session_id, generation, options);
+    }
+
+    pub fn observe_context(&mut self, session_id: &str, options: Option<&ReadRequestOptions>) {
+        let _ = self.store.observe_context(session_id, options);
+    }
+
+    pub fn unobserve_context(&mut self, session_id: &str) {
+        self.store.unobserve_context(session_id);
+    }
+
+    pub fn reload_context(&mut self, session_id: &str, options: Option<&ReadRequestOptions>) {
+        let _ = self.store.reload_context(session_id, options);
+    }
+
+    pub fn refresh_context(&mut self, session_id: &str, options: Option<&ReadRequestOptions>) {
+        let _ = self.store.refresh_context(session_id, options);
+    }
+}
+
+pub fn use_session_info<'a>(
+    api: &'a mut dyn SessionInfoApi,
+    sessions: &'a mut dyn SessionInfoSessions,
+) -> UseSessionInfo<'a> {
+    UseSessionInfo::new(api, sessions)
+}
+
+fn apply_pull_requests(roots: &[String], current_ready: &[bool]) -> Vec<String> {
+    roots
+        .iter()
+        .zip(current_ready.iter())
+        .filter_map(|(root, ready)| if *ready { Some(root.clone()) } else { None })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

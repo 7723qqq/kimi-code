@@ -104,6 +104,13 @@ pub fn read_scroll_intent(event: ScrollEventLike, nested_scroller_takes_upward: 
     }
 }
 
+fn is_editable_target(is_content_editable: bool, tag_name: &str) -> bool {
+    if is_content_editable {
+        return true;
+    }
+    matches!(tag_name.to_ascii_lowercase().as_str(), "input" | "textarea" | "select")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

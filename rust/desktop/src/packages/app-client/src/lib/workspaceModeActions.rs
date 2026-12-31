@@ -20,10 +20,48 @@ pub trait ModeStore {
     fn toggle_goal_mode(&mut self);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopModeStore {
+    pub plan: bool,
+    pub swarm: bool,
+    pub tower: bool,
+    pub goal: bool,
+}
+
+impl ModeStore for DesktopModeStore {
+    fn set_plan_mode(&mut self, on: bool) { self.plan = on; }
+    fn toggle_plan_mode(&mut self) { self.plan = !self.plan; }
+    fn set_swarm_mode(&mut self, on: bool) { self.swarm = on; }
+    fn toggle_swarm_mode(&mut self) { self.swarm = !self.swarm; }
+    fn set_tower_mode(&mut self, on: bool) { self.tower = on; }
+    fn toggle_tower_mode(&mut self) { self.tower = !self.tower; }
+    fn enable_swarm_mode(&mut self) { self.swarm = true; }
+    fn set_goal_mode(&mut self, on: bool) { self.goal = on; }
+    fn toggle_goal_mode(&mut self) { self.goal = !self.goal; }
+}
+
 pub trait GoalStore {
     fn create_goal(&mut self, objective: &str);
     fn control_goal(&mut self, action: &str);
     fn edit_goal_objective(&mut self, objective: &str);
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopGoalStore {
+    pub last_objective: Option<String>,
+    pub last_action: Option<String>,
+}
+
+impl GoalStore for DesktopGoalStore {
+    fn create_goal(&mut self, objective: &str) {
+        self.last_objective = Some(objective.to_string());
+    }
+    fn control_goal(&mut self, action: &str) {
+        self.last_action = Some(action.to_string());
+    }
+    fn edit_goal_objective(&mut self, objective: &str) {
+        self.last_objective = Some(objective.to_string());
+    }
 }
 
 pub struct WorkspaceModeActions<'a> {

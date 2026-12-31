@@ -227,3 +227,10 @@ impl Desktop {
         col.into_any_element()
     }
 }
+
+fn clean_compaction_summary(raw: Option<&str>) -> String {
+    let Some(raw) = raw else {
+        return String::new();
+    };
+    raw.trim().to_string()
+}

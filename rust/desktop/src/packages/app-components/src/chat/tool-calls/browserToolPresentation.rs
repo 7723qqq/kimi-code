@@ -1166,6 +1166,24 @@ fn parse_scalar(raw: &str) -> Value {
     Value::String(trimmed.to_string())
 }
 
+fn current(
+    entry_arg: Option<&str>,
+    entry_result_text: Option<&str>,
+    entry_output: Option<&[String]>,
+    tool_arg: Option<&str>,
+    tool_result_text: Option<&str>,
+    tool_output: Option<&[String]>,
+) -> bool {
+    if entry_arg != tool_arg || entry_result_text != tool_result_text {
+        return false;
+    }
+    match (entry_output, tool_output) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

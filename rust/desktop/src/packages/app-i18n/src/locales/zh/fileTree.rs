@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/fileTree.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "searchPlaceholder": "搜索文件",
   "refresh": "刷新",
   "emptyTitle": "选择要预览的文件",
@@ -30,7 +30,7 @@ pub fn locale_tree() -> Value {
   "switchRoot": "切换文件树根目录",
   "symlinkFolder": "软链接文件夹",
   "symlinkFile": "软链接文件"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

@@ -6,9 +6,11 @@ use std::collections::HashMap;
 pub struct AppSpecGoal {
     pub phase: String,
     pub round: i64,
+    pub blocked_reason: Option<String>,
+    pub last_verdict: Option<serde_json::Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppAgentState {
     pub status: String,
     pub compacting: bool,
@@ -23,6 +25,28 @@ pub struct AppAgentState {
     pub hello_world_mode: Option<bool>,
     pub tower_mode: bool,
     pub profile_revision: Option<i64>,
+    pub pending_compaction: Option<serde_json::Value>,
+    pub plan_mode_available: Option<bool>,
+    pub swarm_mode_available: Option<bool>,
+    pub tower_mode_available: Option<bool>,
+    pub goal_mode_available: Option<bool>,
+}
+
+pub fn agent_state_from_api(value: &serde_json::Value) -> Result<AppAgentState, String> {
+    use serde_json::Value;
+    let object = value.as_object().ok_or("expected agent state object")?;
+    let string = |key: &str| object.get(key).and_then(Value::as_str).map(str::to_string);
+    let boolean = |key: &str| object.get(key).and_then(Value::as_bool);
+    Ok(AppAgentState { status: string("status").unwrap_or_else(|| "idle".into()), compacting: boolean("compacting").unwrap_or(false),
+        compacting_started_at: object.get("compactingStartedAt").and_then(Value::as_i64), model: string("model"), thinking: string("thinking"),
+        permission_mode: string("permissionMode"), plan_mode: boolean("planMode").unwrap_or(false), spec_mode: boolean("specMode"),
+        spec_goal: object.get("specGoal").filter(|goal| goal.is_object()).map(|goal| AppSpecGoal {
+            phase: goal.get("phase").and_then(Value::as_str).unwrap_or("").into(), round: goal.get("round").and_then(Value::as_i64).unwrap_or(0),
+            blocked_reason: goal.get("blockedReason").and_then(Value::as_str).map(str::to_string), last_verdict: goal.get("lastVerdict").cloned(),
+        }),
+        swarm_mode: boolean("swarmMode").unwrap_or(false), hello_world_mode: boolean("helloWorldMode"), tower_mode: boolean("towerMode").unwrap_or(false),
+        profile_revision: object.get("profileRevision").and_then(Value::as_i64), pending_compaction: object.get("pendingCompaction").cloned(),
+        plan_mode_available: boolean("planModeAvailable"), swarm_mode_available: boolean("swarmModeAvailable"), tower_mode_available: boolean("towerModeAvailable"), goal_mode_available: boolean("goalModeAvailable") })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -167,11 +191,34 @@ impl AgentStatesStore {
     pub fn reset_agent_states(&mut self) {
         self.by_session.clear();
     }
+
+    fn entry_for(&mut self, session_id: &str, agent_id: &str) -> &mut AgentEntry {
+        self.by_session
+            .entry(session_id.to_string())
+            .or_default()
+            .entry(agent_id.to_string())
+            .or_default()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[core::prelude::v1::test]
+    fn parses_optional_profile_fields_and_full_spec_run() {
+        let state = agent_state_from_api(&serde_json::json!({ "status": "running", "specMode": true,
+            "specGoal": { "phase": "review", "round": 3, "blockedReason": "approval", "lastVerdict": { "ok": false } },
+            "pendingCompaction": { "reason": "threshold" }, "towerModeAvailable": false, "profileRevision": 4 })).unwrap();
+        assert_eq!(state.model, None);
+        assert_eq!(state.permission_mode, None);
+        assert_eq!(state.spec_goal.as_ref().unwrap().blocked_reason.as_deref(), Some("approval"));
+        assert_eq!(state.spec_goal.as_ref().unwrap().last_verdict, Some(serde_json::json!({ "ok": false })));
+        assert_eq!(state.tower_mode_available, Some(false));
+        assert_eq!(state.plan_mode_available, None);
+        assert_eq!(state.pending_compaction, Some(serde_json::json!({ "reason": "threshold" })));
+        assert!(agent_state_from_api(&serde_json::Value::Null).is_err());
+    }
 
     fn state(status: &str, revision: Option<i64>) -> AppAgentState {
         AppAgentState {
@@ -188,6 +235,7 @@ mod tests {
             hello_world_mode: None,
             tower_mode: false,
             profile_revision: revision,
+            ..Default::default()
         }
     }
 
@@ -237,4 +285,14 @@ mod tests {
         store.reset_agent_states();
         assert!(store.by_session.is_empty());
     }
+}
+
+
+pub fn agent_states_store() -> std::sync::Arc<std::sync::Mutex<AgentStatesStore>> {
+    static STORE: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<AgentStatesStore>>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(AgentStatesStore::new()))).clone()
+}
+
+pub fn agentStatesStore() -> std::sync::Arc<std::sync::Mutex<AgentStatesStore>> {
+    agent_states_store()
 }

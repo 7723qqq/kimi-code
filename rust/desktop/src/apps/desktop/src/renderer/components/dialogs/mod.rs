@@ -6,3 +6,5 @@ pub mod Msys2PromptDialog;
 pub mod ScreenshotGuidanceDialog;
 pub mod StartPermissionDialog;
 pub mod WorktreeDialog;
+#[path = "screenshot-guidance-copy.rs"]
+pub mod screenshot_guidance_copy;

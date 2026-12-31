@@ -134,9 +134,19 @@ const SUMMARY_MAX: usize = 80;
 
 fn clip(s: &str, max: usize) -> String {
     let trimmed = s.trim();
-    if trimmed.chars().count() > max {
-        let cut: String = trimmed.chars().take(max.saturating_sub(1)).collect();
-        format!("{cut}…")
+    if trimmed.encode_utf16().count() > max {
+        let limit = max.saturating_sub(1);
+        let mut units = 0usize;
+        let mut end = 0usize;
+        for (idx, ch) in trimmed.char_indices() {
+            let need = ch.len_utf16();
+            if units + need > limit {
+                break;
+            }
+            units += need;
+            end = idx + ch.len_utf8();
+        }
+        format!("{}…", &trimmed[..end])
     } else {
         trimmed.to_string()
     }
@@ -228,6 +238,14 @@ pub fn parsePartialArg(arg: &str) -> Option<Map<String, Value>> {
         }
     }
     None
+}
+
+fn str(v: &Value) -> Option<&str> {
+    str_value(v)
+}
+
+fn num(v: &Value) -> Option<f64> {
+    num_value(v)
 }
 
 fn str_value(v: &Value) -> Option<&str> {

@@ -35,6 +35,10 @@ pub fn copy_code_block_fallback(
     Some(copy_text_to_clipboard(clipboard, payload))
 }
 
+fn legacy_copy(text: &str, clipboard: &mut dyn FnMut(&str) -> bool) -> bool {
+    clipboard(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

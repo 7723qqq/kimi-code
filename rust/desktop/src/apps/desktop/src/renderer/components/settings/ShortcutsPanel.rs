@@ -202,7 +202,7 @@ impl Desktop {
                                     cx.notify();
                                     return;
                                 }
-                                let reserved = is_reserved_binding(&binding, &apply_id);
+                                let reserved = crate::apps::desktop::src::renderer::lib::shortcutSettings::is_reserved_binding(&binding, &apply_id);
                                 if reserved {
                                     this.settings_error = Some(this.tr_text("该组合为保留键"));
                                     cx.notify();
@@ -258,5 +258,256 @@ impl Desktop {
         });
         col = col.child(btn_reset_all);
         content.child(col)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShortcutsPanelAction {
+    pub id: String,
+    pub label: String,
+    pub desc: String,
+    pub scope: String,
+    pub default_binding: Option<String>,
+}
+
+pub trait ShortcutsPanelHost {
+    fn translate(&self, key: &str) -> String {
+        key.to_string()
+    }
+    fn resolved_binding(&self, _id: &str) -> Option<String> {
+        None
+    }
+    fn set_binding(&mut self, _id: &str, _binding: Option<&str>) {}
+    fn reset_binding(&mut self, _id: &str) {}
+    fn reset_all_bindings(&mut self) {}
+    fn find_conflict(&self, _scope: &str, _binding: &str, _exclude_id: &str) -> Option<String> {
+        None
+    }
+    fn set_menu_suspended(&mut self, _suspended: bool) {}
+    fn set_global_recording(&mut self, _active: bool) {}
+    fn track_change(&mut self, _action: &str, _op: &str) {}
+    fn os_global_failure(&self, _id: &str) -> Option<String> {
+        None
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopShortcutsPanelHost {
+    pub bindings: std::collections::BTreeMap<String, String>,
+    pub menu_suspended: bool,
+    pub global_recording: bool,
+    pub failures: std::collections::BTreeMap<String, String>,
+}
+
+impl ShortcutsPanelHost for DesktopShortcutsPanelHost {
+    fn translate(&self, key: &str) -> String {
+        let locale = crate::apps::desktop::src::main::app::ui_state::initial_locale();
+        let app_locale = match locale.as_str() {
+            "zh-CN" | "zh" => crate::packages::app_i18n::src::i18n::Locale::Zh,
+            _ => crate::packages::app_i18n::src::i18n::Locale::En,
+        };
+        crate::packages::app_i18n::src::i18n::t(app_locale, key).to_string()
+    }
+    fn resolved_binding(&self, id: &str) -> Option<String> {
+        self.bindings.get(id).cloned()
+    }
+    fn set_binding(&mut self, id: &str, binding: Option<&str>) {
+        if let Some(b) = binding {
+            self.bindings.insert(id.to_string(), b.to_string());
+        } else {
+            self.bindings.remove(id);
+        }
+    }
+    fn reset_binding(&mut self, id: &str) {
+        self.bindings.remove(id);
+    }
+    fn reset_all_bindings(&mut self) {
+        self.bindings.clear();
+    }
+    fn find_conflict(&self, _scope: &str, binding: &str, exclude_id: &str) -> Option<String> {
+        self.bindings
+            .iter()
+            .find(|(k, v)| k.as_str() != exclude_id && v.as_str() == binding)
+            .map(|(k, _)| k.clone())
+    }
+    fn set_menu_suspended(&mut self, suspended: bool) {
+        self.menu_suspended = suspended;
+    }
+    fn set_global_recording(&mut self, active: bool) {
+        self.global_recording = active;
+    }
+    fn track_change(&mut self, action: &str, op: &str) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(
+            "shortcut_changed",
+            json!({ "action": action, "op": op }),
+        );
+    }
+    fn os_global_failure(&self, id: &str) -> Option<String> {
+        self.failures.get(id).cloned()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ShortcutsPanelController {
+    pub query: String,
+    pub recording_id: Option<String>,
+    pub record_error: Option<String>,
+    pub row_error: Option<(String, String)>,
+    pub live_keys: Vec<String>,
+    pub saving: bool,
+    pub is_apple: bool,
+}
+
+impl ShortcutsPanelController {
+    pub fn new(is_apple: bool) -> Self {
+        Self { is_apple, ..Default::default() }
+    }
+
+    pub fn modifier_keys_of(&self, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Vec<String> {
+        let mut keys = Vec::new();
+        if self.is_apple && ctrl {
+            keys.push("ctrl".to_string());
+        }
+        if alt {
+            keys.push("alt".to_string());
+        }
+        if shift {
+            keys.push("shift".to_string());
+        }
+        if if self.is_apple { meta } else { ctrl } {
+            keys.push("mod".to_string());
+        }
+        keys
+    }
+
+    pub fn matches_query(&self, action: &ShortcutsPanelAction, q: &str, binding_text: Option<&str>) -> bool {
+        if q.is_empty() {
+            return true;
+        }
+        let lower = q.to_lowercase();
+        if action.label.to_lowercase().contains(&lower) || action.desc.to_lowercase().contains(&lower) {
+            return true;
+        }
+        binding_text
+            .map(|b| b.to_lowercase().contains(&lower))
+            .unwrap_or(false)
+    }
+
+    pub fn binding_keys(&self, host: &dyn ShortcutsPanelHost, id: &str) -> Vec<String> {
+        host.resolved_binding(id)
+            .map(|b| b.split('+').map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn set_menu_suspended(&self, host: &mut dyn ShortcutsPanelHost, suspended: bool) {
+        host.set_menu_suspended(suspended);
+    }
+
+    pub fn start_recording(&mut self, host: &mut dyn ShortcutsPanelHost, action_id: &str) {
+        self.recording_id = Some(action_id.to_string());
+        self.record_error = None;
+        self.row_error = None;
+        self.live_keys.clear();
+        self.set_menu_suspended(host, true);
+        host.set_global_recording(true);
+    }
+
+    pub fn stop_recording(&mut self, host: &mut dyn ShortcutsPanelHost) {
+        self.recording_id = None;
+        self.record_error = None;
+        self.live_keys.clear();
+        self.set_menu_suspended(host, false);
+        host.set_global_recording(false);
+    }
+
+    pub fn finish_os_global_recording(&mut self, host: &mut dyn ShortcutsPanelHost, id: &str) -> bool {
+        self.saving = true;
+        self.recording_id = None;
+        host.set_global_recording(false);
+        self.saving = false;
+        self.record_error = None;
+        self.live_keys.clear();
+        self.set_menu_suspended(host, false);
+        if self.row_error.as_ref().map(|(rid, _)| rid.as_str()) == Some(id) {
+            self.row_error = None;
+        }
+        host.os_global_failure(id).is_none()
+    }
+
+    pub fn os_global_failure_message(&self, host: &dyn ShortcutsPanelHost, id: &str) -> String {
+        match host.os_global_failure(id).as_deref() {
+            Some("channel-disabled") => host.translate("shortcuts.channelDisabled"),
+            Some("invalid") => host.translate("shortcuts.invalid"),
+            _ => host.translate("shortcuts.globalTaken"),
+        }
+    }
+
+    pub fn on_record_keydown(
+        &mut self,
+        host: &mut dyn ShortcutsPanelHost,
+        key: &str,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        meta: bool,
+        scope: &str,
+        binding: Option<&str>,
+    ) -> bool {
+        let Some(id) = self.recording_id.clone() else {
+            return false;
+        };
+        if key == "Escape" && !meta && !ctrl && !alt && !shift {
+            self.stop_recording(host);
+            return true;
+        }
+        let Some(b) = binding else {
+            self.live_keys = self.modifier_keys_of(ctrl, alt, shift, meta);
+            return true;
+        };
+        if let Some(conflict) = host.find_conflict(scope, b, &id) {
+            self.record_error = Some(format!("Conflict: {conflict}"));
+            self.live_keys.clear();
+            return true;
+        }
+        host.set_binding(&id, Some(b));
+        host.track_change(&id, "assign");
+        self.stop_recording(host);
+        true
+    }
+
+    pub fn on_reset(&mut self, host: &mut dyn ShortcutsPanelHost, action: &ShortcutsPanelAction) {
+        if let Some(def) = action.default_binding.as_deref() {
+            if let Some(conflict) = host.find_conflict(&action.scope, def, &action.id) {
+                self.row_error = Some((action.id.clone(), format!("Conflict: {conflict}")));
+                return;
+            }
+        }
+        self.row_error = None;
+        host.reset_binding(&action.id);
+        host.track_change(&action.id, "reset");
+    }
+
+    pub fn on_clear(&self, host: &mut dyn ShortcutsPanelHost, action: &ShortcutsPanelAction) {
+        host.set_binding(&action.id, None);
+        host.track_change(&action.id, "clear");
+    }
+
+    pub fn on_reset_all(&mut self, host: &mut dyn ShortcutsPanelHost) {
+        self.row_error = None;
+        host.reset_all_bindings();
+        host.track_change("*", "reset_all");
+    }
+
+    pub fn on_record_keyup(&mut self, ctrl: bool, alt: bool, shift: bool, meta: bool) {
+        if self.recording_id.is_none() {
+            return;
+        }
+        self.live_keys = self.modifier_keys_of(ctrl, alt, shift, meta);
+    }
+
+    pub fn on_visibility_change(&mut self, host: &mut dyn ShortcutsPanelHost, hidden: bool) {
+        if hidden && self.recording_id.is_some() {
+            self.stop_recording(host);
+        }
     }
 }

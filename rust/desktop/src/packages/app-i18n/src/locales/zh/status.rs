@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/status.ts` (locale data, 88 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/status.ts` (locale data, 85 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/status.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "connectionConnected": "已连接",
   "connectionConnecting": "连接中…",
   "connectionDisconnected": "未连接",
@@ -27,9 +27,6 @@ pub fn locale_tree() -> Value {
   "planTooltip": "切换计划模式（先调研再修改）",
   "workModeDismiss": "退出模式",
   "goalLabel": "目标",
-  "timeUnitHour": "小时",
-  "timeUnitMinute": "分",
-  "timeUnitSecond": "秒",
   "planEmptyArmed": "计划模式已开启，智能体写出计划后会显示在这里",
   "planEmptyIdle": "还没有计划——开启计划模式后，智能体写出的计划会显示在这里",
   "swarmLabel": "Swarm",
@@ -95,8 +92,26 @@ pub fn locale_tree() -> Value {
   "activityAwaitingApproval": "等待批准",
   "activityAwaitingQuestion": "等待回答",
   "interrupt": "中断",
-  "runningShort": "进行中"
-}"###).unwrap_or(Value::Null)
+  "runningShort": "进行中",
+  "goalOptimize": "优化目标",
+  "goalOptimizeTooltip": "用目标优化器改写当前目标",
+  "goalOptimizeTitle": "优化目标",
+  "goalOptimizeRunning": "正在优化目标…",
+  "goalOptimizeCancel": "取消",
+  "goalOptimizeClarify": "回答下面的问题，优化器才能把目标写得更准确。",
+  "goalOptimizeSkip": "跳过提问",
+  "goalOptimizeReviewOriginal": "原目标",
+  "goalOptimizeReviewOptimized": "优化后目标",
+  "goalOptimizeReviewCriterion": "完成条件",
+  "goalOptimizeReviewHint": "采用后会替换当前目标和完成条件；放弃则保留原内容。",
+  "goalOptimizeAccept": "采用",
+  "goalOptimizeDiscard": "放弃",
+  "goalOptimizeReask": "重新提问",
+  "goalOptimizeRetry": "重试",
+  "goalOptimizeNoSession": "当前没有活动会话，无法优化目标。",
+  "goalOptimizeFailed": "目标优化失败：{message}",
+  "goalOptimizeApplyFailed": "优化后的目标没能写回。"
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -121,9 +136,6 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("planTooltip", "切换计划模式（先调研再修改）"),
         ("workModeDismiss", "退出模式"),
         ("goalLabel", "目标"),
-        ("timeUnitHour", "小时"),
-        ("timeUnitMinute", "分"),
-        ("timeUnitSecond", "秒"),
         ("planEmptyArmed", "计划模式已开启，智能体写出计划后会显示在这里"),
         ("planEmptyIdle", "还没有计划——开启计划模式后，智能体写出的计划会显示在这里"),
         ("swarmLabel", "Swarm"),
@@ -190,5 +202,23 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("activityAwaitingQuestion", "等待回答"),
         ("interrupt", "中断"),
         ("runningShort", "进行中"),
+        ("goalOptimize", "优化目标"),
+        ("goalOptimizeTooltip", "用目标优化器改写当前目标"),
+        ("goalOptimizeTitle", "优化目标"),
+        ("goalOptimizeRunning", "正在优化目标…"),
+        ("goalOptimizeCancel", "取消"),
+        ("goalOptimizeClarify", "回答下面的问题，优化器才能把目标写得更准确。"),
+        ("goalOptimizeSkip", "跳过提问"),
+        ("goalOptimizeReviewOriginal", "原目标"),
+        ("goalOptimizeReviewOptimized", "优化后目标"),
+        ("goalOptimizeReviewCriterion", "完成条件"),
+        ("goalOptimizeReviewHint", "采用后会替换当前目标和完成条件；放弃则保留原内容。"),
+        ("goalOptimizeAccept", "采用"),
+        ("goalOptimizeDiscard", "放弃"),
+        ("goalOptimizeReask", "重新提问"),
+        ("goalOptimizeRetry", "重试"),
+        ("goalOptimizeNoSession", "当前没有活动会话，无法优化目标。"),
+        ("goalOptimizeFailed", "目标优化失败：{message}"),
+        ("goalOptimizeApplyFailed", "优化后的目标没能写回。"),
     ]
 }

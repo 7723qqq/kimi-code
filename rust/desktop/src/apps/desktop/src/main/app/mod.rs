@@ -49,3 +49,11 @@ pub use launch_state::*;
 pub mod failure_dialog;
 pub mod index;
 pub mod lifecycle;
+#[path = "native-protocol.rs"]
+pub mod native_protocol;
+#[path = "native-dialog.rs"]
+pub mod native_dialog;
+#[path = "native-services.rs"]
+pub mod native_services;
+#[path = "native-lifecycle.rs"]
+pub mod native_lifecycle;

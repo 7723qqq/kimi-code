@@ -82,6 +82,33 @@ pub fn drain_control_lines(buffer: &str) -> (Vec<String>, String) {
     (lines, rest)
 }
 
+/// `runPluginNodeEntry(entry, root)`: validates that the requested plugin entry
+/// stays within the plugin root before handing control to the runner callback.
+pub fn run_plugin_node_entry(
+    entry: &str,
+    plugin_root: &str,
+    run: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    if !is_within_plugin_root(entry, plugin_root) {
+        return Err(format!("plugin entry escapes root: {entry}"));
+    }
+    run(entry)
+}
+
+fn shutdown(closing: &mut bool, dispose_engine: bool, stop_engine: &mut dyn FnMut(), close_backend: &mut dyn FnMut()) {
+    if *closing {
+        if dispose_engine {
+            stop_engine();
+        }
+        return;
+    }
+    *closing = true;
+    if dispose_engine {
+        stop_engine();
+    }
+    close_backend();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

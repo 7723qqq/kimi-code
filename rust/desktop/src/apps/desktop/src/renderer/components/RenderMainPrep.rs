@@ -195,10 +195,10 @@ impl Desktop {
                 if is_open {
                     let mut dd = div()
                         .w(px(230.))
-                        .rounded(px(8.))
-                        .border(px(0.5))
+                        .rounded(px(12.))
+                        .border(px(1.))
                         .border_color(th.line)
-                        .bg(th.raised)
+                        .bg(th.bg)
                         .shadow_lg()
                         .flex()
                         .flex_col()
@@ -285,9 +285,13 @@ impl Desktop {
             match self.panel_page {
                 PanelPage::Files => self.files_init_for_selected(),
                 PanelPage::Terminal => {
-                    if !self.panel_expanded {
-                        let tsize = terminal_font_size();
-                        let row_h = tsize * 1.1;
+                    let tsize = terminal_font_size();
+                    let row_h = tsize * 1.1;
+                    if self.terminal_dock_right || self.panel_expanded {
+                        let cols = (((panel_w - 24.0) / (tsize * 0.6)) as i64).clamp(20, 300) as u16;
+                        let rows = (((vh - TITLEBAR_H - PANEL_HEAD_H - 49.0) / row_h) as i64).clamp(5, 200) as u16;
+                        self.ensure_terminal(cols, rows);
+                    } else {
                         let conv_w = (vw - side_w - panel_w).max(320.0);
                         let cols = (((conv_w - 24.0) / (tsize * 0.6)) as i64).clamp(20, 300) as u16;
                         let term_h = self.clamp_terminal_height(vh, self.term_panel_height);
@@ -304,6 +308,14 @@ impl Desktop {
             && self.panel_page == PanelPage::Files
         {
             Some(self.panel_files_page(th, &base_text_style, cx))
+        } else {
+            None
+        };
+        let right_terminal_el: Option<AnyElement> = if self.panel_open
+            && self.panel_page == PanelPage::Terminal
+            && (self.terminal_dock_right || self.panel_expanded)
+        {
+            Some(self.panel_terminal_page(th, cx))
         } else {
             None
         };
@@ -329,7 +341,7 @@ impl Desktop {
                     .flex_none()
                     .h(px(term_h))
                     .bg(th.bg)
-                    .border_t(px(0.5))
+                    .border_t(px(1.))
                     .border_color(th.line)
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _w, cx| {
                         cx.stop_propagation();
@@ -374,15 +386,16 @@ impl Desktop {
                             .track_focus(&self.terminal_resize_focus)
                             .tab_stop(true)
                             .child(
-                                div()
-                                    .w_full()
-                                    .h(px(2.))
-                                    .bg(if self.dragging_terminal {
-                                        th.line_strong
-                                    } else {
-                                        hsla(0.0, 0.0, 0.0, 0.0)
-                                    })
-                                    .group_hover("terminal-resize-group", |d| d.bg(th.selected)),
+                                crate::apps::desktop::src::renderer::components::terminal::TerminalResizeHandle::terminal_resize_handle_el(
+                                    &crate::apps::desktop::src::renderer::components::terminal::TerminalResizeHandle::Props::default(),
+                                    self.dragging_terminal,
+                                )
+                                .bg(if self.dragging_terminal {
+                                    th.line_strong
+                                } else {
+                                    hsla(0.0, 0.0, 0.0, 0.0)
+                                })
+                                .group_hover("terminal-resize-group", |d| d.bg(th.selected)),
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -394,23 +407,32 @@ impl Desktop {
                             )
                             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                                 let ks = &ev.keystroke;
-                                let step = if ks.modifiers.shift { 48.0 } else { 16.0 };
-                                let delta = if ks.key.eq_ignore_ascii_case("up")
+                                let key = if ks.key.eq_ignore_ascii_case("up")
                                     || ks.key.eq_ignore_ascii_case("arrowup")
                                 {
-                                    step
+                                    "ArrowUp"
                                 } else if ks.key.eq_ignore_ascii_case("down")
                                     || ks.key.eq_ignore_ascii_case("arrowdown")
                                 {
-                                    -step
+                                    "ArrowDown"
                                 } else {
                                     return;
                                 };
-                                cx.stop_propagation();
                                 let win_h = f32::from(window.viewport_size().height);
+                                let max_h = this.terminal_height_max(win_h) as f64;
+                                let Some(next_h) = crate::apps::desktop::src::renderer::components::terminal::TerminalResizeHandle::next_height_for_key(
+                                    this.term_panel_height as f64,
+                                    120.0,
+                                    max_h,
+                                    key,
+                                    ks.modifiers.shift,
+                                ) else {
+                                    return;
+                                };
+                                cx.stop_propagation();
                                 this.term_panel_height = this.clamp_terminal_height(
                                     win_h,
-                                    this.term_panel_height + delta,
+                                    next_h as f32,
                                 );
                                 this.tm_write_pref(
                                     "kimi-web.terminal-panel-height",
@@ -422,6 +444,13 @@ impl Desktop {
                     .child(panel_terminal_el.unwrap_or_else(|| div().into_any_element()))
                     .into_any_element(),
             )
+        } else {
+            None
+        };
+        let panel_activity_el: Option<AnyElement> = if self.panel_open
+            && self.panel_page == PanelPage::Activity
+        {
+            Some(self.panel_activity_page(th, cx))
         } else {
             None
         };
@@ -512,7 +541,7 @@ impl Desktop {
             vw, vh, side_w, panel_w, narrow_header, show_empty_state, show_loading,
             content_main, is_maximized, titlebar_menus,
             session_menu_card, openin_menu_card, find_bar, search_overlay, help_overlay,
-            panel_files_el, bottom_terminal_el, panel_browser_el, panel_changes_el,
+            panel_activity_el, panel_files_el, bottom_terminal_el, right_terminal_el, panel_browser_el, panel_changes_el,
             panel_sidechat_el, panel_context_el, panel_settings_el, panel_file_el,
             panel_turndiff_el, panel_compaction_el, panel_agent_el, media_viewer_el,
             screenshot_overlay_el, mobile_topbar_el, mobile_switcher_el, mobile_settings_el,

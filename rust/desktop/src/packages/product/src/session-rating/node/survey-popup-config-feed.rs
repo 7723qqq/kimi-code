@@ -171,7 +171,7 @@ pub fn cloud_survey_popup_config_feed(
     let p2 = Probe { client: shared.clone() };
     let p3 = Probe { client: shared.clone() };
     let refresh_client = shared.clone();
-    let refresh: Option<Box<dyn FnMut() -> Result<(), String>>> = access_token.map(move |mut token_fn| {
+    let refresh: Option<Box<dyn FnMut() -> Result<(), String>>> = access_token.map(move |token_fn| {
         let mut token_fn = token_fn;
         Box::new(move || {
             let token = token_fn();
@@ -278,7 +278,7 @@ mod tests {
         let refreshed = std::rc::Rc::new(std::cell::Cell::new(0usize));
         let c = clock.clone();
         let rf = refreshed.clone();
-        let mut feed = SurveyPopupConfigFeed::new(SurveyPopupConfigFeedDeps {
+        let feed = SurveyPopupConfigFeed::new(SurveyPopupConfigFeedDeps {
             peek: Box::new(crate::packages::product::src::session_rating::common::survey_popup_config::default_survey_popup_payload),
             is_fresh: Box::new(|| false),
             region: Box::new(|| "us".into()),
@@ -294,7 +294,7 @@ mod tests {
         assert!(cloud.is_ready());
         let payload = cloud.payload();
         assert_eq!(payload.config.probability, 0.25);
-        let mut cloud_none = cloud_survey_popup_config_feed(Box::new(std::mem::take(&mut client)), None);
+        let cloud_none = cloud_survey_popup_config_feed(Box::new(std::mem::take(&mut client)), None);
         assert!(cloud_none.is_ready());
         let _ = (clock2, feed.refreshed_at());
     }

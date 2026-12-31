@@ -15,6 +15,13 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("cropReceiptBitmap", "function"),
 ];
 
+pub fn dispatch_receipt_crop_message(
+    job: crate::apps::desktop::src::main::browser::browser_receipt_worker::ReceiptCropJob,
+    crop: &dyn Fn(&crate::apps::desktop::src::main::browser::browser_receipt_worker::ReceiptCropJob) -> Result<Option<crate::apps::desktop::src::main::browser::browser_receipt_worker::ReceiptCropBitmap>, String>,
+) -> crate::apps::desktop::src::main::browser::browser_receipt_worker::ReceiptWorkerReply {
+    crate::apps::desktop::src::main::browser::browser_receipt_worker::handle_receipt_crop_message(job, crop)
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReceiptRect {
     pub x: f64,

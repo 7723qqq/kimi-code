@@ -7,3 +7,12 @@
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/api/types.ts";
 
 pub use crate::packages::app_core::src::api::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "crate::packages::app_core::src::api::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

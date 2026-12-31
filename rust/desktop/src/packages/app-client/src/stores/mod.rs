@@ -54,3 +54,6 @@ pub mod tasks;
 pub mod uiPreferences;
 pub mod workspaces;
 pub mod worktrees;
+#[path = "sessionShell.rs"]
+pub mod session_shell;
+pub use session_shell::*;

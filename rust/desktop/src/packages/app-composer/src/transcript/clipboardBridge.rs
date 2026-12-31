@@ -14,6 +14,14 @@ pub struct ClipboardFlavorStash {
     stash: Option<ClipboardStash>,
 }
 
+pub fn legacy_copy(stash: &mut ClipboardFlavorStash, plain_text: &str, flavor: Option<&str>, now: f64) {
+    stash.record_copy(plain_text, flavor, now);
+}
+
+pub fn copy_text_with_flavor(stash: &mut ClipboardFlavorStash, plain_text: &str, flavor: Option<&str>, now: f64) {
+    legacy_copy(stash, plain_text, flavor, now);
+}
+
 impl ClipboardFlavorStash {
     pub fn new() -> Self {
         Self::default()

@@ -23,6 +23,11 @@ impl Props {
     }
 }
 
+pub fn message_time_el(time: &str, locale: crate::packages::app_i18n::src::i18n::Locale, th: Theme) -> Div {
+    let label = crate::packages::app_core::src::lib::format_message_time::msg_time_label(time, locale);
+    div().text_size(px(11.)).text_color(th.faint).child(label)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

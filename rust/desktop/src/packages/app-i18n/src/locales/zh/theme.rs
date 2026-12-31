@@ -7,12 +7,12 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/theme.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "colorSchemeLabel": "外观",
   "light": "月之亮面",
   "dark": "月之暗面",
   "system": "跟随系统"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

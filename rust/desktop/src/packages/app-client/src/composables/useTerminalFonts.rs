@@ -19,6 +19,35 @@ pub trait TerminalFontDom {
     fn remove_fonts_loading_done(&mut self);
 }
 
+#[derive(Clone, Debug)]
+pub struct DesktopTerminalFontDom {
+    pub family: String,
+    pub size: f64,
+}
+
+impl Default for DesktopTerminalFontDom {
+    fn default() -> Self {
+        Self { family: "monospace".to_string(), size: 13.0 }
+    }
+}
+
+impl TerminalFontDom for DesktopTerminalFontDom {
+    fn read_computed_font_family(&self) -> String { self.family.clone() }
+    fn read_terminal_font_size(&mut self) -> f64 { self.size }
+    fn observe_document_attributes(&mut self, _callback: Box<dyn FnMut()>) {}
+    fn disconnect_observer(&mut self) {}
+    fn add_fonts_loading_done(&mut self, _callback: Box<dyn FnMut()>) {}
+    fn remove_fonts_loading_done(&mut self) {}
+}
+
+fn read_options(dom: &mut impl TerminalFontDom) -> TerminalFontOptions {
+    read_terminal_font_options(dom)
+}
+
+pub fn use_terminal_fonts() -> TerminalFontsController {
+    TerminalFontsController::new()
+}
+
 pub fn read_terminal_font_options(dom: &mut impl TerminalFontDom) -> TerminalFontOptions {
     let font_family = dom.read_computed_font_family().trim().to_string();
     let font_size = dom.read_terminal_font_size();

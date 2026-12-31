@@ -16,5 +16,7 @@ pub mod useAppearance;
 pub mod useHostProfile;
 pub mod useIsDark;
 pub mod useLocalFonts;
+#[path = "nativeFonts.rs"]
+pub mod native_fonts;
 pub mod useSessionMentions;
 pub mod useSidebarTabs;

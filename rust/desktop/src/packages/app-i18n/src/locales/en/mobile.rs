@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/mobile.ts` (locale data, 20 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/mobile.ts` (locale data, 55 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/mobile.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "openSwitcher": "Switch session / project",
   "openSettings": "Session settings",
   "settingsTitle": "Settings",
@@ -27,8 +27,43 @@ pub fn locale_tree() -> Value {
   "swarmModeSub": "Swarm mode",
   "towerModeSub": "Tower mode",
   "viewFlat": "Flat",
-  "viewGrouped": "By project"
-}"###).unwrap_or(Value::Null)
+  "viewGrouped": "By project",
+  "tabSessions": "Chats",
+  "tabProjects": "Projects",
+  "tabDevices": "Devices",
+  "searchSessions": "Search chats",
+  "searchProjects": "Search projects",
+  "noMatchingSessions": "No matching chats",
+  "noSessionsInProject": "No chats in this project yet",
+  "allProjects": "All projects",
+  "chatCountLabel": "{n} chats",
+  "deviceCountLabel": "{n} devices",
+  "currentDeviceGroup": "Current connection",
+  "myDevicesGroup": "My devices",
+  "currentDeviceTag": "Current",
+  "viewingCurrentDevice": "Viewing sessions on this device",
+  "viewQrLink": "QR code / Link",
+  "switchDevice": "Switch device",
+  "switchToThisDevice": "Switch to this device",
+  "deviceDetailTitle": "Device details",
+  "systemPlatformLabel": "Platform",
+  "clientVersionLabel": "Client version",
+  "lastConnectedLabel": "Last connected",
+  "remoteAccessGroup": "Remote access",
+  "scanQrTitle": "Scan to open on your phone",
+  "scanQrHint": "Or copy the link to open in a browser",
+  "deviceManageGroup": "Device management",
+  "addProjectSubtitle": "Choose a folder on this device as a project",
+  "projectTotalCount": "{n} projects",
+  "runningLabel": "Running",
+  "approvalLabel": "Needs approval",
+  "planLabel": "Plan",
+  "notifyLabel": "Notifications",
+  "usageLabel": "Usage",
+  "newChatTitle": "New chat",
+  "openDevicesPage": "Manage all devices",
+  "buildCommitLabel": "Build"
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -54,5 +89,40 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("towerModeSub", "Tower mode"),
         ("viewFlat", "Flat"),
         ("viewGrouped", "By project"),
+        ("tabSessions", "Chats"),
+        ("tabProjects", "Projects"),
+        ("tabDevices", "Devices"),
+        ("searchSessions", "Search chats"),
+        ("searchProjects", "Search projects"),
+        ("noMatchingSessions", "No matching chats"),
+        ("noSessionsInProject", "No chats in this project yet"),
+        ("allProjects", "All projects"),
+        ("chatCountLabel", "{n} chats"),
+        ("deviceCountLabel", "{n} devices"),
+        ("currentDeviceGroup", "Current connection"),
+        ("myDevicesGroup", "My devices"),
+        ("currentDeviceTag", "Current"),
+        ("viewingCurrentDevice", "Viewing sessions on this device"),
+        ("viewQrLink", "QR code / Link"),
+        ("switchDevice", "Switch device"),
+        ("switchToThisDevice", "Switch to this device"),
+        ("deviceDetailTitle", "Device details"),
+        ("systemPlatformLabel", "Platform"),
+        ("clientVersionLabel", "Client version"),
+        ("lastConnectedLabel", "Last connected"),
+        ("remoteAccessGroup", "Remote access"),
+        ("scanQrTitle", "Scan to open on your phone"),
+        ("scanQrHint", "Or copy the link to open in a browser"),
+        ("deviceManageGroup", "Device management"),
+        ("addProjectSubtitle", "Choose a folder on this device as a project"),
+        ("projectTotalCount", "{n} projects"),
+        ("runningLabel", "Running"),
+        ("approvalLabel", "Needs approval"),
+        ("planLabel", "Plan"),
+        ("notifyLabel", "Notifications"),
+        ("usageLabel", "Usage"),
+        ("newChatTitle", "New chat"),
+        ("openDevicesPage", "Manage all devices"),
+        ("buildCommitLabel", "Build"),
     ]
 }

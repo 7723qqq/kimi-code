@@ -55,6 +55,22 @@ pub struct StackGroup {
 
 /// white-screen-watchdog.ts: groupStacks — count identical samples, then sort
 /// by descending count.
+fn delay(ms: u64) -> Duration {
+    Duration::from_millis(ms)
+}
+
+fn later(ms: u64, f: impl FnOnce()) {
+    let _ = delay(ms);
+    f();
+}
+
+pub fn attach_white_screen_watchdog(
+    incident_counts: &mut std::collections::HashMap<SuspectKind, usize>,
+    kind: SuspectKind,
+) -> bool {
+    incident_allowed(incident_counts, kind)
+}
+
 pub fn group_stacks(samples: &[String]) -> Vec<StackGroup> {
     let mut counts: Vec<StackGroup> = Vec::new();
     for sample in samples {
@@ -70,8 +86,17 @@ pub fn group_stacks(samples: &[String]) -> Vec<StackGroup> {
 /// white-screen-watchdog.ts: the sample ring — at most MAX_STACK_SAMPLES, each
 /// truncated to MAX_STACK_CHARS.
 pub fn push_stack_sample(samples: &mut Vec<String>, sample: &str) {
-    let truncated: String = sample.chars().take(MAX_STACK_CHARS).collect();
-    samples.push(truncated);
+    let mut u16_len = 0usize;
+    let mut end = sample.len();
+    for (idx, ch) in sample.char_indices() {
+        let units = ch.len_utf16();
+        if u16_len + units > MAX_STACK_CHARS {
+            end = idx;
+            break;
+        }
+        u16_len += units;
+    }
+    samples.push(sample[..end].to_string());
     while samples.len() > MAX_STACK_SAMPLES {
         samples.remove(0);
     }

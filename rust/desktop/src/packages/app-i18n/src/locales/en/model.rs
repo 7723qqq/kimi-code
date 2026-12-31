@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/model.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "close": "Close (Esc)",
   "capabilityContext": "{size} context",
   "capabilityImageInput": "Vision",
@@ -23,11 +23,11 @@ pub fn locale_tree() -> Value {
   "switchConfirmCompact": "Compact and continue",
   "switchConfirmCompactDesc": "Continue this session with lower cost and better results",
   "switchConfirmContinue": "Continue as-is",
-  "switchConfirmContinueDesc": "Quality may degrade {'|'} cache miss, higher token usage",
+  "switchConfirmContinueDesc": "Quality may degrade | cache miss, higher token usage",
   "switchConfirmCancel": "Cancel",
   "switchCompactAborted": "Compaction did not finish — model unchanged.",
   "switchModelUnavailable": "Model {model} is not in the current model list — model unchanged."
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -48,7 +48,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("switchConfirmCompact", "Compact and continue"),
         ("switchConfirmCompactDesc", "Continue this session with lower cost and better results"),
         ("switchConfirmContinue", "Continue as-is"),
-        ("switchConfirmContinueDesc", "Quality may degrade {'|'} cache miss, higher token usage"),
+        ("switchConfirmContinueDesc", "Quality may degrade | cache miss, higher token usage"),
         ("switchConfirmCancel", "Cancel"),
         ("switchCompactAborted", "Compaction did not finish — model unchanged."),
         ("switchModelUnavailable", "Model {model} is not in the current model list — model unchanged."),

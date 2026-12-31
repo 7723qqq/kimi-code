@@ -143,6 +143,44 @@ pub fn native_browser_automation_available(has: impl Fn(&str) -> bool) -> bool {
     has("onBrowserAutomationUiRequest") && has("browserAutomationUiRespond")
 }
 
+pub fn bridge_candidate<T>(candidate: Option<T>) -> Option<T> {
+    candidate
+}
+
+pub fn get_native_browser_bridge(
+    candidate: Option<NativeBrowserBridge>,
+    has: impl Fn(&str) -> bool,
+) -> Option<NativeBrowserBridge> {
+    if !native_browser_available(has) {
+        return None;
+    }
+    bridge_candidate(candidate)
+}
+
+pub fn can_use_native_browser(has: impl Fn(&str) -> bool) -> bool {
+    native_browser_available(has)
+}
+
+pub fn get_local_file_browser_bridge(
+    candidate: Option<LocalFileBrowserBridge>,
+    has: impl Fn(&str) -> bool,
+) -> Option<LocalFileBrowserBridge> {
+    if !local_file_browser_available(has) {
+        return None;
+    }
+    candidate
+}
+
+pub fn get_native_browser_automation_bridge(
+    candidate: Option<NativeBrowserAutomationBridge>,
+    has: impl Fn(&str) -> bool,
+) -> Option<NativeBrowserAutomationBridge> {
+    if !native_browser_automation_available(has) {
+        return None;
+    }
+    candidate
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

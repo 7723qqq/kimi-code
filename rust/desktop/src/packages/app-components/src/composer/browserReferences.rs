@@ -21,6 +21,59 @@ pub struct BrowserReference {
     pub include_screenshot: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserReferenceScreenshotState {
+    Uploading,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserCaptureResource {
+    pub capture: crate::packages::app_core::src::lib::browserReference::BrowserCapture,
+    pub anchor: Option<BrowserCaptureRect>,
+    pub asset_id: Option<String>,
+    pub thumbnail: Option<String>,
+    pub size: Option<f64>,
+}
+
+pub trait BrowserReferenceComposerTarget {
+    fn accept(
+        &mut self,
+        resource: BrowserCaptureResource,
+        comment: &str,
+        bookmark: &str,
+        aborted: &dyn Fn() -> bool,
+        include_screenshot: Option<bool>,
+    ) -> bool;
+}
+
+pub trait ComposerBrowserReferenceHost {
+    fn begin_pick(&mut self, browser_id: &str, context_target_id: Option<&str>);
+    fn is_picking(&self, browser_id: &str) -> bool;
+    fn cancel_pick(&mut self, browser_id: &str);
+    fn locate(&mut self, capture: &crate::packages::app_core::src::lib::browserReference::BrowserCapture) -> bool;
+}
+
+#[derive(Default)]
+pub struct DesktopComposerBrowserReferenceHost {
+    pub picking: std::collections::BTreeSet<String>,
+}
+
+impl ComposerBrowserReferenceHost for DesktopComposerBrowserReferenceHost {
+    fn begin_pick(&mut self, browser_id: &str, _context_target_id: Option<&str>) {
+        self.picking.insert(browser_id.to_string());
+    }
+    fn is_picking(&self, browser_id: &str) -> bool { self.picking.contains(browser_id) }
+    fn cancel_pick(&mut self, browser_id: &str) { self.picking.remove(browser_id); }
+    fn locate(&mut self, _capture: &crate::packages::app_core::src::lib::browserReference::BrowserCapture) -> bool { false }
+}
+
+pub fn use_composer_browser_reference_host(
+    host: Option<&mut dyn ComposerBrowserReferenceHost>,
+) -> Option<&mut dyn ComposerBrowserReferenceHost> {
+    host
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserReferenceEditResult {
     pub comment: String,

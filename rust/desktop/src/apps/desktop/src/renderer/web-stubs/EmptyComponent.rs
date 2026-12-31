@@ -11,3 +11,8 @@ pub const TS_FUNCTIONS: &[&str] = &[];
 pub const TS_EXPORTS: &[(&str, &str)] = &[
 ];
 
+
+
+pub fn render() -> AnyElement {
+    div().into_any_element()
+}

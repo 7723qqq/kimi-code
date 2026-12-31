@@ -9,6 +9,27 @@ pub trait AutoOpenTab {
     fn close(&mut self);
 }
 
+pub fn default_open_tab() -> Option<Box<dyn AutoOpenTab>> {
+    None
+}
+
+pub fn create_web_oauth_auto_open(
+    open_tab: Box<dyn FnMut() -> Option<Box<dyn AutoOpenTab>>>,
+) -> WebOAuthAutoOpen {
+    WebOAuthAutoOpen::new(open_tab)
+}
+
+pub fn create_desktop_oauth_auto_open<W, O>(
+    wrap_url: W,
+    open_external: O,
+) -> DesktopOAuthAutoOpen<W, O>
+where
+    W: FnMut(&str) -> String,
+    O: FnMut(&str) -> bool,
+{
+    DesktopOAuthAutoOpen::new(wrap_url, open_external)
+}
+
 pub fn is_http_url(url: &str) -> bool {
     match Url::parse(url) {
         Ok(parsed) => matches!(parsed.scheme(), "http" | "https"),

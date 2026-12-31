@@ -51,9 +51,13 @@ impl SparkEngine {
         let has_lora = !self.active_loras.is_empty();
         let use_tok_routing = self.has_early_token_routing();
         let use_spec_sample = opts.temperature > 0.01;
-        let active_vocab_opt = match opts.lang_vocab.as_deref() {
-            Some(v) if !v.is_empty() && v != "all" && g_state.is_none() && !use_spec_sample => Some(v),
-            _ => None,
+        let active_vocab_opt = if self.tgt.nv.is_some() {
+            None
+        } else {
+            match opts.lang_vocab.as_deref() {
+                Some(v) if !v.is_empty() && v != "all" && g_state.is_none() && !use_spec_sample => Some(v),
+                _ => None,
+            }
         };
 
         if prompt_ids.is_empty() {

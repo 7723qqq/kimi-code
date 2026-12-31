@@ -20,6 +20,68 @@ pub struct Msys2PromptState {
     pub installed: bool,
 }
 
+fn bridge(available: bool) -> bool {
+    available
+}
+
+pub fn use_msys2_prompt() -> Msys2Prompt {
+    Msys2Prompt::new()
+}
+
+pub struct DesktopMsys2PromptBridge {
+    pub platform: String,
+    pub env_shell_path: Option<String>,
+    pub marker_path: String,
+}
+
+impl Default for DesktopMsys2PromptBridge {
+    fn default() -> Self {
+        Self {
+            platform: if cfg!(windows) { "win32" } else if cfg!(target_os = "macos") { "darwin" } else { "linux" }.to_string(),
+            env_shell_path: std::env::var("KIMI_SHELL_PATH").ok(),
+            marker_path: crate::apps::desktop::src::main::home::kimi_home()
+                .join(crate::apps::desktop::src::main::system::msys2::MSYS2_PROMPT_MARKER)
+                .to_string_lossy()
+                .to_string(),
+        }
+    }
+}
+
+impl DesktopMsys2PromptBridge {
+    fn deps(&self) -> crate::apps::desktop::src::main::system::msys2::Msys2Deps {
+        crate::apps::desktop::src::main::system::msys2::create_msys2_deps(
+            self.platform.clone(),
+            self.env_shell_path.clone(),
+            self.marker_path.clone(),
+        )
+    }
+}
+
+impl Msys2PromptBridge for DesktopMsys2PromptBridge {
+    fn get_msys2_status(&mut self) -> Option<Result<Value, String>> {
+        let status = crate::apps::desktop::src::main::system::msys2::get_msys2_status(&self.deps());
+        Some(Ok(serde_json::json!({
+            "shouldPrompt": status.should_prompt,
+            "installed": status.installed,
+            "bashPath": status.bash_path,
+        })))
+    }
+
+    fn install_msys2(&mut self) -> Option<Result<Value, String>> {
+        let res = crate::apps::desktop::src::main::system::msys2::install_msys2(&self.deps());
+        Some(Ok(serde_json::json!({
+            "ok": res.ok,
+            "bashPath": res.bash_path,
+            "error": res.error,
+        })))
+    }
+
+    fn skip_msys2_prompt(&mut self) -> Option<Result<bool, String>> {
+        crate::apps::desktop::src::main::system::msys2::skip_msys2_prompt(&self.deps());
+        Some(Ok(true))
+    }
+}
+
 pub struct Msys2Prompt {
     pub state: Msys2PromptState,
     mounted: bool,

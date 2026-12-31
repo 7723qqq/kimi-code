@@ -39,6 +39,23 @@ pub trait DomAnchorsHost {
     fn find_by_attr(&self, root: ElementId, kind: AttrKind, value: &str) -> Option<ElementId>;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct EmptyDomAnchorsHost;
+
+impl DomAnchorsHost for EmptyDomAnchorsHost {
+    fn rows(&self) -> Vec<ElementId> { Vec::new() }
+    fn row_key(&self, _el: ElementId) -> Option<String> { None }
+    fn block_key(&self, _el: ElementId) -> Option<String> { None }
+    fn rect(&self, _el: ElementId) -> AnchorRect { AnchorRect { top: 0.0, height: 0.0 } }
+    fn is_html_element(&self, _el: ElementId) -> bool { false }
+    fn contains(&self, _root: ElementId, _el: ElementId) -> bool { false }
+    fn closest_row(&self, _el: ElementId) -> Option<ElementId> { None }
+    fn closest_block(&self, _el: ElementId) -> Option<ElementId> { None }
+    fn row_blocks(&self, _row: ElementId) -> Vec<ElementId> { Vec::new() }
+    fn owned_children(&self, _container: ElementId) -> Vec<ElementId> { Vec::new() }
+    fn find_by_attr(&self, _root: ElementId, _kind: AttrKind, _value: &str) -> Option<ElementId> { None }
+}
+
 pub fn resolved_exactly<H: DomAnchorsHost>(host: &H, el: ElementId, path: &AnchorPath) -> bool {
     if path.child.is_some() {
         host.block_key(el).is_none() && host.row_key(el).is_none()
@@ -107,6 +124,38 @@ pub fn resolve_anchor<H: DomAnchorsHost>(host: &H, root: ElementId, path: &Ancho
         Some(child) if host.is_html_element(*child) => Some(*child),
         _ => Some(container),
     }
+}
+
+pub fn find_by_attribute<H: DomAnchorsHost>(
+    host: &H,
+    root: ElementId,
+    kind: AttrKind,
+    value: &str,
+) -> Option<ElementId> {
+    host.find_by_attr(root, kind, value)
+}
+
+pub struct DomAnchors<'a, H: DomAnchorsHost> {
+    host: &'a H,
+    root: ElementId,
+}
+
+impl<'a, H: DomAnchorsHost> DomAnchors<'a, H> {
+    pub fn pick(&self, view_top: f64, options: PickOptions) -> Option<AnchorCandidate> {
+        pick_anchor(self.host, self.root, view_top, options)
+    }
+
+    pub fn resolve(&self, path: &AnchorPath) -> Option<ElementId> {
+        resolve_anchor(self.host, self.root, path)
+    }
+
+    pub fn path_of(&self, el: ElementId) -> Option<AnchorPath> {
+        path_of_anchor(self.host, self.root, el)
+    }
+}
+
+pub fn create_dom_anchors<H: DomAnchorsHost>(host: &H, root: ElementId) -> DomAnchors<'_, H> {
+    DomAnchors { host, root }
 }
 
 pub fn path_of_anchor<H: DomAnchorsHost>(host: &H, root: ElementId, el: ElementId) -> Option<AnchorPath> {

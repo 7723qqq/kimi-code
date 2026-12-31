@@ -81,7 +81,7 @@ pub struct CronRow {
     pub next_fire_at: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 #[allow(dead_code)]
 pub struct ModelInfo {
     pub id: String,
@@ -89,6 +89,66 @@ pub struct ModelInfo {
     pub provider: String,
     pub efforts: Vec<String>,
     pub default_effort: String,
+    pub capabilities: Vec<String>,
+    pub max_context_size: i64,
+    pub adaptive_thinking: Option<bool>,
+}
+
+impl ModelInfo {
+    pub fn from_api_value(value: &Value) -> Option<Self> {
+        let id = pick_str(value, &["model", "id", "name"]);
+        if id.is_empty() {
+            return None;
+        }
+        let strings = |key| value.get(key).and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        Some(Self {
+            id,
+            label: pick_str(value, &["display_name", "name", "model", "id"]),
+            provider: pick_str(value, &["provider"]),
+            efforts: strings("support_efforts"),
+            default_effort: value.get("default_effort").and_then(Value::as_str).unwrap_or("").to_string(),
+            capabilities: strings("capabilities"),
+            max_context_size: value.get("max_context_size").and_then(Value::as_f64).unwrap_or(0.0) as i64,
+            adaptive_thinking: value.get("adaptive_thinking").and_then(Value::as_bool),
+        })
+    }
+}
+
+#[cfg(test)]
+mod model_info_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn api_model_metadata_reaches_the_desktop_catalog() {
+        let model = ModelInfo::from_api_value(&json!({
+            "model": "provider/model", "display_name": "Model", "provider": "provider",
+            "support_efforts": ["low", "high"], "default_effort": "high",
+            "capabilities": ["image_in", "always_thinking", "tool_use"],
+            "max_context_size": 131072, "adaptive_thinking": false
+        })).unwrap();
+        assert_eq!(model.id, "provider/model");
+        assert_eq!(model.label, "Model");
+        assert_eq!(model.provider, "provider");
+        assert_eq!(model.efforts, ["low", "high"]);
+        assert_eq!(model.default_effort, "high");
+        assert_eq!(model.capabilities, ["image_in", "always_thinking", "tool_use"]);
+        assert_eq!(model.max_context_size, 131072);
+        assert_eq!(model.adaptive_thinking, Some(false));
+    }
+
+    #[core::prelude::v1::test]
+    fn api_model_aliases_and_missing_metadata_preserve_defaults() {
+        assert!(ModelInfo::from_api_value(&json!({"model": " "})).is_none());
+        let model = ModelInfo::from_api_value(&json!({"model": "", "id": "fallback"})).unwrap();
+        assert_eq!(model.id, "fallback");
+        assert_eq!(model.label, "fallback");
+        assert!(model.capabilities.is_empty());
+        assert!(model.efforts.is_empty());
+        assert_eq!(model.max_context_size, 0);
+        assert_eq!(model.adaptive_thinking, None);
+    }
 }
 
 #[derive(Clone)]

@@ -58,6 +58,32 @@ pub trait WrapReorderHost: PointerDragHost {
     fn next_tick(&mut self, callback: Box<dyn FnMut()>);
 }
 
+#[derive(Default)]
+pub struct DesktopWrapReorderHost {
+    pub next_id: u64,
+}
+
+impl PointerDragHost for DesktopWrapReorderHost {
+    fn add_window_listener(&mut self, _kind: &str, _passive: bool) {}
+    fn remove_window_listener(&mut self, _kind: &str) {}
+    fn has_pointer_capture(&self, _handle: u64, _pointer_id: i64) -> bool { false }
+    fn release_pointer_capture(&mut self, _handle: u64, _pointer_id: i64) {}
+    fn set_pointer_capture(&mut self, _handle: u64, _pointer_id: i64) {}
+    fn blur(&mut self, _handle: u64) {}
+    fn add_lost_capture_listener(&mut self, _handle: u64) {}
+    fn remove_lost_capture_listener(&mut self, _handle: u64) {}
+    fn set_click_timer(&mut self) -> u64 { self.next_id += 1; self.next_id }
+    fn clear_click_timer(&mut self, _timer: u64) {}
+}
+
+impl WrapReorderHost for DesktopWrapReorderHost {
+    fn container(&self) -> Option<Box<dyn WrapReorderContainer>> { None }
+    fn closest_reorder_item(&self, _handle: u64) -> Option<Box<dyn WrapReorderItem>> { None }
+    fn request_animation_frame(&mut self, _callback: Box<dyn FnMut()>) -> u64 { self.next_id += 1; self.next_id }
+    fn cancel_animation_frame(&mut self, _id: u64) {}
+    fn next_tick(&mut self, mut callback: Box<dyn FnMut()>) { callback(); }
+}
+
 pub struct WrapReorderDragOptions {
     pub ids: Box<dyn Fn() -> Vec<String>>,
     pub move_item: Box<dyn FnMut(&str, usize)>,
@@ -176,6 +202,18 @@ fn parse_float_prefix(raw: &str) -> f64 {
 fn parse_float_or_zero(raw: &str) -> f64 {
     let value = parse_float_prefix(raw);
     if value.is_nan() { 0.0 } else { value }
+}
+
+fn update(state: &mut State) {
+    update_state(state);
+}
+
+fn begin(shared: &Rc<Shared>, start: &PointerDragStart<String>) -> bool {
+    begin_drag(shared, start)
+}
+
+fn end(shared: &Rc<Shared>, dropped: bool, last: PointerDragPoint) {
+    end_drag(shared, dropped, last);
 }
 
 fn update_state(state: &mut State) {

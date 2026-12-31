@@ -177,6 +177,26 @@ impl SelectionQuoteBubble {
     pub fn pointer_down(&self) -> bool {
         self.pointer_down
     }
+
+    pub fn clear_selection_change_timer(&mut self) {
+        self.selection_change_armed = false;
+    }
+
+    pub fn on_doc_selection_change(&mut self) {
+        self.on_selection_change_armed();
+    }
+
+    pub fn refresh_selection_bubble(
+        &mut self,
+        host: &SelectionQuoteBubbleHost<'_>,
+        pointer: Option<(f64, f64)>,
+    ) {
+        self.refresh(host, pointer);
+    }
+}
+
+pub fn use_selection_quote_bubble() -> SelectionQuoteBubble {
+    SelectionQuoteBubble::new()
 }
 
 #[cfg(test)]

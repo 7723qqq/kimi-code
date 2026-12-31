@@ -20,10 +20,15 @@ pub const UI_PREF_KEY_SESSIONS_SECTION_COLLAPSED: &str = "sidebar.sessions_secti
 pub const UI_PREF_KEY_PINNED_SESSION_DISPLAY_MODE: &str = "sidebar.pinned_session_display_mode";
 pub const UI_PREF_KEY_VIEW_MODE: &str = "sidebar.view_mode";
 pub const UI_PREF_KEY_ONBOARDING_COMPLETED: &str = "onboarding.completed";
+pub const UI_PREF_KEY_SIDEBAR_RECENT_EMOJIS: &str = "sidebar.recent_emojis";
+pub const UI_PREF_KEY_MODELS_RECENT_IDS: &str = "models.recent_ids";
+pub const UI_PREF_KEY_COMPOSER_RUNNING_SEND_MODE: &str = "composer.running_send_mode";
+pub const UI_PREF_KEY_RUNNING_SEND_STEER_TIP_DISMISSED: &str = "notice.running_send_steer_tip_dismissed";
+pub const UI_PREF_KEY_CLI_SESSION_IMPORT_NOTICE_DISMISSED: &str = "notice.cli_session_import_dismissed";
 pub const UI_PREF_EMBEDDED_SERVER_KEY: &str = "desktop-embedded";
 pub const UI_PREF_MAX_DIFF_OPS: usize = 50;
 
-pub fn ui_pref_definition_keys() -> [&'static str; 13] {
+pub fn ui_pref_definition_keys() -> [&'static str; 14] {
     [
         UI_PREF_KEY_PINNED_SESSIONS,
         UI_PREF_KEY_PINNED_WORKSPACES,
@@ -38,6 +43,7 @@ pub fn ui_pref_definition_keys() -> [&'static str; 13] {
         UI_PREF_KEY_PINNED_SESSION_DISPLAY_MODE,
         UI_PREF_KEY_VIEW_MODE,
         UI_PREF_KEY_ONBOARDING_COMPLETED,
+        UI_PREF_KEY_MODELS_RECENT_IDS,
     ]
 }
 
@@ -708,6 +714,20 @@ pub fn ui_pref_fetch_snapshot(
     }
 }
 
+pub fn ui_pref_legacy_values_for(
+    pinned: &[String], collapsed: &[String], section_collapsed: bool,
+    flat: bool, onboarded: bool, recent_models: &[String],
+) -> Value {
+    json!({
+        UI_PREF_KEY_PINNED_SESSIONS: pinned,
+        UI_PREF_KEY_COLLAPSED_WORKSPACES: collapsed,
+        UI_PREF_KEY_SESSIONS_SECTION_COLLAPSED: section_collapsed,
+        UI_PREF_KEY_VIEW_MODE: if flat { "flat" } else { "grouped" },
+        UI_PREF_KEY_ONBOARDING_COMPLETED: onboarded,
+        UI_PREF_KEY_MODELS_RECENT_IDS: recent_models,
+    })
+}
+
 #[cfg(test)]
 mod ui_pref_tests {
     use super::*;
@@ -749,6 +769,32 @@ mod ui_pref_tests {
             values.get(UI_PREF_KEY_PINNED_SESSIONS),
             Some(&json!(["b", "c"]))
         );
+    }
+
+    #[core::prelude::v1::test]
+    fn legacy_model_history_is_imported_with_existing_ui_values() {
+        let values = ui_pref_legacy_values_for(
+            &["s1".into()], &["w1".into()], true, true, false,
+            &["model-new".into(), "model-old".into()],
+        );
+        assert_eq!(values[UI_PREF_KEY_PINNED_SESSIONS], json!(["s1"]));
+        assert_eq!(values[UI_PREF_KEY_COLLAPSED_WORKSPACES], json!(["w1"]));
+        assert_eq!(values[UI_PREF_KEY_SESSIONS_SECTION_COLLAPSED], true);
+        assert_eq!(values[UI_PREF_KEY_VIEW_MODE], "flat");
+        assert_eq!(values[UI_PREF_KEY_ONBOARDING_COMPLETED], false);
+        assert_eq!(values[UI_PREF_KEY_MODELS_RECENT_IDS], json!(["model-new", "model-old"]));
+        let mut sync = test_sync();
+        sync.apply_snapshot(1, values.as_object().unwrap().clone());
+        assert_eq!(sync.value(UI_PREF_KEY_MODELS_RECENT_IDS), Some(&json!(["model-new", "model-old"])));
+        assert!(ui_pref_definition_keys().contains(&UI_PREF_KEY_MODELS_RECENT_IDS));
+    }
+
+    #[core::prelude::v1::test]
+    fn empty_legacy_model_history_is_an_empty_array() {
+        let values = ui_pref_legacy_values_for(&[], &[], false, false, true, &[]);
+        assert_eq!(values[UI_PREF_KEY_MODELS_RECENT_IDS], json!([]));
+        assert_eq!(values[UI_PREF_KEY_VIEW_MODE], "grouped");
+        assert_eq!(values[UI_PREF_KEY_ONBOARDING_COMPLETED], true);
     }
 
     #[core::prelude::v1::test]
@@ -890,28 +936,10 @@ impl Desktop {
     // exactly the PREF-bound keys the Rust UI owns (storage.ts PREF table
     // minus keys with no Rust field).
     pub fn ui_pref_legacy_values(&self) -> Value {
-        let mut obj = serde_json::Map::new();
-        obj.insert(
-            UI_PREF_KEY_PINNED_SESSIONS.to_string(),
-            json!(self.pinned),
-        );
-        obj.insert(
-            UI_PREF_KEY_COLLAPSED_WORKSPACES.to_string(),
-            json!(self.ui_pref_collapsed_ids()),
-        );
-        obj.insert(
-            UI_PREF_KEY_SESSIONS_SECTION_COLLAPSED.to_string(),
-            json!(self.sessions_section_collapsed),
-        );
-        obj.insert(
-            UI_PREF_KEY_VIEW_MODE.to_string(),
-            json!(if self.list_mode_flat { "flat" } else { "grouped" }),
-        );
-        obj.insert(
-            UI_PREF_KEY_ONBOARDING_COMPLETED.to_string(),
-            json!(self.onboarded),
-        );
-        Value::Object(obj)
+        ui_pref_legacy_values_for(
+            &self.pinned, &self.ui_pref_collapsed_ids(), self.sessions_section_collapsed,
+            self.list_mode_flat, self.onboarded, &self.model_recent_ids,
+        )
     }
 
     // Export surface: the full synced values map (server keys verbatim).
@@ -1231,4 +1259,53 @@ impl Desktop {
             })),
         );
     }
+}
+
+pub fn read_json(raw: Option<&str>) -> Option<Value> {
+    serde_json::from_str(raw?).ok()
+}
+
+pub fn read_cache(raw: Option<&str>) -> Option<serde_json::Map<String, Value>> {
+    let parsed = read_json(raw)?;
+    let obj = parsed.as_object()?;
+    obj.get("values")?.as_object().cloned()
+}
+
+pub fn is_operation(value: &Value) -> bool {
+    ui_pref_is_operation(value)
+}
+
+pub fn read_outbox(raw: Option<&str>) -> Vec<Value> {
+    match read_json(raw) {
+        Some(Value::Array(items)) => items.into_iter().filter(is_operation).collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn apply_locally(values: &mut serde_json::Map<String, Value>, ops: &[Value]) {
+    ui_pref_apply_locally(values, ops);
+}
+
+pub fn set_diff_ops(key: &str, previous: &[Value], next: &[Value]) -> Vec<Value> {
+    ui_pref_set_diff_ops(key, previous, next)
+}
+
+pub fn map_diff_ops(
+    key: &str,
+    previous: &serde_json::Map<String, Value>,
+    next: &serde_json::Map<String, Value>,
+) -> Vec<Value> {
+    ui_pref_map_diff_ops(key, previous, next)
+}
+
+pub fn ui_preference_write_ops(
+    key: &str,
+    previous: Option<&Value>,
+    next: Option<&Value>,
+) -> Vec<Value> {
+    ui_pref_write_ops(key, previous, next)
+}
+
+pub fn follow_ui_preferences(watched: &[&str], changed: &[String]) -> bool {
+    changed.iter().any(|k| watched.iter().any(|w| *w == k.as_str()))
 }

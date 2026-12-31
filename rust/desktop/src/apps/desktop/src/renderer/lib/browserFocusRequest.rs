@@ -96,6 +96,10 @@ impl BrowserFocusRequest {
     }
 }
 
+pub fn create_browser_focus_request(allow_inactive_document: bool) -> BrowserFocusRequest {
+    BrowserFocusRequest::new(allow_inactive_document)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BrowserFocusRequest, FocusDocument};

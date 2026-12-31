@@ -1,6 +1,8 @@
 #[path = "TurnFeedbackPopover.rs"]
 pub mod turn_feedback_popover;
 pub mod FeedbackGuideLink;
+pub mod FeedbackLogin;
+pub mod FeedbackVideoPreview;
 pub mod feedbackMedia;
 pub mod GlobalFeedbackDialog;
 pub mod GlobalFeedbackMedia;

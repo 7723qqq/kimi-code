@@ -3,16 +3,16 @@ use std::rc::Rc;
 
 pub const MAX_STASHED_STATES: usize = 50;
 
-pub type StashedStateDroppedListener = Rc<dyn Fn(&str)>;
+pub type StashedStateDroppedListener = Rc<dyn Fn(&str, &dyn std::any::Any)>;
 
 thread_local! {
     static STASHED_STATE_DROPPED_LISTENERS: RefCell<Vec<StashedStateDroppedListener>> = const { RefCell::new(Vec::new()) };
 }
 
-fn notify_stashed_state_dropped(session_id: &str) {
+fn notify_stashed_state_dropped(session_id: &str, state: &dyn std::any::Any) {
     let listeners = STASHED_STATE_DROPPED_LISTENERS.with(|cell| cell.borrow().clone());
     for listener in listeners {
-        listener(session_id);
+        listener(session_id, state);
     }
 }
 
@@ -36,13 +36,13 @@ pub struct EditorStateCache<T> {
     max_states: usize,
 }
 
-impl<T> Default for EditorStateCache<T> {
+impl<T: 'static> Default for EditorStateCache<T> {
     fn default() -> Self {
         Self::new(MAX_STASHED_STATES)
     }
 }
 
-impl<T> EditorStateCache<T> {
+impl<T: 'static> EditorStateCache<T> {
     pub fn new(max_states: usize) -> Self {
         Self { entries: Vec::new(), max_states }
     }
@@ -54,7 +54,7 @@ impl<T> EditorStateCache<T> {
         self.entries.push((session_id.to_string(), state));
         if self.entries.len() > self.max_states {
             let evicted = self.entries.remove(0);
-            notify_stashed_state_dropped(&evicted.0);
+            notify_stashed_state_dropped(&evicted.0, &evicted.1);
             Some(evicted)
         } else {
             None
@@ -72,8 +72,8 @@ impl<T> EditorStateCache<T> {
 
     pub fn clear(&mut self) -> Vec<(String, T)> {
         let entries = std::mem::take(&mut self.entries);
-        for (session_id, _) in &entries {
-            notify_stashed_state_dropped(session_id);
+        for (session_id, state) in &entries {
+            notify_stashed_state_dropped(session_id, state);
         }
         entries
     }
@@ -85,6 +85,30 @@ impl<T> EditorStateCache<T> {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+}
+
+pub fn notify_state_dropped(session_id: &str, state: &dyn std::any::Any) {
+    notify_stashed_state_dropped(session_id, state);
+}
+
+pub fn stash_editor_state<T: 'static>(
+    cache: &mut EditorStateCache<T>,
+    session_id: &str,
+    state: T,
+) -> Option<(String, T)> {
+    cache.stash(session_id, state)
+}
+
+pub fn take_editor_state<T: 'static>(cache: &mut EditorStateCache<T>, session_id: &str) -> Option<T> {
+    cache.take(session_id)
+}
+
+pub fn discard_stashed_editor_state<T: 'static>(cache: &mut EditorStateCache<T>, session_id: &str) {
+    cache.discard(session_id);
+}
+
+pub fn clear_stashed_editor_states<T: 'static>(cache: &mut EditorStateCache<T>) -> Vec<(String, T)> {
+    cache.clear()
 }
 
 #[cfg(test)]

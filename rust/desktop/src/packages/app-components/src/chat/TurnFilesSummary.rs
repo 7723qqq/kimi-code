@@ -14,7 +14,66 @@ use crate::prelude::*;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
+pub fn display_path(path: &str, cwd: &str) -> String {
+    turn_file_display_path(path, cwd)
+}
+
+pub fn dir_of(path: &str, cwd: &str) -> String {
+    let disp = display_path(path, cwd);
+    let idx = disp.rfind('/').or_else(|| disp.rfind('\\'));
+    match idx {
+        Some(i) if i > 0 => disp[..i].to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn base_of(path: &str, cwd: &str) -> String {
+    let disp = display_path(path, cwd);
+    let idx = disp.rfind('/').or_else(|| disp.rfind('\\'));
+    match idx {
+        Some(i) => disp[i + 1..].to_string(),
+        None => disp,
+    }
+}
+
+pub fn row_stats(added: i64, removed: i64) -> Option<(i64, i64)> {
+    if added == 0 && removed == 0 {
+        None
+    } else {
+        Some((added, removed))
+    }
+}
+
 impl Desktop {
+
+    pub fn open_change(
+        &mut self,
+        turn_number: i64,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sid) = self.selected.clone() else {
+            return;
+        };
+        if sid.is_empty() {
+            return;
+        }
+        self.change_diff_path = path.clone();
+        self.change_diff_loading = true;
+        self.change_diff_text.clear();
+        self.turn_diff = Some((turn_number, path.clone()));
+        self.turn_diff_start.clear();
+        self.turn_diff_end.clear();
+        self.turn_diff_rows.clear();
+        self.turn_diff_ready = false;
+        self.turn_diff_path = path.clone();
+        self.panel_page = PanelPage::TurnDiff;
+        self.panel_open = true;
+        let _ = self
+            .cmd_tx
+            .send(UiCmd::TurnDiffFetch(sid, turn_number, path));
+        cx.notify();
+    }
 
     pub fn turn_files_card_el(
         &self,
@@ -54,9 +113,9 @@ impl Desktop {
             .max_w(px(READ_COL_W))
             .mt(px(10.))
             .rounded(px(12.))
-            .border(px(0.5))
+            .border(px(1.))
             .border_color(th.line)
-            .bg(th.raised)
+            .bg(th.bg)
             .px(px(12.))
             .py(px(8.));
         let mut head = div()

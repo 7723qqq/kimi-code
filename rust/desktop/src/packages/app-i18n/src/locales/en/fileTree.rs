@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/fileTree.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "searchPlaceholder": "Search files",
   "refresh": "Refresh",
   "emptyTitle": "Select a file to preview",
@@ -30,7 +30,7 @@ pub fn locale_tree() -> Value {
   "switchRoot": "Switch file tree root",
   "symlinkFolder": "Symlinked folder",
   "symlinkFile": "Symlinked file"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

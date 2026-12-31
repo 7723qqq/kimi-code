@@ -11,6 +11,25 @@ pub mod external_links;
 #[path = "jump-list.rs"]
 pub mod jump_list;
 pub mod shortcuts;
+#[cfg(target_os = "macos")]
+#[path = "shortcuts-macos.rs"]
+mod shortcuts_macos;
+#[path = "native-actions.rs"]
+pub mod native_actions;
+#[path = "native-menu.rs"]
+pub mod native_menu;
+#[cfg(target_os = "macos")]
+#[path = "tray-macos.rs"]
+mod tray_macos;
+#[cfg(target_os = "linux")]
+#[path = "native-bus.rs"]
+mod native_bus;
+#[cfg(target_os = "linux")]
+#[path = "shortcuts-linux.rs"]
+mod shortcuts_linux;
+#[cfg(target_os = "linux")]
+#[path = "tray-linux.rs"]
+mod tray_linux;
 pub mod tray;
 
 pub use dock_icon::*;
@@ -24,3 +43,5 @@ use crate::prelude::*;
 pub mod context_menu;
 pub mod menu;
 pub mod taskbar;
+#[path = "terminal-menu-focus.rs"]
+pub mod terminal_menu_focus;

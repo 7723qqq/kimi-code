@@ -18,6 +18,10 @@ pub mod sidebar;
 #[path = "UpdateDialog.rs"]
 pub mod update_dialog;
 
+#[path = "DesktopAnnouncementDialog.rs"]
+pub mod desktop_announcement_dialog;
+#[path = "LinkCardHost.rs"]
+pub mod link_card_host;
 #[path = "DesktopRoot.rs"]
 pub mod desktop_root;
 #[path = "DesktopRenderState.rs"]

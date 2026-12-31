@@ -4,7 +4,7 @@
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, OnceLock, RwLock};
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-tool-output.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/browser-tool-output.ts";
 pub const TS_LINES: usize = 38;
 
 pub trait ToonEncoder: Send + Sync {

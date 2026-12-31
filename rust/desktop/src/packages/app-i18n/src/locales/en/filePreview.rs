@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/filePreview.ts` (locale data, 33 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/filePreview.ts` (locale data, 35 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/filePreview.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "empty": "Select a file on the left to preview",
   "loading": "Loading…",
   "copy": "Copy",
@@ -24,6 +24,7 @@ pub fn locale_tree() -> Value {
   "refresh": "Refresh",
   "assumedResolution": "Resolved against the current project: {path}",
   "truncatedNotice": "Large file: showing only the first {shown} of {total}. Download it to view the full content",
+  "csvTruncatedNotice": "Too many rows: showing only the first {shown} of {total} rows",
   "metadata": "Metadata",
   "markdownCode": "Code",
   "preview": "Preview",
@@ -33,6 +34,7 @@ pub fn locale_tree() -> Value {
   "pdfNoPreview": "This PDF cannot be embedded here. Download it to view.",
   "unsupportedFormat": "This file format can't be previewed yet",
   "copyCode": "Copy code",
+  "goToLine": "Line number",
   "errors": {
     "emptyPath": "File path is empty",
     "unsupportedPath": "URLs and remote paths cannot be previewed",
@@ -43,7 +45,7 @@ pub fn locale_tree() -> Value {
     "tooLarge": "File is too large to preview",
     "loadFailed": "Unable to read this file"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -65,6 +67,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("refresh", "Refresh"),
         ("assumedResolution", "Resolved against the current project: {path}"),
         ("truncatedNotice", "Large file: showing only the first {shown} of {total}. Download it to view the full content"),
+        ("csvTruncatedNotice", "Too many rows: showing only the first {shown} of {total} rows"),
         ("metadata", "Metadata"),
         ("markdownCode", "Code"),
         ("preview", "Preview"),
@@ -74,6 +77,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("pdfNoPreview", "This PDF cannot be embedded here. Download it to view."),
         ("unsupportedFormat", "This file format can't be previewed yet"),
         ("copyCode", "Copy code"),
+        ("goToLine", "Line number"),
         ("errors.emptyPath", "File path is empty"),
         ("errors.unsupportedPath", "URLs and remote paths cannot be previewed"),
         ("errors.outsideWorkspace", "Only files inside the current project can be previewed"),

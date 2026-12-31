@@ -35,6 +35,38 @@ pub trait BrowserElementsHost {
     fn current_browser_element_snapshot(&mut self, browser_id: &str) -> Result<Option<String>, String>;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserElementsPage {
+    pub contents_id: String,
+    pub generation: f64,
+    pub local_file: bool,
+}
+
+impl BrowserElementsPage for DesktopBrowserElementsPage {
+    fn contents_id(&self) -> &str { &self.contents_id }
+    fn generation(&self) -> f64 { self.generation }
+    fn local_file(&self) -> bool { self.local_file }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserElementsHost {
+    pub pages: std::collections::BTreeMap<String, DesktopBrowserElementsPage>,
+    pub snapshots: std::collections::BTreeMap<String, String>,
+}
+
+impl BrowserElementsHost for DesktopBrowserElementsHost {
+    type Page = DesktopBrowserElementsPage;
+    fn get_page(&mut self, browser_id: &str) -> Option<Self::Page> {
+        self.pages.get(browser_id).cloned()
+    }
+    fn capture_browser_elements(&mut self, browser_id: &str, _scope: &Value, _filter: &Value) -> Result<BrowserElementsSnapshot, String> {
+        Err(format!("browser elements capture for '{}' requires live page DOM", browser_id))
+    }
+    fn current_browser_element_snapshot(&mut self, browser_id: &str) -> Result<Option<String>, String> {
+        Ok(self.snapshots.get(browser_id).cloned())
+    }
+}
+
 #[derive(Clone)]
 struct ElementsCacheEntry {
     snapshot: BrowserElementsSnapshot,

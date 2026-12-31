@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/shortcuts.ts` (locale data, 79 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/shortcuts.ts` (locale data, 81 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/shortcuts.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "actions": {
     "nextPanelTab": {
       "label": "Next Panel Tab",
@@ -105,6 +105,10 @@ pub fn locale_tree() -> Value {
       "label": "Forward",
       "desc": "Go forward to the next chat in your history"
     },
+    "toggleDebugContext": {
+      "label": "Toggle Debug Context",
+      "desc": "Show or hide inline hidden model context in chat while debug mode is enabled"
+    },
     "send": {
       "label": "Send Message",
       "desc": "Send the composer input"
@@ -143,7 +147,7 @@ pub fn locale_tree() -> Value {
     "arrowLeft": "Left arrow",
     "arrowRight": "Right arrow"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -197,6 +201,8 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("actions.navigateBack.desc", "Go back to the previously viewed chat"),
         ("actions.navigateForward.label", "Forward"),
         ("actions.navigateForward.desc", "Go forward to the next chat in your history"),
+        ("actions.toggleDebugContext.label", "Toggle Debug Context"),
+        ("actions.toggleDebugContext.desc", "Show or hide inline hidden model context in chat while debug mode is enabled"),
         ("actions.send.label", "Send Message"),
         ("actions.send.desc", "Send the composer input"),
         ("actions.newline.label", "Newline"),

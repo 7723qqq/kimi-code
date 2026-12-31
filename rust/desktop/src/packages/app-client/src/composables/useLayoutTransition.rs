@@ -70,6 +70,14 @@ impl LayoutTransitionState {
         self.target.as_ref()
     }
 
+    pub fn start(&mut self) -> u64 {
+        self.start_begin()
+    }
+
+    pub fn on_transition_end(&mut self, element_id: usize, property: &str) -> bool {
+        self.transition_end(element_id, property)
+    }
+
     /// `start()` begins a new revision and enters the moving state before the
     /// next tick resolves the element and its transition duration.
     pub fn start_begin(&mut self) -> u64 {
@@ -129,6 +137,10 @@ impl LayoutTransitionState {
     pub fn dispose(&mut self) {
         self.revision += 1;
     }
+}
+
+pub fn use_layout_transition() -> LayoutTransitionState {
+    LayoutTransitionState::new()
 }
 
 #[cfg(test)]

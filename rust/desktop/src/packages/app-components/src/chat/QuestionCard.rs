@@ -186,7 +186,7 @@ impl Desktop {
             return;
         };
         self.question_busy = "answer".to_string();
-        let _ = self.cmd_tx.send(UiCmd::QuestionAnswer(
+        let _ = self.cmd_tx.session(self.selected.as_deref().unwrap_or("")).send(UiCmd::QuestionAnswer(
             info.iid.clone(),
             self.question_wire_answers(),
             method.to_string(),
@@ -206,7 +206,7 @@ impl Desktop {
             return;
         };
         self.question_busy = "dismiss".to_string();
-        let _ = self.cmd_tx.send(UiCmd::QuestionDismiss(info.iid.clone()));
+        let _ = self.cmd_tx.session(self.selected.as_deref().unwrap_or("")).send(UiCmd::QuestionDismiss(info.iid.clone()));
         if cfg!(debug_assertions) && info.iid.starts_with("fixture-") {
             self.pending = None;
             self.question_busy.clear();
@@ -333,8 +333,8 @@ impl Desktop {
         let mut card = div()
             .w_full()
             .rounded(px(20.))
-            .bg(th.raised)
-            .border(px(0.5))
+            .bg(th.bg)
+            .border(px(1.))
             .border_color(th.line)
             .shadow(vec![BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.07),
@@ -618,7 +618,7 @@ impl Desktop {
                             .flex_1()
                             .min_w_0()
                             .rounded(px(6.))
-                            .border(px(0.5))
+                            .border(px(1.))
                             .border_color(th.line)
                             .px(px(6.))
                             .py(px(4.))
@@ -696,8 +696,8 @@ impl Desktop {
                         .h(px(36.))
                         .px(px(16.))
                         .rounded(px(8.))
-                        .bg(th.raised)
-                        .border(px(0.5))
+                        .bg(th.bg)
+                        .border(px(1.))
                         .border_color(th.line_strong)
                         .shadow_sm()
                         .flex()
@@ -730,8 +730,8 @@ impl Desktop {
                     .h(px(36.))
                     .px(px(16.))
                     .rounded(px(8.))
-                    .bg(th.raised)
-                    .border(px(0.5))
+                    .bg(th.bg)
+                    .border(px(1.))
                     .border_color(th.line_strong)
                     .shadow_sm()
                     .flex()
@@ -822,5 +822,345 @@ impl Desktop {
             card = card.child(footer);
         }
         card.into_any_element()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QuestionAnswerValue {
+    Single(String),
+    Multi(Vec<String>),
+    Other(String),
+    MultiWithOther { option_ids: Vec<String>, other_text: String },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuestionOptionItem {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuestionPromptItem {
+    pub id: String,
+    pub multi_select: bool,
+    pub allow_other: bool,
+    pub options: Vec<QuestionOptionItem>,
+}
+
+pub trait QuestionCardHost {
+    fn question_id(&self) -> String;
+    fn questions(&self) -> Vec<QuestionPromptItem>;
+    fn busy(&self) -> bool;
+    fn emit_answer(&mut self, question_id: &str, answers: &std::collections::BTreeMap<String, QuestionAnswerValue>);
+    fn emit_dismiss(&mut self, question_id: &str);
+    fn focus_other_input(&mut self);
+}
+
+#[derive(Default)]
+pub struct DesktopQuestionCardHost {
+    pub id: String,
+    pub items: Vec<QuestionPromptItem>,
+    pub is_busy: bool,
+    pub dismissed: bool,
+    pub other_focused: bool,
+}
+
+impl QuestionCardHost for DesktopQuestionCardHost {
+    fn question_id(&self) -> String { self.id.clone() }
+    fn questions(&self) -> Vec<QuestionPromptItem> { self.items.clone() }
+    fn busy(&self) -> bool { self.is_busy }
+    fn emit_answer(&mut self, _question_id: &str, _answers: &std::collections::BTreeMap<String, QuestionAnswerValue>) {}
+    fn emit_dismiss(&mut self, _question_id: &str) { self.dismissed = true; }
+    fn focus_other_input(&mut self) { self.other_focused = true; }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuestionCardController {
+    pub step: usize,
+    pub minimized: bool,
+    pub pane_mounted: bool,
+    pub pane_animating: bool,
+    pub answers: std::collections::BTreeMap<String, QuestionAnswerValue>,
+    pub other_texts: std::collections::BTreeMap<String, String>,
+    pub highlight: usize,
+    pub suppress_key_scroll_follow: bool,
+}
+
+impl QuestionCardController {
+    pub fn settle_pane(&mut self, open: bool) {
+        self.pane_mounted = open;
+        self.pane_animating = false;
+    }
+
+    pub fn run_pane(&mut self, open: bool) {
+        self.pane_animating = true;
+        self.settle_pane(open);
+    }
+
+    pub fn expand_from_bar(&mut self) {
+        if self.minimized {
+            self.minimized = false;
+            self.pane_mounted = true;
+        }
+    }
+
+    pub fn go_back(&mut self) {
+        if self.step > 0 {
+            self.step -= 1;
+        }
+    }
+
+    pub fn go_next(&mut self, total: usize) {
+        if self.step + 1 < total {
+            self.step += 1;
+        }
+    }
+
+    pub fn is_question_answered(&self, qid: &str) -> bool {
+        match self.answers.get(qid) {
+            None => false,
+            Some(QuestionAnswerValue::Single(_)) => true,
+            Some(QuestionAnswerValue::Multi(ids)) => !ids.is_empty(),
+            Some(QuestionAnswerValue::Other(text)) => !text.trim().is_empty(),
+            Some(QuestionAnswerValue::MultiWithOther { option_ids, other_text }) => {
+                !option_ids.is_empty() || !other_text.trim().is_empty()
+            }
+        }
+    }
+
+    pub fn is_current_answered(&self, host: &dyn QuestionCardHost) -> bool {
+        host.questions()
+            .get(self.step)
+            .is_some_and(|q| self.is_question_answered(&q.id))
+    }
+
+    pub fn is_recommended_option(label: &str) -> bool {
+        let t = label.trim().to_ascii_lowercase();
+        t.ends_with("(recommended)")
+            || t.ends_with("（recommended）")
+            || t.ends_with("(推荐)")
+            || t.ends_with("（推荐）")
+    }
+
+    pub fn seed_recommended_answers(&mut self, host: &dyn QuestionCardHost) {
+        for q in host.questions() {
+            if self.answers.contains_key(&q.id) {
+                continue;
+            }
+            let rec: Vec<String> = q
+                .options
+                .iter()
+                .filter(|o| Self::is_recommended_option(&o.label))
+                .map(|o| o.id.clone())
+                .collect();
+            if rec.is_empty() {
+                continue;
+            }
+            let val = if q.multi_select {
+                QuestionAnswerValue::Multi(rec)
+            } else {
+                QuestionAnswerValue::Single(rec[0].clone())
+            };
+            self.answers.insert(q.id, val);
+        }
+    }
+
+    pub fn pick_single(&mut self, qid: &str, option_id: &str) {
+        if matches!(self.answers.get(qid), Some(QuestionAnswerValue::Single(id)) if id == option_id) {
+            self.answers.remove(qid);
+        } else {
+            self.answers
+                .insert(qid.to_string(), QuestionAnswerValue::Single(option_id.to_string()));
+        }
+    }
+
+    pub fn toggle_multi(&mut self, qid: &str, option_id: &str) {
+        let (mut ids, other_text) = match self.answers.get(qid) {
+            Some(QuestionAnswerValue::Multi(ids)) => (ids.clone(), String::new()),
+            Some(QuestionAnswerValue::MultiWithOther { option_ids, other_text }) => {
+                (option_ids.clone(), other_text.clone())
+            }
+            _ => (Vec::new(), String::new()),
+        };
+        if let Some(pos) = ids.iter().position(|id| id == option_id) {
+            ids.remove(pos);
+        } else {
+            ids.push(option_id.to_string());
+        }
+        let next = if !other_text.is_empty() {
+            QuestionAnswerValue::MultiWithOther { option_ids: ids, other_text }
+        } else {
+            QuestionAnswerValue::Multi(ids)
+        };
+        self.answers.insert(qid.to_string(), next);
+    }
+
+    pub fn pick_other(&mut self, host: &dyn QuestionCardHost, qid: &str) {
+        let Some(q) = host.questions().into_iter().find(|q| q.id == qid) else {
+            return;
+        };
+        let text = self.other_texts.get(qid).cloned().unwrap_or_default();
+        if q.multi_select {
+            let ids = match self.answers.get(qid) {
+                Some(QuestionAnswerValue::Multi(ids)) => ids.clone(),
+                Some(QuestionAnswerValue::MultiWithOther { option_ids, .. }) => option_ids.clone(),
+                _ => Vec::new(),
+            };
+            self.answers.insert(
+                qid.to_string(),
+                QuestionAnswerValue::MultiWithOther { option_ids: ids, other_text: text },
+            );
+        } else {
+            self.answers
+                .insert(qid.to_string(), QuestionAnswerValue::Other(text));
+        }
+    }
+
+    pub fn select_other(&mut self, host: &mut dyn QuestionCardHost, qid: &str) {
+        self.pick_other(host, qid);
+        host.focus_other_input();
+    }
+
+    pub fn is_selected(&self, qid: &str, option_id: &str) -> bool {
+        match self.answers.get(qid) {
+            Some(QuestionAnswerValue::Single(id)) => id == option_id,
+            Some(QuestionAnswerValue::Multi(ids)) => ids.iter().any(|id| id == option_id),
+            Some(QuestionAnswerValue::MultiWithOther { option_ids, .. }) => {
+                option_ids.iter().any(|id| id == option_id)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn is_other_selected(&self, qid: &str) -> bool {
+        matches!(
+            self.answers.get(qid),
+            Some(QuestionAnswerValue::Other(_) | QuestionAnswerValue::MultiWithOther { .. })
+        )
+    }
+
+    pub fn can_submit(&self, host: &dyn QuestionCardHost) -> bool {
+        host.questions()
+            .iter()
+            .all(|q| self.is_question_answered(&q.id))
+    }
+
+    pub fn submit(&self, host: &mut dyn QuestionCardHost) {
+        if host.busy() || !self.can_submit(host) {
+            return;
+        }
+        let qid = host.question_id();
+        host.emit_answer(&qid, &self.answers);
+    }
+
+    pub fn dismiss(&self, host: &mut dyn QuestionCardHost) {
+        if host.busy() {
+            return;
+        }
+        let qid = host.question_id();
+        host.emit_dismiss(&qid);
+    }
+
+    pub fn scroll_into_scrollport(scroll_top: f64, client_height: f64, el_top: f64, el_height: f64) -> f64 {
+        let bottom = el_top + el_height;
+        if el_height >= client_height || el_top < scroll_top {
+            el_top
+        } else if bottom > scroll_top + client_height {
+            bottom - client_height
+        } else {
+            scroll_top
+        }
+    }
+
+    pub fn scroll_key_row_into_view(&self) -> usize {
+        self.highlight
+    }
+
+    pub fn handle_keydown(
+        &mut self,
+        host: &mut dyn QuestionCardHost,
+        key: &str,
+        in_field: bool,
+        in_card: bool,
+        has_modifier: bool,
+    ) -> bool {
+        if has_modifier || host.busy() {
+            return false;
+        }
+        let questions = host.questions();
+        let total = questions.len();
+        if key == "Enter" {
+            if self.minimized || (in_field && !in_card) {
+                return false;
+            }
+            if self.step + 1 < total && self.is_current_answered(host) {
+                self.go_next(total);
+            } else if self.can_submit(host) {
+                self.submit(host);
+            }
+            return true;
+        }
+        if key == "Escape" {
+            if in_field && !in_card {
+                return false;
+            }
+            self.dismiss(host);
+            return true;
+        }
+        if in_field || self.minimized {
+            return false;
+        }
+        let Some(q) = questions.get(self.step) else {
+            return false;
+        };
+        let count = q.options.len() + usize::from(q.allow_other);
+        if key == "ArrowDown" || key == "ArrowUp" {
+            if count == 0 {
+                return false;
+            }
+            let next = if key == "ArrowDown" {
+                (self.highlight + 1).min(count - 1)
+            } else {
+                self.highlight.saturating_sub(1)
+            };
+            self.highlight = next;
+            if let Some(opt) = q.options.get(next) {
+                if !q.multi_select {
+                    self.pick_single(&q.id, &opt.id);
+                }
+            } else if q.allow_other && !q.multi_select {
+                self.pick_other(host, &q.id);
+            }
+            return true;
+        }
+        if key == " " && q.multi_select {
+            if let Some(opt) = q.options.get(self.highlight) {
+                self.toggle_multi(&q.id, &opt.id);
+            } else if q.allow_other {
+                self.pick_other(host, &q.id);
+            }
+            return true;
+        }
+        if key.len() == 1 {
+            if let Ok(num) = key.parse::<usize>() {
+                if (1..=9).contains(&num) {
+                    let idx = num - 1;
+                    if let Some(opt) = q.options.get(idx) {
+                        self.highlight = idx;
+                        if q.multi_select {
+                            self.toggle_multi(&q.id, &opt.id);
+                        } else {
+                            self.pick_single(&q.id, &opt.id);
+                        }
+                        return true;
+                    } else if q.allow_other && idx == q.options.len() {
+                        self.highlight = idx;
+                        self.select_other(host, &q.id);
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 }

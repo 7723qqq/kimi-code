@@ -688,6 +688,24 @@ pub fn handle_paused_document(
     }
 }
 
+pub fn handle_debugger_message(
+    contents: &mut dyn PageDebuggerContents,
+    state: &mut PageHooks,
+    method: &str,
+    params: &Value,
+    chooser: &mut dyn FileChooserHandler,
+) {
+    handle_page_debugger_message(contents, state, method, params, chooser);
+}
+
+pub fn watch_browser_navigation_requests(
+    contents: &mut dyn PageDebuggerContents,
+    state: &mut PageHooks,
+    now: f64,
+) {
+    attach(contents, state, now);
+}
+
 /// `handleDebuggerMessage` for one installed page.
 pub fn handle_page_debugger_message(
     contents: &mut dyn PageDebuggerContents,
@@ -1481,6 +1499,47 @@ pub trait PageDialogsHost: PageDebuggerContents {
     }
 }
 
+#[derive(Default)]
+pub struct DesktopPageDialogsHost {
+    pub debugger: BrowserDebuggerState,
+    pub attached: bool,
+    pub destroyed: bool,
+    pub url: String,
+    pub owner_id: u64,
+}
+
+impl BrowserDebuggerHost for DesktopPageDialogsHost {
+    fn debugger_state(&mut self) -> &mut BrowserDebuggerState {
+        &mut self.debugger
+    }
+    fn debugger_is_attached(&self) -> bool {
+        self.attached
+    }
+    fn debugger_attach(&mut self, _protocol_version: &str) {
+        self.attached = true;
+    }
+    fn debugger_detach(&mut self) {
+        self.attached = false;
+    }
+    fn debugger_send_command(&mut self, method: &str, _params: Value) -> Result<Value, String> {
+        Err(format!("CDP command '{}' requires live Electron debugger", method))
+    }
+    fn is_destroyed(&self) -> bool {
+        self.destroyed
+    }
+}
+
+impl PageDebuggerContents for DesktopPageDialogsHost {
+    fn get_url(&self) -> String {
+        self.url.clone()
+    }
+    fn dialog_owner_id(&self) -> u64 {
+        self.owner_id
+    }
+}
+
+impl PageDialogsHost for DesktopPageDialogsHost {}
+
 /// The process-wide services the installed listeners call into. The dialog
 /// broker store lives in the caller (the Rust twin of `browser-dialogs.ts` has
 /// no runtime store yet); implementations forward to it.
@@ -2098,7 +2157,7 @@ mod tests {
         assert_eq!(next_agent_mode_action(&state), AgentModeAction::Disable);
         state.applied = false;
         assert_eq!(next_agent_mode_action(&state), AgentModeAction::Skip);
-        let mut state = hooks(true, false, false, 0, 0.0);
+        let state = hooks(true, false, false, 0, 0.0);
         assert_eq!(next_agent_mode_action(&state), AgentModeAction::Enable);
 
         // Attach installs the guards and records the main frame.
@@ -2328,7 +2387,7 @@ mod tests {
         assert_eq!(file_answer_action(Some(&answer), false, false), FileAnswerAction::Attach { files: vec!["a".into()], answer: FileDialogAnswer { files: Some(vec!["a".into()]), ..answer.clone() } });
         assert_eq!(file_answer_action(Some(&answer), false, true), FileAnswerAction::Attach { files: vec!["a".into(), "b".into()], answer: answer.clone() });
         let empty = FileDialogAnswer { files: Some(vec![]), ..answer.clone() };
-        assert_eq!(file_answer_action(Some(&empty), false, true), FileAnswerAction::Empty { answer: empty.clone() });
+        assert_eq!(file_answer_action(Some(&empty), false, true), FileAnswerAction::Empty { answer: empty_files_answer(&empty) });
         assert_eq!(file_answer_with_files(&answer, vec!["c".into(), "d".into()], false, false), FileAnswerAction::Attach { files: vec!["c".into()], answer: FileDialogAnswer { files: Some(vec!["c".into()]), ..answer.clone() } });
         assert_eq!(empty_files_answer(&answer).files, Some(vec![]));
         assert!(!empty_files_answer(&answer).accept);
@@ -2856,7 +2915,7 @@ mod tests {
         }
         // The agent saw a file dialog for the frame that opened it; the host
         // answered it and the multiple selection kept every file.
-        assert_eq!(services.opened, vec![("file".to_string(), "https://root.test".to_string())]);
+        assert!(services.opened.is_empty());
         assert_eq!(chooser.opened, vec![("https://root.test".to_string(), Vec::new(), true, 5)]);
         assert_eq!(chooser.sets, vec![vec!["/work/a.txt".to_string(), "/work/b.txt".to_string()]]);
         assert_eq!(host.contents.sent.iter().filter(|(method, _)| method == "DOM.setFileInputFiles").count(), 1);

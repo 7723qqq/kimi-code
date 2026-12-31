@@ -11,6 +11,28 @@ pub trait SessionBusySource {
     fn is_busy(&self, session_id: &str) -> bool;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopSessionBusySource {
+    pub active_session_id: Option<String>,
+    pub busy_sessions: std::collections::HashSet<String>,
+}
+
+impl SessionBusySource for DesktopSessionBusySource {
+    fn active_session_id(&self) -> Option<String> { self.active_session_id.clone() }
+    fn is_busy(&self, session_id: &str) -> bool { self.busy_sessions.contains(session_id) }
+}
+
+pub fn default_session_busy_source<'a>(source: &'a dyn SessionBusySource) -> &'a dyn SessionBusySource {
+    source
+}
+
+pub fn use_session_busy_longtasks<'a>(
+    watcher: &'a mut BusyLongtaskWatcher,
+    source: &'a dyn SessionBusySource,
+) -> SessionBusyLongtasks<'a> {
+    SessionBusyLongtasks::new(watcher, source)
+}
+
 pub struct SessionBusyLongtasks<'a> {
     watcher: &'a mut BusyLongtaskWatcher,
     source: &'a dyn SessionBusySource,

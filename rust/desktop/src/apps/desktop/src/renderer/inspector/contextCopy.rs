@@ -20,7 +20,7 @@ pub fn context_part_text(part: &Value) -> String {
     };
     let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("");
     let name = obj.get("name").and_then(Value::as_str).unwrap_or("");
-    if (kind == "text" || kind == "think") {
+    if kind == "text" || kind == "think" {
         if let Some(text) = obj.get("text").and_then(Value::as_str) {
             return if name.is_empty() { text.to_string() } else { format!("# {name}\n\n{text}") };
         }

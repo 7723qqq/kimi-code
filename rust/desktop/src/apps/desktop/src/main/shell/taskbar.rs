@@ -37,7 +37,7 @@ fn rounded_rect_coverage(pixel_x: f64, pixel_y: f64, rect: BoxRect, scale: f64) 
     let center_x = pixel_x.clamp(rect.x + rect.radius, rect.x + rect.width - rect.radius);
     let center_y = pixel_y.clamp(rect.y + rect.radius, rect.y + rect.height - rect.radius);
     let distance = ((pixel_x - center_x).powi(2) + (pixel_y - center_y).powi(2)).sqrt();
-    (0.0_f64.max(1.0_f64.min((rect.radius - distance) * scale + 0.5)))
+    0.0_f64.max(1.0_f64.min((rect.radius - distance) * scale + 0.5))
 }
 
 pub fn badge_pixels(size: usize, total: f64) -> Vec<u8> {
@@ -101,6 +101,28 @@ pub trait TaskbarWindowLike {
 pub struct TaskbarAttentionController {
     last_total: Option<f64>,
     on_focus: Box<dyn FnMut()>,
+}
+
+pub fn badge_for_total(total: f64) -> Option<BadgeImage> {
+    if total > 0.0 && total <= 99.0 {
+        create_badge_image(total)
+    } else {
+        None
+    }
+}
+
+pub fn create_taskbar_attention(win: &mut dyn TaskbarWindowLike) -> TaskbarAttentionController {
+    TaskbarAttentionController::create(win)
+}
+
+pub fn set_taskbar_attention(
+    controller: &mut TaskbarAttentionController,
+    win: &mut dyn TaskbarWindowLike,
+    total: f64,
+    description: &str,
+) {
+    let mut badge_fn = badge_for_total;
+    controller.update(win, total, description, &mut badge_fn);
 }
 
 impl TaskbarAttentionController {

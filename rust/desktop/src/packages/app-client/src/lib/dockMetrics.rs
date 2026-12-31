@@ -12,6 +12,10 @@ where
     }
 }
 
+pub fn publish_dock_height_px(px: f64) -> f64 {
+    px
+}
+
 #[cfg(test)]
 mod tests {
     use super::create_dock_metrics_publisher;

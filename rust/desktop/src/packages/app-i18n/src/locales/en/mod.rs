@@ -46,3 +46,4 @@ pub mod worktree;
 pub mod worktreeCreate;
 pub mod worktreeManage;
 pub mod worktreeSession;
+pub mod screenshot;

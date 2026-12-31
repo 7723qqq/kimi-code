@@ -99,6 +99,51 @@ pub trait AppEntryHost {
     fn run_lifecycle_main(&mut self);
 }
 
+#[derive(Default)]
+pub struct DesktopAppEntryHost {
+    pub app_name: Option<String>,
+    pub activation_policy: Option<String>,
+    pub exit_code: Option<i32>,
+    pub switches: Vec<(String, String)>,
+}
+
+impl AppEntryHost for DesktopAppEntryHost {
+    fn get_version(&self) -> String { crate::release::pr_preview_launcher::host_identity().0 }
+    fn is_packaged(&self) -> bool { crate::release::pr_preview_launcher::host_identity().1 }
+    fn platform(&self) -> String { crate::release::pr_preview_runtime::native_preview_platform().to_string() }
+    fn get_env(&self, key: &str) -> Option<String> { std::env::var(key).ok() }
+    fn get_argv(&self) -> Vec<String> { std::env::args().collect() }
+    fn e2e_env(&self) -> Option<String> { std::env::var("KIMI_DESKTOP_E2E").ok() }
+    fn set_app_name(&mut self, name: &str) { self.app_name = Some(name.to_string()); }
+    fn set_activation_policy(&mut self, policy: &str) { self.activation_policy = Some(policy.to_string()); }
+    fn exit(&mut self, exit_code: Option<i32>) { self.exit_code = exit_code; }
+    fn install_dev_relaunch_shim(&mut self) {}
+    fn restore_power_settings_for_uninstall(&mut self) -> Result<i32, String> { Ok(crate::system::uninstall_power_settings::restore_power_settings_for_uninstall()) }
+    fn boot_active_pr_preview(&mut self) -> Result<bool, String> { Ok(false) }
+    fn apply_runtime_environment_overrides(&mut self) { super::runtime_environment::apply_runtime_environment_overrides(); }
+    fn init_main_logging(&mut self) { crate::diagnostics::log::init_main_logging(&crate::diagnostics::log::default_main_log_path()); }
+    fn log_runtime_environment_boot_issue(&mut self) { super::runtime_environment::log_runtime_environment_boot_issue(crate::diagnostics::log::warn); }
+    fn log_launch_banner(&mut self) { crate::diagnostics::log::log_launch_banner(); }
+    fn start_crash_reporter(&mut self) { crate::diagnostics::crash_reporter::start_crash_reporter(&crate::diagnostics::crash_reporter::DesktopCrashReporterHost::default()); }
+    fn user_data_dir(&self) -> String {
+        crate::apps::desktop::src::main::app::ui_state::default_ui_state_file()
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default()
+    }
+    fn log_warn(&mut self, message: &str) {
+        crate::apps::desktop::src::main::diagnostics::log::warn(message);
+    }
+    fn consume_pending_stable_import(&mut self, _user_data_dir: &str) -> Result<(), String> { Ok(()) }
+    fn register_app_schemes(&mut self) { if let Err(error) = super::native_protocol::register() { crate::diagnostics::log::warn(&error); } }
+    fn start_shell_env_probe(&mut self) { if let Err(error) = crate::system::shell_env::resolve_shell_env() { crate::diagnostics::log::warn(&error); } }
+    fn append_command_line_switch(&mut self, name: &str, value: &str) {
+        self.switches.push((name.to_string(), value.to_string()));
+    }
+    fn run_screenshot_diagnostics(&mut self) {}
+    fn run_lifecycle_main(&mut self) {}
+}
+
 /// `!app.isPackaged && process.env['KIMI_DESKTOP_DEV_SUPERVISOR'] === '1'`:
 /// whether the dev-supervisor relaunch shim is installed.
 pub fn installs_dev_relaunch_shim(is_packaged: bool, dev_supervisor_env: Option<&str>) -> bool {

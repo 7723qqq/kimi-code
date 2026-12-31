@@ -9,6 +9,18 @@ pub const KEY_EXTERNAL_SESSION_SYNC: &str = "kimi-web.external-session-sync";
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
+fn storage_get<F: Fn(&str) -> Option<String>>(read: F, key: &str) -> Option<String> {
+    read(key)
+}
+
+fn storage_set<F: FnMut(&str, &str)>(mut write: F, key: &str, value: &str) {
+    write(key, value);
+}
+
+pub fn use_external_session_sync() -> bool {
+    external_session_sync_enabled()
+}
+
 pub fn load_external_session_sync(stored: Option<&str>) -> bool {
     stored != Some("0")
 }

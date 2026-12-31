@@ -129,91 +129,12 @@ struct StoredAttachmentAsset {
 
 pub type AttachmentStoreListener = Rc<dyn Fn(&[AttachmentEntry])>;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Patch<T> {
-    Keep,
-    Set(T),
-}
-
-impl<T> Default for Patch<T> {
-    fn default() -> Self {
-        Self::Keep
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct AttachmentPatch {
-    pub kind: Patch<AttachmentKind>,
-    pub name: Patch<String>,
-    pub media_ordinal: Patch<Option<i64>>,
-    pub size: Patch<Option<f64>>,
-    pub media_type: Patch<Option<String>>,
-    pub last_modified: Patch<Option<f64>>,
-    pub path: Patch<Option<String>>,
-    pub uploading: Patch<bool>,
-    pub upload_progress: Patch<Option<f64>>,
-    pub file_id: Patch<Option<String>>,
-    pub session_id: Patch<Option<String>>,
-    pub error: Patch<Option<String>>,
-    pub preview_url: Patch<Option<String>>,
-    pub thumbnail_url: Patch<Option<String>>,
-    pub purpose: Patch<Option<String>>,
-    pub browser_asset_id: Patch<Option<String>>,
-    pub remote_source: Patch<Option<AttachmentRemoteSource>>,
-}
+pub use crate::packages::app_composer::src::features::attachment::entry::{
+    AttachmentEntryPatch as AttachmentPatch, AttachmentPatchField as Patch,
+};
 
 fn apply_patch(entry: &mut AttachmentEntry, patch: &AttachmentPatch) {
-    if let Patch::Set(value) = &patch.kind {
-        entry.kind = value.clone();
-    }
-    if let Patch::Set(value) = &patch.name {
-        entry.name = value.clone();
-    }
-    if let Patch::Set(value) = &patch.media_ordinal {
-        entry.media_ordinal = value.clone();
-    }
-    if let Patch::Set(value) = &patch.size {
-        entry.size = value.clone();
-    }
-    if let Patch::Set(value) = &patch.media_type {
-        entry.media_type = value.clone();
-    }
-    if let Patch::Set(value) = &patch.last_modified {
-        entry.last_modified = value.clone();
-    }
-    if let Patch::Set(value) = &patch.path {
-        entry.path = value.clone();
-    }
-    if let Patch::Set(value) = &patch.uploading {
-        entry.uploading = value.clone();
-    }
-    if let Patch::Set(value) = &patch.upload_progress {
-        entry.upload_progress = value.clone();
-    }
-    if let Patch::Set(value) = &patch.file_id {
-        entry.file_id = value.clone();
-    }
-    if let Patch::Set(value) = &patch.session_id {
-        entry.session_id = value.clone();
-    }
-    if let Patch::Set(value) = &patch.error {
-        entry.error = value.clone();
-    }
-    if let Patch::Set(value) = &patch.preview_url {
-        entry.preview_url = value.clone();
-    }
-    if let Patch::Set(value) = &patch.thumbnail_url {
-        entry.thumbnail_url = value.clone();
-    }
-    if let Patch::Set(value) = &patch.purpose {
-        entry.purpose = value.clone();
-    }
-    if let Patch::Set(value) = &patch.browser_asset_id {
-        entry.browser_asset_id = value.clone();
-    }
-    if let Patch::Set(value) = &patch.remote_source {
-        entry.remote_source = value.clone();
-    }
+    patch.apply_to(entry);
 }
 
 fn dispose_asset(asset: &StoredAttachmentAsset) {
@@ -718,7 +639,7 @@ thread_local! {
     static GLOBAL_COMPOSER_ATTACHMENT_STORE: ComposerAttachmentStore = {
         let store = ComposerAttachmentStore::new();
         let store_for_listener = store.clone();
-        let _unsubscribe = on_stashed_state_dropped(Rc::new(move |session_id| {
+        let _unsubscribe = on_stashed_state_dropped(Rc::new(move |session_id, _state| {
             store_for_listener.clear(session_id);
         }));
         store

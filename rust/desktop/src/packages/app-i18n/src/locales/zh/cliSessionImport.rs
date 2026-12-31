@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/cliSessionImport.t
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "noticeTitle": "Kimi Code CLI 新建的会话默认不在桌面端显示",
   "noticeMessage": "升级后在 Kimi Code CLI（含 VS Code / ACP）中新建的会话不会自动出现在桌面端，已有会话保持显示。\n如需在桌面端使用 Kimi Code CLI 中的会话，可从左侧栏「项目-列表管理-导入会话」进行导入。",
   "noticeConfirm": "我知道了",
@@ -25,7 +25,7 @@ pub fn locale_tree() -> Value {
   "importPartialFailed": "已导入 {succeeded} 个会话，{failed} 个失败",
   "importFailedToast": "导入失败，请稍后重试",
   "loadFailed": "加载会话失败，请稍后重试"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

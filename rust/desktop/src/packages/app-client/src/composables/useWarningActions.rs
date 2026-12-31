@@ -21,6 +21,52 @@ pub trait WarningStore {
     fn push_operation_failure(&mut self, operation: &str, err: &str, opts: Option<&Value>);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopWarningStore {
+    pub shown: std::collections::BTreeSet<(String, String)>,
+    pub warnings: Vec<(String, String)>,
+    pub failures: Vec<(String, String)>,
+    pub active_session_id: Option<String>,
+    pub connection: Value,
+}
+
+impl WarningStore for DesktopWarningStore {
+    fn has_session_warning_shown(&self, session_id: &str, key: &str) -> bool {
+        self.shown.contains(&(session_id.to_string(), key.to_string()))
+            || crate::packages::app_client::src::stores::warnings::warnings_store().lock().unwrap_or_else(|error| error.into_inner()).has_session_warning_shown(session_id, key)
+    }
+    fn mark_session_warning_shown(&mut self, session_id: &str, key: &str) {
+        self.shown.insert((session_id.to_string(), key.to_string()));
+        crate::packages::app_client::src::stores::warnings::warnings_store().lock().unwrap_or_else(|error| error.into_inner()).mark_session_warning_shown(session_id, key);
+    }
+    fn push_warning(&mut self, severity: &str, title: &str) {
+        use crate::packages::app_client::src::stores::warnings::{WarningNotice, warning_key_for, warnings_store};
+        let key = warning_key_for(severity, title, "", &[], &None);
+        warnings_store().lock().unwrap_or_else(|error| error.into_inner()).push_warning(WarningNotice {
+            severity: severity.into(), title: title.into(), message: String::new(), details: Vec::new(), copy_link: None,
+            position: "bottom-right".into(), persistent: false, key,
+        });
+        self.warnings.push((severity.to_string(), title.to_string()));
+    }
+    fn push_operation_failure_context(&mut self, active_session_id: Option<&str>, connection: &Value) {
+        self.active_session_id = active_session_id.map(str::to_string);
+        self.connection = connection.clone();
+    }
+    fn push_operation_failure(&mut self, operation: &str, err: &str, opts: Option<&Value>) {
+        use crate::packages::app_client::src::stores::warnings::{operation_failure_notice, warnings_store};
+        let session = opts.and_then(|opts| opts.get("sessionId")).and_then(Value::as_str).or(self.active_session_id.as_deref());
+        let locale = crate::i18n::Locale::parse(&crate::packages::app_client::src::client::deps::client_locale());
+        let mut notice = operation_failure_notice(operation, err,
+            opts.and_then(|opts| opts.get("title")).and_then(Value::as_str), opts.and_then(|opts| opts.get("message")).and_then(Value::as_str),
+            session, "bottom-right", locale);
+        if !self.connection.is_null() {
+            notice.details.push((crate::packages::app_client::src::client::deps::t("warnings.details.connection", None), self.connection.to_string()));
+        }
+        warnings_store().lock().unwrap_or_else(|error| error.into_inner()).push_warning(notice);
+        self.failures.push((operation.to_string(), err.to_string()));
+    }
+}
+
 pub trait SessionLookup {
     fn active_session_id(&self) -> Option<String>;
     fn connection(&self) -> Value;
@@ -29,6 +75,21 @@ pub trait SessionLookup {
 
 pub trait WarningApi {
     fn get_session_warnings(&mut self, session_id: &str, aborted: bool) -> Result<Vec<SessionWarning>, ()>;
+}
+
+#[derive(Default)]
+pub struct DesktopWarningApi;
+
+impl WarningApi for DesktopWarningApi {
+    fn get_session_warnings(&mut self, session_id: &str, aborted: bool) -> Result<Vec<SessionWarning>, ()> {
+        if aborted { return Err(()); }
+        let data = crate::packages::app_client::src::client::deps::get_kimi_web_api().and_then(|api| api.call("getSessionWarnings", &serde_json::json!([session_id]))).map_err(|_| ())?;
+        data.as_array().ok_or(())?.iter().map(|warning| Ok(SessionWarning {
+            code: warning.get("code").and_then(Value::as_str).ok_or(())?.to_string(),
+            message: warning.get("message").and_then(Value::as_str).ok_or(())?.to_string(),
+            severity: warning.get("severity").and_then(Value::as_str).ok_or(())?.to_string(),
+        })).collect()
+    }
 }
 
 pub fn push_operation_failure(

@@ -1,9 +1,4 @@
-//! Port of `packages/transcript/src/projector/wireProjector.ts` (399 lines).
-//!
-//! The TS module imports the history message projector and the wire record facts
-//! projector directly. Their Rust twins are still skeletons, so both arrive
-//! through the injectable `WireMessageProjector` / `WireFactsProjector` traits;
-//! the context reducer and the prompt facts fold are already injectable/concrete.
+//! Port of `packages/transcript/src/projector/wireProjector.ts`.
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use std::collections::{HashMap, HashSet};
@@ -60,16 +55,37 @@ pub trait WireFactsProjector {
     fn result(&self, base: &AgentTranscriptSnapshot) -> AgentTranscriptSnapshot;
 }
 
-/// Seam for the history message projector and the wire record facts projector.
-/// The TS module imports both directly; their Rust twins are still skeletons, so
-/// a host supplies the real implementations.
 pub trait WireTranscriptHost {
     fn create_message_projector(&self) -> Box<dyn WireMessageProjector>;
     fn create_facts_projector(
         &self,
         agent_id: &str,
-        resolve_plan_revision_key: Option<&ResolvePlanRevisionKey>,
+        resolve_plan_revision_key: Option<Arc<ResolvePlanRevisionKey>>,
     ) -> Box<dyn WireFactsProjector>;
+}
+
+#[derive(Default)]
+pub struct DefaultWireTranscriptHost;
+
+impl WireTranscriptHost for DefaultWireTranscriptHost {
+    fn create_message_projector(&self) -> Box<dyn WireMessageProjector> {
+        Box::new(crate::packages::transcript::src::history::groupTurns::create_history_message_projector())
+    }
+
+    fn create_facts_projector(
+        &self,
+        agent_id: &str,
+        resolve_plan_revision_key: Option<Arc<ResolvePlanRevisionKey>>,
+    ) -> Box<dyn WireFactsProjector> {
+        use crate::packages::transcript::src::history::foldFacts::{
+            create_wire_record_facts_projector, WireRecordFactsProjectionOptions,
+        };
+        Box::new(create_wire_record_facts_projector(WireRecordFactsProjectionOptions {
+            agentId: Some(agent_id.to_string()),
+            resolvePlanRevisionKey: resolve_plan_revision_key,
+            activeWireTurnId: None,
+        }))
+    }
 }
 
 pub struct WireTranscriptProjectorOptions {
@@ -84,7 +100,7 @@ pub struct WireTranscriptProjector {
     create_context_reducer: Box<dyn Fn() -> Box<dyn WireTranscriptContextReducer>>,
     host: Box<dyn WireTranscriptHost>,
     map_fact_record: Option<Box<dyn Fn(&WireRecord) -> WireRecord>>,
-    resolve_plan_revision_key: Option<Box<ResolvePlanRevisionKey>>,
+    resolve_plan_revision_key: Option<Arc<ResolvePlanRevisionKey>>,
     processed_records: usize,
     reducer: Box<dyn WireTranscriptContextReducer>,
     group: Box<dyn WireMessageProjector>,
@@ -107,9 +123,10 @@ pub fn create_wire_transcript_projector(
         map_fact_record,
         resolve_plan_revision_key,
     } = options;
+    let resolve_plan_revision_key: Option<Arc<ResolvePlanRevisionKey>> = resolve_plan_revision_key.map(Arc::from);
     let reducer = (create_context_reducer)();
     let group = host.create_message_projector();
-    let facts = host.create_facts_projector(&agentId, resolve_plan_revision_key.as_deref());
+    let facts = host.create_facts_projector(&agentId, resolve_plan_revision_key.clone());
     WireTranscriptProjector {
         agent_id: agentId,
         create_context_reducer,
@@ -130,12 +147,16 @@ pub fn create_wire_transcript_projector(
 }
 
 impl WireTranscriptProjector {
+    pub fn new(options: WireTranscriptProjectorOptions) -> Self {
+        create_wire_transcript_projector(options, Box::new(DefaultWireTranscriptHost))
+    }
+
     fn reset(&mut self) {
         self.reducer = (self.create_context_reducer)();
         self.group = self.host.create_message_projector();
         self.facts = self
             .host
-            .create_facts_projector(&self.agent_id, self.resolve_plan_revision_key.as_deref());
+            .create_facts_projector(&self.agent_id, self.resolve_plan_revision_key.clone());
         self.prompts = create_prompt_facts_projector();
         self.scan = wire_empty_scan_state();
         self.signatures = Vec::new();
@@ -824,6 +845,33 @@ mod tests {
         }
     }
 
+    #[core::prelude::v1::test]
+    fn default_host_projects_message_frames_and_wire_facts() {
+        use crate::packages::transcript::src::model::frame::{TextFrameRole, TranscriptFrame};
+        let mut projector = WireTranscriptProjector::new(WireTranscriptProjectorOptions {
+            agentId: "main".into(),
+            create_context_reducer: Box::new(|| Box::new(FakeReducer::default())),
+            map_fact_record: None,
+            resolve_plan_revision_key: None,
+        });
+        let records = vec![
+            json!({ "type": "context.append_message", "message": { "id": "u1", "role": "user", "content": [{ "type": "text", "text": "hello" }] } }),
+            json!({ "type": "context.append_message", "message": { "id": "a1", "role": "assistant", "content": [{ "type": "text", "text": "world" }] } }),
+            json!({ "type": "plan_mode.enter", "time": 1000 }),
+            json!({ "type": "task.started", "info": { "taskId": "job1", "kind": "process", "status": "running", "description": "compile" } }),
+        ];
+        projector.sync(&records);
+        let snapshot = projector.snapshot();
+        let turns: Vec<_> = snapshot.items.iter().filter_map(|item| match item { TranscriptItem::Turn(turn) => Some(turn), _ => None }).collect();
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].prompt.as_deref(), Some("hello"));
+        assert!(turns[0].steps.iter().flat_map(|step| &step.frames).any(|frame| matches!(frame,
+            TranscriptFrame::Text(text) if text.role == TextFrameRole::Assistant && text.text == "world")));
+        assert!(snapshot.items.iter().any(|item| matches!(item, TranscriptItem::Marker(marker) if marker.marker == "plan.enter")));
+        assert!(snapshot.tasks.iter().any(|task| task.task_id == "job1"));
+        assert_eq!(projector.snapshot(), snapshot);
+    }
+
     #[derive(Clone, Default)]
     struct GroupState {
         options: Rc<RefCell<Option<HistoryScanOptions>>>,
@@ -956,7 +1004,7 @@ mod tests {
         fn create_facts_projector(
             &self,
             _agent_id: &str,
-            resolve_plan_revision_key: Option<&ResolvePlanRevisionKey>,
+            resolve_plan_revision_key: Option<Arc<ResolvePlanRevisionKey>>,
         ) -> Box<dyn WireFactsProjector> {
             self.facts_creations.set(self.facts_creations.get() + 1);
             if resolve_plan_revision_key.is_some() {
@@ -1361,4 +1409,35 @@ mod tests {
         assert_eq!(wire_js_number_to_string(f64::NAN), "null");
         assert_eq!(wire_js_number_to_string(f64::INFINITY), "null");
     }
+}
+
+pub fn empty_scan_state() -> ColdScanState {
+    wire_empty_scan_state()
+}
+
+pub fn signature_list(
+    messages: &[Rc<HistoryMessage>],
+    times: &[Option<f64>],
+) -> Vec<MessageSignature> {
+    wire_signature_list(messages, times)
+}
+
+pub fn signature_of(message: &Rc<HistoryMessage>, time: Option<f64>) -> MessageSignature {
+    wire_signature_of(message, time)
+}
+
+pub fn same_prefix(
+    signatures: &[MessageSignature],
+    messages: &[Rc<HistoryMessage>],
+    times: &[Option<f64>],
+) -> bool {
+    wire_same_prefix(signatures, messages, times)
+}
+
+pub fn scan_record(scan: &mut ColdScanState, record: &WireRecord) {
+    wire_scan_record(scan, record);
+}
+
+pub fn scan_options(scan: &ColdScanState) -> Option<HistoryScanOptions> {
+    wire_scan_options(scan)
 }

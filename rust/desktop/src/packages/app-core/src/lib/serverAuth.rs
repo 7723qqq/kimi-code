@@ -102,6 +102,14 @@ fn decode_stored_credential(raw: &str) -> Option<StoredCredential> {
     })
 }
 
+pub fn read_fragment_token(hash: &str) -> Option<String> {
+    find_fragment_token(hash)
+}
+
+pub fn init_server_auth(storage: Box<dyn AuthStorage>) -> ServerAuth {
+    ServerAuth::new(storage)
+}
+
 pub fn find_fragment_token(hash: &str) -> Option<String> {
     let rest = hash.strip_prefix('#')?;
     for pair in rest.split('&') {

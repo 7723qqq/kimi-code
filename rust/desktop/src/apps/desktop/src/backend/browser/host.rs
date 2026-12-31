@@ -4,7 +4,7 @@
 use serde_json::Value;
 use std::fmt;
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/host.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/host.ts";
 pub const TS_LINES: usize = 48;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +43,15 @@ pub trait DesktopBrowserHost {
     ) -> Result<Value, BrowserControlError>;
     fn collect_dialogs(&mut self, session_id: &str) -> Option<BrowserDialogReminder>;
     fn forget_session(&mut self, session_id: &str);
+    fn observe_main_turn(&mut self, _session_id: &str, _turn_id: u64) {}
+    fn takeover_refusal(
+        &mut self,
+        _input: &Value,
+        _session_id: &str,
+        _run: Option<&Value>,
+    ) -> Result<Option<Value>, BrowserControlError> {
+        Ok(None)
+    }
     fn restore_subagent_runs(&mut self);
     fn revoke_subagent_run(&mut self, session_id: &str, run: &Value);
     fn track(&mut self, event: &str, properties: Option<&Value>);
@@ -86,6 +95,63 @@ impl fmt::Display for BrowserControlError {
 }
 
 impl std::error::Error for BrowserControlError {}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserHostAdapter {
+    pub url: String,
+    pub token: String,
+    pub state: DesktopBrowserHostState,
+    pub tracked: Vec<(String, Option<Value>)>,
+    pub forgotten_sessions: Vec<String>,
+    pub observed_turns: Vec<(String, u64)>,
+    pub restored_runs: usize,
+    pub revoked_runs: Vec<(String, Value)>,
+}
+
+impl DesktopBrowserHost for DesktopBrowserHostAdapter {
+    fn url(&self) -> &str {
+        &self.url
+    }
+    fn token(&self) -> &str {
+        &self.token
+    }
+    fn state(&self) -> DesktopBrowserHostState {
+        self.state.clone()
+    }
+    fn local_files_enabled(&self) -> bool {
+        self.state.local_files
+    }
+    fn run(
+        &mut self,
+        _input: &Value,
+        _session_id: Option<&str>,
+        _run: Option<&Value>,
+        _image_max_edge_px: Option<u32>,
+    ) -> Result<Value, BrowserControlError> {
+        Err(BrowserControlError::new(
+            BrowserControlErrorCode::PageNotReady,
+            "Native browser host is not attached",
+        ))
+    }
+    fn collect_dialogs(&mut self, _session_id: &str) -> Option<BrowserDialogReminder> {
+        None
+    }
+    fn forget_session(&mut self, session_id: &str) {
+        self.forgotten_sessions.push(session_id.to_string());
+    }
+    fn observe_main_turn(&mut self, session_id: &str, turn_id: u64) {
+        self.observed_turns.push((session_id.to_string(), turn_id));
+    }
+    fn restore_subagent_runs(&mut self) {
+        self.restored_runs += 1;
+    }
+    fn revoke_subagent_run(&mut self, session_id: &str, run: &Value) {
+        self.revoked_runs.push((session_id.to_string(), run.clone()));
+    }
+    fn track(&mut self, event: &str, properties: Option<&Value>) {
+        self.tracked.push((event.to_string(), properties.cloned()));
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -45,6 +45,23 @@ pub trait DraftRestoreDeps {
     fn has_persisted_draft(&self, sid: Option<&str>) -> bool;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopDraftRestoreDeps {
+    pub active_session: Option<String>,
+    pub drafts: std::collections::BTreeMap<Option<String>, String>,
+}
+
+impl DraftRestoreDeps for DesktopDraftRestoreDeps {
+    fn active_session_id(&self) -> Option<&str> { self.active_session.as_deref() }
+    fn composer(&mut self) -> Option<&mut dyn DraftRestoreComposer> { None }
+    fn persist_draft(&mut self, sid: Option<&str>, value: &str, _entries: &[Value], _snapshot: Option<&Value>) {
+        self.drafts.insert(sid.map(str::to_string), value.to_string());
+    }
+    fn has_persisted_draft(&self, sid: Option<&str>) -> bool {
+        self.drafts.contains_key(&sid.map(str::to_string))
+    }
+}
+
 pub trait DraftRestoreComposer {
     fn is_composer_empty(&self) -> bool;
     fn load_recovered_draft(&mut self, draft: &RecoveredSendDraft) -> bool;
@@ -82,6 +99,10 @@ pub fn restore_send_draft_at_origin(
         draft.snapshot.as_ref(),
     );
     DraftRestoreOutcome::Persisted
+}
+
+fn persisted_draft_present(draft_text: Option<&str>, has_attachments: bool, has_snapshot: bool) -> bool {
+    draft_text.map(|s| !s.is_empty()).unwrap_or(false) || has_attachments || has_snapshot
 }
 
 #[cfg(test)]

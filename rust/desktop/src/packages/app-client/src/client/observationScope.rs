@@ -87,6 +87,16 @@ impl ObservationScope {
     }
 }
 
+pub fn create_observation_scope() -> ObservationScope {
+    ObservationScope::new()
+}
+
+pub fn reset_observation_scopes(scopes: &mut [&mut ObservationScope]) {
+    for scope in scopes {
+        scope.reset();
+    }
+}
+
 pub fn session_observation_options(
     scope: &ObservationScope,
     session_id: Option<&str>,

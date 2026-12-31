@@ -30,6 +30,20 @@ pub fn is_session_execution_settled(state: &SessionExecutionState, turn_active: 
     state.status != SessionExecutionStatus::Unknown && state.status != SessionExecutionStatus::Running && !turn_active
 }
 
+pub fn wait_for_session_execution(
+    aborted: bool,
+    initial: SessionExecutionState,
+    turn_active: bool,
+) -> Result<SessionExecutionState, &'static str> {
+    if aborted {
+        return Err("Session execution wait cancelled");
+    }
+    if is_session_execution_settled(&initial, turn_active) {
+        return Ok(initial);
+    }
+    Err("Session execution wait cancelled")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

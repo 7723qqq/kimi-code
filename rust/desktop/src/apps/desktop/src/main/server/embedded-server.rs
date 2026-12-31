@@ -16,6 +16,7 @@
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
+use crate::apps::desktop::src::main::server::feedback_proxy::FeedbackProxyResolutionError;
 use std::sync::Mutex;
 
 pub const TS_SOURCE: &str = "apps/desktop/src/main/server/embedded-server.ts";
@@ -283,7 +284,7 @@ pub trait DesktopServerHost {
     }
     /// `app.getVersion()`.
     fn app_version(&self) -> String {
-        env!("CARGO_PKG_VERSION").to_string()
+        crate::app::identity::native_desktop_version().to_string()
     }
     /// `resolveDesktopHostIdentity(homeDir)`.
     fn resolve_desktop_host_identity(&self, home: &std::path::Path) -> DesktopHostIdentity {
@@ -339,6 +340,18 @@ pub trait DesktopServerHost {
     ) -> Arc<dyn ExitHookHandle> {
         let _ = listener;
         Arc::new(NoopExitHook)
+    }
+}
+
+#[derive(Default)]
+pub struct DefaultDesktopServerHost;
+
+impl DesktopServerHost for DefaultDesktopServerHost {
+    fn start_backend_process(
+        &mut self,
+        _options: DesktopBackendProcessOptions,
+    ) -> Result<Arc<dyn DesktopBackendProcessHandle>, String> {
+        Err("embedded backend child process launcher is not configured".to_string())
     }
 }
 

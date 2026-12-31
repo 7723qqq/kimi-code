@@ -125,9 +125,11 @@ fn global_models_storage() -> SharedModelsStorage {
     static STORAGE: OnceLock<SharedModelsStorage> = OnceLock::new();
     STORAGE
         .get_or_init(|| {
-            Arc::new(Mutex::new(
-                Box::new(MemoryModelsStorage::new()) as Box<dyn ModelsStringStorage>
-            ))
+            #[cfg(test)]
+            let storage: Box<dyn ModelsStringStorage> = Box::new(MemoryModelsStorage::new());
+            #[cfg(not(test))]
+            let storage: Box<dyn ModelsStringStorage> = Box::new(crate::packages::app_core::src::lib::safe_storage::DesktopStringStorage::shared());
+            Arc::new(Mutex::new(storage))
         })
         .clone()
 }
@@ -405,6 +407,13 @@ impl ModelsStore {
 
     pub fn set_active_host(&self, host_id: Option<String>) {
         self.state.lock().unwrap().active_host_id = host_id;
+    }
+
+    pub fn apply_host_catalog(&self, host_id: &str, models: Vec<Value>, providers: Vec<Value>, default_model: Option<String>) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.models_by_host.insert(host_id.into(), models);
+        state.providers_by_host.insert(host_id.into(), providers);
+        state.default_model_by_host.insert(host_id.into(), default_model);
     }
 
     pub fn load_host_catalog(&self, host_id: &str) -> Result<(), String> {
@@ -807,6 +816,7 @@ mod tests {
             api: Box::new(move || Ok(for_api.clone())),
             t: Box::new(|key, _| key.to_string()),
             host_routing: Some(Box::new(Routing(shared))),
+            locale: None,
         });
         api
     }

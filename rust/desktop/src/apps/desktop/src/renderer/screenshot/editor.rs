@@ -18,6 +18,9 @@ impl Desktop {
     }
 
     pub fn shot_trigger_frame(&mut self, window: &Window) {
+        if self.screenshot_upload_origin.is_none() {
+            self.screenshot_upload_origin = Some(self.upload_origin());
+        }
         let vp = window.viewport_size();
         self.shot_viewport = (f32::from(vp.width), f32::from(vp.height));
         if self.shot_frame_pending || self.shot_frame.is_some() {
@@ -316,6 +319,7 @@ impl Desktop {
     }
 
     pub fn shot_close(&mut self) {
+        self.screenshot_upload_origin = None;
         self.screenshot_active = false;
         self.shot_reset_editor();
     }
@@ -559,18 +563,26 @@ impl Desktop {
         let (png, pw, ph) = shot_export_png(&frame.rgba, frame.w, frame.h, sel, &self.shot_annotations);
         match action {
             ShotAction::Add => {
+                let origin = self.screenshot_upload_origin.clone().unwrap_or_else(|| self.upload_origin());
+                if !self.attachment_origin().accepts(&origin) {
+                    self.shot_close();
+                    self.status = tr_fmt_named(self.locale(), "附件上传失败: {e}", &[("e", "attachment target changed".to_string())]);
+                    cx.notify();
+                    return;
+                }
                 let image = Image::from_bytes(ImageFormat::Png, png.clone());
                 cx.write_to_clipboard(ClipboardItem::new_image(&image));
                 let _ = std::fs::create_dir_all(kimi_home().join("screens"));
                 let stamp = format!("{}-{}", std::process::id(), random_hex16());
                 let path = kimi_home().join("screens").join(format!("shot-{stamp}.png"));
                 if std::fs::write(&path, &png).is_ok() {
-                    self.uploads_in_flight += 1;
-                    let _ = self.cmd_tx.send(UiCmd::UploadFile(path.to_string_lossy().to_string()));
+                    let side = origin.channel.starts_with("side:");
+                    if self.cmd_tx.send(UiCmd::UploadFile(path.to_string_lossy().to_string(), origin)).is_ok() { self.uploads_in_flight += 1; }
                     let comment = self.shot_comment_in.read(cx).value().to_string();
                     if !comment.trim().is_empty() {
                         let text = comment.trim().to_string();
-                        self.input.update(cx, |st, cx| st.set_value(&text, window, cx));
+                        let input = if side { self.side_input.clone() } else { self.input.clone() };
+                        input.update(cx, |st, cx| st.set_value(&text, window, cx));
                     }
                 }
                 self.shot_close();
@@ -1339,4 +1351,184 @@ impl Desktop {
         }
         toolbar.into_any_element()
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AnnotationData {
+    pub annotation_id: String,
+    pub annotation_kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotationCommonSnapshot {
+    pub id: String,
+    pub kind: String,
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+    pub scale_x: f64,
+    pub scale_y: f64,
+    pub angle: f64,
+    pub stroke: String,
+    pub fill: String,
+    pub stroke_width: f64,
+    pub opacity: f64,
+    pub origin_x: String,
+    pub origin_y: String,
+}
+
+pub fn data_for(object: &Value) -> Option<AnnotationData> {
+    let data = object.get("data")?.as_object()?;
+    let annotation_id = data.get("annotationId")?.as_str()?.to_string();
+    let annotation_kind = data.get("annotationKind")?.as_str()?.to_string();
+    Some(AnnotationData {
+        annotation_id,
+        annotation_kind,
+    })
+}
+
+pub fn common_snapshot(object: &Value, data: &AnnotationData) -> AnnotationCommonSnapshot {
+    let f = |key: &str, def: f64| object.get(key).and_then(Value::as_f64).unwrap_or(def);
+    let s = |key: &str, def: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or(def)
+            .to_string()
+    };
+    AnnotationCommonSnapshot {
+        id: data.annotation_id.clone(),
+        kind: data.annotation_kind.clone(),
+        left: f("left", 0.0),
+        top: f("top", 0.0),
+        width: f("width", 0.0),
+        height: f("height", 0.0),
+        scale_x: f("scaleX", 1.0),
+        scale_y: f("scaleY", 1.0),
+        angle: f("angle", 0.0),
+        stroke: s("stroke", "#ff3b30"),
+        fill: s("fill", "transparent"),
+        stroke_width: f("strokeWidth", 1.0),
+        opacity: f("opacity", 1.0),
+        origin_x: s("originX", "left"),
+        origin_y: s("originY", "top"),
+    }
+}
+
+pub fn apply_common(target: &mut serde_json::Map<String, Value>, snapshot: &AnnotationCommonSnapshot) {
+    target.insert("left".into(), json!(snapshot.left));
+    target.insert("top".into(), json!(snapshot.top));
+    target.insert("scaleX".into(), json!(snapshot.scale_x));
+    target.insert("scaleY".into(), json!(snapshot.scale_y));
+    target.insert("angle".into(), json!(snapshot.angle));
+    target.insert("stroke".into(), json!(snapshot.stroke));
+    target.insert("fill".into(), json!(snapshot.fill));
+    target.insert("strokeWidth".into(), json!(snapshot.stroke_width));
+    target.insert("opacity".into(), json!(snapshot.opacity));
+    target.insert("originX".into(), json!(snapshot.origin_x));
+    target.insert("originY".into(), json!(snapshot.origin_y));
+    target.insert("strokeUniform".into(), Value::Bool(true));
+    target.insert(
+        "data".into(),
+        json!({
+            "annotationId": snapshot.id,
+            "annotationKind": snapshot.kind,
+        }),
+    );
+}
+
+pub fn serialize_object(object: &Value) -> Option<Value> {
+    let data = data_for(object)?;
+    let common = common_snapshot(object, &data);
+    let mut map = serde_json::Map::new();
+    apply_common(&mut map, &common);
+    map.insert("id".into(), json!(common.id));
+    map.insert("kind".into(), json!(common.kind));
+    map.insert("width".into(), json!(common.width));
+    map.insert("height".into(), json!(common.height));
+    match common.kind.as_str() {
+        "number" => {
+            map.insert("number".into(), object.get("number").cloned().unwrap_or(json!(1)));
+            map.insert("fontSize".into(), object.get("fontSize").cloned().unwrap_or(json!(24)));
+        }
+        "mosaic" => {
+            map.insert("pixelSize".into(), object.get("pixelSize").cloned().unwrap_or(json!(16)));
+        }
+        "line" => {
+            for k in ["x1", "y1", "x2", "y2"] {
+                map.insert(k.into(), object.get(k).cloned().unwrap_or(json!(0)));
+            }
+        }
+        "arrow" => {
+            let data_obj = object.get("data").and_then(Value::as_object);
+            map.insert(
+                "start".into(),
+                data_obj.and_then(|d| d.get("start")).cloned().unwrap_or_else(|| json!({ "x": 0, "y": 0 })),
+            );
+            map.insert(
+                "end".into(),
+                data_obj.and_then(|d| d.get("end")).cloned().unwrap_or_else(|| json!({ "x": common.width, "y": common.height })),
+            );
+            map.insert("headSize".into(), object.get("headSize").cloned().unwrap_or(json!(16)));
+        }
+        "pen" => {
+            map.insert("path".into(), object.get("path").cloned().unwrap_or_else(|| json!([])));
+        }
+        "text" => {
+            map.insert("text".into(), object.get("text").cloned().unwrap_or_else(|| json!("")));
+            map.insert("fontSize".into(), object.get("fontSize").cloned().unwrap_or(json!(24)));
+        }
+        "rect" | "ellipse" => {}
+        _ => return None,
+    }
+    Some(Value::Object(map))
+}
+
+pub fn arrow_object(
+    start: (f64, f64),
+    end: (f64, f64),
+    stroke: &str,
+    stroke_width: f64,
+    id: &str,
+) -> Value {
+    let head_size = (stroke_width * 4.0).max(10.0);
+    let min_x = start.0.min(end.0);
+    let min_y = start.1.min(end.1);
+    let width = (start.0 - end.0).abs().max(1.0);
+    let height = (start.1 - end.1).abs().max(1.0);
+    json!({
+        "left": min_x,
+        "top": min_y,
+        "width": width,
+        "height": height,
+        "stroke": stroke,
+        "strokeWidth": stroke_width,
+        "headSize": head_size,
+        "data": {
+            "annotationId": id,
+            "annotationKind": "arrow",
+            "start": { "x": start.0, "y": start.1 },
+            "end": { "x": end.0, "y": end.1 },
+        }
+    })
+}
+
+pub fn restore_object(snapshot: &Value) -> Option<Value> {
+    let kind = snapshot.get("kind")?.as_str()?;
+    let id = snapshot.get("id")?.as_str()?;
+    let common = common_snapshot(
+        snapshot,
+        &AnnotationData {
+            annotation_id: id.to_string(),
+            annotation_kind: kind.to_string(),
+        },
+    );
+    let mut out = snapshot.as_object()?.clone();
+    apply_common(&mut out, &common);
+    Some(Value::Object(out))
+}
+
+pub fn snapshot_equal(a: &Value, b: &Value) -> bool {
+    a == b
 }

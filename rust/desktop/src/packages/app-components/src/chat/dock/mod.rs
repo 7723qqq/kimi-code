@@ -1,3 +1,4 @@
+pub mod GoalOptimizeDialog;
 pub mod GoalPanel;
 pub mod PlanPanel;
 pub mod SubagentGrid;

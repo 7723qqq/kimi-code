@@ -1099,6 +1099,14 @@ impl ProbeCache {
             self.entries.remove(0);
         }
     }
+
+    pub fn probe_cache_fresh(&self, key: &str, now_ms: f64) -> bool {
+        self.fresh(key, now_ms)
+    }
+
+    pub fn remember_probe(&mut self, key: &str, now_ms: f64) {
+        self.remember(key, now_ms);
+    }
 }
 
 /// The structural comparison that decides whether an attachment tooltip must
@@ -1343,6 +1351,83 @@ pub trait MentionTooltipDom {
         let _ = (text, pill);
         self.open_pasted_text(text);
     }
+}
+
+#[derive(Default)]
+pub struct DesktopMentionTooltipDom {
+    pub next_id: u64,
+    pub active_timers: std::collections::BTreeSet<u64>,
+    pub pointer_tracker: PointerTracker,
+}
+
+impl MentionTooltipDom for DesktopMentionTooltipDom {
+    fn create_node(&mut self, _node: &MentionTooltipNode) -> u64 { self.next_id += 1; self.next_id }
+    fn append(&mut self, _parent: u64, _child: u64) {}
+    fn replace_children(&mut self, _parent: u64, _children: Vec<u64>) {}
+    fn remove_node(&mut self, _node: u64) {}
+    fn remove_attribute(&mut self, _node: u64, _name: &str) {}
+    fn set_attribute(&mut self, _node: u64, _name: &str, _value: &str) {}
+    fn has_attribute(&mut self, _node: u64, _name: &str) -> bool { false }
+    fn attribute(&mut self, _node: u64, _name: &str) -> Option<String> { None }
+    fn set_tab_index(&mut self, _node: u64, _value: Option<i64>) {}
+    fn add_class(&mut self, _node: u64, _class_name: &str) {}
+    fn remove_class(&mut self, _node: u64, _class_name: &str) {}
+    fn toggle_class(&mut self, _node: u64, _class_name: &str, _force: bool) {}
+    fn has_class(&mut self, _node: u64, _class_name: &str) -> bool { false }
+    fn set_inner_html(&mut self, _node: u64, _html: &str) {}
+    fn set_style_property(&mut self, _node: u64, _property: &str, _value: &str) {}
+    fn append_to_body(&mut self, _node: u64) {}
+    fn contains(&mut self, _ancestor: u64, _node: u64) -> bool { false }
+    fn closest(&mut self, _node: u64, _selector: &str) -> Option<u64> { None }
+    fn query_selector(&mut self, _root: u64, _selector: &str) -> Option<u64> { None }
+    fn query_all(&mut self, _root: u64, _selector: &str) -> Vec<u64> { Vec::new() }
+    fn bounding_rect(&mut self, _node: u64) -> TooltipHoverRect {
+        TooltipHoverRect { left: 0.0, right: 0.0, top: 0.0, bottom: 0.0 }
+    }
+    fn offset_size(&mut self, _node: u64) -> (f64, f64) { (0.0, 0.0) }
+    fn viewport_size(&mut self) -> (f64, f64) { (0.0, 0.0) }
+    fn element_from_point(&mut self, _x: f64, _y: f64) -> Option<u64> { None }
+    fn connected(&mut self, _node: u64) -> bool { false }
+    fn active_pill(&mut self) -> Option<SelectionTarget> { None }
+    fn pill_target(&mut self, _node: u64) -> SelectionTarget { SelectionTarget::default() }
+    fn selected_media_pills(&mut self, _editor: u64) -> Vec<u64> { Vec::new() }
+    fn is_focused_editor(&mut self, _editor: u64) -> bool { false }
+    fn focus(&mut self, _node: u64) {}
+    fn set_link_pill(&mut self, _pill: u64, _next: Option<LinkAttrs>) {}
+    fn set_pasted_text_pill(&mut self, _pill: u64, _text: &str) {}
+    fn dismiss_node_selection(&mut self, _editor: u64) -> bool { false }
+    fn mount_link_card(&mut self, _mount: LinkCardMount) -> Box<dyn Fn()> { Box::new(|| {}) }
+    fn browser_reference_tooltip(&mut self, _pill: u64) -> MentionTooltipNode { MentionTooltipNode::default() }
+    fn resolve_attachment(&mut self, _att_id: &str) -> Option<AttachmentTooltipInfo> { None }
+    fn attachment_resolver_present(&mut self) -> bool { false }
+    fn resolve_attachment_preview_url(&mut self, _file_id: &str, _session_id: Option<&str>, _kind: &str) -> Option<String> { None }
+    fn now_ms(&mut self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0)
+    }
+    fn set_timeout(&mut self, _delay_ms: u64, _callback: TooltipCallback) -> u64 {
+        self.next_id += 1;
+        self.active_timers.insert(self.next_id);
+        self.next_id
+    }
+    fn clear_timeout(&mut self, timer: u64) { self.active_timers.remove(&timer); }
+    fn observe_resize(&mut self, _node: u64) {}
+    fn unobserve_resize(&mut self, _node: u64) {}
+    fn disconnect_resize(&mut self) {}
+    fn observe_mutations(&mut self) {}
+    fn disconnect_mutations(&mut self) {}
+    fn pointer(&mut self) -> PointerTracker { self.pointer_tracker.clone() }
+    fn ensure_pointer_tracking(&mut self) {}
+    fn focus_visible(&mut self, _node: u64) -> bool { false }
+    fn focused_node(&mut self) -> Option<u64> { None }
+    fn add_listener(&mut self, _kind: MentionTooltipListener, _callback: TooltipListenerCallback) {}
+    fn remove_listeners(&mut self) {}
+    fn watch_attachment_entries(&mut self, _watcher: TooltipWatcher) {}
+    fn watch_composer_selections(&mut self, _watcher: TooltipWatcher) {}
+    fn unwatch_attachment_entries(&mut self) {}
+    fn unwatch_composer_selections(&mut self) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -2402,10 +2487,34 @@ impl MentionTooltipController {
         self.hide(host, false);
     }
 
+    pub fn content_for(&self, host: &mut dyn MentionTooltipDom, pill: u64) -> MentionTooltipNode {
+        self.build_content(host, pill)
+    }
+
     /// `onWindowBlur` / `onDocumentPointerLeave`.
     pub fn on_pointer_leave(&self, host: &mut dyn MentionTooltipDom) {
         self.state.borrow_mut().hover_pill = None;
         self.hide(host, false);
+    }
+
+    pub fn on_window_blur(&self, host: &mut dyn MentionTooltipDom) {
+        self.on_pointer_leave(host);
+    }
+
+    pub fn on_document_pointer_leave(&self, host: &mut dyn MentionTooltipDom) {
+        self.on_pointer_leave(host);
+    }
+
+    pub fn on_key_down(&self, host: &mut dyn MentionTooltipDom, target: Option<u64>, key: &str, shift: bool, composing: bool) {
+        if key == "Enter" || key == " " {
+            self.on_activate_key(host, target, key == "Enter", shift, composing);
+        } else if key == "Escape" {
+            self.on_escape(host, target);
+        } else if key == "Tab" {
+            self.on_tab(host, target, shift);
+        } else {
+            self.on_other_key(host, target);
+        }
     }
 
     /// `onKeyDown` for `Enter`/` `: returns true when the event was consumed.
@@ -2634,15 +2743,7 @@ impl MentionTooltipController {
             MentionTooltipEvent::FocusIn { target, focus_visible } => self.on_focus_in(host, target, focus_visible),
             MentionTooltipEvent::FocusOut { target, related } => self.on_focus_out(host, target, related),
             MentionTooltipEvent::KeyDown { target, key, shift, composing } => {
-                if key == "Enter" || key == " " {
-                    self.on_activate_key(host, target, key == "Enter", shift, composing);
-                } else if key == "Escape" {
-                    self.on_escape(host, target);
-                } else if key == "Tab" {
-                    self.on_tab(host, target, shift);
-                } else {
-                    self.on_other_key(host, target);
-                }
+                self.on_key_down(host, target, &key, shift, composing);
             }
             MentionTooltipEvent::PointerDown { target } => self.on_pointer_down(host, target),
             MentionTooltipEvent::ClickCapture { target } => self.on_click_capture(host, target),
@@ -4110,7 +4211,9 @@ mod tests {
     fn media_popover_resolves_preview_urls() {
         let mut host = TestHost::default();
         let controller = MentionTooltipController::new();
+        let editor = host.add_node("div", "ProseMirror");
         let pill = host.add_pill("attachment-pill attachment-image");
+        host.attach(pill, editor);
         host.node_mut(pill).attrs.insert("data-attachment-id".into(), "a1".into());
         host.node_mut(pill).attrs.insert("data-attachment-kind".into(), "image".into());
         let mut info = attachment_info("shot.png");
@@ -4213,39 +4316,39 @@ mod tests {
 
         controller.show(&mut host, pill);
         let bubble = controller.bubble().unwrap();
-        let only = host.add_button();
-        host.append(bubble, only);
-        assert!(controller.on_tab(&mut host, Some(only), true));
+        let first_button = host.query_all(bubble, "input, button:not(:disabled)")[0];
+        assert!(controller.on_tab(&mut host, Some(first_button), true));
         assert_eq!(host.focused, Some(pill));
         assert!(controller.anchor().is_none());
 
-        // Tabbing forward from the last (only) button also leaves.
+        // Tabbing forward from the last button also leaves.
         controller.show(&mut host, pill);
         let bubble = controller.bubble().unwrap();
-        let only = host.add_button();
-        host.append(bubble, only);
-        assert!(controller.on_tab(&mut host, Some(only), false));
+        let last = host.add_button();
+        host.append(bubble, last);
+        assert!(controller.on_tab(&mut host, Some(last), false));
         assert!(controller.anchor().is_none());
 
         // A middle button keeps the tooltip.
         controller.show(&mut host, pill);
         let bubble = controller.bubble().unwrap();
         let middle = host.add_button();
+        let last = host.add_button();
         host.append(bubble, middle);
+        host.append(bubble, last);
         assert!(controller.on_tab(&mut host, Some(middle), false));
         assert!(controller.anchor().is_some());
 
         // Shift+Tab from the first button leaves too.
         let bubble = controller.bubble().unwrap();
-        let first = host.node(bubble).children.iter().copied().find(|child| *child == middle).unwrap();
+        let first = host.query_all(bubble, "input, button:not(:disabled)")[0];
         assert!(controller.on_tab(&mut host, Some(first), true));
         assert!(controller.anchor().is_none());
 
         // Tabbing forward from the anchor moves focus into the bubble.
         controller.show(&mut host, pill);
         let bubble = controller.bubble().unwrap();
-        let button = host.add_button();
-        host.append(bubble, button);
+        let button = host.query_all(bubble, "input, button:not(:disabled)")[0];
         assert!(!controller.on_tab(&mut host, Some(pill), false));
         assert_eq!(host.focused, Some(button));
     }

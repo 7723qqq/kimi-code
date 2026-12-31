@@ -183,7 +183,7 @@ impl Desktop {
                         .px(px(10.))
                         .py(px(8.))
                         .rounded(px(8.))
-                        .border(px(0.5))
+                        .border(px(1.))
                         .border_color(th.line)
                         .cursor_pointer()
                         .hover(|d| d.bg(th.hover))
@@ -223,7 +223,7 @@ impl Desktop {
                 .px(px(12.))
                 .py(px(5.))
                 .rounded(px(6.))
-                .border(px(0.5))
+                .border(px(1.))
                 .border_color(th.line)
                 .cursor_pointer()
                 .text_size(px(13.))
@@ -263,9 +263,9 @@ impl Desktop {
                 .mx(px(16.))
                 .mt(px(8.))
                 .rounded(px(10.))
-                .border(px(0.5))
+                .border(px(1.))
                 .border_color(th.line)
-                .bg(th.raised)
+                .bg(th.bg)
                 .shadow_sm()
                 .px(px(16.))
                 .py(px(12.))
@@ -273,4 +273,8 @@ impl Desktop {
                 .into_any_element(),
         )
     }
+}
+
+fn choose<'a>(action: &'a str) -> &'a str {
+    action
 }

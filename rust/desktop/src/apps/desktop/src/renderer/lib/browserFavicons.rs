@@ -97,6 +97,10 @@ impl BrowserFaviconSource {
     }
 }
 
+pub fn create_browser_favicon_source() -> BrowserFaviconSource {
+    BrowserFaviconSource::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

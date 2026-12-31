@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/remoteControl.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "远程控制",
   "enable": "开启远程控制",
   "enableHint": "开启后，可使用其他设备访问链接来控制本机智能体",
@@ -51,7 +51,7 @@ pub fn locale_tree() -> Value {
   "deleteTitle": "删除 {name}",
   "deleteHint": "{name} 将从设备列表中移除，可在该设备上重新开启远程控制",
   "actionFailed": "操作失败，请重试"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

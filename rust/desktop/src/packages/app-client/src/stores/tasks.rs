@@ -253,6 +253,10 @@ fn store_slot() -> &'static Mutex<TasksStore> {
     STORE.get_or_init(|| Mutex::new(TasksStore::new()))
 }
 
+pub fn tasks_store() -> MutexGuard<'static, TasksStore> {
+    tasks_store_lock()
+}
+
 pub fn tasks_store_lock() -> MutexGuard<'static, TasksStore> {
     store_slot().lock().unwrap_or_else(|p| p.into_inner())
 }

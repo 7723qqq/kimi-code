@@ -39,6 +39,46 @@ pub trait ComposerMenuScrollHost: OverlayScrollbarHost {
     fn remove_visual_viewport_listener(&mut self, kind: VisualViewportEvent, token: u64);
 }
 
+#[derive(Default)]
+pub struct DesktopComposerMenuScrollHost {
+    pub scroll_tops: std::collections::BTreeMap<u64, f64>,
+    pub active_timers: std::collections::BTreeSet<u64>,
+}
+
+impl OverlayScrollbarHost for DesktopComposerMenuScrollHost {
+    fn scroll_top(&mut self, el: u64) -> f64 { *self.scroll_tops.get(&el).unwrap_or(&0.0) }
+    fn set_scroll_top(&mut self, el: u64, value: f64) { self.scroll_tops.insert(el, value); }
+    fn scroll_height(&mut self, _el: u64) -> f64 { 0.0 }
+    fn client_height(&mut self, _el: u64) -> f64 { 0.0 }
+    fn offset_top(&mut self, _el: u64) -> f64 { 0.0 }
+    fn css_number(&mut self, _el: u64, _name: &str) -> Option<f64> { None }
+    fn prevent_default(&mut self, _event_token: u64) {}
+    fn set_pointer_capture(&mut self, _target: Option<u64>, _pointer_id: i64) {}
+    fn add_window_listener(&mut self, _el: u64, _kind: crate::packages::app_client::src::composables::useOverlayScrollbar::OverlayWindowEventKind, _drag_token: u64) {}
+    fn remove_window_listener(&mut self, _el: u64, _kind: crate::packages::app_client::src::composables::useOverlayScrollbar::OverlayWindowEventKind, _drag_token: u64) {}
+    fn set_timeout(&mut self, _delay_ms: u64, timer_token: u64) { self.active_timers.insert(timer_token); }
+    fn clear_timeout(&mut self, timer_token: u64) { self.active_timers.remove(&timer_token); }
+}
+
+impl ComposerMenuScrollHost for DesktopComposerMenuScrollHost {
+    fn ensure_pointer_tracking(&mut self) {}
+    fn menu_property_px(&mut self, _menu: u64, _property: &str) -> Option<f64> { None }
+    fn menu_offset_parent(&mut self, _menu: u64) -> Option<u64> { None }
+    fn rect_of(&mut self, _element: u64) -> ComposerMenuRect { ComposerMenuRect::default() }
+    fn hints_height_with_margin(&mut self, _menu: u64) -> f64 { 0.0 }
+    fn head_offset_height(&mut self, _head: Option<u64>) -> f64 { 0.0 }
+    fn scroll_max_height_cap(&mut self, _scroll: u64, _variable: &str) -> Option<f64> { None }
+    fn visual_viewport_offset_top(&mut self) -> f64 { 0.0 }
+    fn option_rows(&mut self, _scroll: u64) -> Vec<u64> { Vec::new() }
+    fn start_resize_observer(&mut self, _token: u64) {}
+    fn observe_resize(&mut self, _token: u64, _target: u64) {}
+    fn disconnect_resize_observer(&mut self, _token: u64) {}
+    fn add_window_resize_listener(&mut self, _token: u64) {}
+    fn remove_window_resize_listener(&mut self, _token: u64) {}
+    fn add_visual_viewport_listener(&mut self, _kind: VisualViewportEvent, _token: u64) {}
+    fn remove_visual_viewport_listener(&mut self, _kind: VisualViewportEvent, _token: u64) {}
+}
+
 pub struct ComposerMenuScrollOptions {
     pub layout: Box<dyn FnMut() -> ComposerMenuLayout>,
     pub items: Box<dyn FnMut() -> usize>,
@@ -288,6 +328,10 @@ impl ComposerMenuScrollController {
     pub fn on_active_index_change(&mut self) { self.ticks.push_back(MenuTick::ScrollActive); }
     pub fn on_content_change(&mut self) { self.ticks.push_back(MenuTick::UpdateAndScrollActive); }
     pub fn is_mounted(&self) -> bool { self.mounted }
+}
+
+pub fn use_composer_menu_scroll(options: ComposerMenuScrollOptions) -> ComposerMenuScrollController {
+    ComposerMenuScrollController::new(options)
 }
 
 #[cfg(test)]

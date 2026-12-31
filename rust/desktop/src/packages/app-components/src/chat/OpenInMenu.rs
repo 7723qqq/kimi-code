@@ -80,8 +80,8 @@ impl Desktop {
                 .right(px(16.))
                 .w(px(200.))
                 .rounded(px(10.))
-                .bg(th.raised)
-                .border(px(0.5))
+                .bg(th.bg)
+                .border(px(1.))
                 .border_color(th.line)
                 .shadow(vec![BoxShadow {
                     color: hsla(0.0, 0.0, 0.0, 0.08),
@@ -98,4 +98,91 @@ impl Desktop {
         };
         openin_menu_card
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OpenInMenuState {
+    pub menu_open: bool,
+    pub session_target_id: Option<String>,
+    pub copied_path: bool,
+    pub top: f64,
+    pub left: f64,
+}
+
+pub fn execute_open(target_path: Option<&str>, app_id: &str) -> Option<(String, String)> {
+    let path = target_path.map(str::trim).filter(|p| !p.is_empty())?;
+    Some((app_id.to_string(), path.to_string()))
+}
+
+pub fn handle_open_target(
+    state: &mut OpenInMenuState,
+    target_path: Option<&str>,
+    app_id: &str,
+) -> Option<(String, String)> {
+    state.session_target_id = Some(app_id.to_string());
+    close_menu(state);
+    execute_open(target_path, app_id)
+}
+
+pub fn handle_quick_open(
+    quick_target_id: Option<&str>,
+    target_path: Option<&str>,
+) -> Option<(String, String)> {
+    let id = quick_target_id?;
+    execute_open(target_path, id)
+}
+
+pub fn on_doc_click(state: &mut OpenInMenuState, inside_menu: bool, inside_trigger: bool) {
+    if !inside_menu && !inside_trigger {
+        close_menu(state);
+    }
+}
+
+pub fn on_resize(state: &mut OpenInMenuState) {
+    close_menu(state);
+}
+
+pub fn on_doc_keydown(state: &mut OpenInMenuState, key: &str) -> bool {
+    if key != "Escape" {
+        return false;
+    }
+    close_menu(state);
+    true
+}
+
+pub fn open_menu(
+    state: &mut OpenInMenuState,
+    trigger_bottom: f64,
+    trigger_top: f64,
+    trigger_right: f64,
+    menu_w: f64,
+    menu_h: f64,
+    viewport_h: f64,
+) {
+    if state.menu_open {
+        close_menu(state);
+        return;
+    }
+    let gap = 4.0;
+    let margin = 8.0;
+    let mut top = trigger_bottom + gap;
+    if top + menu_h > viewport_h - margin {
+        top = (trigger_top - menu_h - gap).max(margin);
+    }
+    let left = (trigger_right - menu_w).max(margin);
+    state.top = top.round();
+    state.left = left.round();
+    state.menu_open = true;
+}
+
+pub fn close_menu(state: &mut OpenInMenuState) {
+    state.menu_open = false;
+}
+
+pub fn copy_path(state: &mut OpenInMenuState, path: Option<&str>, ok: bool) -> bool {
+    if path.map(str::trim).filter(|p| !p.is_empty()).is_none() || !ok {
+        return false;
+    }
+    state.copied_path = true;
+    true
 }

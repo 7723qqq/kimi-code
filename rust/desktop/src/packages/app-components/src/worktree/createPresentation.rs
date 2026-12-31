@@ -555,3 +555,525 @@ pub fn wt_card_view(wt: &Value, locale: Locale) -> Option<WtCardView> {
 }
 
 
+
+use crate::packages::app_components::src::worktree::createCardActions::CreateCardActionId;
+use crate::packages::app_core::src::api::types::{
+    AppSessionWorktree, AppWorktreeSetup, AppWorktreeSetupStep,
+};
+
+pub const CREATE_FETCH_TIMEOUT_SECONDS: f64 = 30.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreateStepView {
+    pub key: String,
+    pub kind: String,
+    pub tone: String,
+    pub label: String,
+    pub command: Option<String>,
+    pub output: Option<String>,
+    pub connected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreateBlockView {
+    pub title: String,
+    pub meta: Option<String>,
+    pub note: Option<String>,
+    pub steps: Vec<CreateStepView>,
+    pub expandable: bool,
+    pub default_open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreateCardAction {
+    pub id: CreateCardActionId,
+    pub label: String,
+    pub primary: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreateCardView {
+    pub kind: Option<String>,
+    pub phase: Option<String>,
+    pub title: String,
+    pub body: Option<String>,
+    pub files: Vec<String>,
+    pub command: Option<String>,
+    pub output: Option<String>,
+    pub actions: Vec<CreateCardAction>,
+}
+
+fn setup_status(setup: &AppWorktreeSetup) -> &str {
+    setup.status.as_str().unwrap_or("")
+}
+
+fn failure_kind(setup: &AppWorktreeSetup) -> &str {
+    setup.failure.kind.as_str().unwrap_or("")
+}
+
+fn tr(locale: Locale, key: &str, params: &[(&str, String)]) -> String {
+    let mut text = t(locale, key).to_string();
+    for (name, value) in params {
+        text = text.replace(&format!("{{{name}}}"), value);
+    }
+    text
+}
+
+fn is_recreate_run(setup: &AppWorktreeSetup) -> bool {
+    setup.purpose == "recreate"
+}
+
+pub fn create_step_label(step: &AppWorktreeSetupStep, locale: Locale) -> String {
+    let state = if step.state == "failed" && step.timedOut {
+        "timedOut"
+    } else {
+        step.state.as_str()
+    };
+    let has_ref = !step.r#ref.is_empty();
+    if step.kind == "fetch" {
+        return if has_ref {
+            tr(locale, &format!("worktreeCreate.step.fetch.{state}"), &[("ref", step.r#ref.clone())])
+        } else {
+            t(locale, &format!("worktreeCreate.step.fetchPlain.{state}")).to_string()
+        };
+    }
+    if step.kind == "create" {
+        return if has_ref {
+            tr(locale, &format!("worktreeCreate.step.create.{state}"), &[("ref", step.r#ref.clone())])
+        } else {
+            t(locale, &format!("worktreeCreate.step.createPlain.{state}")).to_string()
+        };
+    }
+    t(locale, &format!("worktreeCreate.step.{}.{state}", step.kind)).to_string()
+}
+
+fn block_title_key(setup: &AppWorktreeSetup) -> &'static str {
+    match setup_status(setup) {
+        "running" => "creating",
+        "ready" => "created",
+        "stopped" => "stopped",
+        "local" => "local",
+        "failed" => match failure_kind(setup) {
+            "fetch_failed" => "fetchFailed",
+            "fetch_timeout" => "fetchTimeout",
+            "conflict" => "conflict",
+            _ => "createFailed",
+        },
+        _ => "createFailed",
+    }
+}
+
+fn static_block_view(setup: &AppWorktreeSetup, locale: Locale) -> CreateBlockView {
+    CreateBlockView {
+        title: t(
+            locale,
+            if setup_status(setup) == "local" {
+                "worktreeCreate.block.local"
+            } else {
+                "worktreeCreate.block.created"
+            },
+        )
+        .to_string(),
+        meta: None,
+        note: None,
+        steps: Vec::new(),
+        expandable: false,
+        default_open: false,
+    }
+}
+
+pub fn create_block_view(
+    worktree: &AppSessionWorktree,
+    locale: Locale,
+    original: Option<&AppSessionWorktree>,
+) -> CreateBlockView {
+    let setup = &worktree.setup;
+    if is_recreate_run(setup) {
+        if setup_status(setup) == "local"
+            || original.is_none()
+            || original.is_some_and(|original| is_recreate_run(&original.setup))
+        {
+            return static_block_view(setup, locale);
+        }
+        return create_block_view(original.unwrap(), locale, None);
+    }
+    let steps: Vec<CreateStepView> = setup
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            let next = setup.steps.get(index + 1);
+            let command = (!step.command.is_empty()).then(|| step.command.clone());
+            let output = (!step.output.trim().is_empty()).then(|| step.output.trim_end().to_string());
+            CreateStepView {
+                key: format!("{index}:{}", step.kind),
+                kind: step.kind.clone(),
+                tone: step.state.clone(),
+                label: create_step_label(step, locale),
+                command,
+                output,
+                connected: next.is_some_and(|next| next.state != "pending"),
+            }
+        })
+        .collect();
+    let commands = setup.commandsRan
+        + if setup.steps.iter().any(|step| step.state == "running") { 1.0 } else { 0.0 };
+    let meta = if commands == 0.0 {
+        None
+    } else {
+        Some(tr(
+            locale,
+            "worktreeCreate.block.commandsRan",
+            &[("n", format_num(commands))],
+        ))
+    };
+    CreateBlockView {
+        title: t(locale, &format!("worktreeCreate.block.{}", block_title_key(setup))).to_string(),
+        meta,
+        note: worktree
+            .includedLocalChanges
+            .then(|| t(locale, "worktreeCreate.block.includedLocalChanges").to_string()),
+        expandable: !steps.is_empty(),
+        default_open: setup_status(setup) == "running" || setup_status(setup) == "failed",
+        steps,
+    }
+}
+
+fn format_num(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{}", value as i64)
+    } else {
+        value.to_string()
+    }
+}
+
+fn typed_card_kind(worktree: &AppSessionWorktree) -> Option<&'static str> {
+    match setup_status(&worktree.setup) {
+        "running" | "local" => None,
+        "failed" => Some(match failure_kind(&worktree.setup) {
+            "fetch_failed" => "fetchFailed",
+            "fetch_timeout" => "fetchTimeout",
+            "conflict" => "conflict",
+            "disk_full" => "diskFull",
+            _ => "createFailed",
+        }),
+        "stopped" => Some("stopped"),
+        "ready" => {
+            if !worktree.missing {
+                None
+            } else if worktree.branchMissing {
+                Some("missingBranchGone")
+            } else {
+                Some("missing")
+            }
+        }
+        _ => None,
+    }
+}
+
+fn action(id: CreateCardActionId, label: String) -> CreateCardAction {
+    CreateCardAction { id, label, primary: false }
+}
+
+fn with_primary(mut actions: Vec<CreateCardAction>) -> Vec<CreateCardAction> {
+    if let Some(last) = actions.last_mut() {
+        last.primary = true;
+    }
+    actions
+}
+
+fn failed_step_of(setup: &AppWorktreeSetup) -> Option<&AppWorktreeSetupStep> {
+    setup
+        .steps
+        .iter()
+        .find(|step| step.state == "failed")
+        .or_else(|| setup.steps.iter().find(|step| step.state == "stopped"))
+}
+
+fn remote_ref_of(worktree: &AppSessionWorktree) -> Option<String> {
+    let setup = &worktree.setup;
+    if !setup.failure.remoteRef.is_empty() {
+        return Some(setup.failure.remoteRef.clone());
+    }
+    if let Some(step) = setup
+        .steps
+        .iter()
+        .find(|step| step.kind == "fetch" && !step.r#ref.is_empty())
+    {
+        return Some(step.r#ref.clone());
+    }
+    if worktree.base.remote && !worktree.base.r#ref.is_empty() {
+        return Some(worktree.base.r#ref.clone());
+    }
+    None
+}
+
+pub fn create_invalid_card_view(
+    worktree: Option<&AppSessionWorktree>,
+    locale: Locale,
+) -> Option<CreateCardView> {
+    let worktree = worktree?;
+    let setup = &worktree.setup;
+    let branch = (!worktree.branch.is_empty()).then_some(worktree.branch.as_str());
+    let use_local = action(
+        CreateCardActionId::UseLocal,
+        t(locale, "worktreeCreate.action.useLocal").to_string(),
+    );
+    let retry = action(
+        CreateCardActionId::Retry,
+        t(locale, "worktreeCreate.action.retry").to_string(),
+    );
+    let empty = CreateCardView {
+        kind: None,
+        phase: None,
+        title: String::new(),
+        body: None,
+        files: Vec::new(),
+        command: None,
+        output: None,
+        actions: Vec::new(),
+    };
+    if is_recreate_run(setup) {
+        if setup_status(setup) == "running" {
+            let current = setup.steps.iter().find(|step| step.state == "running");
+            let creating = setup
+                .steps
+                .iter()
+                .any(|step| step.kind == "create" && step.state != "pending");
+            let title = if !creating {
+                t(locale, "worktreeCreate.invalid.cleaningTitle").to_string()
+            } else if branch.is_none() {
+                t(locale, "worktreeCreate.invalid.recreatingTitlePlain").to_string()
+            } else {
+                tr(
+                    locale,
+                    "worktreeCreate.invalid.recreatingTitle",
+                    &[("branch", branch.unwrap_or("").to_string())],
+                )
+            };
+            return Some(CreateCardView {
+                phase: Some("recreating".into()),
+                title,
+                command: current
+                    .map(|step| step.command.clone())
+                    .filter(|command| !command.is_empty()),
+                actions: vec![action(
+                    CreateCardActionId::Stop,
+                    t(locale, "worktreeCreate.action.stop").to_string(),
+                )],
+                ..empty
+            });
+        }
+        if setup_status(setup) == "failed" && worktree.path.is_empty() {
+            let failed = failed_step_of(setup);
+            let output_parts: Vec<String> = failed
+                .map(|step| {
+                    let mut parts = Vec::new();
+                    if !step.command.is_empty() {
+                        parts.push(step.command.clone());
+                    }
+                    if !step.output.trim().is_empty() {
+                        parts.push(step.output.trim_end().to_string());
+                    }
+                    parts
+                })
+                .unwrap_or_default();
+            let disk_full = failure_kind(setup) == "disk_full";
+            let mut actions: Vec<CreateCardAction> = Vec::new();
+            if !output_parts.is_empty() {
+                actions.push(action(
+                    CreateCardActionId::ViewOutput,
+                    t(locale, "worktreeCreate.action.viewOutput").to_string(),
+                ));
+            }
+            if disk_full {
+                actions.push(action(
+                    CreateCardActionId::Manage,
+                    t(locale, "worktreeCreate.action.manage").to_string(),
+                ));
+            }
+            actions.push(use_local.clone());
+            actions.push(retry.clone());
+            return Some(CreateCardView {
+                phase: Some("failed".into()),
+                title: t(locale, "worktreeCreate.invalid.failedTitle").to_string(),
+                body: Some(
+                    t(
+                        locale,
+                        if disk_full {
+                            "worktreeCreate.invalid.diskFullBody"
+                        } else {
+                            "worktreeCreate.invalid.failedBody"
+                        },
+                    )
+                    .to_string(),
+                ),
+                output: (!output_parts.is_empty()).then(|| output_parts.join("\n")),
+                actions: with_primary(actions),
+                ..empty
+            });
+        }
+        if setup_status(setup) == "stopped" && worktree.path.is_empty() {
+            return Some(CreateCardView {
+                phase: Some("stopped".into()),
+                title: t(locale, "worktreeCreate.invalid.stoppedTitle").to_string(),
+                body: Some(t(locale, "worktreeCreate.invalid.stoppedBody").to_string()),
+                actions: with_primary(vec![use_local.clone(), retry.clone()]),
+                ..empty
+            });
+        }
+    }
+    match typed_card_kind(worktree) {
+        Some("missingBranchGone") => Some(CreateCardView {
+            phase: Some("branchGone".into()),
+            title: t(locale, "worktreeCreate.invalid.missingTitle").to_string(),
+            body: Some(match branch {
+                None => t(locale, "worktreeCreate.invalid.missingBodyPlain").to_string(),
+                Some(branch) => tr(
+                    locale,
+                    "worktreeCreate.invalid.branchGoneBody",
+                    &[("branch", branch.to_string())],
+                ),
+            }),
+            actions: with_primary(vec![use_local]),
+            ..empty
+        }),
+        Some("missing") => Some(CreateCardView {
+            phase: Some("missing".into()),
+            title: t(locale, "worktreeCreate.invalid.missingTitle").to_string(),
+            body: Some(match branch {
+                None => t(locale, "worktreeCreate.invalid.missingBodyPlain").to_string(),
+                Some(branch) => tr(
+                    locale,
+                    "worktreeCreate.invalid.missingBody",
+                    &[("branch", branch.to_string())],
+                ),
+            }),
+            actions: with_primary(vec![
+                use_local,
+                action(
+                    CreateCardActionId::Recreate,
+                    t(locale, "worktreeCreate.action.recreate").to_string(),
+                ),
+            ]),
+            ..empty
+        }),
+        _ => None,
+    }
+}
+
+pub fn create_decision_card_view(
+    worktree: Option<&AppSessionWorktree>,
+    locale: Locale,
+) -> Option<CreateCardView> {
+    let worktree = worktree?;
+    if create_invalid_card_view(Some(worktree), locale).is_some() {
+        return None;
+    }
+    let kind = typed_card_kind(worktree)?;
+    if kind == "missing" || kind == "missingBranchGone" {
+        return None;
+    }
+    let setup = &worktree.setup;
+    let branch = setup.request.sourceBranch.clone();
+    let retry = action(
+        CreateCardActionId::Retry,
+        t(locale, "worktreeCreate.action.retry").to_string(),
+    );
+    let use_local = action(
+        CreateCardActionId::UseLocal,
+        t(locale, "worktreeCreate.action.useLocal").to_string(),
+    );
+    let create_from_local = action(
+        CreateCardActionId::CreateFromLocal,
+        tr(locale, "worktreeCreate.action.createFromLocal", &[("branch", branch.clone())]),
+    );
+    let base = CreateCardView {
+        kind: Some(kind.to_string()),
+        phase: None,
+        title: String::new(),
+        body: None,
+        files: Vec::new(),
+        command: None,
+        output: None,
+        actions: Vec::new(),
+    };
+    match kind {
+        "fetchFailed" => Some(CreateCardView {
+            title: t(locale, "worktreeCreate.card.fetchFailedTitle").to_string(),
+            body: Some(t(locale, "worktreeCreate.card.fetchFailedBody").to_string()),
+            actions: with_primary(vec![create_from_local, retry]),
+            ..base
+        }),
+        "fetchTimeout" => {
+            let seconds = if setup.failure.timeoutSeconds > 0.0 {
+                setup.failure.timeoutSeconds
+            } else {
+                CREATE_FETCH_TIMEOUT_SECONDS
+            };
+            Some(CreateCardView {
+                title: t(locale, "worktreeCreate.card.fetchTimeoutTitle").to_string(),
+                body: Some(tr(
+                    locale,
+                    "worktreeCreate.card.fetchTimeoutBody",
+                    &[("seconds", format_num(seconds))],
+                )),
+                actions: with_primary(vec![create_from_local, retry]),
+                ..base
+            })
+        }
+        "conflict" => {
+            let remote_ref = remote_ref_of(worktree);
+            Some(CreateCardView {
+                title: t(locale, "worktreeCreate.card.conflictTitle").to_string(),
+                body: Some(match remote_ref {
+                    None => t(locale, "worktreeCreate.card.conflictBodyPlain").to_string(),
+                    Some(reference) => tr(
+                        locale,
+                        "worktreeCreate.card.conflictBody",
+                        &[("ref", reference)],
+                    ),
+                }),
+                files: setup.failure.conflictFiles.clone(),
+                actions: with_primary(vec![
+                    action(
+                        CreateCardActionId::CreateFromRemote,
+                        t(locale, "worktreeCreate.action.createFromRemote").to_string(),
+                    ),
+                    create_from_local,
+                ]),
+                ..base
+            })
+        }
+        "diskFull" => Some(CreateCardView {
+            title: t(locale, "worktreeCreate.card.createFailedTitle").to_string(),
+            body: Some(t(locale, "worktreeCreate.card.diskFullBody").to_string()),
+            actions: with_primary(vec![
+                action(
+                    CreateCardActionId::Manage,
+                    t(locale, "worktreeCreate.action.manage").to_string(),
+                ),
+                use_local,
+                retry,
+            ]),
+            ..base
+        }),
+        "createFailed" => Some(CreateCardView {
+            title: t(locale, "worktreeCreate.card.createFailedTitle").to_string(),
+            body: Some(t(locale, "worktreeCreate.card.createFailedBody").to_string()),
+            actions: with_primary(vec![use_local, retry]),
+            ..base
+        }),
+        "stopped" => Some(CreateCardView {
+            title: t(locale, "worktreeCreate.card.stoppedTitle").to_string(),
+            body: Some(t(locale, "worktreeCreate.card.stoppedBody").to_string()),
+            actions: with_primary(if setup.stoppedStep == "fetch" {
+                vec![create_from_local, retry]
+            } else {
+                vec![use_local, retry]
+            }),
+            ..base
+        }),
+        _ => None,
+    }
+}

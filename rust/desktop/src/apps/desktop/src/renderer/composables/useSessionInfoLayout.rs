@@ -42,6 +42,21 @@ pub struct SessionInfoLayout {
     last_right_panel_open: bool,
 }
 
+pub fn use_session_info_layout(
+    enabled: bool,
+    beside_panel: bool,
+    input: &SessionInfoLayoutInput,
+) -> SessionInfoLayout {
+    SessionInfoLayout::new(enabled, beside_panel, input)
+}
+
+pub fn use_session_info_motion(
+    previous: Option<&SessionInfoMotionInput>,
+    current: &SessionInfoMotionInput,
+) -> bool {
+    next_session_info_motion(previous, current)
+}
+
 impl SessionInfoLayout {
     pub fn new(enabled: bool, beside_panel: bool, input: &SessionInfoLayoutInput) -> Self {
         Self { enabled, beside_panel, floating_open: false, mode: session_info_mode_for_width(input.conversation_width), last_right_panel_open: input.right_panel_open }

@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/browser.ts` (locale data, 349 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/browser.ts` (locale data, 345 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/browser.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "saveDialog": {
     "download": "保存下载文件",
     "screenshot": "保存网页截图"
@@ -333,12 +333,6 @@ pub fn locale_tree() -> Value {
       "timeLeft": "{progress}，还剩 {time}",
       "paused": "已暂停 - {progress}"
     },
-    "timeLeft": {
-      "seconds": "{n} 秒",
-      "minutes": "{n} 分钟",
-      "hours": "{n} 小时",
-      "days": "{n} 天"
-    },
     "openDialog": {
       "title": "打开文件",
       "message": "要打开“{name}”吗？",
@@ -423,7 +417,7 @@ pub fn locale_tree() -> Value {
     },
     "footnote": "你可以随时查看 Agent 的操作并接管"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -715,10 +709,6 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("downloads.status.speed", "{speed} - {status}"),
         ("downloads.status.timeLeft", "{progress}，还剩 {time}"),
         ("downloads.status.paused", "已暂停 - {progress}"),
-        ("downloads.timeLeft.seconds", "{n} 秒"),
-        ("downloads.timeLeft.minutes", "{n} 分钟"),
-        ("downloads.timeLeft.hours", "{n} 小时"),
-        ("downloads.timeLeft.days", "{n} 天"),
         ("downloads.openDialog.title", "打开文件"),
         ("downloads.openDialog.message", "要打开“{name}”吗？"),
         ("downloads.openDialog.detail", "文件将使用其默认应用打开。"),

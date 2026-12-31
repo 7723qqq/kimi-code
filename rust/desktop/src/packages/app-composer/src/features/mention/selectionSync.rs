@@ -15,6 +15,18 @@ pub trait MentionSelectionDom {
     fn remove_class(&mut self, pill_id: usize, class_name: &str);
 }
 
+#[derive(Default)]
+pub struct EmptyMentionSelectionDom;
+
+impl MentionSelectionDom for EmptyMentionSelectionDom {
+    fn has_root(&self) -> bool { false }
+    fn selection_intersects_root(&self) -> bool { false }
+    fn pill_ids(&self) -> Vec<usize> { Vec::new() }
+    fn range_intersects_pill(&self, _pill_id: usize) -> bool { false }
+    fn add_class(&mut self, _pill_id: usize, _class_name: &str) {}
+    fn remove_class(&mut self, _pill_id: usize, _class_name: &str) {}
+}
+
 pub fn sync_mention_selection(dom: &mut impl MentionSelectionDom, marked: &mut Vec<usize>) {
     if !dom.has_root() {
         return;

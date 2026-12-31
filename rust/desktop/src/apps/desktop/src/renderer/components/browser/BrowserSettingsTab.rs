@@ -12,6 +12,12 @@ use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
 impl Desktop {
+    fn browser_apply_preferences(&mut self, value: Value, cx: &mut Context<Self>) {
+        match native_download_update_preferences(&value) {
+            Ok(_) => self.settings_local("browser", "browser-prefs.json", value, cx),
+            Err(error) => { self.settings_error = Some(error); cx.notify(); }
+        }
+    }
 
     pub fn settings_browser(
         &mut self,
@@ -22,7 +28,12 @@ impl Desktop {
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let mut col = div().flex().flex_col().gap_2();
         col = col.child(div().text_size(px(13.)).text_color(th.text).child(self.tr("tab.browser")));
-        let mut prefs = data.get("local").cloned().unwrap_or_else(|| json!({}));
+        let mut prefs = data.get("local").filter(|value| value.is_object()).cloned().unwrap_or_else(|| json!({}));
+        if let Some(native) = native_download_preferences_value().as_object() {
+            for key in ["agentControl", "subagentControl", "agentLocalFiles", "askWhereToSave", "agentDownloadDirectory", "agentDownloadLimitBytes"] {
+                if let Some(value) = native.get(key) { prefs[key] = value.clone(); }
+            }
+        }
         let defaults = json!({
             "agentControl": true,
             "subagentControl": false,
@@ -61,7 +72,7 @@ impl Desktop {
                     .rounded_full()
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .border(px(0.5))
+                    .border(px(1.))
                     .border_color(th.line)
                     .when(active, |d| d.bg(th.accent_soft).text_color(th.text))
                     .when(!active, |d| d.text_color(th.muted))
@@ -76,18 +87,13 @@ impl Desktop {
             );
         }
         if self.browser_section == "downloads" {
-            let downloads = data
-                .get("records")
-                .and_then(|r| r.get("downloads"))
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let downloads = native_download_items_value();
             if downloads.is_empty() {
                 col = col.child(
                     div()
                         .text_size(px(12.))
                         .text_color(th.muted)
-                        .child(self.tr_text("暂无下载记录（来自 Electron 桌面端 ui-state.json）")),
+                        .child(t(self.locale(), "browser.downloads.empty")),
                 );
             }
             let dl_query = self
@@ -113,12 +119,12 @@ impl Desktop {
                 .cloned()
                 .collect();
             downloads_sorted.sort_by_key(|e| {
-                std::cmp::Reverse(e.get("startedAt").and_then(Value::as_i64).unwrap_or(0))
+                std::cmp::Reverse(e.get("startedAt").and_then(Value::as_f64).unwrap_or(0.0) as i64)
             });
             col = col.child(self.settings_input_el(&self.browser_dl_query_in, th));
             let mut prev_day = String::new();
             for entry in &downloads_sorted {
-                let started0 = entry.get("startedAt").and_then(Value::as_i64).unwrap_or(0);
+                let started0 = entry.get("startedAt").and_then(Value::as_f64).unwrap_or(0.0) as i64;
                 let day0 = local_day_key(started0);
                 if day0 != prev_day {
                     prev_day = day0.clone();
@@ -132,9 +138,9 @@ impl Desktop {
                 let fname = Self::settings_pick(entry, &["filename", "name", "id"]);
                 let fstate = Self::settings_pick(entry, &["state", "status"]);
                 let did = Self::settings_pick(entry, &["id"]);
-                let started = entry.get("startedAt").and_then(Value::as_i64).unwrap_or(0);
-                let received = entry.get("receivedBytes").and_then(Value::as_i64).unwrap_or(0);
-                let total = entry.get("totalBytes").and_then(Value::as_i64).unwrap_or(0);
+                let started = entry.get("startedAt").and_then(Value::as_f64).unwrap_or(0.0) as i64;
+                let received = entry.get("receivedBytes").and_then(Value::as_f64).unwrap_or(0.0) as i64;
+                let total = entry.get("totalBytes").and_then(Value::as_f64).unwrap_or(0.0) as i64;
                 let save_path = Self::settings_pick(entry, &["savePath", "path"]);
                 let mut row = div()
                     .flex()
@@ -151,40 +157,35 @@ impl Desktop {
                                 format_epoch_ms(started)
                             )),
                     );
-                if !save_path.is_empty() {
-                    let open_p = save_path.clone();
-                    row = row.child(
-                        div()
-                            .id("browser-download-open")
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(px(4.))
-                            .cursor_pointer()
-                            .text_size(px(11.))
-                            .text_color(th.muted)
-                            .child(self.tr_text("打开"))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _ev, _w, cx| {
-                                    open_local_path(&open_p);
-                                    cx.notify();
-                                }),
-                            ),
-                    );
-                }
-                if !did.is_empty() {
-                    let remove_id = did.clone();
-                    let btn = self.settings_btn("browser-download-remove", "移除", th, cx, move |this, cx| {
-                        let _ = this.cmd_tx.send(UiCmd::BrowserRemoveDownload(remove_id.clone()));
-                        cx.notify();
-                    });
-                    row = row.child(btn);
+                if let Some(item) = super::BrowserDownloadButton::browser_download_item_from_record(entry) {
+                    let actions = super::BrowserDownloadButton::browser_download_row_actions(self.locale(), &item);
+                    for action in actions {
+                        let action_id = action.id.clone();
+                        row = row.child(self.settings_btn("browser-download-action", &action.label, th, cx, move |this, cx| {
+                            this.browser_download_bubble_action(&action_id, cx);
+                        }));
+                    }
+                    if crate::apps::desktop::src::renderer::lib::browser_downloads::can_open_download(&item) {
+                        let action_id = format!("open:{did}");
+                        row = row.child(self.settings_btn("browser-download-open", t(self.locale(), "browser.downloads.openDialog.open"), th, cx, move |this, cx| {
+                            this.browser_download_bubble_action(&action_id, cx);
+                        }));
+                    }
+                    if item.active != Some(true) && item.state != "progressing" {
+                        let remove_id = did.clone();
+                        row = row.child(self.settings_btn("browser-download-remove", t(self.locale(), "browser.downloads.remove"), th, cx, move |this, cx| {
+                            if let Err(error) = native_download_remove(&remove_id) { this.settings_error = Some(error); }
+                            this.browser_download_tick(cx);
+                            cx.notify();
+                        }));
+                    }
                 }
                 col = col.child(row);
             }
             if !downloads.is_empty() {
                 let btn_clear = self.settings_btn("browser-downloads-clear", "清空下载记录", th, cx, |this, cx| {
-                    let _ = this.cmd_tx.send(UiCmd::BrowserClearRecords("downloads".to_string()));
+                    if let Err(error) = native_download_clear() { this.settings_error = Some(error); }
+                    this.browser_download_tick(cx);
                     cx.notify();
                 });
                 col = col.child(btn_clear);
@@ -271,7 +272,10 @@ impl Desktop {
             }
             if !history.is_empty() {
                 let btn_clear = self.settings_btn("browser-history-clear", "清除历史", th, cx, |this, cx| {
-                    let _ = this.cmd_tx.send(UiCmd::BrowserClearRecords("history".to_string()));
+                    match native_download_clear_history() {
+                        Ok(()) => { let _ = this.cmd_tx.send(UiCmd::BrowserClearRecords("history".to_string())); }
+                        Err(error) => this.settings_error = Some(error),
+                    }
                     cx.notify();
                 });
                 col = col.child(btn_clear);
@@ -279,284 +283,8 @@ impl Desktop {
             return content.child(col);
         }
         if self.browser_section == "sites" {
-            let mut sites: Vec<Value> = prefs
-                .get("sites")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            sites.sort_by(|a, b| {
-                Self::settings_pick(a, &["origin"]).cmp(&Self::settings_pick(b, &["origin"]))
-            });
-            macro_rules! site_cycle_row {
-                ($label:expr, $current:expr, $options:expr, $set_key:expr, $prefs_now:expr, $ix:expr, $origin:expr) => {{
-                    let prefs_c = $prefs_now.clone();
-                    let origin_c: String = $origin;
-                    let options_c: Vec<String> = $options;
-                    let current_c: String = $current;
-                    let set_key_c: String = $set_key.into();
-                    self.settings_btn(
-                        "browser-site-cycle",
-                        &format!("{}: {}", $label, current_c),
-                        th,
-                        cx,
-                        move |this, cx| {
-                            let idx = options_c
-                                .iter()
-                                .position(|o| *o == current_c)
-                                .unwrap_or(0);
-                            let next = options_c[(idx + 1) % options_c.len()].clone();
-                            let mut merged = prefs_c.clone();
-                            if let Some(arr) = merged
-                                .get_mut("sites")
-                                .and_then(Value::as_array_mut)
-                            {
-                                if let Some(site) = arr.iter_mut().find(|s| {
-                                    s.get("origin").and_then(Value::as_str)
-                                        == Some(origin_c.as_str())
-                                }) {
-                                    if let Some(field) = set_key_c.strip_prefix("perm:") {
-                                        let perms = site.as_object_mut().and_then(|obj| {
-                                            Some(
-                                                obj.entry("permissions".to_string())
-                                                    .or_insert_with(|| json!({})),
-                                            )
-                                        });
-                                        if let Some(pobj) =
-                                            perms.and_then(|v| v.as_object_mut())
-                                        {
-                                            pobj.insert(
-                                                field.to_string(),
-                                                Value::String(next.clone()),
-                                            );
-                                        }
-                                    } else if let Some(obj) = site.as_object_mut() {
-                                        obj.insert(
-                                            set_key_c.clone(),
-                                            Value::String(next.clone()),
-                                        );
-                                    }
-                                }
-                            }
-                            this.settings_local("browser", "browser-prefs.json", merged, cx);
-                        },
-                    )
-                }};
-            }
-            if let Some(origin) = self.browser_site_selected.clone() {
-                let site = sites
-                    .iter()
-                    .find(|s| Self::settings_pick(s, &["origin"]) == origin)
-                    .cloned()
-                    .unwrap_or_else(|| json!({ "origin": origin.clone(), "permissions": {} }));
-                col = col.child(self.settings_btn(
-                    "browser-site-back",
-                    "返回列表",
-                    th,
-                    cx,
-                    |this, cx| {
-                        this.browser_site_selected = None;
-                        this.browser_site_clear_confirm = false;
-                        cx.notify();
-                    },
-                ));
-                col = col.child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(th.text)
-                        .child(origin.clone()),
-                );
-                let perm_label = |key: &str| -> String {
-                    match key {
-                        "location" => "位置".to_string(),
-                        "camera" => "摄像头".to_string(),
-                        "microphone" => "麦克风".to_string(),
-                        "notifications" => "通知".to_string(),
-                        "clipboard" => "剪贴板读取".to_string(),
-                        "clipboardWrite" => "剪贴板写入".to_string(),
-                        "fullscreen" => "全屏".to_string(),
-                        "midi" => "MIDI".to_string(),
-                        "midiSysex" => "MIDI 系统独占".to_string(),
-                        _ => key.to_string(),
-                    }
-                };
-                let setting_label = |v: &str| -> String {
-                    match v {
-                        "ask" => "每次询问".to_string(),
-                        "allow" => "允许".to_string(),
-                        "block" => "阻止".to_string(),
-                        "default" => "默认".to_string(),
-                        "on" => "开启".to_string(),
-                        "muted" => "静音".to_string(),
-                        other => other.to_string(),
-                    }
-                };
-                let prefs_now = prefs.clone();
-                col = col.child(site_cycle_row!(
-                    "自动播放",
-                    setting_label(
-                        site.get("autoplay").and_then(Value::as_str).unwrap_or("default")
-                    ),
-                    vec![
-                        "default".to_string(),
-                        "allow".to_string(),
-                        "block".to_string()
-                    ],
-                    "autoplay",
-                    prefs_now,
-                    0,
-                    origin.clone()
-                ));
-                col = col.child(site_cycle_row!(
-                    "声音",
-                    setting_label(site.get("sound").and_then(Value::as_str).unwrap_or("default")),
-                    vec![
-                        "default".to_string(),
-                        "on".to_string(),
-                        "muted".to_string()
-                    ],
-                    "sound",
-                    prefs_now,
-                    1,
-                    origin.clone()
-                ));
-                for (pix, perm) in [
-                    "location",
-                    "camera",
-                    "microphone",
-                    "notifications",
-                    "clipboard",
-                    "clipboardWrite",
-                    "fullscreen",
-                    "midi",
-                    "midiSysex",
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let cur = site
-                        .get("permissions")
-                        .and_then(|p| p.get(*perm))
-                        .and_then(Value::as_str)
-                        .unwrap_or("ask")
-                        .to_string();
-                    col = col.child(site_cycle_row!(
-                        perm_label(perm),
-                        setting_label(&cur),
-                        vec![
-                            "ask".to_string(),
-                            "allow".to_string(),
-                            "block".to_string()
-                        ],
-                        format!("perm:{perm}"),
-                        prefs_now,
-                        2 + pix,
-                        origin.clone()
-                    ));
-                }
-                if self.browser_site_clear_confirm {
-                    col = col.child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(th.danger)
-                            .child(tr_fmt_named(
-                                self.locale(),
-                                "确定要清除 {origin} 的站点数据吗？",
-                                &[("origin", origin.clone())],
-                            )),
-                    );
-                    let prefs_c = prefs.clone();
-                    let origin_c = origin.clone();
-                    let btn_clear = self.settings_btn(
-                        "browser-site-clear-confirm",
-                        "确认清除",
-                        th,
-                        cx,
-                        move |this, cx| {
-                            let mut merged = prefs_c.clone();
-                            if let Some(arr) = merged
-                                .get_mut("sites")
-                                .and_then(Value::as_array_mut)
-                            {
-                                if let Some(site) = arr.iter_mut().find(|s| {
-                                    s.get("origin").and_then(Value::as_str)
-                                        == Some(origin_c.as_str())
-                                }) {
-                                    if let Some(obj) = site.as_object_mut() {
-                                        obj.insert(
-                                            "permissions".to_string(),
-                                            json!({}),
-                                        );
-                                        obj.remove("autoplay");
-                                        obj.remove("sound");
-                                    }
-                                }
-                            }
-                            this.browser_site_clear_confirm = false;
-                            this.settings_local("browser", "browser-prefs.json", merged, cx);
-                        },
-                    );
-                    col = col.child(btn_clear);
-                } else {
-                    let btn_ask_clear = self.settings_btn(
-                        "browser-site-clear-ask",
-                        "清除站点数据",
-                        th,
-                        cx,
-                        |this, cx| {
-                            this.browser_site_clear_confirm = true;
-                            cx.notify();
-                        },
-                    );
-                    col = col.child(btn_ask_clear);
-                }
-            } else {
-                let site_query = self
-                    .browser_site_query_in
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .to_lowercase();
-                col = col.child(self.settings_input_el(&self.browser_site_query_in, th));
-                let visible_sites: Vec<Value> = sites
-                    .iter()
-                    .filter(|s| {
-                        site_query.is_empty()
-                            || Self::settings_pick(s, &["origin"])
-                                .to_lowercase()
-                                .contains(&site_query)
-                    })
-                    .cloned()
-                    .collect();
-                if visible_sites.is_empty() {
-                    col = col.child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(th.muted)
-                            .child("暂无站点记录"),
-                    );
-                }
-                for site in &visible_sites {
-                    let s_origin = Self::settings_pick(site, &["origin"]);
-                    if s_origin.is_empty() {
-                        continue;
-                    }
-                    let sel_origin = s_origin.clone();
-                    let btn = self.settings_btn(
-                        "browser-site-open",
-                        &s_origin,
-                        th,
-                        cx,
-                        move |this, cx| {
-                            this.browser_site_selected = Some(sel_origin.clone());
-                            this.browser_site_clear_confirm = false;
-                            cx.notify();
-                        },
-                    );
-                    col = col.child(btn);
-                }
-            }
-            return content.child(col);
+            let panel = self.browser_sites_panel(th, cx);
+            return content.child(col.child(panel));
         }
         let agent_on = prefs.get("agentControl").and_then(Value::as_bool).unwrap_or(true);
         for (bix, (key, label)) in [
@@ -571,21 +299,13 @@ impl Desktop {
             let key = *key;
             let label = *label;
             let on = prefs.get(key).and_then(Value::as_bool).unwrap_or(false);
-            col = col.child(self.local_toggle_row(
-                th,
-                label,
-                on,
-                &prefs,
-                key,
-                "browser",
-                "browser-prefs.json",
-                20 + bix,
-                (key == "subagentControl" || key == "agentLocalFiles") && !agent_on,
-                cx,
-            ));
+            let disabled = (key == "subagentControl" || key == "agentLocalFiles") && !agent_on;
+            let mut next = prefs.clone();
+            next[key] = json!(!on);
+            col = col.child(self.settings_btn("browser-native-preference", &format!("{} {}", if on { "☑" } else { "☐" }, self.tr_text(label)), th, cx, move |this, cx| {
+                if !disabled { this.browser_apply_preferences(next.clone(), cx); }
+            }));
         }
-        // Cycle rows stored in browser-prefs.json via settings_local with file override:
-        // local_toggle_row writes desktop-prefs.json; browser cycles write browser-prefs.json below.
         let cycle_row = |label: &str, current: String, options: Vec<String>, prefs_now: &Value, key: &str, ix: usize, this: &mut Desktop, cx: &mut Context<Self>| {
             let prefs_c = prefs_now.clone();
             let key_c = key.to_string();
@@ -607,7 +327,7 @@ impl Desktop {
                         .id(("browser-cycle", ix))
                         .px(px(8.))
                         .py(px(3.))
-                        .rounded(px(6.))
+                        .rounded(px(7.))
                         .cursor_pointer()
                         .text_size(px(12.))
                         .text_color(th.muted)
@@ -627,7 +347,7 @@ impl Desktop {
                                         obj.insert(key_c.clone(), Value::String(next));
                                     }
                                 }
-                                this2.settings_local("browser", "browser-prefs.json", merged, cx2);
+                                this2.browser_apply_preferences(merged, cx2);
                             }),
                         ),
                 )
@@ -679,7 +399,7 @@ impl Desktop {
                             }
                         }
                     }
-                    this.settings_local("browser", "browser-prefs.json", merged, cx);
+                    this.browser_apply_preferences(merged, cx);
                 },
             );
             col = col.child(btn_limit);
@@ -725,196 +445,409 @@ impl Desktop {
                         if let Some(obj) = merged.as_object_mut() {
                             obj.insert("agentDownloadDirectory".to_string(), Value::Null);
                         }
-                        this.settings_local("browser", "browser-prefs.json", merged, cx);
+                        this.browser_apply_preferences(merged, cx);
                     },
                 );
                 drow = drow.child(btn_reset_dir);
             }
+            let prefs_for_choose = prefs.clone();
+            drow = drow.child(self.settings_btn("browser-agent-download-choose", t(self.locale(), "browser.settings.agentDownloadChoose"), th, cx, move |this, cx| {
+                match native_download_choose_directory() {
+                    Ok(Some(directory)) => {
+                        let mut merged = prefs_for_choose.clone();
+                        merged["agentDownloadDirectory"] = json!(directory);
+                        this.browser_apply_preferences(merged, cx);
+                    }
+                    Ok(None) => {}
+                    Err(error) => this.settings_error = Some(error),
+                }
+                cx.notify();
+            }));
             col = col.child(drow);
         }
-        let _ = &mut prefs;
-        col = col.child(self.settings_input_el(&self.browser_ua_in, th));
-        let prefs_for_ua = prefs.clone();
-        let btn_ua = self.settings_btn("browser-ua-apply", "应用自定义 UA", th, cx, move |this, cx| {
-            let ua = this.browser_ua_in.read(cx).value().trim().to_string();
-            if !ua.is_empty() {
-                if ua.chars().count() > 512 {
-                    this.settings_error = Some("UA 文本过长（最多 512 个字符）".into());
-                    cx.notify();
-                    return;
-                }
-                if ua.contains(['\n', '\r']) {
-                    this.settings_error = Some("UA 文本不能包含换行".into());
-                    cx.notify();
-                    return;
-                }
-                if !is_valid_custom_ua(&ua) {
-                    this.settings_error = Some("UA 文本无效".into());
-                    cx.notify();
-                    return;
-                }
-            }
-            let mut merged = prefs_for_ua.clone();
-            if let Some(obj) = merged.as_object_mut() {
-                if ua.is_empty() {
-                    obj.insert("customUserAgent".to_string(), Value::Null);
-                } else {
-                    obj.insert("customUserAgent".to_string(), Value::String(ua));
-                }
-            }
-            this.settings_local("browser", "browser-prefs.json", merged, cx);
-        });
-        col = col.child(btn_ua);
         {
-            let preset_entries: Vec<(String, String)> = prefs
-                .get("userAgentPresets")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|p| {
-                            if let Some(obj) = p.as_object() {
-                                let name = obj
-                                    .get("name")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_string();
-                                let value = obj
-                                    .get("value")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_string();
-                                if value.is_empty() {
-                                    None
-                                } else {
-                                    Some((if name.is_empty() { value.clone() } else { name }, value))
-                                }
-                            } else {
-                                let v = p.as_str().unwrap_or("").to_string();
-                                if v.is_empty() {
-                                    None
-                                } else {
-                                    Some((v.clone(), v))
-                                }
-                            }
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            for (pname, pvalue) in &preset_entries {
-                let prefs_for_preset = prefs.clone();
-                let pvalue_c = pvalue.clone();
-                let btn_preset = self.settings_btn(
-                    "browser-ua-preset",
-                    pname,
+            let tab_title_preview = prefs
+                .get("tabTitleMode")
+                .and_then(Value::as_str)
+                .unwrap_or("workspace · session");
+            col = col.child(
+                crate::packages::app_components::src::settings::BrowserTabTitleSetting::browser_tab_title_setting_el(
+                    tab_title_preview,
                     th,
-                    cx,
-                    move |this, cx| {
-                        let mut merged = prefs_for_preset.clone();
-                        if let Some(obj) = merged.as_object_mut() {
-                            obj.insert(
-                                "customUserAgent".to_string(),
-                                Value::String(pvalue_c.clone()),
-                            );
-                        }
-                        this.settings_local("browser", "browser-prefs.json", merged, cx);
-                    },
-                );
-                let prefs_for_del = prefs.clone();
-                let pname_c = pname.clone();
-                let btn_del_preset = self.settings_btn(
-                    "browser-ua-preset-delete",
-                    "删除预设",
-                    th,
-                    cx,
-                    move |this, cx| {
-                        let mut merged = prefs_for_del.clone();
-                        if let Some(arr) = merged
-                            .get_mut("userAgentPresets")
-                            .and_then(Value::as_array_mut)
-                        {
-                            arr.retain(|p| {
-                                p.get("name").and_then(Value::as_str) != Some(pname_c.as_str())
-                                    && p.as_str() != Some(pname_c.as_str())
-                            });
-                        }
-                        this.settings_local("browser", "browser-prefs.json", merged, cx);
-                    },
-                );
-                col = col.child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .items_center()
-                        .child(btn_preset)
-                        .child(btn_del_preset),
-                );
-            }
-            col = col.child(self.settings_input_el(&self.browser_ua_preset_name_in, th));
-            let prefs_for_save_preset = prefs.clone();
-            let btn_save_preset = self.settings_btn(
-                "browser-ua-preset-save",
-                "保存为预设",
-                th,
-                cx,
-                move |this, cx| {
-                    let ua = this.browser_ua_in.read(cx).value().trim().to_string();
-                    let pname = this
-                        .browser_ua_preset_name_in
-                        .read(cx)
-                        .value()
-                        .trim()
-                        .to_string();
-                    let existing: Vec<Value> = prefs_for_save_preset
-                        .get("userAgentPresets")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    let fail = |this: &mut Desktop, cx: &mut Context<Self>, msg: &str| {
-                        this.settings_error = Some(msg.to_string());
-                        cx.notify();
-                    };
-                    if existing.len() >= 20 {
-                        fail(this, cx, "预设数量已达上限（20 个）");
-                        return;
-                    }
-                    if pname.is_empty() {
-                        fail(this, cx, "预设名称不能为空");
-                        return;
-                    }
-                    if pname.chars().count() > 60 {
-                        fail(this, cx, "预设名称过长（最多 60 个字符）");
-                        return;
-                    }
-                    if pname.chars().any(|c| (c as u32) < 0x20 || (c as u32) == 0x7f) {
-                        fail(this, cx, "预设名称无效");
-                        return;
-                    }
-                    let key = pname.to_lowercase();
-                    let dup = existing.iter().any(|p| {
-                        p.get("name")
-                            .and_then(Value::as_str)
-                            .map(|n| n.trim().to_lowercase() == key)
-                            .unwrap_or(false)
-                    });
-                    if dup {
-                        fail(this, cx, "预设名称已存在");
-                        return;
-                    }
-                    if !is_valid_custom_ua(&ua) {
-                        fail(this, cx, "当前 UA 文本无效，无法保存预设");
-                        return;
-                    }
-                    let mut merged = prefs_for_save_preset.clone();
-                    if let Some(obj) = merged.as_object_mut() {
-                        let mut next = existing.clone();
-                        next.push(json!({ "name": pname, "value": ua }));
-                        obj.insert("userAgentPresets".to_string(), Value::Array(next));
-                    }
-                    this.settings_local("browser", "browser-prefs.json", merged, cx);
-                },
+                ),
             );
-            col = col.child(btn_save_preset);
         }
-        content.child(col)
+        let content = content.child(col);
+        return self.browser_user_agent_settings(th, data, cx, content);
+    }
+}
+
+pub trait BrowserSettingsTabHost {
+    fn bridge_available(&self) -> bool;
+    fn browser_get_data(&mut self) -> Result<Value, String>;
+    fn browser_get_downloads(&mut self) -> Result<Vec<Value>, String>;
+    fn browser_update_preferences(&mut self, patch: &Value) -> Result<Value, String>;
+    fn browser_choose_agent_download_directory(&mut self) -> Result<Value, String>;
+    fn browser_check_downloads_access(&mut self) -> Result<Value, String>;
+    fn browser_clear_history(&mut self) -> Result<Value, String>;
+    fn browser_clear_downloads(&mut self) -> Result<Value, String>;
+    fn browser_open_download(&mut self, id: &str, action: &str) -> Result<bool, String>;
+    fn browser_remove_download(&mut self, id: &str) -> Result<bool, String>;
+    fn copy_text(&mut self, text: &str) -> bool;
+    fn track_setting_changed(&mut self, key: &str, value: &str);
+}
+
+#[derive(Clone, Debug)]
+pub struct DesktopBrowserSettingsTabHost {
+    pub ui_state_path: std::path::PathBuf,
+    pub last_copied: Option<String>,
+}
+
+impl Default for DesktopBrowserSettingsTabHost {
+    fn default() -> Self {
+        Self {
+            ui_state_path: crate::apps::desktop::src::main::app::ui_state::default_ui_state_file(),
+            last_copied: None,
+        }
+    }
+}
+
+impl DesktopBrowserSettingsTabHost {
+    fn snapshot_value(&self) -> Result<Value, String> {
+        native_download_snapshot_value()
+    }
+}
+
+impl BrowserSettingsTabHost for DesktopBrowserSettingsTabHost {
+    fn bridge_available(&self) -> bool {
+        true
+    }
+    fn browser_get_data(&mut self) -> Result<Value, String> {
+        self.snapshot_value()
+    }
+    fn browser_get_downloads(&mut self) -> Result<Vec<Value>, String> {
+        Ok(native_download_items_value())
+    }
+    fn browser_update_preferences(&mut self, patch: &Value) -> Result<Value, String> {
+        native_download_update_preferences(patch)?;
+        self.snapshot_value()
+    }
+    fn browser_choose_agent_download_directory(&mut self) -> Result<Value, String> {
+        native_download_choose_directory()?;
+        self.snapshot_value()
+    }
+    fn browser_check_downloads_access(&mut self) -> Result<Value, String> {
+        native_download_check_access()?;
+        self.snapshot_value()
+    }
+    fn browser_clear_history(&mut self) -> Result<Value, String> {
+        native_download_clear_history()?;
+        self.snapshot_value()
+    }
+    fn browser_clear_downloads(&mut self) -> Result<Value, String> {
+        native_download_clear()?;
+        self.snapshot_value()
+    }
+    fn browser_open_download(&mut self, id: &str, action: &str) -> Result<bool, String> {
+        match action {
+            "open" | "show" => native_download_open(id, action, initial_locale()),
+            "pause" | "resume" | "cancel" | "retry" => native_download_control(id, action, None),
+            _ => Err("Invalid browser download action".to_string()),
+        }
+    }
+    fn browser_remove_download(&mut self, id: &str) -> Result<bool, String> {
+        native_download_remove(id)
+    }
+    fn copy_text(&mut self, text: &str) -> bool {
+        self.last_copied = Some(text.to_string());
+        true
+    }
+    fn track_setting_changed(&mut self, key: &str, value: &str) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(
+            "browser_setting_changed",
+            json!({ "key": key, "value": value }),
+        );
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowserSettingsTabState {
+    pub snapshot: Option<Value>,
+    pub downloads: Vec<Value>,
+    pub downloads_revision: u64,
+    pub loading: bool,
+    pub checking_access: bool,
+    pub history_query: String,
+    pub download_query: String,
+    pub failed_favicons: std::collections::BTreeSet<String>,
+    pub active_section: String,
+    pub copied_download: Option<String>,
+}
+
+impl BrowserSettingsTabState {
+    pub fn on_favicon_error(&mut self, favicon: Option<&str>) {
+        if let Some(fav) = favicon {
+            self.failed_favicons.insert(fav.to_string());
+        }
+    }
+
+    pub fn set_section(&mut self, value: &str) {
+        if matches!(value, "settings" | "downloads" | "history" | "sites") {
+            self.active_section = value.to_string();
+        }
+    }
+
+    pub fn set_autoplay(&mut self, host: &mut dyn BrowserSettingsTabHost, value: &str) {
+        if host.bridge_available() && matches!(value, "block" | "allow") {
+            if let Ok(next) = host.browser_update_preferences(&json!({ "autoplay": value })) {
+                self.snapshot = Some(next);
+            }
+        }
+    }
+
+    pub fn set_sound(&mut self, host: &mut dyn BrowserSettingsTabHost, value: &str) {
+        if host.bridge_available() && matches!(value, "muted" | "on") {
+            if let Ok(next) = host.browser_update_preferences(&json!({ "sound": value })) {
+                self.snapshot = Some(next);
+            }
+        }
+    }
+
+    pub fn set_search_engine(&mut self, host: &mut dyn BrowserSettingsTabHost, value: &str) {
+        if !host.bridge_available() || value.is_empty() {
+            return;
+        }
+        if let Ok(next) = host.browser_update_preferences(&json!({ "searchEngine": value })) {
+            self.snapshot = Some(next);
+            host.track_setting_changed("browser-search-engine", value);
+        }
+    }
+
+    pub fn refresh_downloads(&mut self, host: &mut dyn BrowserSettingsTabHost) {
+        if !host.bridge_available() {
+            return;
+        }
+        let rev = self.downloads_revision;
+        if let Ok(next) = host.browser_get_downloads() {
+            if rev == self.downloads_revision {
+                self.downloads = next;
+            }
+        }
+    }
+
+    pub fn refresh(&mut self, host: &mut dyn BrowserSettingsTabHost) {
+        if !host.bridge_available() {
+            return;
+        }
+        self.loading = true;
+        self.failed_favicons.clear();
+        if let Ok(next) = host.browser_get_data() {
+            self.snapshot = Some(next);
+        }
+        if self.active_section == "downloads" {
+            self.refresh_downloads(host);
+        }
+        self.loading = false;
+    }
+
+    pub fn set_agent_control(&mut self, host: &mut dyn BrowserSettingsTabHost, value: bool) {
+        if !host.bridge_available() {
+            return;
+        }
+        if let Ok(next) = host.browser_update_preferences(&json!({ "agentControl": value })) {
+            self.snapshot = Some(next);
+            host.track_setting_changed("browser-agent-control", if value { "on" } else { "off" });
+        }
+    }
+
+    pub fn set_subagent_control(&mut self, host: &mut dyn BrowserSettingsTabHost, value: bool) {
+        if !host.bridge_available() {
+            return;
+        }
+        if let Ok(next) = host.browser_update_preferences(&json!({ "subagentControl": value })) {
+            self.snapshot = Some(next);
+            host.track_setting_changed("browser-subagent-control", if value { "on" } else { "off" });
+        }
+    }
+
+    pub fn set_agent_local_files(&mut self, host: &mut dyn BrowserSettingsTabHost, value: bool) {
+        if !host.bridge_available() {
+            return;
+        }
+        if let Ok(next) = host.browser_update_preferences(&json!({ "agentLocalFiles": value })) {
+            self.snapshot = Some(next);
+        }
+    }
+
+    pub fn set_ask_where_to_save(&mut self, host: &mut dyn BrowserSettingsTabHost, value: bool) {
+        if !host.bridge_available() {
+            return;
+        }
+        if let Ok(next) = host.browser_update_preferences(&json!({ "askWhereToSave": value })) {
+            self.snapshot = Some(next);
+            host.track_setting_changed("browser-ask-where-to-save", if value { "on" } else { "off" });
+        }
+    }
+
+    pub fn set_agent_download_limit(&mut self, host: &mut dyn BrowserSettingsTabHost, value: &str) {
+        if !host.bridge_available() {
+            return;
+        }
+        let patch = if value == "unlimited" {
+            json!({ "agentDownloadLimitBytes": Value::Null })
+        } else {
+            let Ok(n) = value.parse::<i64>() else { return };
+            json!({ "agentDownloadLimitBytes": n })
+        };
+        if let Ok(next) = host.browser_update_preferences(&patch) {
+            self.snapshot = Some(next);
+            host.track_setting_changed("browser-agent-download-limit", value);
+        }
+    }
+
+    pub fn choose_agent_download_directory(&mut self, host: &mut dyn BrowserSettingsTabHost) {
+        let was_custom = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.pointer("/agentDownloads/custom"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        let prev_path = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.pointer("/agentDownloads/path"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let Ok(next) = host.browser_choose_agent_download_directory() {
+            let is_custom = next.pointer("/agentDownloads/custom").and_then(Value::as_bool) == Some(true);
+            let next_path = next.pointer("/agentDownloads/path").and_then(Value::as_str).map(str::to_string);
+            self.snapshot = Some(next);
+            if is_custom && (!was_custom || next_path != prev_path) {
+                host.track_setting_changed("browser-agent-download-location", "custom");
+            }
+        }
+    }
+
+    pub fn reset_agent_download_directory(&mut self, host: &mut dyn BrowserSettingsTabHost) {
+        if !host.bridge_available() {
+            return;
+        }
+        if let Ok(next) = host.browser_update_preferences(&json!({ "agentDownloadDirectory": Value::Null })) {
+            self.snapshot = Some(next);
+            host.track_setting_changed("browser-agent-download-location", "default");
+        }
+    }
+
+    pub fn check_downloads_access(&mut self, host: &mut dyn BrowserSettingsTabHost) {
+        if self.checking_access {
+            return;
+        }
+        self.checking_access = true;
+        if let Ok(next) = host.browser_check_downloads_access() {
+            self.snapshot = Some(next);
+        }
+        self.checking_access = false;
+    }
+
+    pub fn set_default_zoom(&mut self, host: &mut dyn BrowserSettingsTabHost, value: &str) {
+        if !host.bridge_available() {
+            return;
+        }
+        let Ok(zoom) = value.parse::<f64>() else { return };
+        if !zoom.is_finite() {
+            return;
+        }
+        if let Ok(next) = host.browser_update_preferences(&json!({ "defaultZoomFactor": zoom })) {
+            self.snapshot = Some(next);
+            host.track_setting_changed("browser-default-zoom", value);
+        }
+    }
+
+    pub fn clear_history(&mut self, host: &mut dyn BrowserSettingsTabHost) {
+        if host.bridge_available() {
+            if let Ok(next) = host.browser_clear_history() {
+                self.snapshot = Some(next);
+            }
+        }
+    }
+
+    pub fn clear_downloads(&mut self, host: &mut dyn BrowserSettingsTabHost) {
+        if !host.bridge_available() {
+            return;
+        }
+        if let Ok(next) = host.browser_clear_downloads() {
+            self.snapshot = Some(next);
+            self.refresh_downloads(host);
+        }
+    }
+
+    pub fn open_download(&mut self, host: &mut dyn BrowserSettingsTabHost, id: &str, action: &str) {
+        if !host.bridge_available() {
+            return;
+        }
+        if host.browser_open_download(id, action).unwrap_or(false) {
+            return;
+        }
+        self.refresh_downloads(host);
+    }
+
+    pub fn control_download(&mut self, host: &mut dyn BrowserSettingsTabHost, id: &str, action: &str) {
+        self.open_download(host, id, action);
+    }
+
+    pub fn copy_download_link(&mut self, host: &mut dyn BrowserSettingsTabHost, id: &str, url: &str) {
+        if host.copy_text(url) {
+            self.copied_download = Some(id.to_string());
+        }
+    }
+
+    pub fn remove_download(&mut self, host: &mut dyn BrowserSettingsTabHost, id: &str) {
+        if !host.bridge_available() {
+            return;
+        }
+        if !host.browser_remove_download(id).unwrap_or(false) {
+            self.refresh_downloads(host);
+            return;
+        }
+        self.downloads_revision += 1;
+        self.downloads
+            .retain(|entry| entry.get("id").and_then(Value::as_str) != Some(id));
+    }
+
+    pub fn group_by_date(entries: &[Value], ts_field: &str) -> Vec<(i64, Vec<Value>)> {
+        let mut groups: std::collections::BTreeMap<i64, Vec<Value>> = std::collections::BTreeMap::new();
+        for entry in entries {
+            let ts = entry.get(ts_field).and_then(Value::as_i64).unwrap_or(0);
+            let day = ts.div_euclid(86_400_000) * 86_400_000;
+            groups.entry(day).or_default().push(entry.clone());
+        }
+        groups.into_iter().rev().collect()
+    }
+
+    pub fn format_group_date(day_ms: i64, today_ms: i64) -> String {
+        if day_ms == today_ms {
+            "browser.records.today".to_string()
+        } else if day_ms == today_ms - 86_400_000 {
+            "browser.records.yesterday".to_string()
+        } else {
+            let (y, m, d) = epoch_to_ymd(day_ms.div_euclid(1000));
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+    }
+
+    pub fn format_date(ms: i64) -> String {
+        let secs = ms.div_euclid(1000);
+        let tod = secs.rem_euclid(86_400);
+        format!("{:02}:{:02}", tod / 3600, (tod % 3600) / 60)
+    }
+
+    pub fn download_status(status: &str) -> String {
+        status.to_string()
+    }
+
+    pub fn on_window_focus(&mut self, host: &mut dyn BrowserSettingsTabHost) {
+        if self.active_section == "downloads" {
+            self.refresh_downloads(host);
+        }
     }
 }

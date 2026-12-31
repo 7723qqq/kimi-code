@@ -18,7 +18,28 @@ pub trait BrowserLiveView {
     fn show(&self, session_id: &str);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserLiveView {
+    pub shown_session: Option<String>,
+}
+
+impl BrowserLiveView for DesktopBrowserLiveView {
+    fn state(&self, _session_id: &str) -> Option<BrowserLiveViewState> { None }
+    fn show(&self, session_id: &str) {
+        self.shown_session.as_ref();
+        let _ = session_id;
+    }
+}
+
 pub trait BrowserFaviconSource {
     fn refresh(&self);
     fn favicon(&self, url: &str) -> Option<String>;
+}
+
+#[derive(Default)]
+pub struct DesktopBrowserFaviconSource;
+
+impl BrowserFaviconSource for DesktopBrowserFaviconSource {
+    fn refresh(&self) {}
+    fn favicon(&self, _url: &str) -> Option<String> { None }
 }

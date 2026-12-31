@@ -441,8 +441,130 @@ pub trait PrPreviewBootHost {
     fn now_iso8601(&self) -> String;
 }
 
+pub fn prepare_native_pr_preview_boot(
+    deps: &crate::release::pr_preview::PrPreviewServiceDeps,
+    argv: &[String],
+    disabled_by_env: bool,
+    now: &str,
+) -> Result<Option<PrPreviewRollbackNotice>, String> {
+    let user_data_dir = deps.user_data_dir();
+    let persisted = read_persisted_pr_preview_state(&user_data_dir);
+    let active_value = persisted.get("active").cloned().unwrap_or(Value::Null);
+    let Some(active) = as_pr_preview_active_info(&active_value) else {
+        return Ok(None);
+    };
+    let failures = persisted.get("bootFailures").and_then(Value::as_i64).unwrap_or(0);
+    let issue = deps.host_issue();
+    let (reason, detail) = if disabled_by_env || argv.iter().any(|arg| arg == NO_PR_PREVIEW_FLAG) {
+        ("disabled-by-flag", None)
+    } else if failures >= i64::from(MAX_BOOT_FAILURES_BEFORE_ROLLBACK) {
+        ("crash-loop", persisted.get("lastBootError").and_then(Value::as_str).map(str::to_string))
+    } else if let Some(issue) = issue {
+        ("incompatible-host", Some(issue.detail))
+    } else {
+        match crate::release::pr_preview_native::selected_native_bundle(&user_data_dir) {
+            Ok(Some(_)) => return Ok(None),
+            Ok(None) => ("incompatible-host", Some("The native preview selection is incomplete".into())),
+            Err(error) => ("incompatible-host", Some(error)),
+        }
+    };
+    let notice = build_rollback_notice(&active_value, reason, detail.as_deref(), now);
+    write_persisted_pr_preview_state(&user_data_dir, &json!({
+        "schemaVersion": 1,
+        "active": null,
+        "bootFailures": 0,
+        "lastRollback": notice,
+    }))?;
+    let parsed = as_pr_preview_rollback_notice(&notice)
+        .ok_or_else(|| format!("Invalid rollback notice for PR #{}", active.pr))?;
+    *pending_rollback_log_slot().lock().unwrap_or_else(|poison| poison.into_inner()) = Some(PendingRollbackLog {
+        notice: parsed.clone(),
+        boot_failures: failures,
+    });
+    Ok(Some(parsed))
+}
+
+fn native_boot_error_slot() -> &'static std::sync::Mutex<Option<String>> {
+    static SLOT: OnceLock<std::sync::Mutex<Option<String>>> = OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub fn native_pr_preview_boot_error() -> Option<String> {
+    native_boot_error_slot().lock().unwrap_or_else(|poison| poison.into_inner()).clone()
+}
+
+pub fn initialize_native_pr_preview() -> Result<(), String> {
+    let deps = crate::release::pr_preview::native_pr_preview_service_deps();
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64).unwrap_or(0);
+    let result = prepare_native_pr_preview_boot(
+        &deps,
+        &std::env::args().collect::<Vec<_>>(),
+        std::env::var(DISABLE_PR_PREVIEW_ENV).as_deref() == Ok("1"),
+        &crate::packages::app_client::src::client::useSessionAdmin::iso_of_ms(now_ms),
+    ).map(|_| ());
+    *native_boot_error_slot().lock().unwrap_or_else(|poison| poison.into_inner()) = result.as_ref().err().cloned();
+    result
+}
+
+/// `PendingRollbackLog`: recorded by `persist_rollback` for `log_pr_preview_boot_outcome`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRollbackLog {
+    pub notice: PrPreviewRollbackNotice,
+    pub boot_failures: i64,
+}
+
+pub trait BootOutcomeLogger {
+    fn info(&mut self, message: &str);
+    fn warn(&mut self, message: &str);
+}
+
+fn pending_rollback_log_slot() -> &'static std::sync::Mutex<Option<PendingRollbackLog>> {
+    static SLOT: OnceLock<std::sync::Mutex<Option<PendingRollbackLog>>> = OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// `logPrPreviewBootOutcome`: logs info for an active preview runtime or a
+/// `disabled-by-flag` rollback, and warn for all other rollback reasons.
+pub fn log_pr_preview_boot_outcome(
+    runtime_context: Option<&PrPreviewRuntimeContext>,
+    logger: &mut dyn BootOutcomeLogger,
+) {
+    if let Some(context) = runtime_context {
+        logger.info(&format!(
+            "[pr-preview] running PR #{} ({}) on host {}",
+            context.active.pr, context.active.short_sha, context.host_version
+        ));
+        return;
+    }
+    let pending = pending_rollback_log_slot()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take();
+    let Some(pending) = pending else {
+        return;
+    };
+    let mut parts = vec![
+        format!(
+            "[pr-preview] rolled back PR #{} ({}) to the host build",
+            pending.notice.pr, pending.notice.short_sha
+        ),
+        format!("reason={}", rollback_reason_text(pending.notice.reason)),
+        format!("boot_failures={}", pending.boot_failures),
+    ];
+    if let Some(detail) = pending.notice.detail.as_deref() {
+        parts.push(format!("detail={}", serde_json::to_string(detail).unwrap_or_default()));
+    }
+    let message = parts.join(" ");
+    if pending.notice.reason == PrPreviewRollbackReason::DisabledByFlag {
+        logger.info(&message);
+    } else {
+        logger.warn(&message);
+    }
+}
+
 /// `BootPrPreviewDeps`: overrides for the host accessors and injectable
-/// `loadBundleMain` / `installHooks`.
+/// `loadBundleMain` / `installHooks` / `acquireSingleInstanceLock`.
 #[derive(Default)]
 pub struct BootPrPreviewDeps<'a> {
     pub userDataDir: Option<String>,
@@ -457,6 +579,7 @@ pub struct BootPrPreviewDeps<'a> {
     pub arch: Option<String>,
     pub loadBundleMain: Option<Box<dyn FnMut(&str) -> Result<(), String>>>,
     pub installHooks: Option<Box<dyn FnMut(&str, &PrPreviewActiveInfo)>>,
+    pub acquireSingleInstanceLock: Option<Box<dyn FnMut() -> bool>>,
 }
 
 fn env_get(env: Option<&BTreeMap<String, String>>, host: &dyn PrPreviewBootHost, key: &str) -> Option<String> {
@@ -480,13 +603,15 @@ fn env_set(env: Option<&mut BTreeMap<String, String>>, host: &mut dyn PrPreviewB
     }
 }
 
-/// Writes `{ schemaVersion: 1, active: null, bootFailures: 0, lastRollback }`.
+/// Writes `{ schemaVersion: 1, active: null, bootFailures: 0, lastRollback }`
+/// and records the pending rollback log for `log_pr_preview_boot_outcome`.
 fn persist_rollback(
     host: &mut dyn PrPreviewBootHost,
     user_data_dir: &str,
     active: &Value,
     reason: &str,
     detail: Option<&str>,
+    boot_failures: i64,
 ) -> Result<(), String> {
     let notice = build_rollback_notice(active, reason, detail, &host.now_iso8601());
     write_persisted_pr_preview_state(
@@ -497,7 +622,16 @@ fn persist_rollback(
             "bootFailures": 0,
             "lastRollback": notice,
         }),
-    )
+    )?;
+    if let Some(parsed) = as_pr_preview_rollback_notice(&notice) {
+        *pending_rollback_log_slot()
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(PendingRollbackLog {
+            notice: parsed,
+            boot_failures,
+        });
+    }
+    Ok(())
 }
 
 /// `bootActivePrPreview(deps)`: installs the runtime context and loads the
@@ -522,10 +656,12 @@ pub fn boot_active_pr_preview(deps: BootPrPreviewDeps<'_>, host: &mut dyn PrPrev
         arch,
         loadBundleMain,
         installHooks,
+        acquireSingleInstanceLock,
     } = deps;
     let mut env = env;
     let mut load_bundle_main = loadBundleMain;
     let mut install_hooks = installHooks;
+    let mut acquire_lock = acquireSingleInstanceLock;
 
     let host_version = hostVersion.unwrap_or_else(|| host.get_version());
     let is_packaged = isPackaged.unwrap_or_else(|| host.is_packaged());
@@ -552,26 +688,41 @@ pub fn boot_active_pr_preview(deps: BootPrPreviewDeps<'_>, host: &mut dyn PrPrev
     if argv.iter().any(|arg| arg.as_str() == NO_PR_PREVIEW_FLAG)
         || env_get(env.as_deref(), host, DISABLE_PR_PREVIEW_ENV).as_deref() == Some("1")
     {
-        persist_rollback(host, &user_data_dir, &active_value, "disabled-by-flag", None)?;
+        persist_rollback(host, &user_data_dir, &active_value, "disabled-by-flag", None, boot_failures)?;
         return Ok(false);
     }
 
+    if is_packaged && !argv.iter().any(|arg| arg.as_str() == "--screenshot-diagnostics") {
+        if let Some(lock_fn) = acquire_lock.as_mut() {
+            if !lock_fn() {
+                return Ok(false);
+            }
+        }
+    }
+
     if boot_failures >= i64::from(MAX_BOOT_FAILURES_BEFORE_ROLLBACK) {
-        persist_rollback(host, &user_data_dir, &active_value, "crash-loop", last_boot_error.as_deref())?;
+        persist_rollback(
+            host,
+            &user_data_dir,
+            &active_value,
+            "crash-loop",
+            last_boot_error.as_deref(),
+            boot_failures,
+        )?;
         return Ok(false);
     }
 
     let bundle_dir_path = match pr_preview_bundle_dir(&user_data_dir, &active.commit_sha) {
         Ok(path) => path,
         Err(_) => {
-            persist_rollback(host, &user_data_dir, &active_value, "missing-bundle", None)?;
+            persist_rollback(host, &user_data_dir, &active_value, "missing-bundle", None, boot_failures)?;
             return Ok(false);
         }
     };
 
     let manifest = read_bundle_manifest_sync(&bundle_dir_path).and_then(|value| as_pr_preview_manifest(&value));
     let Some(manifest) = manifest else {
-        persist_rollback(host, &user_data_dir, &active_value, "missing-bundle", None)?;
+        persist_rollback(host, &user_data_dir, &active_value, "missing-bundle", None, boot_failures)?;
         return Ok(false);
     };
 
@@ -581,7 +732,7 @@ pub fn boot_active_pr_preview(deps: BootPrPreviewDeps<'_>, host: &mut dyn PrPrev
     let compatibility = check_bundle_compatibility(&bundle_dir_path, &manifest, &host_compat, &platform, &arch);
     if !compatibility.ok {
         let detail = compatibility.detail.as_deref().unwrap_or(&compatibility.message);
-        persist_rollback(host, &user_data_dir, &active_value, "incompatible-host", Some(detail))?;
+        persist_rollback(host, &user_data_dir, &active_value, "incompatible-host", Some(detail), boot_failures)?;
         return Ok(false);
     }
     let native_dir = compatibility.nativeDir.clone();
@@ -601,6 +752,9 @@ pub fn boot_active_pr_preview(deps: BootPrPreviewDeps<'_>, host: &mut dyn PrPrev
         next_state.insert("lastBootError".into(), json!(last_boot_error));
     }
     next_state.insert("lastRollback".into(), persisted_last_rollback(&persisted));
+    if let Some(update) = persisted.get("update").filter(|v| !v.is_null()) {
+        next_state.insert("update".into(), update.clone());
+    }
     write_persisted_pr_preview_state(&user_data_dir, &Value::Object(next_state))?;
 
     let host_app_path = hostAppPath.unwrap_or_else(|| host.get_app_path());
@@ -650,10 +804,15 @@ pub fn boot_active_pr_preview(deps: BootPrPreviewDeps<'_>, host: &mut dyn PrPrev
                 &pr_preview_active_info_to_value(&active_info),
                 "boot-error",
                 Some(&detail),
+                boot_failures + 1,
             )?;
             Ok(false)
         }
     }
+}
+
+fn roll_back_pr_preview(user_data_dir: &str, boot_failures: u32) -> (String, u32) {
+    (user_data_dir.to_string(), boot_failures)
 }
 
 #[cfg(test)]
@@ -690,6 +849,112 @@ mod tests {
             windows_bash_lock_hash: "bash".to_string(),
             backend_source_hash: "backend".to_string(),
         }
+    }
+
+    struct NativeBootFixture(PathBuf);
+
+    impl NativeBootFixture {
+        fn new() -> Self {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.tmp")
+                .join(format!("native-preview-boot-{}", uuid_v4_string()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn deps(&self) -> crate::release::pr_preview::PrPreviewServiceDeps {
+            crate::release::pr_preview::PrPreviewServiceDeps {
+                userDataDir: Some(self.0.to_string_lossy().into_owned()),
+                hostVersion: Some("1.0.0-canary.1".into()),
+                isPackaged: Some(true),
+                hostRuntime: Some(crate::release::pr_preview_runtime::PrPreviewHostRuntime::Gpui),
+                runtimeContext: Some(Arc::new(|| None)),
+                ..Default::default()
+            }
+        }
+    }
+
+    impl Drop for NativeBootFixture {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn native_pr_preview_boot_persists_host_incompatibility_flag_and_crash_rollbacks() {
+        let _guard = crate::release::pr_preview_runtime::pr_preview_test_guard();
+        crate::release::pr_preview_runtime::set_pr_preview_runtime_context(None);
+        for (argv, disabled, failures, reason) in [
+            (Vec::new(), false, 0, PrPreviewRollbackReason::IncompatibleHost),
+            (vec![NO_PR_PREVIEW_FLAG.to_string()], false, 0, PrPreviewRollbackReason::DisabledByFlag),
+            (Vec::new(), true, 5, PrPreviewRollbackReason::DisabledByFlag),
+            (Vec::new(), false, i64::from(MAX_BOOT_FAILURES_BEFORE_ROLLBACK), PrPreviewRollbackReason::CrashLoop),
+        ] {
+            let fixture = NativeBootFixture::new();
+            let user_data = fixture.0.to_string_lossy();
+            write_persisted_pr_preview_state(&user_data, &json!({
+                "active": pr_preview_active_info_to_value(&active()), "bootFailures": failures, "lastBootError": "fixture startup failure",
+            })).unwrap();
+            let notice = prepare_native_pr_preview_boot(&fixture.deps(), &argv, disabled, "now").unwrap().unwrap();
+            assert_eq!(notice.reason, reason);
+            assert_eq!(notice.pr, 7);
+            assert_eq!(notice.rolled_back_at, "now");
+            if reason == PrPreviewRollbackReason::IncompatibleHost {
+                assert!(notice.detail.as_ref().unwrap().contains("native"));
+            }
+            let persisted = read_persisted_pr_preview_state(&user_data);
+            assert!(persisted["active"].is_null());
+            assert_eq!(persisted["bootFailures"], 0);
+            assert_eq!(as_pr_preview_rollback_notice(&persisted["lastRollback"]), Some(notice));
+            assert!(crate::release::pr_preview_runtime::get_pr_preview_runtime_context().is_none());
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn native_pr_preview_boot_keeps_verified_native_selection_and_rolls_back_tampering() {
+        let _guard = crate::release::pr_preview_runtime::pr_preview_test_guard();
+        let fixture = NativeBootFixture::new();
+        let user_data = fixture.0.to_string_lossy();
+        let target = crate::release::pr_preview_native::native_target();
+        let root = crate::release::pr_preview_native::native_bundle_dir(&user_data,SHA).unwrap();
+        let (_,hash) = crate::release::pr_preview_native::fixtures::write_bundle(&root,&target,SHA,None);
+        write_persisted_pr_preview_state(&user_data,&crate::release::pr_preview_native::fixtures::selected_state(&target,SHA,&hash)).unwrap();
+        let previous = read_persisted_pr_preview_state(&user_data);
+        assert_eq!(prepare_native_pr_preview_boot(&fixture.deps(),&[],false,"now").unwrap(),None);
+        assert_eq!(read_persisted_pr_preview_state(&user_data),previous);
+        std::fs::write(root.join("assets/index.html"),b"modified").unwrap();
+        let notice = prepare_native_pr_preview_boot(&fixture.deps(),&[],false,"now").unwrap().unwrap();
+        assert_eq!(notice.reason,PrPreviewRollbackReason::IncompatibleHost);
+        assert_eq!(notice.pr,42);
+        let state = read_persisted_pr_preview_state(&user_data);
+        assert!(state["active"].is_null());
+        assert!(state.get("native").is_none());
+    }
+
+    #[core::prelude::v1::test]
+    fn native_pr_preview_boot_without_a_selection_keeps_storage_empty() {
+        let fixture = NativeBootFixture::new();
+        assert_eq!(prepare_native_pr_preview_boot(&fixture.deps(), &[], false, "now").unwrap(), None);
+        assert_eq!(std::fs::read_dir(&fixture.0).unwrap().count(), 0);
+    }
+
+    #[core::prelude::v1::test]
+    fn native_pr_preview_boot_returns_persistence_errors_without_installing_a_runtime() {
+        let _guard = crate::release::pr_preview_runtime::pr_preview_test_guard();
+        crate::release::pr_preview_runtime::set_pr_preview_runtime_context(None);
+        let fixture = NativeBootFixture::new();
+        let user_data = fixture.0.to_string_lossy();
+        write_persisted_pr_preview_state(&user_data, &json!({"active": pr_preview_active_info_to_value(&active())})).unwrap();
+        let state_path = pr_preview_state_path(&user_data);
+        let saved_path = fixture.0.join("saved-state.json");
+        let mut deps = fixture.deps();
+        deps.runtimeContext = Some(Arc::new(move || {
+            std::fs::rename(&state_path, &saved_path).unwrap();
+            std::fs::create_dir(&state_path).unwrap();
+            None
+        }));
+        assert!(prepare_native_pr_preview_boot(&deps, &[], false, "now").is_err());
+        assert!(crate::release::pr_preview_runtime::get_pr_preview_runtime_context().is_none());
+        assert_eq!(std::fs::read_dir(pr_preview_root_dir(&user_data)).unwrap().count(), 1);
     }
 
     fn manifest_json() -> Value {
@@ -1294,6 +1559,7 @@ mod tests {
         );
         let mut manifest = manifest_json();
         manifest["electronMajor"] = json!(29);
+        manifest["electronVersion"] = json!("29.0.0");
         write_bundle(&dir, SHA, &manifest, "linux", "x64");
         let mut host = MockHost::new();
         host.user_data_dir = dir_text.clone();
@@ -1448,6 +1714,84 @@ mod tests {
         assert!(host.installed_watchdogs.is_empty());
         assert!(host.loaded_bundle_mains.is_empty());
         assert_eq!(host.contexts[0].as_ref().unwrap().host_version, "9.9.9-canary.1");
+        cleanup(dir);
+    }
+
+    struct RecordingLogger {
+        info: Vec<String>,
+        warn: Vec<String>,
+    }
+
+    impl BootOutcomeLogger for RecordingLogger {
+        fn info(&mut self, message: &str) {
+            self.info.push(message.to_string());
+        }
+        fn warn(&mut self, message: &str) {
+            self.warn.push(message.to_string());
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn boot_preserves_update_respects_single_instance_lock_and_logs_outcome() {
+        let dir = temp_dir();
+        let dir_text = dir.to_string_lossy().to_string();
+        let next_sha = "b".repeat(40);
+        write_state(
+            &dir,
+            &json!({
+                "schemaVersion": 1,
+                "active": pr_preview_active_info_to_value(&active()),
+                "bootFailures": 0,
+                "lastRollback": null,
+                "update": {
+                    "latestCommitSha": next_sha,
+                    "latestShortSha": "bbbbbbb",
+                    "phase": "pending"
+                }
+            }),
+        );
+        write_bundle(&dir, SHA, &manifest_json(), "linux", "x64");
+        let mut host = MockHost::new();
+        host.user_data_dir = dir_text.clone();
+        let deps = BootPrPreviewDeps {
+            platform: Some("linux".to_string()),
+            arch: Some("x64".to_string()),
+            acquireSingleInstanceLock: Some(Box::new(|| false)),
+            ..Default::default()
+        };
+        assert_eq!(boot_active_pr_preview(deps, &mut host), Ok(false));
+
+        let mut host = MockHost::new();
+        host.user_data_dir = dir_text.clone();
+        let deps = BootPrPreviewDeps {
+            platform: Some("linux".to_string()),
+            arch: Some("x64".to_string()),
+            acquireSingleInstanceLock: Some(Box::new(|| true)),
+            ..Default::default()
+        };
+        assert_eq!(boot_active_pr_preview(deps, &mut host), Ok(true));
+        let persisted = read_persisted_pr_preview_state(&dir_text);
+        assert_eq!(
+            persisted.get("update").and_then(|u| u.get("latestShortSha")).and_then(Value::as_str),
+            Some("bbbbbbb")
+        );
+
+        let mut logger = RecordingLogger { info: Vec::new(), warn: Vec::new() };
+        let ctx = PrPreviewRuntimeContext {
+            bootstrapped: true,
+            host_version: "1.0.0-canary.1".to_string(),
+            host_app_path: "/app".to_string(),
+            host_resources_path: "/res".to_string(),
+            host_compat: compat(),
+            bundle_dir: "/bundle".to_string(),
+            native_dir: None,
+            backend_executable: "/bin".to_string(),
+            active: active(),
+            request_exit: None,
+        };
+        log_pr_preview_boot_outcome(Some(&ctx), &mut logger);
+        assert_eq!(logger.info.len(), 1);
+        assert!(logger.info[0].contains("running PR #7"));
         cleanup(dir);
     }
 }

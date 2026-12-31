@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/warnings.ts` (locale data, 76 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/warnings.ts` (locale data, 77 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/warnings.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "dismiss": "Close",
   "errorLabel": "Error",
   "noteLabel": "Note",
@@ -56,6 +56,7 @@ pub fn locale_tree() -> Value {
   "operationFailedMessage": "The last operation did not finish. Try again later.",
   "operationFailedTitle": "Operation failed",
   "promptFailedMessage": "The message couldn't start. A hook or attachment may have failed. Check them and send again",
+  "promptTooLargeMessage": "The message exceeds the {limit} limit. Shorten it and send again, or save the long text to a file and attach it",
   "providerRefreshFailedMessage": "{provider}: {reason}",
   "providerRefreshFailedTitle": "Model refresh failed",
   "modelMigrationRetiredTitle": "Default model retired",
@@ -94,9 +95,15 @@ pub fn locale_tree() -> Value {
     "notResumable": "This goal cannot be resumed (it may be cancelled or completed).",
     "objectiveTooLong": "The objective is too long. Please shorten it and try again.",
     "objectiveEmpty": "The objective cannot be empty.",
-    "editComplete": "This goal is already complete, so its objective can no longer be edited."
+    "editComplete": "This goal is already complete, so its objective can no longer be edited.",
+    "optimizeBusy": "The goal optimizer is already running. Wait for it to finish, then try again.",
+    "optimizeDisabled": "Goal optimization is turned off for this session.",
+    "optimizeEmptyObjective": "The objective cannot be empty.",
+    "optimizeInputTooLong": "The objective is too long to optimize. Please shorten it and try again.",
+    "optimizeInvalidOutput": "The optimizer returned an unusable result. Please try again.",
+    "optimizeTimeout": "Goal optimization timed out. Please try again."
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -146,6 +153,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("operationFailedMessage", "The last operation did not finish. Try again later."),
         ("operationFailedTitle", "Operation failed"),
         ("promptFailedMessage", "The message couldn't start. A hook or attachment may have failed. Check them and send again"),
+        ("promptTooLargeMessage", "The message exceeds the {limit} limit. Shorten it and send again, or save the long text to a file and attach it"),
         ("providerRefreshFailedMessage", "{provider}: {reason}"),
         ("providerRefreshFailedTitle", "Model refresh failed"),
         ("modelMigrationRetiredTitle", "Default model retired"),
@@ -178,5 +186,11 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("goal.objectiveTooLong", "The objective is too long. Please shorten it and try again."),
         ("goal.objectiveEmpty", "The objective cannot be empty."),
         ("goal.editComplete", "This goal is already complete, so its objective can no longer be edited."),
+        ("goal.optimizeBusy", "The goal optimizer is already running. Wait for it to finish, then try again."),
+        ("goal.optimizeDisabled", "Goal optimization is turned off for this session."),
+        ("goal.optimizeEmptyObjective", "The objective cannot be empty."),
+        ("goal.optimizeInputTooLong", "The objective is too long to optimize. Please shorten it and try again."),
+        ("goal.optimizeInvalidOutput", "The optimizer returned an unusable result. Please try again."),
+        ("goal.optimizeTimeout", "Goal optimization timed out. Please try again."),
     ]
 }

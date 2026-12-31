@@ -24,9 +24,35 @@ pub fn read_stored_window_mode(value: Option<&str>) -> WindowMode {
     if value == Some("fullscreen") { WindowMode::Fullscreen } else { WindowMode::Windowed }
 }
 
+pub fn bridge<T>(candidate: Option<T>) -> Option<T> {
+    candidate
+}
+
+pub fn read_stored(value: Option<&str>) -> WindowMode {
+    read_stored_window_mode(value)
+}
+
+pub fn write_stored(mode: WindowMode, storage_set: &impl Fn(&str, &str) -> bool) -> bool {
+    storage_set(STORAGE_KEY, mode.as_str())
+}
+
+pub fn use_window_mode(stored: Option<&str>) -> WindowModeController {
+    WindowModeController::new(stored)
+}
+
 pub trait WindowModeBridge {
     fn is_fullscreen(&self) -> Result<bool, ()>;
     fn set_fullscreen(&mut self, fullscreen: bool);
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopWindowModeBridge {
+    pub fullscreen: bool,
+}
+
+impl WindowModeBridge for DesktopWindowModeBridge {
+    fn is_fullscreen(&self) -> Result<bool, ()> { Ok(self.fullscreen) }
+    fn set_fullscreen(&mut self, fullscreen: bool) { self.fullscreen = fullscreen; }
 }
 
 pub struct WindowModeController {

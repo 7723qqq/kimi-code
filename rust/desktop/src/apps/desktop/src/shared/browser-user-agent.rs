@@ -11,7 +11,8 @@ pub const BROWSER_USER_AGENT_SAVED_PRESETS_MAX: usize = 20;
 // ---------- isBrowserCustomUserAgent ----------
 // pattern: ^[^\u0000-\u001f\u007f]*[^\u0000-\u0020\u007f][^\u0000-\u001f\u007f]*$
 pub fn is_browser_custom_user_agent(value: &str) -> bool {
-    if value.is_empty() || value.len() > BROWSER_USER_AGENT_MAX { return false; }
+    let units = value.encode_utf16().count();
+    if units == 0 || units > BROWSER_USER_AGENT_MAX { return false; }
     let chars: Vec<char> = value.chars().collect();
     // must contain at least one char not in \u0000-\u0020\u007f (the "middle" requirement)
     let has_middle = chars.iter().any(|&c| !((c as u32) <= 0x20 || c == '\u{7f}'));
@@ -24,9 +25,21 @@ pub fn is_browser_custom_user_agent(value: &str) -> bool {
     true
 }
 
+fn preset_name_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+fn request_user_agent(custom: Option<&str>, default_ua: &str) -> String {
+    match custom.filter(|s| !s.trim().is_empty()) {
+        Some(ua) => ua.to_string(),
+        None => default_ua.to_string(),
+    }
+}
+
 // ---------- isBrowserUserAgentPresetName ----------
 pub fn is_browser_user_agent_preset_name(value: &str) -> bool {
-    if value.is_empty() || value.len() > BROWSER_USER_AGENT_PRESET_NAME_MAX { return false; }
+    let units = value.encode_utf16().count();
+    if units == 0 || units > BROWSER_USER_AGENT_PRESET_NAME_MAX { return false; }
     let chars: Vec<char> = value.chars().collect();
     // first char not in \u0000-\u0020\u007f
     if let Some(&first) = chars.first() {
@@ -110,7 +123,7 @@ pub fn browser_user_agent_preset_name_error(name: &str, saved: &[BrowserUserAgen
     if saved.len() >= BROWSER_USER_AGENT_SAVED_PRESETS_MAX { return Some(BrowserUserAgentPresetNameError::Full); }
     let trimmed = name.trim();
     if trimmed.is_empty() { return Some(BrowserUserAgentPresetNameError::Empty); }
-    if trimmed.len() > BROWSER_USER_AGENT_PRESET_NAME_MAX { return Some(BrowserUserAgentPresetNameError::TooLong); }
+    if trimmed.encode_utf16().count() > BROWSER_USER_AGENT_PRESET_NAME_MAX { return Some(BrowserUserAgentPresetNameError::TooLong); }
     if !is_browser_user_agent_preset_name(trimmed) { return Some(BrowserUserAgentPresetNameError::Invalid); }
     let key = trimmed.to_lowercase();
     if saved.iter().any(|p| p.name.trim().to_lowercase() == key) { return Some(BrowserUserAgentPresetNameError::Duplicate); }
@@ -470,33 +483,156 @@ fn split_url(url: &str) -> Option<(String, String)> {
     Some((scheme.to_ascii_lowercase(), host.to_ascii_lowercase()))
 }
 
+fn strip_prefixed_token(input: &str, match_token: impl Fn(&str) -> Option<usize>) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = input[i..].chars().next().unwrap();
+        if ch.is_whitespace() {
+            let after_ws = i + ch.len_utf8();
+            if let Some(consumed) = match_token(&input[after_ws..]) {
+                i = after_ws + consumed;
+                continue;
+            }
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn token_end_non_ws(s: &str, start: usize) -> Option<usize> {
+    if start >= s.len() {
+        return None;
+    }
+    let first = s[start..].chars().next()?;
+    if first.is_whitespace() {
+        return None;
+    }
+    let mut end = start;
+    for ch in s[start..].chars() {
+        if ch.is_whitespace() {
+            break;
+        }
+        end += ch.len_utf8();
+    }
+    Some(end)
+}
+
+fn match_kimi_code_token(rest: &str) -> Option<usize> {
+    let lower = rest.to_ascii_lowercase();
+    if !lower.starts_with("kimi") {
+        return None;
+    }
+    let mut pos = 4;
+    let after_kimi = &rest[pos..];
+    if after_kimi.starts_with("%20") {
+        pos += 3;
+    } else if let Some(ch) = after_kimi.chars().next() {
+        if ch.is_whitespace() {
+            pos += ch.len_utf8();
+        }
+    }
+    if !rest[pos..].to_ascii_lowercase().starts_with("code") {
+        return None;
+    }
+    pos += 4;
+    for ch in rest[pos..].chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            pos += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if !rest[pos..].starts_with('/') {
+        return None;
+    }
+    token_end_non_ws(rest, pos + 1)
+}
+
+fn match_kimi_app_token(rest: &str) -> Option<usize> {
+    const PREFIX: &str = "kimi-code-app/";
+    if !rest.to_ascii_lowercase().starts_with(PREFIX) {
+        return None;
+    }
+    token_end_non_ws(rest, PREFIX.len())
+}
+
+fn match_electron_token(rest: &str) -> Option<usize> {
+    const PREFIX: &str = "Electron/";
+    if !rest.starts_with(PREFIX) {
+        return None;
+    }
+    token_end_non_ws(rest, PREFIX.len())
+}
+
 fn without_app_name_tokens(value: &str) -> String {
-    // remove \sKimi(?:%20|\s)?Code\w*\/[^\s]+ and \skimi-code-app\/[^\s]+
-    let mut s = value.to_string();
-    // simple removal of " Kimi Code..." tokens
-    // (regex not available; do best-effort token removal)
-    s = s.replace("  ", " ");
-    s.trim().to_string()
+    let step1 = strip_prefixed_token(value, match_kimi_code_token);
+    let step2 = strip_prefixed_token(&step1, match_kimi_app_token);
+    step2.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn without_app_tokens(value: &str) -> String {
-    without_app_name_tokens(value.replace("Electron/", " ").as_str())
+    let step = strip_prefixed_token(value, match_electron_token);
+    without_app_name_tokens(&step)
 }
 
-fn stripped_browser_user_agent(value: &str) -> String {
-    // replace Chrome/(\d+)(?:\.\d+)* with Chrome/$1.0.0.0
-    if let Some(i) = value.find("Chrome/") {
-        let rest = &value[i + 7..];
-        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !digits.is_empty() {
-            let prefix = &value[..i + 7];
-            let suffix = &value[i + 7 + digits.len()..];
-            // remove trailing .digits
-            let suffix = suffix.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
-            return format!("{}{}.0.0.0{}", prefix, digits, suffix);
+pub fn stripped_browser_user_agent(value: &str) -> String {
+    let cleaned = without_app_tokens(value);
+    if let Some(i) = cleaned.find("Chrome/") {
+        let valid_boundary = i == 0
+            || !cleaned[..i]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        if valid_boundary {
+            let rest = &cleaned[i + 7..];
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !digits.is_empty() {
+                let prefix = &cleaned[..i + 7];
+                let mut pos = i + 7 + digits.len();
+                let bytes = cleaned.as_bytes();
+                while pos < bytes.len() && bytes[pos] == b'.' {
+                    let mut j = pos + 1;
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    if j > pos + 1 {
+                        pos = j;
+                    } else {
+                        break;
+                    }
+                }
+                return format!("{prefix}{digits}.0.0.0{}", &cleaned[pos..]);
+            }
         }
     }
-    value.to_string()
+    cleaned
+}
+
+#[cfg(test)]
+mod user_agent_parity_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn strips_app_tokens_and_checks_utf16_lengths() {
+        let ua = "Mozilla/5.0 AppleWebKit/537.36 Kimi Code/1.2.3 kimi-code-app/0.9.0 Electron/33.2.1 Chrome/130.1.2.3 Safari/537.36";
+        assert_eq!(
+            without_app_tokens(ua),
+            "Mozilla/5.0 AppleWebKit/537.36 Chrome/130.1.2.3 Safari/537.36"
+        );
+        assert_eq!(
+            stripped_browser_user_agent(ua),
+            "Mozilla/5.0 AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36"
+        );
+        let cjk = "中".repeat(60);
+        assert!(is_browser_user_agent_preset_name(&cjk));
+        let cjk_over = "中".repeat(61);
+        assert!(!is_browser_user_agent_preset_name(&cjk_over));
+        assert!(is_browser_custom_user_agent(&"中".repeat(512)));
+        assert!(!is_browser_custom_user_agent(&"中".repeat(513)));
+    }
 }
 
 pub fn rewrite_browser_request_headers(input: &BrowserRequestHeadersInput) -> Option<BTreeMap<String, String>> {

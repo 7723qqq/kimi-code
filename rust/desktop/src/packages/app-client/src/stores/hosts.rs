@@ -828,6 +828,7 @@ mod tests {
             api: Box::new(move || Ok(for_api.clone())),
             t: Box::new(|key, _| key.to_string()),
             host_routing: Some(Box::new(Routing(shared))),
+            locale: None,
         });
         api
     }

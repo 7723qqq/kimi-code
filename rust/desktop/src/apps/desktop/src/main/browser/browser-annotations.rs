@@ -28,8 +28,8 @@ use std::fs;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::apps::desktop::src::main::browser::browser_annotation_script::{
-    browser_annotation_command_script, browser_annotation_crop, browser_annotation_picker_script,
-    browser_annotation_screenshot_script,
+    browser_annotation_command_script, browser_annotation_picker_script,
+    browser_annotation_screenshot_script, clip_browser_annotation_bounds,
 };
 use crate::apps::desktop::src::main::browser::browser_crop::base64_encode;
 use crate::apps::desktop::src::main::browser::browser_debugger::{
@@ -207,6 +207,54 @@ pub trait BrowserAnnotationHost {
     fn image_resize(&mut self, image: &BrowserAnnotationImage, width: u32, height: u32) -> BrowserAnnotationImage;
     /// `image.toDataURL()`.
     fn image_data_url(&self, image: &BrowserAnnotationImage) -> String;
+}
+
+#[derive(Default)]
+pub struct DesktopBrowserAnnotationHost {
+    pub user_data: PathBuf,
+    pub debugger: crate::apps::desktop::src::main::browser::browser_debugger::DesktopBrowserDebuggerHost,
+}
+
+impl BrowserAnnotationHost for DesktopBrowserAnnotationHost {
+    fn user_data_path(&self) -> PathBuf {
+        if self.user_data.as_os_str().is_empty() {
+            std::env::temp_dir().join("kimi-desktop")
+        } else {
+            self.user_data.clone()
+        }
+    }
+    fn get_browser_page(&mut self, _browser_id: &str) -> Option<BrowserAnnotationPage> { None }
+    fn execute_in_isolated_world(&mut self, _contents_id: u64, _world: i64, _code: &str) -> Result<Value, String> {
+        Err("browser annotation script execution requires live webContents".to_string())
+    }
+    fn focus_contents(&mut self, _contents_id: u64) {}
+    fn zoom_factor(&mut self, _contents_id: u64) -> f64 { 1.0 }
+    fn capture_page_png(&mut self, _contents_id: u64) -> Result<Vec<u8>, String> {
+        Err("page capture requires live webContents".to_string())
+    }
+    fn contents_alive(&self, _contents_id: u64) -> bool { false }
+    fn contents_is_destroyed(&self, _contents_id: u64) -> bool { true }
+    fn debugger_host(&mut self, _contents_id: u64) -> &mut dyn BrowserDebuggerHost {
+        &mut self.debugger
+    }
+    fn create_image_from_buffer(&mut self, png: &[u8]) -> BrowserAnnotationImage {
+        let (width, height) = if png.len() >= 24 && &png[0..8] == b"\x89PNG\r\n\x1a\n" {
+            (
+                u32::from_be_bytes([png[16], png[17], png[18], png[19]]),
+                u32::from_be_bytes([png[20], png[21], png[22], png[23]]),
+            )
+        } else {
+            (0, 0)
+        };
+        BrowserAnnotationImage { width, height, png: png.to_vec() }
+    }
+    fn image_resize(&mut self, image: &BrowserAnnotationImage, width: u32, height: u32) -> BrowserAnnotationImage {
+        BrowserAnnotationImage { width, height, png: image.png.clone() }
+    }
+    fn image_data_url(&self, image: &BrowserAnnotationImage) -> String {
+        let encoded = crate::apps::desktop::src::main::browser::browser_crop::base64_encode(&image.png);
+        format!("data:image/png;base64,{encoded}")
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -477,8 +525,9 @@ fn staged_assets(
 
 /// `shared/browser-annotation.ts`: `browserAnnotationCrop`. Clips CSS bounds
 /// to the viewport and maps them into screenshot pixels. Reuses the
-/// [`browser_annotation_crop`] helper of `browser-annotation-script.rs` for the
-/// clipped CSS rectangle and adds the pixel mapping and the image checks.
+/// [`clip_browser_annotation_bounds`] helper of `browser-annotation-script.rs`
+/// for the clipped CSS rectangle and adds the pixel mapping and the image
+/// checks.
 pub fn annotation_viewport_crop(
     bounds: BrowserAnnotationRect,
     viewport: (f64, f64),
@@ -487,8 +536,11 @@ pub fn annotation_viewport_crop(
     if !image.0.is_finite() || !image.1.is_finite() || image.0 <= 0.0 || image.1 <= 0.0 {
         return None;
     }
-    let (x, y, width, height) =
-        browser_annotation_crop((bounds.x, bounds.y, bounds.width, bounds.height), viewport.0, viewport.1)?;
+    let (x, y, width, height) = clip_browser_annotation_bounds(
+        (bounds.x, bounds.y, bounds.width, bounds.height),
+        viewport.0,
+        viewport.1,
+    )?;
     let right = x + width;
     let bottom = y + height;
     let pixel_x = (x * image.0 / viewport.0).floor();
@@ -826,6 +878,7 @@ fn run_annotation_pick(
     if after.contents_id != contents_id
         || after.generation != generation
         || !after.visible
+        || host.contents_is_destroyed(contents_id)
         || aborted(aborted_flag)
         || !pick_is_current(state, browser_id, id)
     {
@@ -1293,6 +1346,8 @@ mod tests {
             label_gap: "4px".into(),
             label_max_width: "360px".into(),
             region_label: "Region".into(),
+            hint_label: None,
+            modifier_key: None,
             context_target_id: None,
             ordinal: None,
         }

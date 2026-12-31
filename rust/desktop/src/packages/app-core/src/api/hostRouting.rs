@@ -15,6 +15,8 @@ pub struct HostRouter {
     workspace_host: Arc<Mutex<HashMap<String, String>>>,
     session_workspace: Arc<Mutex<HashMap<String, String>>>,
     hosts: Arc<Mutex<HashMap<String, String>>>,
+    hosts_loaded: Arc<std::sync::atomic::AtomicBool>,
+    hosts_revision: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl HostRouter {
@@ -59,8 +61,11 @@ impl HostRouter {
     // HostRouter.applyHostRecords: records missing from the new list drop
     // their sessions'/workspaces' host mappings.
     pub fn applyHostRecords(&self, records: &[(String, String)]) {
+        self.hosts_loaded.store(true, std::sync::atomic::Ordering::SeqCst);
         let removed: Vec<String> = {
             let mut guard = self.lock_hosts();
+            let changed = guard.len() != records.len()
+                || records.iter().any(|(id, status)| guard.get(id) != Some(status));
             let known: std::collections::HashSet<&str> =
                 records.iter().map(|(id, _)| id.as_str()).collect();
             let removed: Vec<String> = guard
@@ -71,6 +76,9 @@ impl HostRouter {
             guard.clear();
             for (id, status) in records {
                 guard.insert(id.clone(), status.clone());
+            }
+            if changed {
+                self.hosts_revision.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
             removed
         };
@@ -91,10 +99,11 @@ impl HostRouter {
     }
 
     pub fn hostsKnown(&self) -> bool {
-        match self.hosts.lock() {
-            Ok(g) => !g.is_empty(),
-            Err(p) => !p.into_inner().is_empty(),
-        }
+        self.hosts_loaded.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn hostsRevision(&self) -> u64 {
+        self.hosts_revision.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn lock_hosts(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
@@ -114,6 +123,9 @@ impl HostRouter {
     ) {
         let ty = frame.get("type").and_then(|v| v.as_str()).unwrap_or("");
         if ty == "event.host.changed" {
+            if dialedHost.is_some() {
+                return;
+            }
             let hosts = frame
                 .get("payload")
                 .and_then(|p| p.get("hosts"))
@@ -135,9 +147,7 @@ impl HostRouter {
                     ))
                 })
                 .collect();
-            if !records.is_empty() || !hosts.is_empty() {
-                self.applyHostRecords(&records);
-            }
+            self.applyHostRecords(&records);
             return;
         }
         let Some(hostId) = dialedHost else {
@@ -317,4 +327,252 @@ fn lock_set(cell: &Arc<Mutex<HashMap<String, String>>>, key: &str, value: &str) 
     } else {
         guard.insert(key.to_string(), value.to_string());
     }
+}
+
+fn is_routed_method(method: &str) -> bool {
+    matches!(
+        method,
+        "dispose"
+            | "getHealth"
+            | "getMeta"
+            | "getRemoteControlStatus"
+            | "setRemoteControlEnabled"
+            | "listRemoteControlDevices"
+            | "renameRemoteControlDevice"
+            | "deactivateRemoteControlDevice"
+            | "deleteRemoteControlDevice"
+            | "listSessions"
+            | "listSessionIds"
+            | "listSessionGroups"
+            | "createSession"
+            | "getSession"
+            | "updateSession"
+            | "moveSession"
+            | "createWorktree"
+            | "listWorkspaceWorktrees"
+            | "removeWorkspaceWorktree"
+            | "inspectWorktreeRemoval"
+            | "getSessionSpec"
+            | "resumeSessionSpec"
+            | "getSessionTowerStatus"
+            | "getSessionGoalQueue"
+            | "appendSessionGoalQueueItem"
+            | "updateSessionGoalQueueItem"
+            | "removeSessionGoalQueueItem"
+            | "moveSessionGoalQueueItem"
+            | "restoreSessionGoalQueueItem"
+            | "getEngineLocale"
+            | "setEngineLocale"
+            | "getSessionHelloWorld"
+            | "advanceSessionHelloWorld"
+            | "waiveSessionHelloWorld"
+            | "evaluateSessionRating"
+            | "reportSessionRating"
+            | "getTurnFileChanges"
+            | "getTurnFileContent"
+            | "getSessionWarnings"
+            | "archiveSession"
+            | "restoreSession"
+            | "reloadSession"
+            | "takeoverSessionLock"
+            | "deleteSession"
+            | "sessionWorktreeAction"
+            | "archiveSessions"
+            | "restoreSessions"
+            | "listImportableSessions"
+            | "getSessionImportHint"
+            | "importSessions"
+            | "createFeedback"
+            | "updateFeedback"
+            | "uploadFeedbackAttachment"
+            | "uploadFeedbackSession"
+            | "getSessionContextSummary"
+            | "getSessionContextItems"
+            | "getSessionContextItem"
+            | "getAgentTurns"
+            | "exportSession"
+            | "exportSessionMarkdown"
+            | "submitPrompt"
+            | "steerPrompt"
+            | "steerPrompts"
+            | "abortPrompt"
+            | "abortQueuedPrompt"
+            | "moveQueuedPrompt"
+            | "cancelSession"
+            | "continueSession"
+            | "compactSession"
+            | "clearPlan"
+            | "initSession"
+            | "optimizePrompt"
+            | "optimizeGoal"
+            | "editSessionGoal"
+            | "undoSession"
+            | "listSessionOperations"
+            | "undoSessionOperation"
+            | "redoSessionOperation"
+            | "restoreSessionOperation"
+            | "generateSessionTitle"
+            | "forkSession"
+            | "startBtw"
+            | "closeAgent"
+            | "predictNextPrompt"
+            | "cancelPromptPrediction"
+            | "respondApproval"
+            | "respondQuestion"
+            | "dismissQuestion"
+            | "listSkills"
+            | "listSkillsForWorkspace"
+            | "activateSkill"
+            | "listCapabilities"
+            | "getCapability"
+            | "installCapability"
+            | "requestCapabilityPermissions"
+            | "listPlugins"
+            | "listPluginCommands"
+            | "activatePluginCommand"
+            | "getPluginInfo"
+            | "previewPlugin"
+            | "listPluginMarketplace"
+            | "installPlugin"
+            | "setPluginEnabled"
+            | "setPluginMcpServerEnabled"
+            | "removePlugin"
+            | "reloadPlugins"
+            | "checkPluginUpdates"
+            | "listMcpServers"
+            | "getMcpServer"
+            | "addMcpServer"
+            | "updateMcpServer"
+            | "removeMcpServer"
+            | "testMcpServer"
+            | "inspectMcpServers"
+            | "getMcpAuthStatuses"
+            | "inspectMcpAuthStatuses"
+            | "beginMcpAuth"
+            | "completeMcpAuth"
+            | "cancelMcpAuth"
+            | "resetMcpAuth"
+            | "listCronTasks"
+            | "createCronTask"
+            | "deleteCronTask"
+            | "listImportCandidates"
+            | "importExternalSessions"
+            | "getSuperAgentStatus"
+            | "getSuperAgentHealth"
+            | "listSuperAgentTickets"
+            | "getSuperAgentTicket"
+            | "runSuperAgentTicketAction"
+            | "getSuperAgentPolicy"
+            | "updateSuperAgentPolicy"
+            | "resetSuperAgentPolicy"
+            | "listSuperAgentEvaluations"
+            | "pauseSuperAgent"
+            | "resumeSuperAgent"
+            | "listSuperAgentSources"
+            | "pollSuperAgentSource"
+            | "listSuperAgentSpaces"
+            | "createSuperAgentSpace"
+            | "updateSuperAgentSpace"
+            | "writeSuperAgentSpaceContext"
+            | "getSuperAgentMode"
+            | "setSuperAgentMode"
+            | "runShellCommand"
+            | "cancelShellCommand"
+            | "listOpenPlatformModels"
+            | "applyOpenPlatformLogin"
+            | "startGoogleAIPlanLogin"
+            | "pollGoogleAIPlanLogin"
+            | "cancelGoogleAIPlanLogin"
+            | "connectSuperAgentEvents"
+            | "listDirectory"
+            | "listWorkspaceDirectory"
+            | "readFile"
+            | "searchFiles"
+            | "suggestFiles"
+            | "suggestFilesAtRoots"
+            | "grepFiles"
+            | "getGitStatus"
+            | "getPullRequest"
+            | "getGitStatusBatch"
+            | "getPullRequestBatch"
+            | "getFileDiff"
+            | "getFileDownloadUrl"
+            | "downloadSessionFile"
+            | "openFile"
+            | "revealFile"
+            | "openInApp"
+            | "connectEvents"
+            | "listWorkspaces"
+            | "addWorkspace"
+            | "updateWorkspace"
+            | "addWorkspaceDir"
+            | "setWorkspacePrimary"
+            | "getWorkspaceProjectConfigDirs"
+            | "deleteWorkspace"
+            | "getWorkspaceTrust"
+            | "trustWorkspace"
+            | "getWorkspaceGitBranches"
+            | "listWorktrees"
+            | "inspectWorktrees"
+            | "removeWorktree"
+            | "lookupWorktree"
+            | "enclosingRepoRoot"
+            | "browseFs"
+            | "mkdirFs"
+            | "listHosts"
+            | "putHost"
+            | "deleteHost"
+            | "connectHost"
+            | "testHost"
+            | "copyProvidersToHost"
+            | "listHostSshConfig"
+            | "getFsHome"
+            | "listModels"
+            | "listProviders"
+            | "getProvider"
+            | "addProvider"
+            | "updateProvider"
+            | "deleteProvider"
+            | "deleteProviderRegistry"
+            | "refreshProvider"
+            | "refreshAllProviders"
+            | "refreshOAuthProviderModels"
+            | "listCatalogProviders"
+            | "getCatalogProvider"
+            | "importCatalogProvider"
+            | "importCustomRegistry"
+            | "fetchProviderModels"
+            | "uploadFile"
+            | "getFileUrl"
+            | "getFileBlob"
+            | "getSessionMediaUrl"
+            | "getSessionMediaBlob"
+            | "readHostFileContent"
+            | "downloadHostFile"
+            | "listToolCatalog"
+            | "readHostTextFile"
+            | "writeHostTextFile"
+            | "getConfig"
+            | "setConfig"
+            | "getAuth"
+            | "startOAuthLogin"
+            | "pollOAuthLogin"
+            | "cancelOAuthLogin"
+            | "logout"
+            | "getUsage"
+            | "getUserInfo"
+            | "listManagedWorkspaces"
+            | "switchManagedWorkspace"
+            | "listQuotaResetCards"
+            | "getQuotaResetCardEligibility"
+            | "useQuotaResetCard"
+            | "getOAuthRegion"
+            | "getClientConfig"
+            | "getResourceConfigItem"
+            | "markResourceConfigItemShown"
+            | "getUiPreferences"
+            | "getUrlMetadata"
+            | "patchUiPreferences"
+            | "importUiPreferences"
+    )
 }

@@ -13,3 +13,21 @@ pub use super::positionMapping::*;
 pub use super::transactions::*;
 pub use super::clipboard::*;
 pub use super::snapshot::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::wire_codec::*",
+    "super::quote_blocks::*",
+    "super::schema::*",
+    "super::inlineLinks::*",
+    "super::command_text::*",
+    "super::documentCodec::*",
+    "super::positionMapping::*",
+    "super::transactions::*",
+    "super::clipboard::*",
+    "super::snapshot::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

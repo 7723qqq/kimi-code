@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use super::host_client::BrowserAbortSignal;
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-host-contract.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/browser-host-contract.ts";
 pub const TS_LINES: usize = 88;
 
 pub const TS_FUNCTIONS: &[&str] = &[];
@@ -136,6 +136,12 @@ pub trait IHostBrowser {
     fn keep_session(&self, session_id: &str);
     fn observe_main_turn(&self, session_id: &str, turn_id: u64);
     fn run(&self, request: HostBrowserRunRequest) -> Result<HostBrowserRunResult, String>;
+    fn refuse_before_approval(
+        &self,
+        _request: HostBrowserRunRequest,
+    ) -> Result<Option<HostBrowserRunResult>, String> {
+        Ok(None)
+    }
     fn attach_subagent(&self, session_id: &str, agent: Rc<dyn HostBrowserSubagent>);
     fn describe_subagent(
         &self,

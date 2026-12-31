@@ -213,3 +213,112 @@ pub fn terminal_activity_of(
             .collect(),
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessMemoryEntry {
+    pub pid: u32,
+    pub ppid: u32,
+    pub rss_bytes: u64,
+    pub binary: String,
+}
+
+pub fn parse_unix_process_memory(output: &str) -> Vec<ProcessMemoryEntry> {
+    let mut out = Vec::new();
+    for line in output.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(pid_s), Some(ppid_s), Some(stat), Some(rss_s), Some(comm)) =
+            (fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if stat.contains('Z') {
+            continue;
+        }
+        let (Ok(pid), Ok(ppid), Ok(rss_kb)) = (
+            pid_s.parse::<u32>(),
+            ppid_s.parse::<u32>(),
+            rss_s.parse::<u64>(),
+        ) else {
+            continue;
+        };
+        out.push(ProcessMemoryEntry {
+            pid,
+            ppid,
+            rss_bytes: rss_kb.saturating_mul(1024),
+            binary: terminal_binary_name(comm),
+        });
+    }
+    out
+}
+
+pub fn read_unix_process_memory() -> Option<Vec<ProcessMemoryEntry>> {
+    let mut cmd = std::process::Command::new("/bin/ps");
+    cmd.args(["-axo", "pid=,ppid=,stat=,rss=,ucomm="]);
+    let self_pid = std::process::id();
+    let stdout = run_capture_with_timeout(cmd, Duration::from_secs(3))?;
+    Some(
+        parse_unix_process_memory(&stdout)
+            .into_iter()
+            .filter(|entry| entry.pid != self_pid)
+            .collect(),
+    )
+}
+
+pub fn binary_name(value: &str) -> String {
+    terminal_binary_name(value)
+}
+
+pub fn parse_unix_processes(output: &str) -> Vec<TermProcessEntry> {
+    parse_unix_terminal_processes(output)
+}
+
+pub fn parse_windows_processes(output: &str) -> Vec<TermProcessEntry> {
+    parse_windows_terminal_processes(output)
+}
+
+pub fn descendants_of<'a>(
+    entries: &'a [TermProcessEntry],
+    root_pid: u32,
+) -> Vec<&'a TermProcessEntry> {
+    terminal_descendants(entries, root_pid)
+}
+
+pub fn read_terminal_processes_for_platform(is_windows: bool) -> Option<Vec<TermProcessEntry>> {
+    if !is_windows {
+        let mut cmd = std::process::Command::new("/bin/ps");
+        cmd.args(["-axo", "pid=,ppid=,pgid=,tpgid=,stat=,comm="]);
+        let stdout = run_capture_with_timeout(cmd, Duration::from_secs(3))?;
+        return Some(parse_unix_processes(&stdout));
+    }
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,@{n=\"StartedAt\";e={if ($_.CreationDate) {([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}}} | ConvertTo-Json -Compress",
+    ]);
+    let stdout = run_capture_with_timeout(cmd, Duration::from_secs(5))?;
+    Some(parse_windows_processes(&stdout))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn parses_unix_process_memory_and_skips_zombies() {
+        let sample = "\
+  101     1 S    2048 /usr/bin/node\n\
+  102   101 Z       0 <defunct>\n\
+  103   101 R+   4096 (python3)\n";
+        let rows = parse_unix_process_memory(sample);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].pid, 101);
+        assert_eq!(rows[0].rss_bytes, 2048 * 1024);
+        assert_eq!(rows[0].binary, "node");
+        assert_eq!(rows[1].pid, 103);
+        assert_eq!(rows[1].rss_bytes, 4096 * 1024);
+        assert_eq!(rows[1].binary, "python3");
+    }
+}

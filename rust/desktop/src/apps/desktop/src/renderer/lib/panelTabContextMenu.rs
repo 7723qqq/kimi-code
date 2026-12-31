@@ -43,6 +43,45 @@ pub fn panel_tab_close_action(action: &str) -> Option<String> {
     }
 }
 
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PanelTabContextMenuState {
+    pub menu_id: String,
+    pub tab_id: Option<String>,
+    pub open: bool,
+}
+
+impl PanelTabContextMenuState {
+    pub fn new(id: &str) -> Self {
+        Self { menu_id: id.to_string(), tab_id: None, open: false }
+    }
+
+    pub fn items(&self, build: impl FnOnce(Option<&str>) -> Vec<PanelTabContextItem>) -> Vec<PanelTabContextItem> {
+        build(self.tab_id.as_deref())
+    }
+
+    pub fn select(&self, action: &str) -> Option<(String, String)> {
+        let tab_id = self.tab_id.clone()?;
+        Some((action.to_string(), tab_id))
+    }
+
+    pub fn show(&mut self, tab_id: &str, _x: f64, _y: f64, _keyboard: bool, overlay_available: bool) -> bool {
+        self.tab_id = Some(tab_id.to_string());
+        self.open = true;
+        overlay_available
+    }
+
+    pub fn close(&mut self) -> bool {
+        let was = self.open || self.tab_id.is_some();
+        self.open = false;
+        was
+    }
+}
+
+pub fn use_panel_tab_context_menu(id: &str) -> PanelTabContextMenuState {
+    PanelTabContextMenuState::new(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

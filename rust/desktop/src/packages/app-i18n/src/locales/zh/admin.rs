@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/admin.ts` (locale data, 53 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/admin.ts` (locale data, 54 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/admin.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "会话管理",
   "subtitle": "管理所有会话，把任务完成的会话标记完成。旧会话按更新时间筛选，即可批量清理。",
   "back": "返回",
@@ -26,6 +26,7 @@ pub fn locale_tree() -> Value {
   "timeDaysAgo": "{n} 天以前",
   "query": "查询",
   "reset": "重置",
+  "invalidDateRange": "日期须为有效的 YYYY-MM-DD，且开始日期不能晚于结束日期",
   "colStatus": "状态",
   "colTitle": "会话名",
   "colWorkspace": "项目",
@@ -61,7 +62,7 @@ pub fn locale_tree() -> Value {
   "fork": "分叉会话",
   "export": "导出",
   "moreActions": "更多操作"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -85,6 +86,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("timeDaysAgo", "{n} 天以前"),
         ("query", "查询"),
         ("reset", "重置"),
+        ("invalidDateRange", "日期须为有效的 YYYY-MM-DD，且开始日期不能晚于结束日期"),
         ("colStatus", "状态"),
         ("colTitle", "会话名"),
         ("colWorkspace", "项目"),

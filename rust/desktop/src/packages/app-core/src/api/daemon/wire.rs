@@ -1,4 +1,4 @@
-//! Port of `packages/app-core/src/api/daemon/wire.ts` (1195 lines).
+//! Port of `packages/app-core/src/api/daemon/wire.ts` (1307 lines).
 //!
 //! Daemon wire protocol shapes. Every interface, union and literal set of the
 //! TS module is mirrored: `?` fields become `Option<T>`, discriminants and
@@ -10,7 +10,7 @@ use crate::prelude::*;
 use crate::packages::app_core::src::api::types::{AppClientKind, AppVisibilityClientKind};
 
 pub const TS_SOURCE: &str = "packages/app-core/src/api/daemon/wire.ts";
-pub const TS_LINES: usize = 1195;
+pub const TS_LINES: usize = 1307;
 
 pub const TS_FUNCTIONS: &[&str] = &[];
 
@@ -91,6 +91,8 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("WireGoalQueue", "interface"),
     ("WireLocale", "interface"),
     ("WireTodoFrame", "interface"),
+    ("WireQueuedInput", "interface"),
+    ("WireQueueFrame", "interface"),
     ("WireAgentFeedFrame", "type"),
     ("WireFsKind", "type"),
     ("WireFsEntry", "interface"),
@@ -127,6 +129,10 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("WireManagedWorkspace", "type"),
     ("WireManagedWorkspacesResult", "type"),
     ("WireWorkspaceSwitchResult", "type"),
+    ("WireQuotaResetCard", "interface"),
+    ("WireQuotaResetCardsResult", "type"),
+    ("WireQuotaResetCardEligibilityResult", "type"),
+    ("WireQuotaResetCardUseResult", "type"),
     ("WireFileMeta", "interface"),
     ("WireServerFrame", "type"),
     ("WirePing", "interface"),
@@ -1181,19 +1187,30 @@ pub struct WireSpecGoalState {
 pub const WIRE_SPEC_GOAL_PHASE_VALUES: &[&str] = &["implementing", "verifying", "blocked", "complete"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct WirePendingCompaction {
+    pub prompt_id: String,
+    pub instruction: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WireAgentState {
     pub status: String,
     pub compacting: bool,
     pub compacting_started_at: Option<String>,
+    pub pending_compaction: Option<WirePendingCompaction>,
     pub model: Option<String>,
     pub thinking: Option<String>,
     pub permission_mode: Option<String>,
     pub plan_mode: bool,
+    pub plan_mode_available: bool,
     pub spec_mode: Option<bool>,
     pub spec_goal: Option<WireSpecGoalState>,
     pub swarm_mode: bool,
+    pub swarm_mode_available: bool,
     pub hello_world_mode: Option<bool>,
     pub tower_mode: bool,
+    pub tower_mode_available: bool,
+    pub goal_mode_available: bool,
     pub profile_revision: Option<f64>,
 }
 
@@ -1234,6 +1251,30 @@ pub struct WireTodoFrame {
     pub items: Vec<WireTodoItem>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireQueuedInputSkill {
+    pub name: String,
+    pub path: Option<String>,
+    pub args: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireQueuedInput {
+    pub prompt_id: String,
+    pub user_message_id: Option<String>,
+    pub content: Option<Vec<WireMessageContent>>,
+    pub skills: Option<Vec<WireQueuedInputSkill>>,
+    pub client_metadata: Option<Value>,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireQueueFrame {
+    pub base: WireAgentFrameBase,
+    pub inputs: Vec<WireQueuedInput>,
+    pub canceled_prompt_ids: Option<Vec<String>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum WireAgentFeedFrame {
     Agent(WireAgentStateFrame),
@@ -1241,6 +1282,7 @@ pub enum WireAgentFeedFrame {
     Usage(WireUsageFrame),
     Goal(WireGoalFrame),
     Todo(WireTodoFrame),
+    Queue(WireQueueFrame),
 }
 
 impl Default for WireAgentFeedFrame {
@@ -1536,6 +1578,8 @@ pub struct WireConfig {
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
     pub secondary_model: Option<Value>,
+    pub auto_review: Option<Value>,
+    pub tools: Option<Value>,
     pub models: Option<Value>,
     pub thinking: Option<Value>,
     pub plan_mode: Option<bool>,
@@ -1553,6 +1597,9 @@ pub struct WireConfig {
     pub experimental: Option<WireConfigExperimental>,
     pub prompt_optimizer: Option<WireConfigPromptOptimizer>,
     pub advisor: Option<WireConfigAdvisor>,
+    pub edge: Option<Value>,
+    pub draft_review: Option<Value>,
+    pub completion_guard: Option<Value>,
     pub telemetry: Option<bool>,
     pub disable_feedback_survey: Option<bool>,
     pub update_channel: Option<String>,
@@ -1776,6 +1823,85 @@ pub enum WireWorkspaceSwitchResult {
 impl Default for WireWorkspaceSwitchResult {
     fn default() -> Self {
         Self::Ok(WireWorkspaceSwitchOk::default())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireQuotaResetCard {
+    pub id: String,
+    pub card_name: String,
+    pub status: String,
+    pub expired_at: String,
+    pub used_at: Option<String>,
+}
+
+pub const WIRE_QUOTA_RESET_CARD_STATUS_VALUES: &[&str] = &["available", "used", "expired"];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireQuotaResetCardsOk {
+    pub available_cards: Vec<WireQuotaResetCard>,
+    pub history_cards: Vec<WireQuotaResetCard>,
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WireQuotaResetCardsResult {
+    Ok(WireQuotaResetCardsOk),
+    Error(WireManagedWorkspacesError),
+}
+
+impl Default for WireQuotaResetCardsResult {
+    fn default() -> Self {
+        Self::Ok(WireQuotaResetCardsOk::default())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireQuotaResetCardEligibilityOk {
+    pub usable: bool,
+    pub reason: String,
+    pub is_legacy_plan: bool,
+    pub reset_code_5h: bool,
+    pub reset_code_7d: bool,
+}
+
+pub const WIRE_QUOTA_RESET_CARD_REASON_VALUES: &[&str] = &[
+    "none",
+    "not_paid_member",
+    "no_quota_used",
+    "card_expired",
+    "card_used",
+    "processing",
+    "unspecified",
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WireQuotaResetCardEligibilityResult {
+    Ok(WireQuotaResetCardEligibilityOk),
+    Error(WireManagedWorkspacesError),
+}
+
+impl Default for WireQuotaResetCardEligibilityResult {
+    fn default() -> Self {
+        Self::Ok(WireQuotaResetCardEligibilityOk::default())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireQuotaResetCardUseOk {
+    pub card: WireQuotaResetCard,
+    pub quota_refreshed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WireQuotaResetCardUseResult {
+    Ok(WireQuotaResetCardUseOk),
+    Error(WireManagedWorkspacesError),
+}
+
+impl Default for WireQuotaResetCardUseResult {
+    fn default() -> Self {
+        Self::Ok(WireQuotaResetCardUseOk::default())
     }
 }
 
@@ -2198,7 +2324,7 @@ mod tests {
     #[core::prelude::v1::test]
     fn manifest_points_at_the_ts_source() {
         assert_eq!(TS_SOURCE, "packages/app-core/src/api/daemon/wire.ts");
-        assert_eq!(TS_LINES, 1195);
+        assert_eq!(TS_LINES, 1307);
         assert!(TS_FUNCTIONS.is_empty());
         assert!(TS_EXPORTS.iter().any(|(name, kind)| *name == "WireEnvelope" && *kind == "interface"));
         assert!(TS_EXPORTS.iter().any(|(name, kind)| *name == "WireMessageContent" && *kind == "type"));

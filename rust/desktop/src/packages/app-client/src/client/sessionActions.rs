@@ -172,6 +172,60 @@ pub fn can_fork(has_active_session: bool, fork_in_flight: bool) -> bool {
     has_active_session && !fork_in_flight
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct SessionActions {
+    pub export_in_flight: bool,
+    pub fork_in_flight: bool,
+}
+
+impl SessionActions {
+    pub fn export_session(&mut self, has_active_session: bool) -> bool {
+        if !can_start_export(self.export_in_flight) || !has_active_session {
+            return false;
+        }
+        self.export_in_flight = true;
+        true
+    }
+
+    pub fn compact(
+        &self,
+        has_active_session: bool,
+        compaction_running: bool,
+        backlog: &str,
+        has_queued_compact: bool,
+    ) -> CompactRoute {
+        compact_route(has_active_session, compaction_running, backlog, has_queued_compact)
+    }
+
+    pub fn fork_session(&mut self, has_active_session: bool) -> bool {
+        if !can_fork(has_active_session, self.fork_in_flight) {
+            return false;
+        }
+        self.fork_in_flight = true;
+        true
+    }
+
+    pub fn undo(&self, is_occupied: bool, is_stale: bool) -> UndoFailure {
+        undo_failure(is_occupied, is_stale)
+    }
+
+    pub fn reload_session(
+        &self,
+        existing: Option<&SessionRow>,
+        reloaded: &SessionRow,
+        succeeded: bool,
+        error_code: Option<i64>,
+    ) -> (ReloadResult, SessionRow) {
+        let result = reload_result(existing, succeeded, error_code);
+        let merged = merge_reloaded_session(existing, reloaded);
+        (result, merged)
+    }
+}
+
+pub fn create_session_actions() -> SessionActions {
+    SessionActions::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

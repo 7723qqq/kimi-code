@@ -154,6 +154,51 @@ pub fn next_occupied_retry_step(retried: bool, confirmed: bool) -> RetryStep {
     }
 }
 
+pub fn opener_client(is_desktop: bool) -> OpenerClient {
+    if is_desktop {
+        OpenerClient::Desktop
+    } else {
+        OpenerClient::Web
+    }
+}
+
+pub fn confirm_session_occupied(
+    dialog_open: bool,
+    confirmed: bool,
+    active_session_id: Option<&str>,
+    session_id: &str,
+) -> ConfirmOutcome {
+    confirm_session_occupied_decision(dialog_open, confirmed, active_session_id, session_id)
+}
+
+pub fn confirm_session_takeover(
+    dialog_open: bool,
+    confirmed: bool,
+    active_session_id: Option<&str>,
+    session_id: &str,
+) -> TakeoverOutcome {
+    confirm_session_takeover_decision(dialog_open, confirmed, active_session_id, session_id)
+}
+
+pub fn retry_while_occupied<T, E>(
+    mut run: impl FnMut() -> Result<T, E>,
+    mut is_occupied: impl FnMut(&E) -> bool,
+    mut confirm: impl FnMut(bool, &E) -> bool,
+) -> Result<T, E> {
+    let mut retried = false;
+    loop {
+        match run() {
+            Ok(val) => return Ok(val),
+            Err(err) => {
+                if !is_occupied(&err) || !confirm(retried, &err) {
+                    return Err(err);
+                }
+                retried = true;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

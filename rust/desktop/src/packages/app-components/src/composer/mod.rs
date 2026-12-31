@@ -41,3 +41,15 @@ pub mod ModelMenuScrollThumb;
 pub mod ModelSelectSheet;
 pub mod nativeMenus;
 pub mod useModelMenuScrollbar;
+#[path = "linkCard.rs"]
+pub mod link_card;
+#[path = "linkTitleResolver.rs"]
+pub mod link_title_resolver;
+#[path = "LinkCardHost.rs"]
+pub mod link_card_host;
+pub use link_card::*;
+pub use link_title_resolver::*;
+#[path = "ModelMigrationNotice.rs"]
+pub mod model_migration_notice;
+#[path = "ShellCommandDialog.rs"]
+pub mod shell_command_dialog;

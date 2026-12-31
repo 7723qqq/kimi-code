@@ -66,7 +66,7 @@ pub fn is_denied(key: &str) -> bool {
         if DENY_KIMI_EXACT.contains(&key) {
             return true;
         }
-        if rest.starts_with("MODEL_") {
+        if rest.starts_with("MODEL_") || rest.starts_with("CODE_EXPERIMENTAL_") || rest.starts_with("DESKTOP_NATIVE_") || rest.starts_with("DESKTOP_PROCESS_") || rest.starts_with("SHELL_ENV_") {
             return true;
         }
         if key.ends_with("_API_KEY") {
@@ -136,20 +136,63 @@ pub fn merge_shell_env(
     let mut applied = Vec::new();
     for (key, value) in shell_env {
         if key == "PATH" {
-            if let Some(path) = value.as_str() {
+            if let Some(path) = value.as_str().filter(|value| !value.contains('\0')) {
                 if merge_path_entries(target, path) {
                     applied.push("PATH".to_string());
                 }
             }
             continue;
         }
-        if is_denied(key) || target.contains_key(key) {
+        if is_denied(key) || target.contains_key(key) || value.as_str().is_none() || key.is_empty() || key.contains(['=', '\0']) || value.as_str().is_some_and(|value| value.contains('\0')) {
             continue;
         }
         target.insert(key.clone(), value.clone());
         applied.push(key.clone());
     }
     applied
+}
+
+pub fn start_shell_env_probe(
+    target: &mut serde_json::Map<String, serde_json::Value>,
+    shell_env: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<String> {
+    merge_shell_env(target, shell_env)
+}
+
+pub const SHELL_ENV_PROBE_SWITCH: &str = "--native-shell-env-probe";
+
+fn active_probe() -> &'static std::sync::Mutex<Option<u32>> {
+    static PROBE: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+    &PROBE
+}
+
+pub fn stop_shell_env_probe() {
+    if let Some(pid) = *active_probe().lock().unwrap_or_else(|error| error.into_inner()) {
+        terminate_probe_group(pid);
+    }
+}
+
+fn terminate_probe_group(pid: u32) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(pid) {
+        extern "C" { fn kill(pid: i32, signal: i32) -> i32; }
+        unsafe { kill(-pid, 9); }
+    }
+}
+
+pub fn run_shell_env_probe_entry(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
+    if args.get(1).is_none_or(|arg| arg != SHELL_ENV_PROBE_SWITCH) { return None; }
+    let result = (|| -> Result<(), String> {
+        let mark = args.get(2).and_then(|arg| arg.to_str()).filter(|mark| mark.len() == 24 && mark.bytes().all(|byte| byte.is_ascii_hexdigit())).ok_or("Invalid shell environment probe marker")?;
+        if args.len() != 3 { return Err("Unexpected shell environment probe arguments".into()); }
+        let environment: serde_json::Map<String, serde_json::Value> = std::env::vars_os().filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?.into()))).collect();
+        let bytes = serde_json::to_vec(&environment).map_err(|error| error.to_string())?;
+        if bytes.len() + mark.len() * 2 > MAX_OUTPUT_BYTES { return Err("Shell environment exceeds probe limit".into()); }
+        use std::io::Write;
+        let mut output = std::io::stdout().lock();
+        output.write_all(mark.as_bytes()).and_then(|_| output.write_all(&bytes)).and_then(|_| output.write_all(mark.as_bytes())).and_then(|_| output.flush()).map_err(|error| error.to_string())
+    })();
+    Some(if result.is_ok() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE })
 }
 
 /// `userShell`: `$SHELL` first, then the passwd entry.
@@ -162,14 +205,15 @@ pub fn user_shell() -> Option<String> {
     }
     #[cfg(unix)]
     {
-        let out = Command::new("getent").args(["passwd", &current_user()]).output().ok()?;
+        #[cfg(target_os = "macos")]
+        let mut command = { let mut command = Command::new("/usr/bin/dscl"); command.args([".", "-read", &format!("/Users/{}", current_user()), "UserShell"]); command };
+        #[cfg(not(target_os = "macos"))]
+        let mut command = { let mut command = Command::new("getent"); command.args(["passwd", &current_user()]); command };
+        let out = super::command::capture(command, std::time::Duration::from_secs(3), 64 * 1024).ok()?;
+        if !out.status.success() { return None; }
         let text = String::from_utf8_lossy(&out.stdout);
         let shell = text.lines().next()?.rsplit(':').next()?.trim();
-        if shell.is_empty() {
-            None
-        } else {
-            Some(shell.to_string())
-        }
+        (!shell.is_empty()).then(|| shell.to_string())
     }
     #[cfg(not(unix))]
     {
@@ -182,64 +226,108 @@ fn current_user() -> String {
     std::env::var("USER").unwrap_or_default()
 }
 
-/// `execShellEnvDump`: run the login shell with the probe payload and parse
-/// the marked JSON. The probe binary is this executable with
-/// `KIMI_SHELL_ENV_PROBE=1`, which prints the environment and exits.
+/// Runs the login shell in a bounded process group and reads a native probe payload.
+#[cfg(unix)]
 pub fn exec_shell_env_dump(shell: &str, mark: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
-    let script = format!(
-        "\"{}\" -p '\"{}\" + JSON.stringify(process.env) + \"{}\"'",
-        exe.display(),
-        mark,
-        mark
-    );
-    let out = Command::new(shell)
-        .args(["-l", "-i", "-c", &script])
-        .env("KIMI_PROBE_BIN", exe.as_os_str())
-        .env("KIMI_SHELL_ENV_PROBE", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| format!("shell env probe failed: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    if stdout.len() > MAX_OUTPUT_BYTES {
-        return Err("shell env dump exceeded max output".into());
+    use std::io::Read;
+    if mark.len() != 24 || !mark.bytes().all(|byte| byte.is_ascii_hexdigit()) { return Err("Invalid shell environment probe marker".into()); }
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let script = format!("\"$KIMI_PROBE_BIN\" {SHELL_ENV_PROBE_SWITCH} {mark}");
+    let mut command = Command::new(shell);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        if let Ok(owner) = std::env::var(crate::release::pr_preview_processes::OWNER_ENV) {
+            let owner: serde_json::Value = serde_json::from_str(&owner).map_err(|error| format!("Invalid native process owner: {error}"))?;
+            let executable = owner["executable"].as_str().filter(|value| std::path::Path::new(value).is_absolute()).ok_or("Missing native process owner executable")?;
+            command = Command::new(executable);
+            command.args([crate::release::pr_preview_processes::PROCESS_SWITCH, "--", shell]);
+        }
+        command.process_group(0);
     }
-    let env = parse_shell_env_dump(&stdout, mark);
-    if env.is_empty() {
-        return Err("env mark missing from shell output".into());
+    let mut child = command.args(["-l", "-i", "-c", &script])
+        .env("KIMI_PROBE_BIN", &exe).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|error| format!("shell env probe failed: {error}"))?;
+    let pid = child.id();
+    *active_probe().lock().unwrap_or_else(|error| error.into_inner()) = Some(pid);
+    let result = (|| -> Result<Vec<u8>, String> {
+        use std::os::fd::AsRawFd;
+        extern "C" { fn fcntl(fd: i32, operation: i32, ...) -> i32; }
+        let mut output = child.stdout.take().ok_or("shell env probe stdout unavailable")?;
+        #[cfg(target_os = "macos")]
+        let nonblocking = 4;
+        #[cfg(not(target_os = "macos"))]
+        let nonblocking = 2048;
+        let flags = unsafe { fcntl(output.as_raw_fd(), 3) };
+        if flags < 0 || unsafe { fcntl(output.as_raw_fd(), 4, flags | nonblocking) } < 0 { return Err(std::io::Error::last_os_error().to_string()); }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(PROBE_TIMEOUT_MS);
+        let mut bytes = Vec::new();
+        let mut buffer = [0_u8; 8192];
+        loop {
+            if std::time::Instant::now() >= deadline { return Err("shell env probe timed out".into()); }
+            match output.read(&mut buffer) {
+                Ok(0) => return Ok(bytes),
+                Ok(count) => {
+                    if bytes.len() + count > MAX_OUTPUT_BYTES { return Err("shell env dump exceeded max output".into()); }
+                    bytes.extend_from_slice(&buffer[..count]);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {},
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+    })();
+    {
+        let mut active = active_probe().lock().unwrap_or_else(|error| error.into_inner());
+        terminate_probe_group(pid);
+        let _ = child.kill();
+        let waited = child.wait().map_err(|error| error.to_string());
+        *active = None;
+        waited?;
     }
-    Ok(env)
+    let bytes = result?;
+    let stdout = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+    let environment = parse_shell_env_dump(stdout, mark);
+    if environment.is_empty() { return Err("env mark missing from shell output".into()); }
+    Ok(environment)
+}
+
+#[cfg(not(unix))]
+pub fn exec_shell_env_dump(_shell: &str, _mark: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    Err("Login-shell environment probing is available on Unix".into())
 }
 
 /// `resolveShellEnv`: probe once, strip the probe-only vars, merge the rest.
 pub fn resolve_shell_env() -> Result<Vec<String>, String> {
+    static PROBE: std::sync::OnceLock<Result<serde_json::Map<String, serde_json::Value>, String>> = std::sync::OnceLock::new();
+    let shell_env = PROBE.get_or_init(resolve_shell_env_once).as_ref().map_err(Clone::clone)?;
+    let mut target = std::env::vars_os().filter_map(|(key, value)| Some((key.into_string().ok()?, serde_json::Value::String(value.into_string().ok()?)))).collect();
+    let applied = merge_shell_env(&mut target, shell_env);
+    for key in &applied {
+        if let Some(value) = target.get(key).and_then(serde_json::Value::as_str) { std::env::set_var(key, value); }
+    }
+    Ok(applied)
+}
+
+fn resolve_shell_env_once() -> Result<serde_json::Map<String, serde_json::Value>, String> {
     if cfg!(windows) {
-        return Ok(Vec::new());
+        return Ok(serde_json::Map::new());
     }
     if let Ok(disabled) = std::env::var("KIMI_DESKTOP_NO_SHELL_ENV") {
         if !disabled.is_empty() && disabled != "0" {
-            return Ok(Vec::new());
+            return Ok(serde_json::Map::new());
         }
     }
     let shell = user_shell().ok_or("no resolvable user shell")?;
-    let mark: String = {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        format!("{:032x}", nanos).chars().take(12).collect()
-    };
+    let mut random = [0_u8; 12];
+    getrandom::fill(&mut random).map_err(|error| error.to_string())?;
+    let mark: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     let mut shell_env = exec_shell_env_dump(&shell, &mark)?;
     shell_env.remove("ELECTRON_RUN_AS_NODE");
     shell_env.remove("ELECTRON_NO_ATTACH_CONSOLE");
     shell_env.remove("KIMI_PROBE_BIN");
-    let mut target = serde_json::Map::new();
-    for (key, value) in std::env::vars() {
-        target.insert(key, serde_json::Value::String(value));
-    }
-    Ok(merge_shell_env(&mut target, &shell_env))
+    shell_env.retain(|key, value| !is_denied(key) && !key.is_empty() && !key.contains(['=', '\0']) && value.as_str().is_some_and(|value| !value.contains('\0')));
+    Ok(shell_env)
 }
 
 pub fn shell_env_self_checks() -> Result<(), String> {

@@ -36,6 +36,18 @@ pub fn dock_icon_next_value(current: &str, key: &str) -> Option<&'static str> {
 }
 
 impl Desktop {
+    pub fn on_group_keydown(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(next) = dock_icon_next_value(&self.dock_icon_choice, key) else {
+            return false;
+        };
+        self.apply_dock_icon_choice(next, cx);
+        true
+    }
+
+    pub fn set_item_ref(&mut self, choice: &str) -> bool {
+        is_dock_icon_value(choice)
+    }
+
     pub fn apply_dock_icon_choice(&mut self, choice: &str, cx: &mut Context<Self>) {
         if !is_dock_icon_value(choice) || self.dock_icon_choice == choice {
             return;
@@ -54,7 +66,7 @@ impl Desktop {
             .gap(px(2.))
             .p(px(2.))
             .rounded(px(8.))
-            .border(px(0.5))
+            .border(px(1.))
             .border_color(th.line)
             .bg(th.sunken);
         for (ix, (value, label_key)) in DOCK_ICON_OPTIONS.iter().enumerate() {
@@ -72,7 +84,7 @@ impl Desktop {
                     .py(px(6.))
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .when(active, |d| d.bg(th.raised).text_color(th.text))
+                    .when(active, |d| d.bg(th.bg).text_color(th.text))
                     .when(!active, |d| d.text_color(th.muted))
                     .hover(|d| d.bg(th.hover))
                     .child(
@@ -82,7 +94,7 @@ impl Desktop {
                             .rounded(px(6.))
                             .border(px(1.))
                             .border_color(th.line)
-                            .bg(if *value == "dark" { th.text } else { th.raised }),
+                            .bg(if *value == "dark" { th.text } else { th.bg }),
                     )
                     .child(
                         div()

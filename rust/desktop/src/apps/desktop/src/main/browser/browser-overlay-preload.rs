@@ -1299,9 +1299,11 @@ mod tests {
         let mut bad_options = valid.clone();
         bad_options["items"][3]["options"] = json!([]);
         assert!(!is_browser_overlay_menu_config(&bad_options));
+        // `MenuConfig.Check` (TypeBox) accepts any string `value`; the choice
+        // must be one of the options only in `asBrowserOverlayMenuRequest`.
         let mut unknown_value = valid.clone();
         unknown_value["items"][3]["value"] = json!("b");
-        assert!(!is_browser_overlay_menu_config(&unknown_value));
+        assert!(is_browser_overlay_menu_config(&unknown_value));
         let mut empty_value = valid.clone();
         empty_value["items"][3]["value"] = json!("");
         assert!(is_browser_overlay_menu_config(&empty_value));

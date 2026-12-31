@@ -165,7 +165,7 @@ impl Desktop {
         if end < start {
             return String::new();
         }
-        format_duration_ms(((end - start) * 1000) as u64)
+        crate::packages::app_client::src::composables::useTaskViews::format_task_duration_ms(((end - start) * 1000) as f64)
     }
 
     pub fn task_name_of(task: &TaskRow) -> String {
@@ -179,4 +179,87 @@ impl Desktop {
             task.task_id.clone()
         }
     }
+}
+
+pub fn to_app_task_status(state: &str) -> &'static str {
+    match state {
+        "running" => "running",
+        "completed" => "completed",
+        "killed" => "cancelled",
+        _ => "failed",
+    }
+}
+
+pub fn to_subagent_phase(status: &str, phase: Option<&str>) -> String {
+    if status == "running" {
+        if phase == Some("suspended") {
+            "suspended".to_string()
+        } else {
+            "working".to_string()
+        }
+    } else {
+        status.to_string()
+    }
+}
+
+pub fn to_app_task_kind(kind: &str) -> &'static str {
+    match kind {
+        "subagent" => "subagent",
+        "shell" => "bash",
+        _ => "tool",
+    }
+}
+
+pub fn description(task: &TaskRow) -> String {
+    task.description.clone()
+}
+
+pub fn session_tasks_to_app_tasks(tasks: &[TaskRow], session_id: &str) -> Vec<Value> {
+    tasks
+        .iter()
+        .map(|task| {
+            let status = to_app_task_status(&task.state);
+            let kind = to_app_task_kind(&task.kind);
+            let mut obj = serde_json::json!({
+                "id": task.task_id,
+                "agentId": task.child_agent_id,
+                "sessionId": session_id,
+                "kind": kind,
+                "description": task.description,
+                "status": status,
+                "command": task.command,
+                "createdAt": task.started_at,
+                "startedAt": task.started_at,
+                "completedAt": task.ended_at,
+                "runInBackground": task.detached,
+                "parentToolCallId": task.parent_tool_call_id,
+            });
+            if kind == "subagent" {
+                obj["subagentPhase"] = Value::String(to_subagent_phase(status, None));
+            }
+            obj
+        })
+        .collect()
+}
+
+pub fn subagent_display_name(tasks: &[TaskRow], agent_id: &str) -> String {
+    let own: Vec<&TaskRow> = tasks
+        .iter()
+        .filter(|t| t.kind == "subagent" && t.child_agent_id == agent_id)
+        .collect();
+    let desc = own
+        .iter()
+        .find(|t| t.state == "running")
+        .or_else(|| own.last())
+        .map(|t| t.description.trim())
+        .filter(|s| !s.is_empty());
+    let Some(text) = desc else {
+        return agent_id.to_string();
+    };
+    let count = text.chars().count();
+    if count <= 40 {
+        return text.to_string();
+    }
+    let trimmed: String = text.chars().take(39).collect();
+    format!("{}…", trimmed.trim_end())
 }

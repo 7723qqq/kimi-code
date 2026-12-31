@@ -98,3 +98,61 @@ mod tests {
         assert_eq!(placement_monitor(&json!({ "id": "x" }).to_string()), None);
     }
 }
+
+pub fn native_directory(is_packaged: bool, resources_path: &str, app_path: &str, preview_dir: Option<&str>) -> String {
+    if let Some(dir) = preview_dir.filter(|s| !s.is_empty()) {
+        return dir.to_string();
+    }
+    if is_packaged {
+        format!("{}/screenshot-window-list", resources_path.trim_end_matches(['/', '\\']))
+    } else {
+        format!("{}/native/screenshot-window-list/dist", app_path.trim_end_matches(['/', '\\']))
+    }
+}
+
+pub fn windows_overlay_hwnd(handle_bytes: &[u8]) -> Option<String> {
+    if handle_bytes.len() >= 8 {
+        let mut buf = [0u8; 8];
+        buf.copy_from_slice(&handle_bytes[..8]);
+        Some(u64::from_le_bytes(buf).to_string())
+    } else if handle_bytes.len() >= 4 {
+        let mut buf = [0u8; 4];
+        buf.copy_from_slice(&handle_bytes[..4]);
+        Some(u32::from_le_bytes(buf).to_string())
+    } else {
+        None
+    }
+}
+
+pub fn windows_overlay_executable(native_dir: &str) -> String {
+    format!("{}/screenshot-window-list.exe", native_dir.trim_end_matches(['/', '\\']))
+}
+
+pub fn capture_native_screenshot_frames(mode: &str) -> Result<i32, &'static str> {
+    if !cfg!(target_os = "macos") {
+        return Err("native-capture-unsupported");
+    }
+    let idx = match mode {
+        "default" => 0,
+        "display-shadows" => 1,
+        _ => 2,
+    };
+    Ok(idx)
+}
+
+pub fn window_native(native_dir: &str) -> String {
+    format!("{}/screenshot-overlay.node", native_dir.trim_end_matches(['/', '\\']))
+}
+
+pub fn configure_screenshot_overlay(handle_bytes: &[u8], stdout: Option<&str>) -> Option<OverlayMonitorRect> {
+    if cfg!(windows) {
+        let _hwnd = windows_overlay_hwnd(handle_bytes)?;
+        placement_monitor(stdout?)
+    } else {
+        None
+    }
+}
+
+pub fn configure_pinned_screenshot(is_macos: bool) -> bool {
+    is_macos
+}

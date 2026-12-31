@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/login.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "Sign in to Kimi Code",
   "hostTitle": "Sign in to Kimi Code on “{name}”",
   "close": "Close (Esc)",
@@ -118,7 +118,7 @@ pub fn locale_tree() -> Value {
   "apiKeyFailed": "Verification failed: {error}",
   "loginBack": "Back to sign-in options",
   "loginConfigured": "Sign-in configured"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

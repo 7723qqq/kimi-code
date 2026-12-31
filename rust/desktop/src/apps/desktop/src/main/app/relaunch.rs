@@ -3,18 +3,11 @@
 
 use crate::prelude::*;
 
-/// relaunch.ts: relaunchDesktop — restore the runtime environment, then relaunch.
 pub fn relaunch_desktop() {
-    restore_inherited_runtime_env();
     relaunch_self();
 }
 
-/// relaunch.ts: scheduleDesktopRelaunch — restore, then on the next tick mark
-/// the clean exit, drop `--no-pr-preview` and deep-link arguments, relaunch
-/// with the filtered argv and exit 0.
 pub fn schedule_desktop_relaunch(argv: &[String]) {
-    restore_inherited_runtime_env();
-    mark_clean_exit();
     let filtered: Vec<String> = argv
         .iter()
         .skip(1)
@@ -24,8 +17,8 @@ pub fn schedule_desktop_relaunch(argv: &[String]) {
     relaunch_with_args(&filtered);
 }
 
-fn relaunch_with_args(_args: &[String]) {
-    relaunch_self();
+fn relaunch_with_args(args: &[String]) {
+    relaunch_native_with_args(args);
 }
 
 pub fn relaunch_self_checks() -> Result<(), String> {

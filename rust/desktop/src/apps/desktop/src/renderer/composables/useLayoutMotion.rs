@@ -130,6 +130,31 @@ impl LayoutMotionController {
     }
 }
 
+pub fn has_running_transition(states: &[(&str, bool)]) -> bool {
+    states
+        .iter()
+        .any(|(play_state, pending)| *play_state == "running" || *pending)
+}
+
+pub fn same_rounded_rect(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+    a.0.round() == b.0.round()
+        && a.1.round() == b.1.round()
+        && a.2.round() == b.2.round()
+        && a.3.round() == b.3.round()
+}
+
+pub fn next_frame(callback: impl FnOnce()) {
+    callback();
+}
+
+pub fn use_layout_motion(
+    initial: &MotionInputs,
+    horizontal: Box<dyn LayoutTransition>,
+    vertical: Box<dyn LayoutTransition>,
+) -> LayoutMotionController {
+    LayoutMotionController::new(initial, horizontal, vertical)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

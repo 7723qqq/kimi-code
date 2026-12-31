@@ -1082,6 +1082,26 @@ pub trait TranscriptRangeHost {
     fn set_scroll_left(&mut self, el: ElementHandle, value: f64);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopTranscriptRangeHost {
+    pub scroll_top_val: f64,
+    pub scroll_left_val: f64,
+}
+
+impl TranscriptRangeHost for DesktopTranscriptRangeHost {
+    fn parent_element(&self, _el: ElementHandle) -> Option<ElementHandle> { None }
+    fn computed_style(&self, _el: ElementHandle) -> TranscriptComputedStyle { TranscriptComputedStyle::default() }
+    fn scroll_height(&self, _el: ElementHandle) -> f64 { 0.0 }
+    fn client_height(&self, _el: ElementHandle) -> f64 { 0.0 }
+    fn scroll_width(&self, _el: ElementHandle) -> f64 { 0.0 }
+    fn client_width(&self, _el: ElementHandle) -> f64 { 0.0 }
+    fn bounding_rect(&self, _el: ElementHandle) -> TranscriptRect { TranscriptRect::default() }
+    fn scroll_top(&self, _el: ElementHandle) -> f64 { self.scroll_top_val }
+    fn set_scroll_top(&mut self, _el: ElementHandle, value: f64) { self.scroll_top_val = value; }
+    fn scroll_left(&self, _el: ElementHandle) -> f64 { self.scroll_left_val }
+    fn set_scroll_left(&mut self, _el: ElementHandle, value: f64) { self.scroll_left_val = value; }
+}
+
 /// `/(auto|scroll)/.test(overflow)`.
 fn overflow_allows_scroll(overflow: &str) -> bool {
     overflow.contains("auto") || overflow.contains("scroll")

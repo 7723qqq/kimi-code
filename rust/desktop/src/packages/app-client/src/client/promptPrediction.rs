@@ -15,6 +15,16 @@ pub const TS_FUNCTIONS: &[&str] = &["createPromptPrediction"];
 
 pub const TS_EXPORTS: &[(&str, &str)] = &[("createPromptPrediction", "function")];
 
+pub const PROMPT_PREDICTION_MAX_TURN_AGE_MS: f64 = 15.0 * 60.0 * 1000.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EndedPredictionTurn {
+    pub sessionId: String,
+    pub sourceId: String,
+    pub turnId: u64,
+    pub endedAt: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AcceptKey {
     Tab,
@@ -75,8 +85,30 @@ pub trait PredictionHost {
     fn has_empty_input(&self, session_id: &str) -> bool;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopPredictionHost {
+    pub active_session_id: Option<String>,
+    pub can_predict_flag: bool,
+    pub input_empty: bool,
+}
+
+impl PredictionHost for DesktopPredictionHost {
+    fn is_active_session(&self, session_id: &str) -> bool {
+        self.active_session_id.as_deref() == Some(session_id)
+    }
+    fn can_predict(&self, _session_id: &str) -> bool { self.can_predict_flag }
+    fn has_empty_input(&self, _session_id: &str) -> bool { self.input_empty }
+}
+
 pub trait PredictionApi {
     fn predict_next_prompt(&mut self, request: &PredictionRequest) -> Option<String>;
+}
+
+#[derive(Default)]
+pub struct DesktopPredictionApi;
+
+impl PredictionApi for DesktopPredictionApi {
+    fn predict_next_prompt(&mut self, _request: &PredictionRequest) -> Option<String> { None }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +128,21 @@ pub struct PromptPrediction<'a> {
     pub pending: Option<TurnTarget>,
     pub latestTurn: Option<TurnTarget>,
     attempted: BTreeSet<String>,
+    pub lastEndedBySession: std::collections::BTreeMap<String, EndedPredictionTurn>,
     pub tracked: Vec<TrackedPrediction>,
+}
+
+pub fn is_predictable_turn(turn: Option<&EndedPredictionTurn>) -> bool {
+    turn.is_some()
+}
+
+pub fn create_prompt_prediction<'a>(
+    host: &'a dyn PredictionHost,
+    api: Rc<std::cell::RefCell<dyn PredictionApi>>,
+    now: Rc<dyn Fn() -> f64>,
+    new_id: Rc<dyn Fn() -> String>,
+) -> PromptPrediction<'a> {
+    PromptPrediction::new(host, api, now, new_id)
 }
 
 impl<'a> PromptPrediction<'a> {
@@ -116,7 +162,51 @@ impl<'a> PromptPrediction<'a> {
             pending: None,
             latestTurn: None,
             attempted: BTreeSet::new(),
+            lastEndedBySession: std::collections::BTreeMap::new(),
             tracked: Vec::new(),
+        }
+    }
+
+    pub fn is_fresh_ended_turn(&self, turn: &EndedPredictionTurn) -> bool {
+        (self.now)() - turn.endedAt <= PROMPT_PREDICTION_MAX_TURN_AGE_MS
+    }
+
+    pub fn record_turn_ended(&mut self, turn: EndedPredictionTurn) {
+        self.reduce_turn_ended(&turn.sessionId, &turn.sourceId, turn.turnId, Some(turn.endedAt));
+    }
+
+    pub fn reduce_turn_ended(&mut self, session_id: &str, source_id: &str, turn_id: u64, ended_at: Option<f64>) {
+        let next = EndedPredictionTurn {
+            sessionId: session_id.to_string(),
+            sourceId: source_id.to_string(),
+            turnId: turn_id,
+            endedAt: ended_at.unwrap_or_else(|| (self.now)()),
+        };
+        if let Some(existing) = self.lastEndedBySession.get(session_id) {
+            if existing.sourceId == next.sourceId && existing.turnId == next.turnId {
+                return;
+            }
+        }
+        self.lastEndedBySession.insert(session_id.to_string(), next);
+    }
+
+    pub fn handle_turns_removed(&mut self, session_id: &str, turn_ids: &[String]) {
+        if let Some(current) = self.lastEndedBySession.get(session_id) {
+            if turn_ids.iter().any(|id| id == &current.sourceId) {
+                self.lastEndedBySession.remove(session_id);
+            }
+        }
+        if self.latestTurn.as_ref().is_some_and(|t| t.sessionId == session_id && turn_ids.iter().any(|id| id == &t.sourceId)) {
+            self.latestTurn = None;
+        }
+        if self.pending.as_ref().is_some_and(|t| t.sessionId == session_id && turn_ids.iter().any(|id| id == &t.sourceId)) {
+            self.pending = None;
+        }
+        if self.active.as_ref().is_some_and(|t| t.sessionId == session_id && turn_ids.iter().any(|id| id == &t.sourceId)) {
+            self.active = None;
+        }
+        if self.suggestion.as_ref().is_some_and(|s| s.active.sessionId == session_id && turn_ids.iter().any(|id| id == &s.active.sourceId)) {
+            self.suggestion = None;
         }
     }
 

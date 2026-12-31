@@ -503,7 +503,7 @@ pub fn form_urlencode(text: &str) -> String {
     for byte in text.bytes() {
         match byte {
             b' ' => out.push('+'),
-            b'*' | b'-' | b'.' | b'_' => out.push(byte as char),
+            b'-' | b'.' | b'_' => out.push(byte as char),
             b if b.is_ascii_alphanumeric() => out.push(b as char),
             b => out.push_str(&format!("%{b:02X}")),
         }
@@ -1365,6 +1365,116 @@ pub trait ScreenshotHost {
     fn register_shot_protocol(&self);
     fn gradient_frame_png(&self, width: f64, height: f64, top: [u8; 3], bottom: [u8; 3]) -> Vec<u8>;
     fn log(&self, level: &str, message: &str);
+}
+
+#[derive(Default)]
+pub struct DesktopScreenshotHost;
+
+impl ScreenshotHost for DesktopScreenshotHost {
+    fn platform(&self) -> String { std::env::consts::OS.to_string() }
+    fn now_ms(&self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0)
+    }
+    fn os_release(&self) -> String { String::new() }
+    fn app_name(&self) -> String { "Kimi".to_string() }
+    fn app_exe_path(&self) -> Option<String> {
+        std::env::current_exe().ok().map(|p| p.to_string_lossy().to_string())
+    }
+    fn app_is_packaged(&self) -> bool { !cfg!(debug_assertions) }
+    fn renderer_dev_url(&self) -> Option<String> {
+        std::env::var("KIMI_RENDERER_URL").ok().filter(|s| !s.is_empty())
+    }
+    fn media_access_status(&self) -> MediaAccessStatus { MediaAccessStatus("unknown".to_string()) }
+    fn get_all_displays(&self) -> Vec<DisplayLike> { Vec::new() }
+    fn cursor_point(&self) -> (f64, f64) { (0.0, 0.0) }
+    fn display_nearest_point(&self, _point: (f64, f64)) -> DisplayLike {
+        DisplayLike {
+            id: 0.0,
+            bounds: RegionRect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 },
+            scaleFactor: 1.0,
+        }
+    }
+    fn capture_native_frames(&self, _mode: &str) -> Result<Vec<NativeScreenshotFrame>, CaptureError> { Ok(Vec::new()) }
+    fn desktop_capturer_sources(&self, _size: FrameSize) -> Result<Vec<DesktopSource>, CaptureError> { Ok(Vec::new()) }
+    fn grab_stream_frames(&self, _display_ids: &[String]) -> Option<Vec<(String, StreamFrame)>> { None }
+    fn reset_capture_streams_for_display_change(&self) {}
+    fn shutdown_capture_streams(&self) {}
+    fn configure_overlay(&self, _window: u64, _display: &DisplayLike) -> OverlayPlacement {
+        OverlayPlacement::immediate(None)
+    }
+    fn list_screenshot_windows(
+        &self,
+        _displays: &[DisplayLike],
+        _excluded_window_ids: &[String],
+        _monitors: &HashMap<String, RegionRect>,
+    ) -> Result<HashMap<String, Vec<WindowCandidate>>, CaptureError> {
+        Ok(HashMap::new())
+    }
+    fn create_overlay_window(&self, _display: &DisplayLike) -> Result<u64, CaptureError> {
+        Err(CaptureError::new("Error", "screenshot overlay window requires native host"))
+    }
+    fn set_overlay_bounds(&self, _window: u64, _bounds: RegionRect) {}
+    fn load_overlay(&self, _window: u64, _url: &str) -> Result<(), CaptureError> { Ok(()) }
+    fn window_destroyed(&self, _window: u64) -> bool { true }
+    fn destroy_window(&self, _window: u64) {}
+    fn hide_window(&self, _window: u64) {}
+    fn show_window(&self, _window: u64) {}
+    fn show_inactive(&self, _window: u64) {}
+    fn focus_window(&self, _window: u64) {}
+    fn move_top(&self, _window: u64) {}
+    fn window_contents_id(&self, _window: u64) -> u64 { 0 }
+    fn capture_page_state(&self, _window: u64) -> Option<PresentCheck> { None }
+    fn send_to_contents(&self, _contents: u64, _channel: &str, _args: &[Value]) {}
+    fn focused_contents(&self) -> Option<u64> { None }
+    fn on_contents_input(&self, _contents: u64, _handler: Box<dyn FnMut(&KeyInput) -> bool>) {}
+    fn off_contents_input(&self, _contents: u64) {}
+    fn escape_shortcut_registered(&self) -> bool { false }
+    fn register_escape_shortcut(&self) -> bool { false }
+    fn unregister_escape_shortcut(&self) {}
+    fn set_timer(&self, _delay_ms: u64, _kind: TimerKind) -> u64 { 0 }
+    fn clear_timer(&self, _id: u64) {}
+    fn main_window_contents(&self) -> Option<u64> { None }
+    fn main_window_exists(&self) -> bool { false }
+    fn show_main_window(&self) {}
+    fn mark_quitting(&self) {}
+    fn relaunch_desktop(&self) {}
+    fn quit_app(&self) {}
+    fn hide_app(&self) {}
+    fn should_block_quit(&self) -> bool { false }
+    fn open_external(&self, _url: &str) -> Result<(), CaptureError> { Ok(()) }
+    fn show_item_in_folder(&self, _path: &str) {}
+    fn write_clipboard_text(&self, _text: &str) -> Result<(), CaptureError> { Ok(()) }
+    fn copy_screenshot(&self, _png: &[u8]) -> Result<(), CaptureError> { Ok(()) }
+    fn save_screenshot(&self, _png: &[u8], _parent: Option<u64>) -> Result<SaveOutcome, CaptureError> {
+        Ok(SaveOutcome::Cancelled)
+    }
+    fn create_pinned_screenshot(&self, _png: &[u8], _width: f64, _height: f64, _locale: Locale) -> Result<u64, CaptureError> {
+        Err(CaptureError::new("Error", "pinned screenshot window requires native host"))
+    }
+    fn decode_image(&self, png: &[u8]) -> Option<(u32, u32)> {
+        if png.len() >= 24 && &png[0..8] == b"\x89PNG\r\n\x1a\n" {
+            Some((
+                u32::from_be_bytes([png[16], png[17], png[18], png[19]]),
+                u32::from_be_bytes([png[20], png[21], png[22], png[23]]),
+            ))
+        } else {
+            None
+        }
+    }
+    fn pinned_screenshot_buffer(&self, _token: &str) -> Option<Vec<u8>> { None }
+    fn init_pinned_screenshot_ipc(&self) {}
+    fn register_shot_protocol(&self) {}
+    fn gradient_frame_png(&self, _width: f64, _height: f64, _top: [u8; 3], _bottom: [u8; 3]) -> Vec<u8> { Vec::new() }
+    fn log(&self, level: &str, message: &str) {
+        if level.eq_ignore_ascii_case("warn") || level.eq_ignore_ascii_case("error") {
+            crate::apps::desktop::src::main::diagnostics::log::warn(message);
+        } else {
+            crate::apps::desktop::src::main::diagnostics::log::log_info(message);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2691,6 +2801,16 @@ pub enum CaptureEntry {
     Started { token: String },
 }
 
+/// `tccPreflight(session)`: on macOS checks screen-capture permission and
+/// returns whether guidance must be shown (`None` means proceed).
+pub fn tcc_preflight(platform: &str, access: &str) -> Option<(&'static str, String)> {
+    if platform != "darwin" || access == "granted" {
+        return None;
+    }
+    let kind = if access == "restricted" { "restricted" } else { "permission" };
+    Some((kind, format!("screen-access:{access}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3057,7 +3177,7 @@ mod tests {
         assert_eq!(dirname("/"), "/");
         assert_eq!(js_parse_int(" 23.4.0"), 23.0);
         assert_eq!(js_parse_int("-15zz"), -15.0);
-        assert_eq!(js_parse_int("abc"), f64::NAN);
+        assert!(js_parse_int("abc").is_nan());
         assert!(js_parse_int("x").is_nan());
         assert_eq!(js_trim("\u{feff} hi \u{feff}"), "hi");
     }

@@ -90,6 +90,11 @@ pub fn fanout_frame_session_id(frame: &Value) -> String {
 
 pub fn fanout_pending_apply(frame: &Value, fallback_session: &str) {
     let ty = frame.get("type").and_then(Value::as_str).unwrap_or("");
+    if ty == "turns" || ty.starts_with("turn.") || ty.starts_with("item.") || ty == "turns.removed" {
+        let sid = frame.get("session_id").and_then(Value::as_str).unwrap_or(fallback_session);
+        let agent = frame.get("agent_id").and_then(Value::as_str).unwrap_or("main");
+        session_snapshot_owner(sid, agent, "turns", true);
+    }
     match ty {
         "interaction" => {
             let mut sid = frame
@@ -100,6 +105,7 @@ pub fn fanout_pending_apply(frame: &Value, fallback_session: &str) {
             if sid.is_empty() {
                 sid = fallback_session.to_string();
             }
+            session_snapshot_owner(&sid, "", "interactions", true);
             let iid = frame
                 .get("interaction_id")
                 .and_then(Value::as_str)
@@ -111,10 +117,10 @@ pub fn fanout_pending_apply(frame: &Value, fallback_session: &str) {
                 _ => {}
             }
         }
-        "response" => {
-            if frame.get("code").and_then(Value::as_i64) == Some(0) {
-                fanout_pending_clear(fallback_session);
-            }
+        "queue" => {
+            let sid = frame.get("session_id").and_then(Value::as_str).unwrap_or(fallback_session);
+            let agent = frame.get("agent_id").and_then(Value::as_str).unwrap_or("main");
+            session_snapshot_owner(sid, agent, "queue", true);
         }
         "event.session.deleted" => {
             fanout_pending_clear(&fanout_frame_session_id(frame));
@@ -146,7 +152,10 @@ pub fn ws_connect_path(
     if addr.contains(['\r', '\n']) || token.contains(['\r', '\n']) || path.contains(['\r', '\n']) {
         return Err("ws handshake: CR/LF in addr/token/path".to_string());
     }
-    let stream = TcpStream::connect(addr).map_err(|e| format!("ws connect: {e}"))?;
+    let address = std::net::ToSocketAddrs::to_socket_addrs(addr)
+        .map_err(|e| format!("ws resolve: {e}"))?.next().ok_or("ws address has no endpoint")?;
+    let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))
+        .map_err(|e| format!("ws connect: {e}"))?;
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|e| e.to_string())?;
@@ -320,7 +329,7 @@ impl WsReader {
         }
     }
 
-    fn next_message(&mut self) -> Result<(u8, Vec<u8>), WsReadError> {
+    pub fn next_message(&mut self) -> Result<(u8, Vec<u8>), WsReadError> {
         if let Some(pending) = self.pending_control.take() {
             return Ok(pending);
         }
@@ -490,6 +499,100 @@ pub fn ws_is_timeout(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut
 }
 
+pub struct WsControlWorker {
+    stop: Arc<AtomicBool>,
+    socket: Arc<std::sync::Mutex<Option<TcpStream>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl WsControlWorker {
+    pub fn start(http: Http, tx: Sender<BackendMsg>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let socket = Arc::new(std::sync::Mutex::new(None));
+        let thread_stop = stop.clone();
+        let thread_socket = socket.clone();
+        let thread = std::thread::spawn(move || local_control_ws(http, tx, thread_stop, thread_socket));
+        Self { stop, socket, thread: Some(thread) }
+    }
+}
+
+impl Drop for WsControlWorker {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(socket) = tray_lock(&self.socket).take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn local_control_ws(
+    http: Http,
+    tx: Sender<BackendMsg>,
+    stop: Arc<AtomicBool>,
+    socket: Arc<std::sync::Mutex<Option<TcpStream>>>,
+) {
+    let mut retry_ms = 250u64;
+    let mut connected_before = false;
+    while !stop.load(Ordering::SeqCst) {
+        if let Ok((reader, mut writer)) = ws_connect(&http.addr, &http.token()) {
+            *tray_lock(&socket) = writer.try_clone().ok();
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            if tx.send(BackendMsg::WsFrame(json!({ "type": "client.connection", "connected": true }))).is_err() { return; }
+            http.refresh_ws_hosts();
+            if connected_before { send_sessions(&http, &tx); }
+            connected_before = true;
+            let mut reader = WsReader::new(reader);
+            let mut last_activity = std::time::Instant::now();
+            while !stop.load(Ordering::SeqCst) {
+                match reader.next_message() {
+                    Ok((9, payload)) => {
+                        last_activity = std::time::Instant::now();
+                        if ws_write_frame(&mut writer, 10, &payload).is_err() { break; }
+                    }
+                    Ok((1 | 2, payload)) => {
+                        last_activity = std::time::Instant::now();
+                        retry_ms = 250;
+                        let Ok(value) = serde_json::from_slice::<Value>(&payload) else { continue; };
+                        let ty = value.get("type").and_then(Value::as_str).unwrap_or("");
+                        if ty == "ping" {
+                            if ws_send_text(&mut writer, "{\"type\":\"pong\"}").is_err() { break; }
+                        } else if ty.starts_with("event.") || matches!(ty, "ui_preferences" | "session.meta.updated") {
+                            fanout_learn(&http, &value, None);
+                            fanout_pending_apply(&value, "");
+                            if ty == "event.host.changed" { send_sessions(&http, &tx); }
+                            if tx.send(BackendMsg::WsFrame(value)).is_err() { return; }
+                        }
+                    }
+                    Ok((8, payload)) => {
+                        if payload.len() >= 2 && u16::from_be_bytes([payload[0], payload[1]]) == 1008 {
+                            tray_lock(&socket).take();
+                            let _ = tx.send(BackendMsg::WsFrame(json!({ "type": "client.connection", "connected": false })));
+                            return;
+                        }
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(WsReadError::Idle) if last_activity.elapsed() < Duration::from_secs(25) => {}
+                    Err(_) => break,
+                }
+            }
+            let _ = writer.shutdown(std::net::Shutdown::Both);
+            tray_lock(&socket).take();
+            if tx.send(BackendMsg::WsFrame(json!({ "type": "client.connection", "connected": false }))).is_err() { return; }
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(retry_ms);
+        while !stop.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        retry_ms = (retry_ms * 2).min(5000);
+    }
+}
+
 pub fn ws_thread(
     http: Http,
     session_id: String,
@@ -500,7 +603,10 @@ pub fn ws_thread(
     tx: Sender<BackendMsg>,
 ) {
     let stale = |c: &Arc<AtomicU64>| c.load(Ordering::SeqCst) != my_gen;
-    let notify = |tx: &Sender<BackendMsg>, text: String| {
+    let mut owner = SessionMessageOwner::new(&session_id, agent_ids.first().map(String::as_str).unwrap_or("main"));
+    owner.generation = Some((generation.clone(), my_gen));
+    let tx = SessionBackendSender::new(tx, Some(owner));
+    let notify = |tx: &SessionBackendSender, text: String| {
         let _ = tx.send(if side {
             BackendMsg::SideStatus(text)
         } else {
@@ -517,16 +623,14 @@ pub fn ws_thread(
         if stale(&generation) {
             return;
         }
-        let dialed_host = http.host_router.sessionHost(&session_id);
+        let dialed_host = http.host_router.ownerOf(&session_id);
         if let Some(host_id) = dialed_host.as_deref() {
-            if let Some(status) = http.ws_host_status(host_id) {
-                if status != "ready" {
-                    ws_reconnect_sleep(&generation, my_gen, backoff_ms);
-                    backoff_ms = (backoff_ms * 2).min(5000);
-                    continue;
-                }
+            if http.ws_host_status(host_id).as_deref() != Some("ready") {
+                ws_reconnect_sleep(&generation, my_gen, 100);
+                continue;
             }
         }
+        let host_revision = http.host_router.hostsRevision();
         let ws_path = ws_host_path(dialed_host.as_deref());
         let (reader, mut writer) = match ws_connect_path(&http.addr, &http.token(), &ws_path) {
             Ok(pair) => pair,
@@ -561,7 +665,12 @@ pub fn ws_thread(
             if stale(&generation) {
                 return;
             }
-            if http.host_router.sessionHost(&session_id) != dialed_host {
+            if http.host_router.ownerOf(&session_id) != dialed_host
+                || dialed_host.as_deref().is_some_and(|host| {
+                    http.ws_host_status(host).as_deref() != Some("ready")
+                        || http.host_router.hostsRevision() != host_revision
+                })
+            {
                 break 'read;
             }
             match ws_reader.next_message() {
@@ -572,6 +681,20 @@ pub fn ws_thread(
                         backoff_ms = 1000;
                         if let Ok(text) = String::from_utf8(payload) {
                             if let Ok(mut value) = serde_json::from_str::<Value>(&text) {
+                                if stale(&generation) { return; }
+                                if http.host_router.ownerOf(&session_id) != dialed_host
+                                    || dialed_host.as_deref().is_some_and(|host| {
+                                        http.ws_host_status(host).as_deref() != Some("ready")
+                                            || http.host_router.hostsRevision() != host_revision
+                                    }) { break 'read; }
+                                let ty = value.get("type").and_then(Value::as_str).unwrap_or("");
+                                if dialed_host.is_some() && ty == "event.host.changed" { continue; }
+                                let frame_session = fanout_frame_session_id(&value);
+                                if !ty.starts_with("event.") && !frame_session.is_empty()
+                                    && frame_session != "__global__" && frame_session != session_id { continue; }
+                                if !ty.starts_with("event.") && frame_session.is_empty() {
+                                    value["session_id"] = json!(session_id);
+                                }
                                 if let Some(host_id) = dialed_host.as_deref() {
                                     if let Some(obj) = value.as_object_mut() {
                                         obj.insert(
@@ -612,12 +735,15 @@ pub fn ws_thread(
                                     && value
                                         .get("request_id")
                                         .and_then(Value::as_str)
-                                        .map(|id| id.starts_with("gpui-sub-"))
+                                        .map(|id| id == format!("gpui-sub-{sub_seq}"))
                                         .unwrap_or(false)
                                 {
+                                    fanout_pending_clear(&session_id);
+                                    session_snapshot_owner(&session_id, "", "interactions", true);
                                     let _ = tx.send(BackendMsg::InteractionsReset(session_id.clone()));
                                 }
-                                if code != 0 && !matches!(code, 40001 | 40401 | 40930) {
+                                if code != 0 && value.get("request_id").and_then(Value::as_str)
+                                    == Some(format!("gpui-sub-{sub_seq}").as_str()) {
                                     if !stale(&generation) {
                                         notify(&tx, tr_fmt_named(initial_locale(), "WS 订阅失败 (code {code})，正在重试", &[("code", (code).to_string())]));
                                     }
@@ -715,7 +841,7 @@ pub fn ws_thread(
                             } else if value.get("type").and_then(Value::as_str) == Some("ping") {
                                     let _ = ws_send_text(&mut writer, "{\"type\":\"pong\"}");
                                 } else if !stale(&generation) {
-                                    let _ = tx.send(if side {
+                                    let _ = tx.send(if side && !matches!(frame_type.as_str(), "interaction" | "queue") {
                                         let frame_agent = value
                                             .get("agent_id")
                                             .and_then(Value::as_str)
@@ -778,6 +904,7 @@ pub fn ws_thread(
         if stale(&generation) {
             return;
         }
+        let _ = writer.shutdown(std::net::Shutdown::Both);
         notify(&tx, "WS 已断开，正在重连…".into());
         ws_reconnect_sleep(&generation, my_gen, backoff_ms);
         backoff_ms = (backoff_ms * 2).min(5000);
@@ -825,7 +952,7 @@ pub fn spawn_task_command(
                 msg,
             ));
         };
-        let task_path = ws_host_path(http.host_router.sessionHost(&session_id).as_deref());
+        let task_path = ws_host_path(http.host_router.ownerOf(&session_id).as_deref());
         let (reader, mut writer) =
             match ws_connect_path(&http.addr, &http.token(), &task_path) {
             Ok(pair) => pair,
@@ -874,6 +1001,11 @@ pub fn spawn_task_command(
                         continue;
                     }
                     if ftype == "task" {
+                        if value.get("session_id").and_then(Value::as_str) != Some(session_id.as_str())
+                            || value.get("agent_id").and_then(Value::as_str) != Some(agent_id.as_str())
+                            || value.get("task_id").and_then(Value::as_str) != Some(task_id.as_str()) {
+                            continue;
+                        }
                         if let Some(row) = parse_task_row(&value) {
                             let _ = tx.send(BackendMsg::TaskUpdated(
                                 session_id.clone(),
@@ -913,7 +1045,7 @@ pub fn spawn_task_command(
                     return;
                 }
                 Ok(_) => {}
-                Err(WsReadError::Idle) | Err(WsReadError::MidFrame) => continue,
+                Err(WsReadError::Idle) => continue,
                 Err(e) => {
                     send_result(&tx, -1, e.to_string());
                     return;
@@ -938,7 +1070,12 @@ pub fn spawn_task_watch(
             if cancel.load(Ordering::SeqCst) {
                 return;
             }
-            let dialed_host = http.host_router.sessionHost(&session_id);
+            let dialed_host = http.host_router.ownerOf(&session_id);
+            if dialed_host.as_deref().is_some_and(|host| http.ws_host_status(host).as_deref() != Some("ready")) {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            let host_revision = http.host_router.hostsRevision();
             let watch_path = ws_host_path(dialed_host.as_deref());
             let (reader, mut writer) =
                 match ws_connect_path(&http.addr, &http.token(), &watch_path) {
@@ -969,7 +1106,11 @@ pub fn spawn_task_watch(
             let mut reader = WsReader::new(reader);
             let mut watch_failed = false;
             'watch_read: loop {
-                if http.host_router.sessionHost(&session_id) != dialed_host {
+                if http.host_router.ownerOf(&session_id) != dialed_host
+                    || dialed_host.as_deref().is_some_and(|host| {
+                        http.ws_host_status(host).as_deref() != Some("ready")
+                            || http.host_router.hostsRevision() != host_revision
+                    }) {
                     break 'watch_read;
                 }
                 if cancel.load(Ordering::SeqCst) {
@@ -998,11 +1139,22 @@ pub fn spawn_task_watch(
                         let Ok(value) = serde_json::from_str::<Value>(&text) else {
                             continue;
                         };
+                        if cancel.load(Ordering::SeqCst) { return; }
+                        if http.host_router.ownerOf(&session_id) != dialed_host
+                            || dialed_host.as_deref().is_some_and(|host| http.host_router.hostsRevision() != host_revision) {
+                            break 'watch_read;
+                        }
                         let ftype = value
                             .get("type")
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string();
+                        if matches!(ftype.as_str(), "task" | "task.output")
+                            && (value.get("session_id").and_then(Value::as_str) != Some(session_id.as_str())
+                                || value.get("agent_id").and_then(Value::as_str) != Some(agent_id.as_str())
+                                || value.get("task_id").and_then(Value::as_str) != Some(task_id.as_str())) {
+                            continue;
+                        }
                         match ftype.as_str() {
                             "ping" => {
                                 let _ = ws_send_text(&mut writer, "{\"type\":\"pong\"}");
@@ -1063,7 +1215,7 @@ pub fn spawn_task_watch(
                     Ok((8, _)) => break 'watch_read,
                     Ok(_) => {}
                     Err(WsReadError::Idle) => continue 'watch_read,
-                    Err(WsReadError::MidFrame) => continue 'watch_read,
+                    Err(WsReadError::MidFrame) => break 'watch_read,
                     Err(_) => break 'watch_read,
                 }
             }
@@ -1433,7 +1585,395 @@ pub fn spawn_ws_for_agent(
     let tx_ws = tx.clone();
     let id = session_id.to_string();
     let http_ws = http.clone();
-    let http_refresh = http.clone();
-    std::thread::spawn(move || http_refresh.refresh_ws_hosts());
     std::thread::spawn(move || ws_thread(http_ws, id, agent_ids, side, counter, gen, tx_ws));
+}
+
+fn task_output_key(session_id: &str, agent_id: &str, task_id: &str) -> String {
+    format!("{session_id}\0{agent_id}\0{task_id}")
+}
+
+#[cfg(test)]
+mod session_stream_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    const WAIT: Duration = Duration::from_secs(8);
+
+    fn loopback() -> (TcpListener, Http) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let http = Http {
+            addr: listener.local_addr().unwrap().to_string(),
+            token: Arc::new(std::sync::Mutex::new("stream-test-token".into())),
+            token_from_file: false,
+            host_router: Default::default(),
+            session_hosts: Default::default(),
+            ws_hosts: Default::default(),
+        };
+        (listener, http)
+    }
+
+    fn request(listener: &TcpListener) -> (TcpStream, String, Value) {
+        let deadline = std::time::Instant::now() + WAIT;
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(std::time::Instant::now() < deadline, "loopback request timed out");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(error) => panic!("accept: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        stream.set_write_timeout(Some(WAIT)).unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        let path = first.split_whitespace().nth(1).unwrap().to_string();
+        let mut length = 0usize;
+        loop {
+            let mut line = String::new();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            if line == "\r\n" { break; }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        drop(reader);
+        let body = if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).unwrap() };
+        (stream, path, body)
+    }
+
+    fn respond(mut stream: TcpStream, data: Value) {
+        let body = json!({ "code": 0, "data": data }).to_string();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    }
+
+    fn frame(stream: &mut TcpStream, value: Value) {
+        let payload = value.to_string().into_bytes();
+        let mut bytes = vec![0x81];
+        if payload.len() < 126 {
+            bytes.push(payload.len() as u8);
+        } else {
+            bytes.push(126);
+            bytes.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        }
+        bytes.extend(payload);
+        stream.write_all(&bytes).unwrap();
+        stream.flush().unwrap();
+    }
+
+    fn until(mut condition: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + WAIT;
+        while !condition() {
+            assert!(std::time::Instant::now() < deadline, "condition timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn apply_owned(store: &mut SessionEventStore, rx: &Receiver<BackendMsg>, selected: &str) -> bool {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).unwrap() {
+                BackendMsg::Session(owner, message) => {
+                    return store.accept(&owner, &message, Some(selected), "main");
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn production_wait_keeps_multiple_interactions_owned_while_another_session_is_selected() {
+        let (listener, http) = loopback();
+        let server = std::thread::spawn(move || {
+            let (stream, path, body) = request(&listener);
+            assert_eq!(path, "/api/v1/sessions/wait-owner-a:wait");
+            assert_eq!(body["timeout_ms"], 3000);
+            respond(stream, json!({ "pending_interactions": [
+                { "interaction_id": "approval-a", "kind": "approval", "agent_id": "worker", "request": { "tool_name": "Bash" } },
+                { "interaction_id": "question-a", "kind": "question", "agent_id": "main", "request": { "questions": [] } }
+            ] }));
+        });
+        let (tx, rx) = channel();
+        poll_until_settled(&http, "wait-owner-a", &tx);
+        let mut store = SessionEventStore::default();
+        assert!(!apply_owned(&mut store, &rx, "wait-owner-b"));
+        assert_eq!(store.sessions["wait-owner-a"].interactions.len(), 2);
+        assert_eq!(store.sessions["wait-owner-a"].interactions[0].agent_id, "worker");
+        assert!(!apply_owned(&mut store, &rx, "wait-owner-b"));
+        assert!(!store.sessions.contains_key("wait-owner-b"));
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn production_wait_reconcile_queue_status_and_failure_all_retain_their_owner() {
+        let (listener, http) = loopback();
+        let server = std::thread::spawn(move || {
+            let (stream, path, _) = request(&listener);
+            assert!(path.ends_with("settled-owner:wait"));
+            respond(stream, json!({ "session": { "activity": "idle" }, "pending_interactions": [] }));
+            let (stream, path, _) = request(&listener);
+            assert!(path.ends_with("/settled-owner/agents/main/turns?page_size=10"));
+            respond(stream, json!({ "turns": [], "has_more": false }));
+            let (stream, path, _) = request(&listener);
+            assert!(path.ends_with("/settled-owner/prompts"));
+            respond(stream, json!({ "queued": [{ "prompt_id": "queued-one", "content": [{ "type": "text", "text": "queued text" }] }] }));
+            let (mut stream, path, _) = request(&listener);
+            assert!(path.ends_with("failed-owner:wait"));
+            let body = json!({ "code": 40401, "msg": "session unavailable" }).to_string();
+            write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let (tx, rx) = channel();
+        poll_until_settled(&http, "settled-owner", &tx);
+        let mut store = SessionEventStore::default();
+        for _ in 0..4 { assert!(!apply_owned(&mut store, &rx, "selected-other")); }
+        assert!(store.sessions["settled-owner"].views.contains_key("main"));
+        assert_eq!(store.sessions["settled-owner"].queues["main"][0].id, "queued-one");
+        poll_until_settled(&http, "failed-owner", &tx);
+        let BackendMsg::Session(owner, error) = rx.recv_timeout(WAIT).unwrap() else { panic!("unowned failure"); };
+        assert_eq!(owner.session_id, "failed-owner");
+        assert!(matches!(error.as_ref(), BackendMsg::Failed(_)));
+        assert!(!store.accept(&owner, &error, Some("selected-other"), "main"));
+        server.join().unwrap();
+    }
+
+    #[core::prelude::v1::test]
+    fn production_queue_snapshot_cannot_overwrite_a_newer_wire_snapshot() {
+        let (listener, http) = loopback();
+        let (started_tx, started_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let server = std::thread::spawn(move || {
+            let (stream, _, _) = request(&listener);
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(WAIT).unwrap();
+            respond(stream, json!({ "queued": [{ "prompt_id": "old", "content": [{ "type": "text", "text": "old" }] }] }));
+        });
+        let (tx, rx) = channel();
+        let fetch = std::thread::spawn(move || fetch_queued(&http, "queue-stale-owner", &tx));
+        started_rx.recv_timeout(WAIT).unwrap();
+        let newer = json!({ "type": "queue", "session_id": "queue-stale-owner", "agent_id": "main", "inputs": [
+            { "prompt_id": "new", "content": [{ "type": "text", "text": "new" }] },
+            { "prompt_id": "new", "content": [{ "type": "text", "text": "duplicate" }] }
+        ], "canceled_prompt_ids": ["old", "new"] });
+        fanout_pending_apply(&newer, "queue-stale-owner");
+        let mut store = SessionEventStore::default();
+        let owner = SessionMessageOwner::new("queue-stale-owner", "main");
+        assert!(store.accept(&owner, &BackendMsg::WsFrame(newer), Some("queue-stale-owner"), "main"));
+        release_tx.send(()).unwrap();
+        fetch.join().unwrap();
+        let BackendMsg::Session(old, message) = rx.recv_timeout(WAIT).unwrap() else { panic!("unowned queue"); };
+        assert!(!store.accept(&old, &message, Some("queue-stale-owner"), "main"));
+        assert_eq!(store.sessions["queue-stale-owner"].queues["main"].len(), 1);
+        assert_eq!(store.sessions["queue-stale-owner"].queues["main"][0].id, "new");
+        assert_eq!(store.sessions["queue-stale-owner"].canceled_prompt_ids["main"], ["old"]);
+        server.join().unwrap();
+    }
+
+    fn upgrade(stream: &mut TcpStream) {
+        stream.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n").unwrap();
+        stream.flush().unwrap();
+    }
+
+    fn read_json(reader: &mut BufReader<TcpStream>) -> Value {
+        let (opcode, bytes) = ws_read_message(reader).unwrap();
+        assert_eq!(opcode, 1);
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn session_lists(listener: &TcpListener, session_id: &str) -> Option<TcpStream> {
+        let mut pending_remote = None;
+        let mut pages = 0;
+        while pages < 2 {
+            let (stream, path, _) = request(listener);
+            if path == "/api/v1/hosts/dev/proxy/api/v1/ws" {
+                assert!(pending_remote.is_none());
+                pending_remote = Some(stream);
+                continue;
+            }
+            assert!(path.starts_with("/api/v1/sessions?"), "unexpected path: {path}");
+            respond(stream, json!({ "items": [{ "id": session_id, "host_id": "dev", "workspace_id": "remote-workspace" }] }));
+            pages += 1;
+        }
+        pending_remote
+    }
+
+    fn drain_until(store: &mut SessionEventStore, rx: &Receiver<BackendMsg>, session_id: &str, mut complete: impl FnMut(&SessionEventStore) -> bool) {
+        let deadline = std::time::Instant::now() + WAIT;
+        while !complete(store) {
+            let message = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).unwrap();
+            if let BackendMsg::Session(owner, message) = message {
+                store.accept(&owner, &message, Some(session_id), "main");
+            }
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn production_local_control_recovers_remote_stream_and_replays_session_interactions_and_queues() {
+        let (listener, http) = loopback();
+        let session_id = "remote-stream-owner";
+        http.host_router.setSessionHost(session_id, "dev");
+        let (tx, rx) = channel();
+        let control = WsControlWorker::start(http.clone(), tx.clone());
+        let generation = Arc::new(AtomicU64::new(1));
+        let stream_http = http.clone();
+        let stream_generation = generation.clone();
+        let stream_thread = std::thread::spawn(move || {
+            ws_thread(stream_http, session_id.into(), vec!["main".into(), "worker".into()], false, stream_generation, 1, tx);
+        });
+
+        let (mut local, path, _) = request(&listener);
+        assert_eq!(path, "/api/v1/ws");
+        upgrade(&mut local);
+        let (hosts, path, _) = request(&listener);
+        assert_eq!(path, "/api/v1/hosts");
+        respond(hosts, json!({ "items": [{ "id": "dev", "status": "ready" }] }));
+        let (mut remote, path, _) = request(&listener);
+        assert_eq!(path, "/api/v1/hosts/dev/proxy/api/v1/ws");
+        upgrade(&mut remote);
+        let mut remote_reader = BufReader::new(remote.try_clone().unwrap());
+        let subscribed = read_json(&mut remote_reader);
+        assert_eq!(subscribed["session_id"], session_id);
+        assert_eq!(subscribed["agent_ids"], json!(["main", "worker"]));
+        frame(&mut remote, json!({ "type": "response", "request_id": subscribed["request_id"], "code": 0 }));
+        frame(&mut remote, json!({ "type": "interaction", "session_id": session_id, "agent_id": "worker", "interaction_id": "worker-approval", "kind": "approval", "status": "pending", "request": { "tool_name": "Bash" } }));
+        frame(&mut remote, json!({ "type": "interaction", "session_id": session_id, "agent_id": "main", "interaction_id": "main-question", "kind": "question", "status": "pending", "request": { "questions": [] } }));
+        frame(&mut remote, json!({ "type": "queue", "session_id": session_id, "agent_id": "main", "inputs": [{ "prompt_id": "from-other-client", "content": [{ "type": "text", "text": "live queue" }] }], "canceled_prompt_ids": ["canceled"] }));
+        let mut store = SessionEventStore::default();
+        drain_until(&mut store, &rx, session_id, |store| store.sessions.get(session_id).is_some_and(|state| {
+            state.interactions.len() == 2 && state.queues.get("main").is_some_and(|rows| rows.len() == 1)
+        }));
+        assert_eq!(store.sessions[session_id].interactions[0].agent_id, "worker");
+        assert_eq!(store.sessions[session_id].queues["main"][0].id, "from-other-client");
+        assert_eq!(store.sessions[session_id].canceled_prompt_ids["main"], ["canceled"]);
+        frame(&mut remote, json!({ "type": "event.host.changed", "payload": { "hosts": [] } }));
+        frame(&mut remote, json!({ "type": "queue", "session_id": "unrelated-session", "agent_id": "main", "inputs": [] }));
+        frame(&mut remote, json!({ "type": "ping" }));
+        assert_eq!(read_json(&mut remote_reader)["type"], "pong");
+        assert_eq!(http.host_router.hostStatus("dev").as_deref(), Some("ready"));
+        assert!(!store.sessions.contains_key("unrelated-session"));
+
+        frame(&mut local, json!({ "type": "event.host.changed", "payload": { "hosts": [{ "id": "dev", "status": "disconnected" }] } }));
+        assert!(session_lists(&listener, session_id).is_none());
+        until(|| http.host_router.hostStatus("dev").as_deref() == Some("disconnected"));
+        assert!(ws_read_message(&mut remote_reader).is_err());
+        frame(&mut local, json!({ "type": "event.host.changed", "payload": { "hosts": [{ "id": "dev", "status": "ready" }] } }));
+        let mut restored = session_lists(&listener, session_id).unwrap_or_else(|| {
+            let (stream, path, _) = request(&listener);
+            assert_eq!(path, "/api/v1/hosts/dev/proxy/api/v1/ws");
+            stream
+        });
+        upgrade(&mut restored);
+        let mut restored_reader = BufReader::new(restored.try_clone().unwrap());
+        let resubscribed = read_json(&mut restored_reader);
+        assert_eq!(resubscribed["agent_ids"], json!(["main", "worker"]));
+        assert_ne!(resubscribed["request_id"], subscribed["request_id"]);
+        frame(&mut restored, json!({ "type": "response", "request_id": resubscribed["request_id"], "code": 0 }));
+        frame(&mut restored, json!({ "type": "interaction", "session_id": session_id, "agent_id": "worker", "interaction_id": "replayed-approval", "kind": "approval", "status": "pending", "request": { "tool_name": "Read" } }));
+        frame(&mut restored, json!({ "type": "queue", "session_id": session_id, "agent_id": "main", "inputs": [] }));
+        drain_until(&mut store, &rx, session_id, |store| {
+            let state = &store.sessions[session_id];
+            state.interactions.len() == 1 && state.interactions[0].iid == "replayed-approval"
+                && state.queues.get("main").is_some_and(Vec::is_empty)
+        });
+        frame(&mut restored, json!({ "type": "interaction", "session_id": session_id, "agent_id": "worker", "interaction_id": "replayed-approval", "kind": "approval", "status": "ended" }));
+        drain_until(&mut store, &rx, session_id, |store| store.sessions[session_id].interactions.is_empty());
+
+        local.shutdown(std::net::Shutdown::Both).unwrap();
+        let (mut next_local, path, _) = request(&listener);
+        assert_eq!(path, "/api/v1/ws");
+        upgrade(&mut next_local);
+        let (hosts, path, _) = request(&listener);
+        assert_eq!(path, "/api/v1/hosts");
+        respond(hosts, json!({ "items": [{ "id": "dev", "status": "ready" }] }));
+        assert!(session_lists(&listener, session_id).is_none());
+        drop(control);
+        let mut next_local_reader = BufReader::new(next_local);
+        assert!(ws_read_message(&mut next_local_reader).is_err());
+        generation.fetch_add(1, Ordering::SeqCst);
+        stream_thread.join().unwrap();
+        assert!(ws_read_message(&mut restored_reader).is_err());
+        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+    }
+
+    #[core::prelude::v1::test]
+    fn production_host_learning_preserves_local_authority_and_applies_empty_snapshots() {
+        let router = hostRouting::HostRouter::default();
+        assert!(!router.hostsKnown());
+        router.learnFrame(&json!({ "type": "event.host.changed", "payload": { "hosts": [{ "id": "dev", "status": "ready" }] } }), None, fanout_frame_session_id);
+        router.setSessionHost("remote", "dev");
+        router.setWorkspaceHost("workspace", "dev");
+        let revision = router.hostsRevision();
+        router.learnFrame(&json!({ "type": "event.host.changed", "payload": { "hosts": [{ "id": "untrusted", "status": "ready" }] } }), Some("dev"), fanout_frame_session_id);
+        assert_eq!(router.hostStatus("dev").as_deref(), Some("ready"));
+        assert!(router.hostStatus("untrusted").is_none());
+        assert_eq!(router.hostsRevision(), revision);
+        router.learnFrame(&json!({ "type": "event.host.changed", "payload": { "hosts": [] } }), None, fanout_frame_session_id);
+        assert!(router.hostsKnown());
+        assert!(router.hostStatus("dev").is_none());
+        assert!(router.ownerOf("remote").is_none());
+        assert!(router.workspaceHost("workspace").is_none());
+        router.learnFrame(&json!({ "type": "event.host.changed", "payload": { "hosts": [{ "id": "dev", "status": "ready" }] } }), None, fanout_frame_session_id);
+        router.learnFrame(&json!({ "type": "event.session.created", "payload": { "session": { "id": "remote" } } }), Some("dev"), fanout_frame_session_id);
+        assert_eq!(router.ownerOf("remote").as_deref(), Some("dev"));
+    }
+
+    #[core::prelude::v1::test]
+    fn session_event_retention_bounds_sessions_views_queues_and_canceled_ids() {
+        let mut store = SessionEventStore::default();
+        for index in 0..65 {
+            let owner = SessionMessageOwner::new(&format!("retention-session-{index}"), "main");
+            store.record(&owner, &BackendMsg::Queued(vec![]));
+        }
+        assert_eq!(store.sessions.len(), 64);
+        assert!(!store.sessions.contains_key("retention-session-0"));
+        let main = SessionMessageOwner::new("retention-agents", "main");
+        let page = json!({ "turns": [], "has_more": false });
+        store.record(&main, &BackendMsg::AgentPage("main".into(), page.clone()));
+        store.record(&main, &BackendMsg::Queued(vec![]));
+        for index in 0..260 {
+            let agent = format!("worker-{index}");
+            let owner = SessionMessageOwner::new("retention-agents", &agent);
+            store.record(&owner, &BackendMsg::SidePage(page.clone()));
+            store.record(&owner, &BackendMsg::SideWsFrame("retention-agents".into(), agent.clone(), json!({
+                "type": "queue", "session_id": "retention-agents", "agent_id": agent,
+                "inputs": [], "canceled_prompt_ids": ["canceled"]
+            })));
+            let state = &store.sessions["retention-agents"];
+            assert!(state.views.len() <= 128);
+            assert!(state.queues.len() <= 128);
+            assert!(state.canceled_prompt_ids.len() <= 128);
+        }
+        let state = &store.sessions["retention-agents"];
+        assert!(state.views.contains_key("main"));
+        assert!(state.views.contains_key("worker-259"));
+        assert!(state.queues.contains_key("main"));
+        assert!(state.queues.contains_key("worker-259"));
+        assert_eq!(state.canceled_prompt_ids["worker-259"], ["canceled"]);
+    }
+
+    #[core::prelude::v1::test]
+    fn context_request_construction_sequences_responses_and_errors_per_session_and_agent() {
+        let first = UiCmd::RefreshContext("context-owner".into(), "main".into(), vec![], 0, 100, false);
+        let first = first.message_owner(None).unwrap();
+        let detail = UiCmd::FetchContextItem("context-owner".into(), "main".into(), "old-item".into());
+        let detail = detail.message_owner(None).unwrap();
+        let next = UiCmd::RefreshContext("context-owner".into(), "main".into(), vec!["user".into()], 0, 100, false);
+        let next = next.message_owner(None).unwrap();
+        let next_detail = UiCmd::FetchContextItem("context-owner".into(), "main".into(), "next-item".into());
+        assert!(!first.is_live());
+        assert!(!detail.is_live());
+        assert!(next.is_live());
+        assert!(next_detail.message_owner(None).unwrap().is_live());
+        let mut store = SessionEventStore::default();
+        assert!(!store.accept(&first, &BackendMsg::ContextFailed("old".into()), Some("context-owner"), "main"));
+        assert!(!store.accept(&detail, &BackendMsg::ContextItemDetail(json!({ "id": "old-item" })), Some("context-owner"), "main"));
+        assert!(!store.accept(&next, &BackendMsg::ContextFailed("main only".into()), Some("context-owner"), "worker"));
+        assert!(!store.accept(&next, &BackendMsg::ContextFailed("owner only".into()), Some("other"), "main"));
+        assert!(store.accept(&next, &BackendMsg::ContextFailed("current".into()), Some("context-owner"), "main"));
+    }
 }

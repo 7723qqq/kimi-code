@@ -11,7 +11,79 @@ use crate::api::*;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
+pub fn format_seconds(s: i64) -> String {
+    let clamped = s.max(0);
+    format!("{}:{:02}", clamped / 60, clamped % 60)
+}
+
 impl Desktop {
+
+    pub fn start_login(&mut self, region: Option<String>, cx: &mut Context<Self>) {
+        self.start_login_flow(region, cx);
+    }
+
+    pub fn on_platform_success(&mut self, cx: &mut Context<Self>) {
+        self.login_flow = None;
+        self.login_flow_started = None;
+        self.login_success_deadline = None;
+        self.login_poll_inflight = false;
+        self.login_next_poll_at = None;
+        let _ = self.cmd_tx.send(UiCmd::FetchUserInfo);
+        cx.notify();
+    }
+
+    pub fn copy_link(&mut self, cx: &mut Context<Self>) -> bool {
+        let uri = self
+            .login_flow
+            .as_ref()
+            .and_then(|f| f.get("verification_uri_complete"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if uri.is_empty() {
+            return false;
+        }
+        let complete = login_url_with_source(uri);
+        cx.write_to_clipboard(ClipboardItem::new_string(complete));
+        self.login_copied = true;
+        cx.notify();
+        true
+    }
+
+    pub fn reopen_verification(&self) -> bool {
+        let uri = self
+            .login_flow
+            .as_ref()
+            .and_then(|f| f.get("verification_uri_complete"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let complete = login_url_with_source(uri);
+        if complete.starts_with("http://") || complete.starts_with("https://") {
+            open_url(&complete);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.login_flow.is_some() {
+            self.login_start_cancelled = true;
+            self.settings_act(
+                "account",
+                "DELETE",
+                "/api/v1/oauth/login".into(),
+                None,
+                cx,
+            );
+        }
+        self.login_flow = None;
+        self.login_flow_started = None;
+        self.login_poll_inflight = false;
+        self.login_start_inflight = false;
+        self.login_next_poll_at = None;
+        self.login_success_deadline = None;
+        cx.notify();
+    }
 
     pub fn start_login_flow(&mut self, region: Option<String>, cx: &mut Context<Self>) {
         if let Some(r) = region {
@@ -157,8 +229,8 @@ impl Desktop {
                 .gap(px(2.))
                 .px(px(12.))
                 .py(px(8.))
-                .rounded(px(6.))
-                .border(px(0.5))
+                .rounded(px(7.))
+                .border(px(1.))
                 .border_color(th.line)
                 .text_color(if disabled { th.faint } else { th.text })
                 .child(div().text_size(px(13.)).child(title));
@@ -230,7 +302,7 @@ impl Desktop {
             btn = if primary {
                 btn.bg(th.accent).text_color(hsla(0.0, 0.0, 1.0, 1.0))
             } else {
-                btn.border(px(0.5))
+                btn.border(px(1.))
                     .border_color(th.line)
                     .text_color(th.text)
             };
@@ -362,8 +434,8 @@ impl Desktop {
                             .flex_none()
                             .px(px(12.))
                             .py(px(5.))
-                            .rounded(px(6.))
-                            .border(px(0.5))
+                            .rounded(px(7.))
+                            .border(px(1.))
                             .border_color(th.line)
                             .cursor_pointer()
                             .text_size(px(13.))
@@ -519,10 +591,10 @@ impl Desktop {
             div()
                 .mx(px(16.))
                 .mt(px(8.))
-                .rounded(px(10.))
-                .border(px(0.5))
+                .rounded(px(18.))
+                .border(px(1.))
                 .border_color(th.line)
-                .bg(th.raised)
+                .bg(th.bg)
                 .shadow_sm()
                 .px(px(16.))
                 .py(px(12.))

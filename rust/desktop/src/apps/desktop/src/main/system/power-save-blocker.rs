@@ -43,6 +43,21 @@ pub struct PowerSaveBlocker {
     next_id: u64,
 }
 
+pub fn get_power_save_blocker_mode(blocker: &PowerSaveBlocker) -> SleepPreventionMode {
+    blocker.get_mode()
+}
+
+pub fn is_power_save_blocker_enabled(blocker: &PowerSaveBlocker) -> bool {
+    blocker.is_enabled()
+}
+
+pub fn set_power_save_blocker_mode(
+    blocker: &mut PowerSaveBlocker,
+    next: SleepPreventionMode,
+) -> Option<u64> {
+    blocker.set_mode(next)
+}
+
 impl PowerSaveBlocker {
     pub fn new() -> Self {
         Self { mode: SleepPreventionMode::AllowSleep, blocker_id: None, next_id: 1 }
@@ -64,7 +79,7 @@ impl PowerSaveBlocker {
         let stopped = self.blocker_id;
         self.blocker_id = next_id;
         self.mode = next;
-        stopped
+        stopped.or(next_id)
     }
 
     pub fn get_mode(&self) -> SleepPreventionMode {
@@ -121,21 +136,18 @@ pub fn power_save_blocker_self_checks() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(windows)]
-pub fn apply_prevent_sleep(mode: &str) {
-    unsafe extern "system" {
-        fn SetThreadExecutionState(es_flags: u32) -> u32;
-    }
-    const ES_CONTINUOUS: u32 = 0x8000_0000;
-    const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
-    const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
-    const ES_AWAYMODE_REQUIRED: u32 = 0x0000_0040;
-    let flags = match mode {
-        "prevent-display-sleep" => ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED,
-        "prevent-app-suspension" => ES_CONTINUOUS | ES_AWAYMODE_REQUIRED,
-        _ => ES_CONTINUOUS,
-    };
-    unsafe {
-        SetThreadExecutionState(flags);
-    }
+#[path = "power-save-native.rs"]
+mod native;
+
+pub fn try_apply_prevent_sleep(mode: &str) -> Result<(), String> {
+    let mode = SleepPreventionMode::parse(mode).ok_or_else(|| format!("Unknown sleep prevention mode: {mode}"))?;
+    native::set_mode(mode)
 }
+
+pub fn apply_prevent_sleep(mode: &str) {
+    if let Err(error) = try_apply_prevent_sleep(mode) { crate::diagnostics::log::warn(&format!("[power] {error}")); }
+}
+
+pub fn active_power_save_mode() -> SleepPreventionMode { native::active_mode() }
+
+pub fn shutdown_power_save_blocker() -> Result<(), String> { native::shutdown() }

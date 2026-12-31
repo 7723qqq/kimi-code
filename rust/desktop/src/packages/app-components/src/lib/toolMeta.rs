@@ -51,6 +51,53 @@ pub fn tool_icon_name(name: &str) -> &'static str {
     "tool"
 }
 
+pub fn tool_glyph(name: &str) -> &'static str {
+    tool_icon_name(name)
+}
+
+pub fn tool_label(name: &str, arg: Option<&str>) -> String {
+    let key = normalizeToolName(name);
+    match arg.filter(|s| !s.is_empty()) {
+        Some(a) => format!("{key} {a}"),
+        None => key,
+    }
+}
+
+pub fn tool_summary(name: &str, arg: &str, full: bool) -> String {
+    let trimmed = arg.trim();
+    if trimmed.is_empty() {
+        return tool_label(name, None);
+    }
+    if full || trimmed.chars().count() <= 80 {
+        trimmed.to_string()
+    } else {
+        let head: String = trimmed.chars().take(77).collect();
+        format!("{head}...")
+    }
+}
+
+pub fn computer_use_arg_fields(name: &str, arg: &str) -> Vec<(String, String)> {
+    if computerUseToolName(name).is_none() {
+        return Vec::new();
+    }
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(arg) else {
+        return Vec::new();
+    };
+    map.into_iter()
+        .map(|(k, v)| {
+            let text = match v {
+                serde_json::Value::String(s) => s,
+                other => other.to_string(),
+            };
+            (k, text)
+        })
+        .collect()
+}
+
+pub fn tool_chip(name: &str, arg: Option<&str>) -> String {
+    tool_label(name, arg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::tool_icon_name;

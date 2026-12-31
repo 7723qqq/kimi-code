@@ -10,8 +10,22 @@ pub trait CliSessionImportStore {
     fn import_sessions(&self, ids: &[String]) -> Vec<Value>;
 }
 
+#[derive(Default)]
+pub struct DesktopCliSessionImportStore;
+
+impl CliSessionImportStore for DesktopCliSessionImportStore {
+    fn import_sessions(&self, _ids: &[String]) -> Vec<Value> { Vec::new() }
+}
+
 pub trait SessionListStore {
     fn load_first_workspace_page(&self, workspace_id: &str);
+}
+
+#[derive(Default)]
+pub struct DesktopSessionListStore;
+
+impl SessionListStore for DesktopSessionListStore {
+    fn load_first_workspace_page(&self, _workspace_id: &str) {}
 }
 
 pub fn import_sessions(

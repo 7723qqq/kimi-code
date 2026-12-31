@@ -501,3 +501,592 @@ pub fn ansi_color_to_rgb(color: alacritty_terminal::vte::ansi::Color, dark: bool
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Port of `apps/desktop/src/main/terminal/manager.ts` lifecycle state machine.
+// ---------------------------------------------------------------------------
+
+pub const MAX_DIMENSION: i64 = 500;
+pub const DEFAULT_COLS: i64 = 80;
+pub const DEFAULT_ROWS: i64 = 24;
+pub const MAX_INPUT_CHARS: usize = 1_000_000;
+pub const MAX_TERMINALS: usize = 32;
+
+static TERMINAL_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn clamp_dimension(value: Option<f64>, fallback: i64) -> u16 {
+    let raw = match value {
+        Some(v) if v.is_finite() => v.round() as i64,
+        _ => fallback,
+    };
+    raw.clamp(1, MAX_DIMENSION) as u16
+}
+
+pub fn sh_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub fn bump_terminal_generation() -> u64 {
+    TERMINAL_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+pub fn current_terminal_generation() -> u64 {
+    TERMINAL_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn join_win32(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .map(|p| p.trim_end_matches(['\\', '/']))
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("\\")
+}
+
+/// TS `resolveDefaultShell`.
+pub fn resolve_default_shell<F>(
+    platform: &str,
+    env: &std::collections::BTreeMap<String, String>,
+    path_exists: F,
+) -> String
+where
+    F: Fn(&str) -> bool,
+{
+    if platform == "win32" {
+        let program_files = env
+            .get("ProgramFiles")
+            .map(String::as_str)
+            .unwrap_or("C:\\Program Files");
+        let pwsh = join_win32(&[program_files, "PowerShell", "7", "pwsh.exe"]);
+        if path_exists(&pwsh) {
+            return pwsh;
+        }
+        let path_value = env
+            .get("PATH")
+            .or_else(|| env.get("Path"))
+            .map(String::as_str)
+            .unwrap_or("");
+        for dir in path_value.split(';') {
+            if dir.is_empty() {
+                continue;
+            }
+            let candidate = join_win32(&[dir, "pwsh.exe"]);
+            if path_exists(&candidate) {
+                return candidate;
+            }
+        }
+        let system_root = env
+            .get("SystemRoot")
+            .map(String::as_str)
+            .unwrap_or("C:\\Windows");
+        let powershell = join_win32(&[system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"]);
+        if path_exists(&powershell) {
+            return powershell;
+        }
+        return env
+            .get("COMSPEC")
+            .cloned()
+            .unwrap_or_else(|| "cmd.exe".to_string());
+    }
+    if let Some(shell) = env.get("SHELL").filter(|s| !s.is_empty()) {
+        return shell.clone();
+    }
+    if platform == "darwin" {
+        "/bin/zsh".to_string()
+    } else {
+        "/bin/sh".to_string()
+    }
+}
+
+/// TS `resolveSshExecutable`.
+pub fn resolve_ssh_executable_with<F>(
+    platform: &str,
+    env: &std::collections::BTreeMap<String, String>,
+    path_exists: F,
+) -> String
+where
+    F: Fn(&str) -> bool,
+{
+    if platform != "win32" {
+        return "ssh".to_string();
+    }
+    let path_value = env
+        .get("PATH")
+        .or_else(|| env.get("Path"))
+        .map(String::as_str)
+        .unwrap_or("");
+    for raw_dir in path_value.split(';') {
+        let dir = raw_dir.trim().trim_matches('"');
+        if dir.is_empty() {
+            continue;
+        }
+        let candidate = join_win32(&[dir, "ssh.exe"]);
+        if path_exists(&candidate) {
+            return candidate;
+        }
+    }
+    let system_root = env
+        .get("SystemRoot")
+        .map(String::as_str)
+        .unwrap_or("C:\\Windows");
+    let open_ssh = join_win32(&[system_root, "System32", "OpenSSH", "ssh.exe"]);
+    if path_exists(&open_ssh) {
+        return open_ssh;
+    }
+    let program_files = env
+        .get("ProgramFiles")
+        .map(String::as_str)
+        .unwrap_or("C:\\Program Files");
+    let git_ssh = join_win32(&[program_files, "Git", "usr", "bin", "ssh.exe"]);
+    if path_exists(&git_ssh) {
+        return git_ssh;
+    }
+    "ssh.exe".to_string()
+}
+
+/// TS `defaultShellEnv`.
+pub fn default_shell_env(
+    platform: &str,
+    locale: &str,
+    env: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    let mut clean = std::collections::BTreeMap::new();
+    for (k, v) in env {
+        if k == "KIMI_CODE_REGION_MARKER" {
+            continue;
+        }
+        clean.insert(k.clone(), v.clone());
+    }
+    if platform != "win32" && !clean.contains_key("LANG") && !clean.contains_key("LC_ALL") {
+        clean.insert(
+            "LANG".to_string(),
+            if locale.to_lowercase().starts_with("zh") {
+                "zh_CN.UTF-8".to_string()
+            } else {
+                "en_US.UTF-8".to_string()
+            },
+        );
+    }
+    clean
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeTerminalInfo {
+    pub id: String,
+    pub shell: String,
+    pub cwd: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NativeTerminalCreateOptions {
+    pub cwd: Option<String>,
+    pub cols: Option<f64>,
+    pub rows: Option<f64>,
+    pub ssh: Option<TermSshTarget>,
+}
+
+pub struct PtySpawnOptions {
+    pub name: String,
+    pub cwd: String,
+    pub env: std::collections::BTreeMap<String, String>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+pub trait ManagedPty: Send + Sync {
+    fn pid(&self) -> Option<u32>;
+    fn write(&self, data: &str);
+    fn resize(&self, cols: u16, rows: u16);
+    fn kill(&self);
+    fn set_on_data(&self, listener: Arc<dyn Fn(String) + Send + Sync>);
+    fn set_on_exit(&self, listener: Arc<dyn Fn(Option<i32>) + Send + Sync>);
+}
+
+struct ManagedTerminalEntry {
+    pty: Arc<dyn ManagedPty>,
+    info: NativeTerminalInfo,
+    gen: u64,
+}
+
+pub struct TerminalManagerDeps {
+    pub platform: String,
+    pub env: std::collections::BTreeMap<String, String>,
+    pub home_dir: String,
+    pub locale: Arc<dyn Fn() -> String + Send + Sync>,
+    pub spawn_pty: Arc<dyn Fn(&str, &[String], PtySpawnOptions) -> Arc<dyn ManagedPty> + Send + Sync>,
+    pub path_exists: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    pub is_directory: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    pub push_output: Arc<dyn Fn(&str, &str) + Send + Sync>,
+    pub push_exit: Arc<dyn Fn(&str, Option<i32>) + Send + Sync>,
+}
+
+#[derive(Clone)]
+pub struct TerminalManager {
+    deps: Arc<TerminalManagerDeps>,
+    terminals: Arc<std::sync::Mutex<std::collections::HashMap<String, ManagedTerminalEntry>>>,
+    live_ptys: Arc<std::sync::Mutex<usize>>,
+    next_id: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl TerminalManager {
+    pub fn new(deps: TerminalManagerDeps) -> Self {
+        Self {
+            deps: Arc::new(deps),
+            terminals: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            live_ptys: Arc::new(std::sync::Mutex::new(0)),
+            next_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        }
+    }
+
+    fn shell_label(shell_path: &str) -> String {
+        let normalized = shell_path.replace('\\', "/");
+        let base = normalized.rsplit('/').next().unwrap_or(&normalized);
+        if base.to_lowercase().ends_with(".exe") {
+            base[..base.len() - 4].to_string()
+        } else {
+            base.to_string()
+        }
+    }
+
+    fn resolve_cwd(&self, cwd: Option<&str>) -> String {
+        match cwd {
+            Some(c) if !c.is_empty() && (self.deps.is_directory)(c) => c.to_string(),
+            _ => self.deps.home_dir.clone(),
+        }
+    }
+
+    pub fn create(&self, options: NativeTerminalCreateOptions) -> Result<NativeTerminalInfo, String> {
+        if self.terminals.lock().unwrap().len() >= MAX_TERMINALS {
+            return Err(format!("terminal limit reached ({MAX_TERMINALS})"));
+        }
+        let gen = current_terminal_generation();
+        let file = match &options.ssh {
+            Some(_) => resolve_ssh_executable_with(&self.deps.platform, &self.deps.env, |p| (self.deps.path_exists)(p)),
+            None => resolve_default_shell(&self.deps.platform, &self.deps.env, |p| (self.deps.path_exists)(p)),
+        };
+        let args = match &options.ssh {
+            Some(ssh) => build_ssh_terminal_args(ssh, options.cwd.as_deref()),
+            None => Vec::new(),
+        };
+        let spawn_cwd = if options.ssh.is_some() {
+            self.deps.home_dir.clone()
+        } else {
+            self.resolve_cwd(options.cwd.as_deref())
+        };
+        let reported_cwd = if options.ssh.is_some() {
+            options
+                .cwd
+                .clone()
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| "~".to_string())
+        } else {
+            spawn_cwd.clone()
+        };
+        let cols = clamp_dimension(options.cols, DEFAULT_COLS);
+        let rows = clamp_dimension(options.rows, DEFAULT_ROWS);
+        let pty = (self.deps.spawn_pty)(
+            &file,
+            &args,
+            PtySpawnOptions {
+                name: "xterm-256color".to_string(),
+                cwd: spawn_cwd,
+                env: default_shell_env(&self.deps.platform, &(self.deps.locale)(), &self.deps.env),
+                cols,
+                rows,
+            },
+        );
+        *self.live_ptys.lock().unwrap() += 1;
+        if gen != current_terminal_generation() {
+            let live = self.live_ptys.clone();
+            pty.set_on_exit(Arc::new(move |_| {
+                let mut g = live.lock().unwrap();
+                *g = g.saturating_sub(1);
+            }));
+            pty.kill();
+            return Err("terminal-create superseded by a renderer navigation".to_string());
+        }
+        let id = format!(
+            "term-{}",
+            self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        );
+        let info = NativeTerminalInfo {
+            id: id.clone(),
+            shell: Self::shell_label(&file),
+            cwd: reported_cwd,
+        };
+        self.terminals.lock().unwrap().insert(
+            id.clone(),
+            ManagedTerminalEntry {
+                pty: pty.clone(),
+                info: info.clone(),
+                gen,
+            },
+        );
+        let terms = self.terminals.clone();
+        let deps = self.deps.clone();
+        let data_id = id.clone();
+        pty.set_on_data(Arc::new(move |data| {
+            if terms.lock().unwrap().contains_key(&data_id) {
+                (deps.push_output)(&data_id, &data);
+            }
+        }));
+        let terms = self.terminals.clone();
+        let deps = self.deps.clone();
+        let live = self.live_ptys.clone();
+        let exit_id = id;
+        pty.set_on_exit(Arc::new(move |exit_code| {
+            {
+                let mut g = live.lock().unwrap();
+                *g = g.saturating_sub(1);
+            }
+            if terms.lock().unwrap().remove(&exit_id).is_some() {
+                (deps.push_exit)(&exit_id, exit_code);
+            }
+        }));
+        Ok(info)
+    }
+
+    pub fn write(&self, id: &str, data: &str) {
+        if data.is_empty() {
+            return;
+        }
+        let pty = self.terminals.lock().unwrap().get(id).map(|e| e.pty.clone());
+        if let Some(pty) = pty {
+            let mut u16_count = 0usize;
+            let mut end_byte = data.len();
+            for (idx, ch) in data.char_indices() {
+                let units = ch.len_utf16();
+                if u16_count + units > MAX_INPUT_CHARS {
+                    end_byte = idx;
+                    break;
+                }
+                u16_count += units;
+            }
+            pty.write(&data[..end_byte]);
+        }
+    }
+
+    pub fn resize(&self, id: &str, cols: f64, rows: f64) {
+        let pty = self.terminals.lock().unwrap().get(id).map(|e| e.pty.clone());
+        if let Some(pty) = pty {
+            pty.resize(
+                clamp_dimension(Some(cols), DEFAULT_COLS),
+                clamp_dimension(Some(rows), DEFAULT_ROWS),
+            );
+        }
+    }
+
+    pub fn close(&self, id: &str) {
+        let entry = self.terminals.lock().unwrap().remove(id);
+        if let Some(entry) = entry {
+            entry.pty.kill();
+        }
+    }
+
+    pub fn kill_all(&self) {
+        let entries: Vec<ManagedTerminalEntry> = {
+            let mut map = self.terminals.lock().unwrap();
+            map.drain().map(|(_, v)| v).collect()
+        };
+        for entry in entries {
+            entry.pty.kill();
+        }
+    }
+
+    pub fn kill_stale(&self) {
+        let current = current_terminal_generation();
+        let stale: Vec<Arc<dyn ManagedPty>> = {
+            let mut map = self.terminals.lock().unwrap();
+            let ids: Vec<String> = map
+                .iter()
+                .filter(|(_, e)| e.gen < current)
+                .map(|(k, _)| k.clone())
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| map.remove(&id).map(|e| e.pty))
+                .collect()
+        };
+        for pty in stale {
+            pty.kill();
+        }
+    }
+
+    pub fn size(&self) -> usize {
+        self.terminals.lock().unwrap().len()
+    }
+
+    pub fn live_count(&self) -> usize {
+        *self.live_ptys.lock().unwrap()
+    }
+
+    pub fn generation(&self) -> u64 {
+        current_terminal_generation()
+    }
+}
+
+#[cfg(test)]
+mod manager_lifecycle_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct FakePty {
+        killed: Arc<std::sync::atomic::AtomicBool>,
+        writes: Arc<Mutex<Vec<String>>>,
+        resizes: Arc<Mutex<Vec<(u16, u16)>>>,
+        on_data: Mutex<Option<Arc<dyn Fn(String) + Send + Sync>>>,
+        on_exit: Mutex<Option<Arc<dyn Fn(Option<i32>) + Send + Sync>>>,
+    }
+
+    impl FakePty {
+        fn new() -> Self {
+            Self {
+                killed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                writes: Arc::new(Mutex::new(Vec::new())),
+                resizes: Arc::new(Mutex::new(Vec::new())),
+                on_data: Mutex::new(None),
+                on_exit: Mutex::new(None),
+            }
+        }
+        fn emit_exit(&self, code: Option<i32>) {
+            let cb = self.on_exit.lock().unwrap().clone();
+            if let Some(cb) = cb {
+                cb(code);
+            }
+        }
+    }
+
+    impl ManagedPty for FakePty {
+        fn pid(&self) -> Option<u32> { Some(42) }
+        fn write(&self, data: &str) { self.writes.lock().unwrap().push(data.to_string()); }
+        fn resize(&self, cols: u16, rows: u16) { self.resizes.lock().unwrap().push((cols, rows)); }
+        fn kill(&self) {
+            self.killed.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.emit_exit(Some(0));
+        }
+        fn set_on_data(&self, listener: Arc<dyn Fn(String) + Send + Sync>) { *self.on_data.lock().unwrap() = Some(listener); }
+        fn set_on_exit(&self, listener: Arc<dyn Fn(Option<i32>) + Send + Sync>) { *self.on_exit.lock().unwrap() = Some(listener); }
+    }
+
+    #[core::prelude::v1::test]
+    fn enforces_shell_env_clamping_and_terminal_limit() {
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("KIMI_CODE_REGION_MARKER".into(), "drop".into());
+        let cleaned = default_shell_env("darwin", "zh-CN", &env);
+        assert!(!cleaned.contains_key("KIMI_CODE_REGION_MARKER"));
+        assert_eq!(cleaned.get("LANG").map(String::as_str), Some("zh_CN.UTF-8"));
+        assert_eq!(resolve_default_shell("darwin", &env, |_| false), "/bin/zsh");
+        assert_eq!(resolve_default_shell("linux", &env, |_| false), "/bin/sh");
+        assert_eq!(clamp_dimension(Some(999.0), DEFAULT_COLS), 500);
+        assert_eq!(clamp_dimension(Some(0.0), DEFAULT_COLS), 1);
+        assert_eq!(clamp_dimension(Some(f64::NAN), DEFAULT_ROWS), 24);
+        assert_eq!(sh_quote("a'b"), "'a'\\''b'");
+
+        let exits = Arc::new(Mutex::new(Vec::<String>::new()));
+        let exits_cb = exits.clone();
+        let manager = TerminalManager::new(TerminalManagerDeps {
+            platform: "darwin".into(),
+            env,
+            home_dir: "/home/u".into(),
+            locale: Arc::new(|| "en".into()),
+            spawn_pty: Arc::new(|_, _, _| Arc::new(FakePty::new())),
+            path_exists: Arc::new(|_| false),
+            is_directory: Arc::new(|p| p == "/proj"),
+            push_output: Arc::new(|_, _| {}),
+            push_exit: Arc::new(move |id, _| exits_cb.lock().unwrap().push(id.to_string())),
+        });
+
+        let mut ids = Vec::new();
+        for _ in 0..MAX_TERMINALS {
+            let info = manager
+                .create(NativeTerminalCreateOptions {
+                    cwd: Some("/proj".into()),
+                    cols: Some(100.0),
+                    rows: Some(30.0),
+                    ssh: None,
+                })
+                .unwrap();
+            assert_eq!(info.shell, "zsh");
+            assert_eq!(info.cwd, "/proj");
+            ids.push(info.id);
+        }
+        assert!(manager.create(NativeTerminalCreateOptions::default()).is_err());
+        assert_eq!(manager.size(), MAX_TERMINALS);
+        manager.kill_all();
+        assert_eq!(manager.size(), 0);
+        assert_eq!(manager.live_count(), 0);
+        assert!(exits.lock().unwrap().is_empty());
+    }
+}
+
+static GLOBAL_TERMINAL_MANAGER: std::sync::OnceLock<std::sync::Mutex<Option<TerminalManager>>> =
+    std::sync::OnceLock::new();
+
+fn terminal_manager_slot() -> &'static std::sync::Mutex<Option<TerminalManager>> {
+    GLOBAL_TERMINAL_MANAGER.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub fn create_terminal_manager(deps: TerminalManagerDeps) -> TerminalManager {
+    TerminalManager::new(deps)
+}
+
+pub fn init_terminal_manager(deps: TerminalManagerDeps) {
+    if let Ok(mut slot) = terminal_manager_slot().lock() {
+        *slot = Some(TerminalManager::new(deps));
+    }
+}
+
+pub fn get_terminal_manager() -> &'static std::sync::Mutex<Option<TerminalManager>> {
+    terminal_manager_slot()
+}
+
+pub fn kill_all_terminals() {
+    if let Ok(slot) = terminal_manager_slot().lock() {
+        if let Some(mgr) = slot.as_ref() {
+            mgr.kill_all();
+        }
+    }
+}
+
+pub fn kill_stale_terminals() {
+    if let Ok(slot) = terminal_manager_slot().lock() {
+        if let Some(mgr) = slot.as_ref() {
+            mgr.kill_stale();
+        }
+    }
+}
+
+pub fn wait_for_terminal_exits(timeout_ms: u64) -> Option<bool> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    loop {
+        let live = {
+            let slot = terminal_manager_slot().lock().ok()?;
+            let mgr = slot.as_ref()?;
+            mgr.live_count()
+        };
+        if live == 0 {
+            return Some(true);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Some(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn finish_terminal_wait(drained: &mut bool, value: bool) -> bool {
+    *drained = value;
+    value
+}
+
+pub fn load_spawn(available: bool) -> Result<(), &'static str> {
+    if available {
+        Ok(())
+    } else {
+        Err("pty-spawn-unavailable")
+    }
+}
+
+pub fn mark_exited(live_count: &mut usize) -> bool {
+    *live_count = live_count.saturating_sub(1);
+    *live_count == 0
+}

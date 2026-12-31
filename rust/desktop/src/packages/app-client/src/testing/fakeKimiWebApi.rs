@@ -267,6 +267,10 @@ pub fn create_fake_kimi_web_api(scripted: Value) -> FakeKimiWebApi {
     FakeKimiWebApi::new(scripted_map(scripted))
 }
 
+fn empty_daemon() -> FakeKimiWebApi {
+    FakeKimiWebApi::new(HashMap::new())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,11 +380,11 @@ mod tests {
         assert_eq!(connection.health().to_json(), json!({ "connected": true, "open": true, "stale": false }));
         assert_eq!(
             EventConnection::stop_task(&connection, "s", "main", "t"),
-            TaskCommandResult { code: UNSCRIPTED_CODE, msg: "fake KimiWebApi: connectEvents().stopTask".into() }
+            TaskCommandResult { code: UNSCRIPTED_CODE, msg: "fake KimiWebApi: connectEvents().stopTask is not scripted".into() }
         );
         assert_eq!(
             EventConnection::background_task(&connection, "s", "main", "t"),
-            TaskCommandResult { code: UNSCRIPTED_CODE, msg: "fake KimiWebApi: connectEvents().backgroundTask".into() }
+            TaskCommandResult { code: UNSCRIPTED_CODE, msg: "fake KimiWebApi: connectEvents().backgroundTask is not scripted".into() }
         );
         connection.subscribe_conversation("s", "main");
         connection.unsubscribe_conversation("s", &["main".to_string()]);

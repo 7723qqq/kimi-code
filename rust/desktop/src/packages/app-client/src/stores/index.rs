@@ -28,3 +28,29 @@ pub use super::worktrees::{
 pub use super::workspaces::{
     WorkspaceLifecycleEvent, WorkspaceTrustError, WorkspaceTrustResult, WorkspacesHooks,
 };
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::approvals::ApprovalsHooks",
+    "super::auth::{AuthCheckResult, SwitchManagedWorkspaceOutcome}",
+    "super::cliSessionImport::cli_session_import_store",
+    "super::config::ConfigHooks",
+    "super::connection::{get_event_conn, set_event_conn}",
+    "super::files::files_store",
+    "super::hosts::{HostAccount, HostProviderCopy, HostSnapshotDiff, HostsHooks}",
+    "super::mode::ModeHooks",
+    "super::model_switch_confirm::{ModelSwitchCompactionOutcome, ModelSwitchConfirmRequest}",
+    "super::newSessionEnvironment::{NewSessionEnvironmentHost, NewSessionEnvironmentView, WorkspaceBranchesState}",
+    "super::pinia::client_pinia",
+    "super::sessionInfo::{SessionContextInfoState, SessionFolderGitState, SessionFolderInfoRow}",
+    "super::sessionList::SessionListHooks",
+    "super::sessionRating::{ SESSION_RATING_EVALUATION_DELAY_MS, SESSION_RATING_THANKS_VISIBLE_MS, SESSION_RATING_UNDO_WINDOW_MS, SessionRatingOptions, }",
+    "super::session_runtime::SessionRuntime",
+    "super::tasks::{set_tasks_hooks, TasksHooks}",
+    "super::worktrees::{ WorktreeRemovalItem, WorktreeRemovalRequest, WorktreeRemovalState, WorktreeSessionRemovalFailure, }",
+    "super::workspaces::{ WorkspaceLifecycleEvent, WorkspaceTrustError, WorkspaceTrustResult, WorkspacesHooks, }"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

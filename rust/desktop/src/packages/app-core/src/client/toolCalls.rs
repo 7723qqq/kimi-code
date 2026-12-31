@@ -786,8 +786,15 @@ pub fn normalize_tool_media(
             None
         }
     });
+    let resolved_kind = if !media.kind.is_empty() {
+        media.kind
+    } else if let Some(tk) = tag_kind.filter(|s| !s.is_empty()) {
+        tk
+    } else {
+        "image".to_string()
+    };
     Some(ToolMedia {
-        kind: media.kind,
+        kind: resolved_kind,
         url: media.url,
         path: path.unwrap_or_default(),
         name: String::new(),
@@ -1688,6 +1695,10 @@ pub fn buildApprovalBlock(approval: &AppApprovalRequest) -> Value {
 
 pub fn parsePlanSavedPath(output: Option<&[String]>) -> Option<String> {
     parse_plan_saved_path(output)
+}
+
+fn build_approval_block_body(approval: &AppApprovalRequest) -> Value {
+    build_approval_block(approval)
 }
 
 #[cfg(test)]

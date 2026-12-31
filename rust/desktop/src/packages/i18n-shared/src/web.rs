@@ -209,6 +209,22 @@ pub fn createI18n(
     create_i18n(messages, options)
 }
 
+impl I18nInstance {
+    pub fn notify_all(&self) {
+        let locale = self.state.borrow().current_locale.clone();
+        let listeners: Vec<Listener> = self
+            .state
+            .borrow()
+            .listeners
+            .iter()
+            .map(|entry| entry.listener.clone())
+            .collect();
+        for cb in listeners {
+            cb(&locale);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

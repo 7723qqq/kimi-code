@@ -816,6 +816,10 @@ pub fn worktrees_store(api: Arc<dyn WorktreesApi>, storage: Box<dyn StringStorag
     WorktreesStore::new(api, storage)
 }
 
+fn error_text(error: &str) -> String {
+    error.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1058,7 +1062,7 @@ mod tests {
         assert_eq!(store.size_backfill_attempts(), WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS);
         assert_eq!(store.size_backfill_delay_ms(), None);
         store.fire_size_backfill(999);
-        assert_eq!(api.list_calls(), WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS as usize);
+        assert_eq!(api.list_calls(), (WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS + 1) as usize);
 
         let api = Arc::new(FakeApi::new());
         api.push_list(Ok(missing.clone()));

@@ -147,6 +147,10 @@ pub fn use_tab_bar_drop_target(
     (id, target)
 }
 
+fn create_drop_targets() -> DropTargetsRegistry {
+    DropTargetsRegistry::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

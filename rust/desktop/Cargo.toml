@@ -6,10 +6,11 @@ description = "Kimi Code desktop — full GPUI native frontend over the KAP back
 publish = false
 
 [dependencies]
-gpui-kit.workspace = true
+gpui-kit = { workspace = true, features = ["profiler"] }
 gpui-webview.workspace = true
 wry.workspace = true
 serde_json.workspace = true
+serde = { version = "1", features = ["derive"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
 portable-pty = "0.9"
 alacritty_terminal = "0.26"
@@ -21,3 +22,25 @@ conversation-rs = { path = "../port-conversation" }
 encoding_rs = "0.8"
 unicode-segmentation = "1"
 url = "2"
+fontdb = { version = "=0.24.0", default-features = false, features = ["fs", "fontconfig"] }
+
+[build-dependencies]
+wuff = { version = "=0.2.10", default-features = false, features = ["brotli"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+block2 = "=0.6.2"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSArray", "NSDictionary", "NSError", "NSFileManager", "NSPathUtilities", "NSObject", "NSProgress", "NSDate", "NSRunLoop", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLAuthenticationChallenge", "NSURLCredential", "NSURLSession"] }
+objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKDownload", "WKDownloadDelegate", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKWebView"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSAlert", "NSButton", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow", "NSWorkspace"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+glib = "=0.18.5"
+gio = "=0.18.4"
+gtk = "=0.18.2"
+webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
+libc = "0.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "=0.39.1"
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_Storage_FileSystem", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }

@@ -45,6 +45,49 @@ pub trait PanelExpandedEscapeDom {
     fn remove_keydown_listener(&mut self, listener_id: u64);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopPanelExpandedEscapeDom {
+    pub is_mobile: bool,
+    pub any_overlay_open: bool,
+    pub composer_popup_open: bool,
+    pub panel_visible: bool,
+    pub panel_expanded: bool,
+    pub active_tab_type: Option<String>,
+    pub open_dialog_count: usize,
+    pub open_browser_overlay_dialog_count: usize,
+    pub any_menu_open: bool,
+    pub listeners: Vec<u64>,
+    pub cleared_table_at: Option<Option<u64>>,
+}
+
+impl PanelExpandedEscapeDom for DesktopPanelExpandedEscapeDom {
+    fn is_mobile(&self) -> bool { self.is_mobile }
+    fn any_overlay_open(&self) -> bool { self.any_overlay_open }
+    fn composer_popup_open(&self) -> bool { self.composer_popup_open }
+    fn panel_visible(&self) -> bool { self.panel_visible }
+    fn panel_expanded(&self) -> bool { self.panel_expanded }
+    fn active_tab_type(&self) -> Option<String> { self.active_tab_type.clone() }
+    fn toggle_expanded(&mut self) { self.panel_expanded = !self.panel_expanded; }
+    fn open_dialog_count(&self) -> usize { self.open_dialog_count }
+    fn open_browser_overlay_dialog_count(&self) -> usize { self.open_browser_overlay_dialog_count }
+    fn any_menu_open(&self) -> bool { self.any_menu_open }
+    fn node_is_editable(&self, _node: Option<u64>) -> bool { false }
+    fn node_is_terminal(&self, _node: Option<u64>) -> bool { false }
+    fn node_has_nested_escape_owner(&self, _node: Option<u64>) -> bool { false }
+    fn clear_selected_table_at(&mut self, node: Option<u64>) -> bool {
+        self.cleared_table_at = Some(node);
+        node.is_some()
+    }
+    fn add_keydown_listener(&mut self, listener_id: u64) {
+        if !self.listeners.contains(&listener_id) {
+            self.listeners.push(listener_id);
+        }
+    }
+    fn remove_keydown_listener(&mut self, listener_id: u64) {
+        self.listeners.retain(|id| *id != listener_id);
+    }
+}
+
 pub struct PanelExpandedEscapeRegistration {
     pub listener_id: u64,
 }
@@ -103,6 +146,32 @@ pub fn register_panel_expanded_escape(
 ) -> PanelExpandedEscapeRegistration {
     dom.add_keydown_listener(listener_id);
     PanelExpandedEscapeRegistration { listener_id }
+}
+
+pub fn is_editable_node(dom: &impl PanelExpandedEscapeDom, node: Option<u64>) -> bool {
+    dom.node_is_editable(node)
+}
+
+pub fn is_terminal_node(dom: &impl PanelExpandedEscapeDom, node: Option<u64>) -> bool {
+    dom.node_is_terminal(node)
+}
+
+pub fn has_nested_escape_owner(dom: &impl PanelExpandedEscapeDom, node: Option<u64>) -> bool {
+    dom.node_has_nested_escape_owner(node)
+}
+
+pub fn on_keydown(
+    dom: &mut impl PanelExpandedEscapeDom,
+    event: &EscapeKeyEvent,
+) -> EscapeEventOutcome {
+    handle_panel_expanded_escape(dom, event)
+}
+
+pub fn use_panel_expanded_escape(
+    dom: &mut impl PanelExpandedEscapeDom,
+    listener_id: u64,
+) -> PanelExpandedEscapeRegistration {
+    register_panel_expanded_escape(dom, listener_id)
 }
 
 #[cfg(test)]

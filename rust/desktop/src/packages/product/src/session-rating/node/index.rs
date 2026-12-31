@@ -11,3 +11,18 @@ pub use super::survey_turns::*;
 pub use super::survey_popup_config_feed::*;
 pub use super::session_rating_host::*;
 pub use super::super::common::survey_popup_config::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::cooldown_store::*",
+    "super::engine::*",
+    "super::ledger::*",
+    "super::survey_turns::*",
+    "super::survey_popup_config_feed::*",
+    "super::session_rating_host::*",
+    "super::super::common::survey_popup_config::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

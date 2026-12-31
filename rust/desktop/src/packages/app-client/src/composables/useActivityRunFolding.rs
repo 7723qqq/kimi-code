@@ -7,6 +7,18 @@ pub const TS_SOURCE: &str = "packages/app-client/src/composables/useActivityRunF
 pub const TS_LINES: usize = 36;
 pub const KEY_ACTIVITY_RUN_FOLDING: &str = "kimi-web.activity-run-folding";
 
+fn storage_get<F: Fn(&str) -> Option<String>>(read: F, key: &str) -> Option<String> {
+    read(key)
+}
+
+fn storage_set<F: FnMut(&str, &str)>(mut write: F, key: &str, value: &str) {
+    write(key, value);
+}
+
+pub fn use_activity_run_folding() -> bool {
+    activity_run_folding()
+}
+
 pub fn load_activity_run_folding(stored: Option<&str>) -> bool {
     stored != Some("0")
 }

@@ -18,9 +18,17 @@ pub fn write_atomic_json_sync(file_path: &std::path::Path, payload: &Value) -> s
         std::process::id(),
         uuid_v4_string()
     ));
-    let body = format!("{}\n", serde_json::to_string_pretty(payload).unwrap_or_else(|_| "null".into()));
     let result = (|| {
-        std::fs::write(&temporary_path, body.as_bytes())?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        let mut file = options.open(&temporary_path)?;
+        serde_json::to_writer_pretty(&mut file, payload).map_err(std::io::Error::other)?;
+        use std::io::Write;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(&temporary_path, file_path)
     })();
     let _ = std::fs::remove_file(&temporary_path);

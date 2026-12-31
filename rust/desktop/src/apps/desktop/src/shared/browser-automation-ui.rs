@@ -216,6 +216,7 @@ pub enum BrowserUiRequest {
         request_id: u64,
         session_id: Option<String>,
         controller: Option<BrowserController>,
+        main_turn_number: Option<u64>,
         command: BrowserUiCommand,
     },
     Cancel {
@@ -232,6 +233,31 @@ pub fn as_browser_ui_request(value: &Value) -> Option<BrowserUiRequest> {
         }
         return Some(BrowserUiRequest::Cancel { request_id });
     }
+    let command = as_browser_ui_command(obj.get("command")?)?;
+    if obj.contains_key("mainTurnNumber") {
+        if !obj.keys().all(|k| matches!(k.as_str(), "requestId" | "sessionId" | "mainTurnNumber" | "command")) {
+            return None;
+        }
+        let session_val = obj.get("sessionId")?;
+        if !is_browser_id(session_val) {
+            return None;
+        }
+        let session_id = session_val.as_str()?.to_string();
+        let turn_num = obj.get("mainTurnNumber")?.as_f64()?;
+        if !turn_num.is_finite() || turn_num.fract() != 0.0 || !(0.0..=9_007_199_254_740_991.0).contains(&turn_num) {
+            return None;
+        }
+        return Some(BrowserUiRequest::Command {
+            request_id,
+            session_id: Some(session_id),
+            controller: None,
+            main_turn_number: Some(turn_num as u64),
+            command,
+        });
+    }
+    if !obj.keys().all(|k| matches!(k.as_str(), "requestId" | "sessionId" | "controller" | "command")) {
+        return None;
+    }
     let session_id = match obj.get("sessionId") {
         None => None,
         Some(value) => {
@@ -245,8 +271,13 @@ pub fn as_browser_ui_request(value: &Value) -> Option<BrowserUiRequest> {
         None => None,
         Some(value) => Some(as_browser_controller(value)?),
     };
-    let command = as_browser_ui_command(obj.get("command")?)?;
-    Some(BrowserUiRequest::Command { request_id, session_id, controller, command })
+    Some(BrowserUiRequest::Command {
+        request_id,
+        session_id,
+        controller,
+        main_turn_number: None,
+        command,
+    })
 }
 
 pub fn is_browser_ui_request(value: &Value) -> bool {
@@ -332,12 +363,39 @@ mod tests {
                 request_id: 1,
                 session_id: Some("s1".to_string()),
                 controller: None,
+                main_turn_number: None,
                 command: BrowserUiCommand::CloseTab {
                     tab_id: "t1".to_string(),
                     expected_lease_id: "l1".to_string(),
                 },
             })
         );
+        assert_eq!(
+            as_browser_ui_request(&json!({
+                "requestId": 5,
+                "sessionId": "s1",
+                "mainTurnNumber": 0,
+                "command": {"action": "get_state"}
+            })),
+            Some(BrowserUiRequest::Command {
+                request_id: 5,
+                session_id: Some("s1".to_string()),
+                controller: None,
+                main_turn_number: Some(0),
+                command: BrowserUiCommand::GetState,
+            })
+        );
+        assert!(!is_browser_ui_request(&json!({
+            "requestId": 6,
+            "mainTurnNumber": 1,
+            "command": {"action": "get_state"}
+        })));
+        assert!(!is_browser_ui_request(&json!({
+            "requestId": 7,
+            "sessionId": "s1",
+            "extra": true,
+            "command": {"action": "get_state"}
+        })));
         assert_eq!(
             as_browser_ui_request(&json!({"requestId": 2, "cancel": true})),
             Some(BrowserUiRequest::Cancel { request_id: 2 })

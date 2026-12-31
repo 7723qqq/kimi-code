@@ -301,3 +301,318 @@ mod tests {
         assert!(bookkeeping.loaded_by_session.is_empty());
     }
 }
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GoalQueueHooks {
+    pub has_confirm_goal_start: bool,
+}
+
+pub trait GoalQueueApi {
+    fn get_session_goal_queue(&mut self, session_id: &str) -> Result<Vec<GoalEntry>, String>;
+    fn append_session_goal_queue_item(
+        &mut self,
+        session_id: &str,
+        objective: &str,
+        completion_criterion: Option<&str>,
+    ) -> Result<Vec<GoalEntry>, String>;
+    fn update_session_goal_queue_item(
+        &mut self,
+        session_id: &str,
+        goal_id: &str,
+        objective: &str,
+        completion_criterion: Option<&str>,
+    ) -> Result<Vec<GoalEntry>, String>;
+    fn remove_session_goal_queue_item(
+        &mut self,
+        session_id: &str,
+        goal_id: &str,
+    ) -> Result<Vec<GoalEntry>, String>;
+    fn move_session_goal_queue_item(
+        &mut self,
+        session_id: &str,
+        goal_id: &str,
+        direction: GoalMoveDirection,
+    ) -> Result<Vec<GoalEntry>, String>;
+    fn restore_session_goal_queue_item(
+        &mut self,
+        session_id: &str,
+        goal: &GoalEntry,
+    ) -> Result<Vec<GoalEntry>, String>;
+}
+
+pub trait GoalQueueHost: GoalQueueApi {
+    fn push_operation_failure(&mut self, operation: &str, session_id: &str, err: &str);
+    fn promotion_context(&self, session_id: &str) -> PromotionContext;
+    fn permission_mode(&self, session_id: &str) -> Option<String>;
+    fn has_hooks(&self) -> bool;
+    fn confirm_goal_start(&mut self, objective: &str) -> bool;
+    fn create_goal_objective(
+        &mut self,
+        session_id: &str,
+        objective: &str,
+        completion_criterion: Option<&str>,
+    ) -> bool;
+    fn cancel_goal(&mut self, session_id: &str);
+    fn send_prompt(&mut self, session_id: &str, text: &str);
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GoalQueueStoreState {
+    pub bookkeeping: QueueBookkeeping,
+}
+
+impl GoalQueueStoreState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn report_failure(
+        &self,
+        host: &mut dyn GoalQueueHost,
+        operation: &str,
+        session_id: &str,
+        err: &str,
+    ) {
+        host.push_operation_failure(operation, session_id, err);
+    }
+
+    pub fn load(&mut self, host: &mut dyn GoalQueueHost, session_id: &str) -> bool {
+        match host.get_session_goal_queue(session_id) {
+            Ok(goals) => {
+                self.bookkeeping.set_queue(session_id, goals);
+                true
+            }
+            Err(err) => {
+                self.report_failure(host, "loadGoalQueue", session_id, &err);
+                false
+            }
+        }
+    }
+
+    pub fn append(
+        &mut self,
+        host: &mut dyn GoalQueueHost,
+        session_id: &str,
+        objective: &str,
+        completion_criterion: Option<&str>,
+    ) -> bool {
+        match host.append_session_goal_queue_item(session_id, objective, completion_criterion) {
+            Ok(goals) => {
+                self.bookkeeping.set_queue(session_id, goals);
+                true
+            }
+            Err(err) => {
+                self.report_failure(host, "appendGoalQueue", session_id, &err);
+                false
+            }
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        host: &mut dyn GoalQueueHost,
+        session_id: &str,
+        goal_id: &str,
+        objective: &str,
+        completion_criterion: Option<&str>,
+    ) -> bool {
+        match host.update_session_goal_queue_item(
+            session_id,
+            goal_id,
+            objective,
+            completion_criterion,
+        ) {
+            Ok(goals) => {
+                self.bookkeeping.set_queue(session_id, goals);
+                true
+            }
+            Err(err) => {
+                self.report_failure(host, "updateGoalQueue", session_id, &err);
+                false
+            }
+        }
+    }
+
+    pub fn remove(
+        &mut self,
+        host: &mut dyn GoalQueueHost,
+        session_id: &str,
+        goal_id: &str,
+    ) -> bool {
+        match host.remove_session_goal_queue_item(session_id, goal_id) {
+            Ok(goals) => {
+                self.bookkeeping.set_queue(session_id, goals);
+                true
+            }
+            Err(err) => {
+                self.report_failure(host, "removeGoalQueue", session_id, &err);
+                false
+            }
+        }
+    }
+
+    pub fn move_item(
+        &mut self,
+        host: &mut dyn GoalQueueHost,
+        session_id: &str,
+        goal_id: &str,
+        direction: GoalMoveDirection,
+    ) -> bool {
+        match host.move_session_goal_queue_item(session_id, goal_id, direction) {
+            Ok(goals) => {
+                self.bookkeeping.set_queue(session_id, goals);
+                true
+            }
+            Err(err) => {
+                self.report_failure(host, "moveGoalQueue", session_id, &err);
+                false
+            }
+        }
+    }
+
+    pub fn restore(
+        &mut self,
+        host: &mut dyn GoalQueueHost,
+        session_id: &str,
+        goal: &GoalEntry,
+    ) -> bool {
+        match host.restore_session_goal_queue_item(session_id, goal) {
+            Ok(goals) => {
+                self.bookkeeping.set_queue(session_id, goals);
+                true
+            }
+            Err(err) => {
+                self.report_failure(host, "restoreGoalQueue", session_id, &err);
+                false
+            }
+        }
+    }
+
+    pub fn note_goal_frame(
+        &mut self,
+        host: &mut dyn GoalQueueHost,
+        session_id: &str,
+        goal: Option<&GoalEntry>,
+    ) {
+        let marked = self
+            .bookkeeping
+            .completion_by_session
+            .get(session_id)
+            .copied()
+            .unwrap_or(false);
+        let effect = note_goal_frame(session_id, goal, marked);
+        self.bookkeeping.apply_goal_frame(session_id, &effect);
+        if matches!(effect, GoalFrameEffect::RequestPromotion { .. }) {
+            self.promote_if_requested(host, session_id);
+        }
+    }
+
+    pub fn promote_if_requested(&mut self, host: &mut dyn GoalQueueHost, session_id: &str) {
+        if self
+            .bookkeeping
+            .promotion_requested_by_session
+            .get(session_id)
+            .copied()
+            != Some(true)
+        {
+            return;
+        }
+        if !is_ready_for_promotion(session_id, &host.promotion_context(session_id)) {
+            return;
+        }
+        self.bookkeeping.clear_promotion_request(session_id);
+        let _ = self.promote(host, session_id);
+    }
+
+    pub fn promote(
+        &mut self,
+        host: &mut dyn GoalQueueHost,
+        session_id: &str,
+    ) -> PromotionStep {
+        if self
+            .bookkeeping
+            .promoting_by_session
+            .get(session_id)
+            .copied()
+            == Some(true)
+        {
+            return PromotionStep::AlreadyPromoting;
+        }
+        let Some(next) = self
+            .bookkeeping
+            .queue_by_session
+            .get(session_id)
+            .and_then(|q| q.first())
+            .cloned()
+        else {
+            return PromotionStep::EmptyQueue;
+        };
+        if !host.has_hooks() {
+            return PromotionStep::NoHooks;
+        }
+        if !is_ready_for_promotion(session_id, &host.promotion_context(session_id)) {
+            return PromotionStep::NotReady;
+        }
+        self.bookkeeping
+            .promoting_by_session
+            .insert(session_id.to_string(), true);
+        let step = (|| {
+            let mode = host.permission_mode(session_id);
+            if promotion_needs_confirm(mode.as_deref())
+                && !host.confirm_goal_start(&next.objective)
+            {
+                return PromotionStep::ConfirmDeclined;
+            }
+            if !is_ready_for_promotion(session_id, &host.promotion_context(session_id)) {
+                return PromotionStep::NotReadyAfterConfirm;
+            }
+            if !host.create_goal_objective(
+                session_id,
+                &next.objective,
+                next.completionCriterion.as_deref(),
+            ) {
+                return PromotionStep::ObjectiveFailed;
+            }
+            if !is_ready_for_promotion(session_id, &host.promotion_context(session_id)) {
+                host.cancel_goal(session_id);
+                return PromotionStep::NotReadyAfterCreate;
+            }
+            if !self.remove(host, session_id, &next.id) {
+                host.cancel_goal(session_id);
+                return PromotionStep::RemoveFailed;
+            }
+            if !is_ready_for_promotion(session_id, &host.promotion_context(session_id)) {
+                let _ = self.restore(host, session_id, &next);
+                host.cancel_goal(session_id);
+                return PromotionStep::NotReadyAfterRemove;
+            }
+            host.send_prompt(session_id, &next.objective);
+            PromotionStep::Sent
+        })();
+        self.bookkeeping
+            .promoting_by_session
+            .insert(session_id.to_string(), false);
+        step
+    }
+
+    pub fn queue_next(
+        &mut self,
+        host: &mut dyn GoalQueueHost,
+        session_id: &str,
+        objective: &str,
+        completion_criterion: Option<&str>,
+    ) {
+        if !self.append(host, session_id, objective, completion_criterion) {
+            return;
+        }
+        if host.promotion_context(session_id).has_current_goal {
+            return;
+        }
+        self.bookkeeping.request_promotion(session_id);
+        self.promote_if_requested(host, session_id);
+    }
+}
+
+pub fn goal_queue_store() -> GoalQueueStoreState {
+    GoalQueueStoreState::new()
+}

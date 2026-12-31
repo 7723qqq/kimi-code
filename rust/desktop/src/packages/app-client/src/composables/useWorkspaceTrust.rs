@@ -16,6 +16,28 @@ pub trait WorkspaceTrustClient {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct DesktopWorkspaceTrustClient {
+    pub active_workspace: Option<String>,
+    pub trust_error: Option<String>,
+    pub loading: bool,
+    pub trusted: Option<bool>,
+}
+
+impl WorkspaceTrustClient for DesktopWorkspaceTrustClient {
+    fn active_workspace_id(&self) -> Option<String> { self.active_workspace.clone() }
+    fn active_workspace_trust_error(&self) -> Option<String> { self.trust_error.clone() }
+    fn active_workspace_trust_loading(&self) -> bool { self.loading }
+    fn active_workspace_trust(&self) -> Option<bool> { self.trusted }
+    fn trust_workspace(&mut self, _workspace_id: &str) -> Result<bool, String> {
+        self.trusted = Some(true);
+        Ok(true)
+    }
+    fn ensure_workspace_trust(&mut self, _workspace_id: &str) -> Result<Option<bool>, String> {
+        Ok(self.trusted)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct WorkspaceTrustState {
     rejected_ids: HashSet<String>,
     trust_gate_open: bool,

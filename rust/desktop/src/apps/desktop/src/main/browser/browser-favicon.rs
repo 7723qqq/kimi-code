@@ -50,6 +50,74 @@ pub fn favicon_accepts(size: usize) -> bool {
     size > 0 && size <= FAVICON_MAX_BYTES
 }
 
+/// A fetched favicon response as the host reports it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowserFaviconResponse {
+    pub ok: bool,
+    pub content_length: Option<f64>,
+    pub content_type: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+/// `loadBrowserFavicon`: dedupe up to four valid URLs, resolve data URLs
+/// immediately, fetch the rest and accept only a non-empty body within the
+/// byte budget whose MIME type is allowed (or sniffable as ICO/PNG).
+pub fn load_browser_favicon(
+    urls: &[String],
+    fetcher: &mut dyn FnMut(&str) -> Result<BrowserFaviconResponse, String>,
+    aborted: &dyn Fn() -> bool,
+) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut candidates = Vec::new();
+    for url in urls {
+        if candidates.len() >= FAVICON_MAX_URLS {
+            break;
+        }
+        if seen.insert(url.clone()) {
+            candidates.push(url.clone());
+        }
+    }
+    for url in candidates {
+        if aborted() {
+            return None;
+        }
+        let valid = as_browser_favicon(&Value::String(url))?;
+        if valid.starts_with("data:image/") {
+            return Some(valid);
+        }
+        let response = match fetcher(&valid) {
+            Ok(response) => response,
+            Err(_) => {
+                if aborted() {
+                    return None;
+                }
+                continue;
+            }
+        };
+        if !response.ok {
+            continue;
+        }
+        if response
+            .content_length
+            .map(|length| length > FAVICON_MAX_BYTES as f64)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if response.bytes.is_empty()
+            || response.bytes.len() > FAVICON_MAX_BYTES
+            || aborted()
+        {
+            continue;
+        }
+        let Some(mime) = favicon_mime(response.content_type.as_deref(), &response.bytes) else {
+            continue;
+        };
+        return Some(favicon_data_url(mime, &response.bytes));
+    }
+    None
+}
+
 pub fn favicon_self_checks() -> Result<(), String> {
     if favicon_mime(Some("image/png; charset=binary"), b"") != Some("image/png") {
         return Err("content type".into());

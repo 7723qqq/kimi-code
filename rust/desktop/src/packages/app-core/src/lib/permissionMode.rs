@@ -34,6 +34,10 @@ pub fn load_sticky_permission(raw: Option<&str>) -> PermissionMode {
     raw.and_then(PermissionMode::parse).unwrap_or(PermissionMode::Manual)
 }
 
+pub fn save_sticky_permission(mode: PermissionMode) -> &'static str {
+    mode.as_str()
+}
+
 pub fn load_sticky_permission_at(raw_at: Option<&str>, raw_permission: Option<&str>) -> f64 {
     if let Some(raw) = raw_at {
         if let Ok(n) = raw.trim().parse::<f64>() {
@@ -46,6 +50,18 @@ pub fn load_sticky_permission_at(raw_at: Option<&str>, raw_permission: Option<&s
         return 1.0;
     }
     0.0
+}
+
+pub fn save_sticky_permission_at(at: f64) -> String {
+    at.to_string()
+}
+
+fn load_permission_map(raw: Option<&str>) -> BTreeMap<String, PermissionMode> {
+    load_permission_by_session(raw)
+}
+
+fn save_permission_map(map: &BTreeMap<String, PermissionMode>) -> String {
+    save_permission_by_session(map)
 }
 
 pub fn load_permission_by_session(raw: Option<&str>) -> BTreeMap<String, PermissionMode> {

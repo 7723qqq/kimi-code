@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/sidebar.ts` (locale data, 140 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/sidebar.ts` (locale data, 141 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/sidebar.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "sessionsHeader": "会话",
   "workspaces": "项目",
   "viewSwitcher": "列表管理",
@@ -21,6 +21,7 @@ pub fn locale_tree() -> Value {
   "collapseAll": "折叠全部项目",
   "expandAll": "展开全部项目",
   "newChat": "新建会话",
+  "untitledSession": "新会话",
   "newWorkspace": "新建项目",
   "newWorkspaceNeedsConnection": "连接后可新建项目",
   "dropToAddWorkspace": "松开鼠标添加项目",
@@ -132,7 +133,7 @@ pub fn locale_tree() -> Value {
   "forcedUpgradeTitle": "需要升级",
   "forcedUpgradeProgressTitle": "正在升级 Kimi Code",
   "forcedUpgradeBody": "需要升级到 Kimi Code v{version} 或更高版本才能继续使用。",
-  "forcedUpgradeSkipIn": "本次跳过（{seconds}s）",
+  "forcedUpgradeSkipIn": "本次跳过（{duration}）",
   "forcedUpgradeChecking": "正在检查所需的更新…",
   "forcedUpgradeDownloading": "正在下载 Kimi Code v{version}…",
   "forcedUpgradeReady": "Kimi Code v{version} 已就绪，可以安装。",
@@ -148,7 +149,7 @@ pub fn locale_tree() -> Value {
   "rcDevicesLoadFailed": "设备列表加载失败",
   "openDirectoryAria": "在文件管理器中打开 {path}",
   "openDirectoryFailed": "无法打开目录"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -167,6 +168,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("collapseAll", "折叠全部项目"),
         ("expandAll", "展开全部项目"),
         ("newChat", "新建会话"),
+        ("untitledSession", "新会话"),
         ("newWorkspace", "新建项目"),
         ("newWorkspaceNeedsConnection", "连接后可新建项目"),
         ("dropToAddWorkspace", "松开鼠标添加项目"),
@@ -278,7 +280,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("forcedUpgradeTitle", "需要升级"),
         ("forcedUpgradeProgressTitle", "正在升级 Kimi Code"),
         ("forcedUpgradeBody", "需要升级到 Kimi Code v{version} 或更高版本才能继续使用。"),
-        ("forcedUpgradeSkipIn", "本次跳过（{seconds}s）"),
+        ("forcedUpgradeSkipIn", "本次跳过（{duration}）"),
         ("forcedUpgradeChecking", "正在检查所需的更新…"),
         ("forcedUpgradeDownloading", "正在下载 Kimi Code v{version}…"),
         ("forcedUpgradeReady", "Kimi Code v{version} 已就绪，可以安装。"),

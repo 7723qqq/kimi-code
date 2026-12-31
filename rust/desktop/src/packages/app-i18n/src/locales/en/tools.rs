@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/tools.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "mcpAuth": {
     "approval": "Waiting for permission to start authorization for {server}.",
     "preparing": "Preparing authorization for {server}…",
@@ -913,7 +913,7 @@ pub fn locale_tree() -> Value {
     "collected": "Collected your answers",
     "unanswered": "No answer"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

@@ -11,6 +11,16 @@ pub enum BrowserSiteSound {
     Muted,
 }
 
+impl BrowserSiteSound {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::On => "on",
+            Self::Muted => "muted",
+        }
+    }
+}
+
 pub fn is_browser_sound(value: &serde_json::Value) -> bool {
     matches!(value.as_str(), Some("muted" | "on"))
 }

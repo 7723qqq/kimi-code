@@ -643,3 +643,50 @@ mod tests {
         assert!(store.display("s2").is_none());
     }
 }
+
+pub fn awaiting_user(approvals_count: usize, questions_count: usize) -> bool {
+    approvals_count > 0 || questions_count > 0
+}
+
+pub fn drop(displays: &mut std::collections::HashMap<String, Display>, session_id: &str) -> bool {
+    displays.remove(session_id).is_some()
+}
+
+pub fn on_visibility_change(visible: bool, store: &mut SessionRatingStore) -> bool {
+    if visible {
+        return false;
+    }
+    store.cancel_all_evaluations();
+    true
+}
+
+pub fn report(session_id: &str, op: &str, appearance_id: &str, response: Option<&str>) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "sessionId": session_id,
+        "op": op,
+        "appearanceId": appearance_id,
+    });
+    if let Some(r) = response {
+        payload["response"] = serde_json::Value::String(r.to_string());
+    }
+    payload
+}
+
+pub fn schedule_phase(
+    timers: &mut std::collections::HashMap<String, u64>,
+    session_id: &str,
+    delay_ms: u64,
+    now_ms: u64,
+) {
+    timers.insert(session_id.to_string(), now_ms.saturating_add(delay_ms));
+}
+
+pub fn session_rating_store() -> SessionRatingStore {
+    SessionRatingStore::new()
+}
+
+pub fn enable_session_rating() -> SessionRatingStore {
+    let mut store = SessionRatingStore::new();
+    store.enable();
+    store
+}

@@ -10,7 +10,7 @@ use crate::prelude::*;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-session-service.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/browser-session-service.ts";
 pub const TS_LINES: usize = 112;
 
 pub const SELECT_TOOLS_TOOL_NAME: &str = "select_tools";

@@ -34,6 +34,7 @@ struct BusyWindow {
 pub struct BusyWindowTracker {
     observer_running: Option<bool>,
     window: Option<BusyWindow>,
+    pending_busy_report: Option<u64>,
 }
 
 impl BusyWindowTracker {
@@ -66,6 +67,15 @@ impl BusyWindowTracker {
         })
     }
 
+    pub fn cancel_pending_busy_report(&mut self) -> bool {
+        self.pending_busy_report.take().is_some()
+    }
+
+    pub fn report_busy_window(&mut self, now: f64) -> Option<BusyReport> {
+        self.cancel_pending_busy_report();
+        self.report_window(now)
+    }
+
     pub fn open_session_busy_window(
         &mut self,
         session_id: &str,
@@ -74,11 +84,12 @@ impl BusyWindowTracker {
     ) -> Option<BusyReport> {
         if let Some(window) = self.window.as_mut() {
             if window.session_id == session_id {
+                self.pending_busy_report = None;
                 window.ended_at = None;
                 return None;
             }
         }
-        let previous = self.report_window(now);
+        let previous = self.report_busy_window(now);
         if self.observer_running.is_none() {
             self.observer_running = Some(can_start_observer);
         }
@@ -104,15 +115,46 @@ impl BusyWindowTracker {
             return false;
         }
         window.ended_at = Some(now);
+        self.pending_busy_report = Some(1);
         true
     }
 
     pub fn flush_busy_window(&mut self, now: f64) -> Option<BusyReport> {
-        self.report_window(now)
+        self.report_busy_window(now)
     }
 
     pub fn active_session(&self) -> Option<&str> {
         self.window.as_ref().map(|window| window.session_id.as_str())
+    }
+}
+
+pub fn start_longtask_observer(supported_entry_types: &[&str]) -> bool {
+    supported_entry_types.contains(&"longtask")
+}
+
+pub fn next_frame(callback: impl FnOnce()) {
+    callback();
+}
+
+pub fn report(
+    session_id: &str,
+    cached: bool,
+    t0: f64,
+    now: f64,
+    is_current: bool,
+) -> Option<SessionOpenTimingReport> {
+    session_open_timing_report(session_id, cached, t0, now, is_current)
+}
+
+pub fn start_session_open_timing(
+    session_id: String,
+    t0: f64,
+) -> impl FnOnce(bool, bool, bool, f64) -> Option<SessionOpenTimingReport> {
+    move |cached, is_loaded, is_current, now| {
+        if !should_report_after_baseline(is_current, is_loaded) {
+            return None;
+        }
+        report(&session_id, cached, t0, now, is_current)
     }
 }
 

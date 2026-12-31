@@ -4,6 +4,8 @@ pub mod cache_hint;
 pub mod client_configs;
 #[path = "provider-models/mod.rs"]
 pub mod provider_models;
+#[path = "resource-configs/mod.rs"]
+pub mod resource_configs;
 #[path = "session-rating/mod.rs"]
 pub mod session_rating;
 pub mod shared;

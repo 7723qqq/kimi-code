@@ -41,6 +41,43 @@ pub trait BrowserTextHost {
     fn now_ms(&self) -> f64;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserTextPage {
+    pub contents_id: String,
+    pub generation: f64,
+    pub local_file: bool,
+}
+
+impl BrowserTextPage for DesktopBrowserTextPage {
+    fn contents_id(&self) -> &str { &self.contents_id }
+    fn generation(&self) -> f64 { self.generation }
+    fn local_file(&self) -> bool { self.local_file }
+    fn same_contents(&self, other: &Self) -> bool {
+        self.contents_id == other.contents_id
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopBrowserTextHost {
+    pub pages: std::collections::BTreeMap<String, DesktopBrowserTextPage>,
+}
+
+impl BrowserTextHost for DesktopBrowserTextHost {
+    type Page = DesktopBrowserTextPage;
+    fn get_page(&mut self, browser_id: &str) -> Option<Self::Page> {
+        self.pages.get(browser_id).cloned()
+    }
+    fn execute_collect_text(&mut self, page: &Self::Page, _scope: &Value) -> Result<CollectedBrowserText, String> {
+        Err(format!("text collection for contents '{}' requires live page DOM", page.contents_id))
+    }
+    fn now_ms(&self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0)
+    }
+}
+
 #[derive(Clone)]
 struct TextCacheEntry {
     snapshot: BrowserTextSnapshot,
@@ -50,6 +87,12 @@ struct TextCacheEntry {
 fn cache() -> &'static Mutex<BrowserReadCache<TextCacheEntry>> {
     static CACHE: OnceLock<Mutex<BrowserReadCache<TextCacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(BrowserReadCache::with_defaults()))
+}
+
+pub fn collected_blocks_to_value(
+    collected: &crate::apps::desktop::src::main::browser::browser_text_script::CollectedBrowserText,
+) -> Value {
+    crate::apps::desktop::src::main::browser::browser_text_script::collected_text_to_value(collected)
 }
 
 pub fn text_snapshot_json(snapshot: &BrowserTextSnapshot) -> Value {

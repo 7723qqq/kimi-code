@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/admin.ts` (locale data, 53 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/admin.ts` (locale data, 54 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/admin.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "Session Management",
   "subtitle": "Manage all sessions. Mark the finished ones as done. Filter by last updated to clean up old sessions in bulk.",
   "back": "Back",
@@ -26,6 +26,7 @@ pub fn locale_tree() -> Value {
   "timeDaysAgo": "{n} days ago",
   "query": "Query",
   "reset": "Reset",
+  "invalidDateRange": "Use valid YYYY-MM-DD dates with start no later than end",
   "colStatus": "Status",
   "colTitle": "Title",
   "colWorkspace": "Project",
@@ -61,7 +62,7 @@ pub fn locale_tree() -> Value {
   "fork": "Fork",
   "export": "Export",
   "moreActions": "More actions"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -85,6 +86,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("timeDaysAgo", "{n} days ago"),
         ("query", "Query"),
         ("reset", "Reset"),
+        ("invalidDateRange", "Use valid YYYY-MM-DD dates with start no later than end"),
         ("colStatus", "Status"),
         ("colTitle", "Title"),
         ("colWorkspace", "Project"),

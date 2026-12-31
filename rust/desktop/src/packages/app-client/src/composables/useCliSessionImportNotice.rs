@@ -51,12 +51,10 @@ fn write_prefs(key: &str, value: Value) {
     };
     current.insert(key.to_string(), value);
     let path = prefs_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(serialized) = serde_json::to_string_pretty(&Value::Object(current)) {
-        let _ = std::fs::write(path, serialized);
-    }
+    let _ = crate::apps::desktop::src::main::app::atomic_json::write_atomic_json_sync(
+        &path,
+        &Value::Object(current),
+    );
 }
 
 pub fn load_cli_session_import_notice_dismissed() -> bool {
@@ -80,6 +78,35 @@ pub trait CliSessionImportNoticeHost {
     fn translate(&self, key: &str) -> String;
     fn confirm_with_reason(&mut self, options: ConfirmOptions) -> ConfirmCloseReason;
     fn emit_event(&mut self, event: CliSessionImportNoticeEvent);
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopCliSessionImportNoticeHost {
+    pub dismissed: bool,
+    pub events: Vec<CliSessionImportNoticeEvent>,
+}
+
+impl CliSessionImportNoticeHost for DesktopCliSessionImportNoticeHost {
+    fn desktop_available(&self) -> bool { true }
+    fn synced(&self) -> bool { false }
+    fn confirm_open(&self) -> bool { false }
+    fn load_dismissed(&mut self) -> bool { self.dismissed }
+    fn save_dismissed(&mut self, dismissed: bool) { self.dismissed = dismissed; }
+    fn fetch_hint_client_kinds(&mut self) -> Result<Vec<String>, ()> { Ok(Vec::new()) }
+    fn translate(&self, key: &str) -> String {
+        let locale = crate::apps::desktop::src::main::app::ui_state::initial_locale();
+        let app_locale = match locale.as_str() {
+            "zh-CN" | "zh" => crate::packages::app_i18n::src::i18n::Locale::Zh,
+            _ => crate::packages::app_i18n::src::i18n::Locale::En,
+        };
+        crate::packages::app_i18n::src::i18n::t(app_locale, key).to_string()
+    }
+    fn confirm_with_reason(&mut self, _options: ConfirmOptions) -> ConfirmCloseReason {
+        ConfirmCloseReason::Dismiss
+    }
+    fn emit_event(&mut self, event: CliSessionImportNoticeEvent) {
+        self.events.push(event);
+    }
 }
 
 pub struct CliSessionImportNoticeController {
@@ -180,6 +207,18 @@ impl CliSessionImportNoticeController {
             hide_cancel: true,
             has_action: false,
         }
+    }
+
+    pub fn when_synced<H: CliSessionImportNoticeHost>(&mut self, host: &mut H) {
+        self.on_preferences_synced(host);
+    }
+
+    pub fn present<H: CliSessionImportNoticeHost>(&mut self, host: &mut H) {
+        self.evaluate(host);
+    }
+
+    pub fn show<H: CliSessionImportNoticeHost>(&mut self, host: &mut H) {
+        self.evaluate(host);
     }
 
     pub fn evaluate<H: CliSessionImportNoticeHost>(&mut self, host: &mut H) {

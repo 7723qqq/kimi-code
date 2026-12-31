@@ -99,6 +99,10 @@ impl HistoryImageCache {
     }
 }
 
+pub fn create_history_image_cache() -> HistoryImageCache {
+    HistoryImageCache::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::HistoryImageCache;

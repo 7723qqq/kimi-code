@@ -1,6 +1,6 @@
 //! Port of apps/desktop/src/shared/browser-control.ts (validators + pure duration).
 
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 
 use super::browser_dialogs::{
     as_browser_dialog_records, BROWSER_DIALOG_RECORD_ANSWERERS, BROWSER_DIALOG_RECORD_KINDS,
@@ -106,6 +106,31 @@ pub struct BrowserControlDialogs {
     pub browser_id: String,
     pub revision: i64,
     pub records: Vec<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserTabControl {
+    pub lease_id: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub status: String,
+    pub controller: Option<BrowserController>,
+}
+
+impl BrowserTabControl {
+    pub fn presentation(&self, browser_id: &str) -> BrowserControlPresentation {
+        BrowserControlPresentation {
+            browser_id: browser_id.to_string(),
+            session_id: self.session_id.clone(),
+            turn_id: Some(self.turn_id.clone()),
+            status: self.status.clone(),
+            controller: self.controller.clone(),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.status == "running"
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -355,6 +380,91 @@ pub fn parse_browser_control_dialogs(value: &Value) -> Option<BrowserControlDial
         revision,
         records,
     })
+}
+
+/// `BrowserControlTakeoverSchema`: `{ browserId: Id, revision: integer }`.
+pub fn is_browser_control_takeover(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let Some(browser_id) = object.get("browserId").and_then(Value::as_str) else {
+        return false;
+    };
+    if !is_browser_id(&Value::String(browser_id.to_string())) {
+        return false;
+    }
+    object
+        .get("revision")
+        .and_then(Value::as_f64)
+        .map(|revision| {
+            revision.is_finite()
+                && revision.fract() == 0.0
+                && (-9_007_199_254_740_991.0..=9_007_199_254_740_991.0).contains(&revision)
+        })
+        .unwrap_or(false)
+}
+
+pub fn browser_control_surface_to_value(surface: &BrowserControlSurface) -> Value {
+    let mut out = Map::new();
+    out.insert("browserId".into(), json!(surface.browser_id));
+    out.insert("revision".into(), json!(surface.revision));
+    out.insert("startedAt".into(), json!(surface.started_at));
+    out.insert("labels".into(), surface.labels.clone());
+    if let Some(controller) = &surface.controller {
+        out.insert("controller".into(), json!(controller));
+    }
+    out.insert("colorScheme".into(), json!(surface.color_scheme));
+    out.insert("reducedMotion".into(), json!(surface.reduced_motion));
+    out.insert("corners".into(), json!(surface.corners));
+    out.insert("insets".into(), json!(surface.insets));
+    Value::Object(out)
+}
+
+pub fn browser_control_pointer_to_value(pointer: &BrowserControlPointer) -> Value {
+    let mut out = Map::new();
+    out.insert("browserId".into(), json!(pointer.browser_id));
+    out.insert("revision".into(), json!(pointer.revision));
+    out.insert("kind".into(), json!(pointer.kind));
+    if let Some(x) = pointer.x {
+        out.insert("x".into(), json!(x));
+    }
+    if let Some(y) = pointer.y {
+        out.insert("y".into(), json!(y));
+    }
+    if let Some(drag) = pointer.drag {
+        out.insert("drag".into(), json!(drag));
+    }
+    Value::Object(out)
+}
+
+pub fn browser_control_ownership_to_value(ownership: &BrowserControlOwnership) -> Value {
+    let runs: Vec<Value> = ownership
+        .runs
+        .iter()
+        .map(|(session_id, run)| {
+            json!({
+                "sessionId": session_id,
+                "run": {
+                    "agentId": run.agent_id,
+                    "generation": run.generation,
+                    "turnId": run.turn_id,
+                }
+            })
+        })
+        .collect();
+    json!({
+        "sessionIds": ownership.session_ids,
+        "runs": runs,
+        "browserIds": ownership.browser_ids,
+    })
+}
+
+fn labels_for(names: &[&str]) -> Value {
+    let mut map = serde_json::Map::new();
+    for name in names {
+        map.insert((*name).to_string(), serde_json::json!("string"));
+    }
+    Value::Object(map)
 }
 
 #[cfg(test)]

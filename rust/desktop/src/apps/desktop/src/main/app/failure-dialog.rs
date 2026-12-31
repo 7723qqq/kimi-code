@@ -29,8 +29,42 @@ pub trait FailureDialogHost {
     fn runtime_locale(&self) -> Option<String>;
     fn app_locale(&self) -> String;
     fn show_message_box(&self, request: MessageBoxRequest) -> Result<usize, String>;
+    fn show_message_box_async(&self, _request: MessageBoxRequest, _copy_link: Option<String>) -> bool { false }
     fn write_clipboard(&self, text: &str);
     fn log_warn(&self, message: &str);
+}
+
+pub struct DesktopFailureDialogHost {
+    pub runtime_locale: Option<String>,
+    pub default_button: usize,
+    pub clipboard: std::sync::Mutex<Option<String>>,
+}
+
+impl Default for DesktopFailureDialogHost {
+    fn default() -> Self {
+        Self { runtime_locale: None, default_button: 0, clipboard: std::sync::Mutex::new(None) }
+    }
+}
+
+impl FailureDialogHost for DesktopFailureDialogHost {
+    fn runtime_locale(&self) -> Option<String> { self.runtime_locale.clone() }
+    fn app_locale(&self) -> String {
+        crate::apps::desktop::src::main::app::ui_state::initial_locale().as_str().to_string()
+    }
+    fn show_message_box(&self, request: MessageBoxRequest) -> Result<usize, String> {
+        Err("Native desktop message boxes require the asynchronous GPUI dialog dispatcher".into())
+    }
+    fn show_message_box_async(&self, request: MessageBoxRequest, copy_link: Option<String>) -> bool {
+        super::native_dialog::show_request(request, copy_link)
+    }
+    fn write_clipboard(&self, text: &str) {
+        if let Ok(mut slot) = self.clipboard.lock() {
+            *slot = Some(text.to_string());
+        }
+    }
+    fn log_warn(&self, message: &str) {
+        crate::apps::desktop::src::main::diagnostics::log::warn(message);
+    }
 }
 
 type FailureToastSender = Box<dyn Fn(&str, Option<&str>) -> bool + Send>;
@@ -108,6 +142,7 @@ pub fn show_failure_dialog(
         default_id: 0,
         no_link: true,
     };
+    if host.show_message_box_async(request.clone(), copy_link.as_ref().map(|(_, url)| url.clone())) { return; }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host.show_message_box(request)));
     match result {
         Ok(Ok(response)) => {

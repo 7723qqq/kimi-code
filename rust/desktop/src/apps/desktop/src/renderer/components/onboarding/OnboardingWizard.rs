@@ -78,12 +78,12 @@ impl Desktop {
                         .px(px(14.))
                         .py(px(6.))
                         .rounded_full()
-                        .border(px(0.5))
-                        .border_color(th.line)
+                        .border(px(1.))
+                        .border_color(if active { th.accent } else { th.line })
                         .when(active, |d| d.bg(th.accent_soft))
                         .cursor_pointer()
                         .text_size(px(13.))
-                        .text_color(th.text)
+                        .text_color(if active { th.accent } else { th.text })
                         .child(*label)
                         .on_mouse_down(
                             MouseButton::Left,
@@ -127,12 +127,12 @@ impl Desktop {
                         .px(px(14.))
                         .py(px(6.))
                         .rounded_full()
-                        .border(px(0.5))
-                        .border_color(th.line)
+                        .border(px(1.))
+                        .border_color(if active { th.accent } else { th.line })
                         .when(active, |d| d.bg(th.accent_soft))
                         .cursor_pointer()
                         .text_size(px(13.))
-                        .text_color(th.text)
+                        .text_color(if active { th.accent } else { th.text })
                         .child(label)
                         .on_mouse_down(
                             MouseButton::Left,
@@ -169,6 +169,32 @@ impl Desktop {
             col = col.child(btn_skip);
         } else {
             let signed_in = self.auth_signed_in == Some(true);
+            let login_phase = if signed_in {
+                crate::apps::desktop::src::renderer::components::onboarding::OnboardingLoginStep::LoginPhase::Flow
+            } else {
+                crate::apps::desktop::src::renderer::components::onboarding::OnboardingLoginStep::LoginPhase::Choice
+            };
+            col = col.child(
+                crate::apps::desktop::src::renderer::components::onboarding::OnboardingLoginStep::onboarding_login_step_el(
+                    &crate::apps::desktop::src::renderer::components::onboarding::OnboardingLoginStep::Props {
+                        signedIn: signed_in,
+                        onStartOAuthLogin: Value::Null,
+                        onPollOAuthLogin: Value::Null,
+                        flowId: String::new(),
+                        status: if signed_in {
+                            "authenticated".to_string()
+                        } else {
+                            self.auth_workspace_name.clone()
+                        },
+                        resolvedAt: String::new(),
+                        errorMessage: self.settings_error.clone().unwrap_or_default(),
+                        onCancelOAuthLogin: Value::Null,
+                        onGetOAuthRegion: Value::Null,
+                    },
+                    login_phase,
+                    crate::packages::app_core::src::lib::oauth_login_cards::OAuthRegionSupport::Pending,
+                ),
+            );
             if signed_in {
                 col = col.child(
                     div()
@@ -272,4 +298,113 @@ impl Desktop {
         }
         col
 }
+}
+
+pub const ONBOARDING_STEPS: &[&str] = &["preferences", "login"];
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OnboardingWizardState {
+    pub step_index: usize,
+    pub started_at_ms: u64,
+    pub step_started_at_ms: u64,
+    pub outcome_reported: bool,
+    pub reported_step_indexes: std::collections::HashSet<usize>,
+    pub locale: String,
+}
+
+impl OnboardingWizardState {
+    pub fn step(&self) -> &'static str {
+        ONBOARDING_STEPS.get(self.step_index).copied().unwrap_or("preferences")
+    }
+}
+
+pub fn next(state: &mut OnboardingWizardState) {
+    if state.step_index + 1 < ONBOARDING_STEPS.len() {
+        state.step_index += 1;
+    }
+}
+
+pub fn back(state: &mut OnboardingWizardState) {
+    if state.step_index > 0 {
+        state.step_index -= 1;
+    }
+}
+
+pub fn report_step_exit(
+    state: &mut OnboardingWizardState,
+    now_ms: u64,
+    skipped: bool,
+) -> Option<Value> {
+    if !state.reported_step_indexes.insert(state.step_index) {
+        return None;
+    }
+    let mut payload = json!({
+        "step": state.step(),
+        "step_index": state.step_index,
+        "total_steps": ONBOARDING_STEPS.len(),
+        "duration_ms": now_ms.saturating_sub(state.step_started_at_ms),
+    });
+    if skipped {
+        payload["skipped"] = Value::Bool(true);
+    }
+    Some(payload)
+}
+
+pub fn report_outcome(
+    state: &mut OnboardingWizardState,
+    now_ms: u64,
+    outcome: &str,
+) -> Option<(&'static str, Value)> {
+    if state.outcome_reported {
+        return None;
+    }
+    state.outcome_reported = true;
+    let total_duration = now_ms.saturating_sub(state.started_at_ms).min(3_600_000);
+    if outcome == "completed" {
+        Some((
+            "onboarding_completed",
+            json!({ "total_duration_ms": total_duration }),
+        ))
+    } else {
+        Some((
+            "onboarding_abandoned",
+            json!({
+                "last_step": state.step(),
+                "total_duration_ms": total_duration,
+            }),
+        ))
+    }
+}
+
+pub fn skip(state: &mut OnboardingWizardState, now_ms: u64) -> &'static str {
+    let _ = report_step_exit(state, now_ms, true);
+    let outcome = if state.step_index == 0 { "abandoned" } else { "completed" };
+    let _ = report_outcome(state, now_ms, outcome);
+    "complete"
+}
+
+pub fn finish(state: &mut OnboardingWizardState, now_ms: u64) -> &'static str {
+    let _ = report_step_exit(state, now_ms, false);
+    let _ = report_outcome(state, now_ms, "completed");
+    "complete"
+}
+
+pub fn on_add_provider(state: &mut OnboardingWizardState, now_ms: u64) -> &'static str {
+    let _ = report_step_exit(state, now_ms, false);
+    let _ = report_outcome(state, now_ms, "completed");
+    "addProvider"
+}
+
+pub fn choose_locale(state: &mut OnboardingWizardState, code: &str) -> bool {
+    if state.locale == code {
+        return false;
+    }
+    state.locale = code.to_string();
+    true
+}
+
+pub fn on_login_success(state: &mut OnboardingWizardState, now_ms: u64) -> &'static str {
+    let _ = report_step_exit(state, now_ms, false);
+    let _ = report_outcome(state, now_ms, "completed");
+    "loginSuccess"
 }

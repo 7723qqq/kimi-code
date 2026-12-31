@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/common.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "confirm": "确认",
   "cancel": "取消",
   "close": "关闭",
@@ -21,7 +21,7 @@ pub fn locale_tree() -> Value {
   "mascotLabel": "Kimi 吉祥物",
   "browserControlTitle": "Kimi 浏览器控制",
   "browserOverlayTitle": "Kimi 浏览器浮层"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

@@ -100,6 +100,47 @@ pub trait WorkspaceTrustStore {
     fn trust_workspace(&mut self, workspace_id: &str) -> Result<bool, DaemonError>;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopWorkspaceTrustStore {
+    pub active_workspace: Option<String>,
+    pub trusts: std::collections::BTreeMap<String, bool>,
+    pub requests: std::collections::BTreeMap<String, WorkspaceTrustRequest>,
+    pub notified: std::collections::BTreeSet<(String, String)>,
+}
+
+impl WorkspaceTrustStore for DesktopWorkspaceTrustStore {
+    fn set_trust_error(&mut self, _workspace_id: &str, _error: &WorkspaceTrustError) {}
+    fn active_workspace_id(&self) -> Option<String> { self.active_workspace.clone() }
+    fn has_trust_error_notified(&self, workspace_id: &str, error: &WorkspaceTrustError) -> bool {
+        self.notified.contains(&(workspace_id.to_string(), format!("{error:?}")))
+    }
+    fn mark_trust_error_notified(&mut self, workspace_id: &str, error: &WorkspaceTrustError) {
+        self.notified.insert((workspace_id.to_string(), format!("{error:?}")));
+    }
+    fn trust_of(&self, workspace_id: &str) -> Option<bool> { self.trusts.get(workspace_id).copied() }
+    fn record_trust(&mut self, workspace_id: &str, trusted: bool) {
+        self.trusts.insert(workspace_id.to_string(), trusted);
+    }
+    fn trust_request(&self, workspace_id: &str) -> Option<WorkspaceTrustRequest> {
+        self.requests.get(workspace_id).cloned()
+    }
+    fn begin_trust_request(&mut self, workspace_id: &str, request: &WorkspaceTrustRequest) {
+        self.requests.insert(workspace_id.to_string(), request.clone());
+    }
+    fn settle_trust_request(&mut self, workspace_id: &str, _request: &WorkspaceTrustRequest) {
+        self.requests.remove(workspace_id);
+    }
+    fn drop_trust_request(&mut self, workspace_id: &str) { self.requests.remove(workspace_id); }
+    fn host_blocked(&self, _workspace_id: &str) -> bool { false }
+    fn get_trust(&mut self, workspace_id: &str, _options: Option<&ReadRequestOptions>) -> Result<bool, DaemonError> {
+        Ok(*self.trusts.get(workspace_id).unwrap_or(&false))
+    }
+    fn trust_workspace(&mut self, workspace_id: &str) -> Result<bool, DaemonError> {
+        self.trusts.insert(workspace_id.to_string(), true);
+        Ok(true)
+    }
+}
+
 pub trait WarningActions {
     fn push_operation_failure(&mut self, operation: &str, title: &str, message: &str);
 }

@@ -6,3 +6,13 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/browser.ts";
 /// The TS default exports, mirrored as module aliases (`browserEn::locale_tree()`).
 pub use super::locales::en::browser as browserEn;
 pub use super::locales::zh::browser as browserZh;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::locales::en::browser as browserEn",
+    "super::locales::zh::browser as browserZh"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

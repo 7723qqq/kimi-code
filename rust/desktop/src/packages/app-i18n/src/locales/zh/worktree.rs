@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/worktree.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "title": "Git worktree",
   "menu": "Worktree…",
   "noWorkspace": "请选择一个工作区来管理它的 worktree。",
@@ -39,7 +39,7 @@ pub fn locale_tree() -> Value {
   "confirmDelete": "删除 worktree",
   "cancel": "取消",
   "close": "关闭"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

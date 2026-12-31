@@ -1192,25 +1192,49 @@ impl Qwen4Engine {
             let ids_ptr = unsafe { self.route_host.add(64) as *const i32 };
             let w_ptr = unsafe { self.route_host.add(256) as *const f32 };
             let mut ent = vec![0u8; ENT_BYTES.max(256)];
-            let mut misses: Vec<(usize, ExpertSpec)> = Vec::new();
+            let mut misses: Vec<(usize, usize, usize, ExpertSpec)> = Vec::new();
+            let mut dirty: Vec<usize> = Vec::with_capacity(m * topk * 2);
             {
                 let mut st = self.cache_state.borrow_mut();
                 let map = self.h_slot_map as *mut i32;
+                let mut is_row_miss = vec![false; m * topk];
+                for mi in 0..m {
+                    for s in 0..topk {
+                        let e = mi * topk + s;
+                        let id = unsafe { std::ptr::read_volatile(ids_ptr.add(mi * 8 + s)) } as usize;
+                        let idx_key = li * 256 + id;
+                        let cur_slot = unsafe { std::ptr::read_volatile(map.add(idx_key)) };
+                        if cur_slot >= 0 {
+                            st.touch(li as u8, id as u16);
+                        } else {
+                            is_row_miss[e] = true;
+                        }
+                    }
+                }
                 for mi in 0..m {
                     for s in 0..topk {
                         let e = mi * topk + s;
                         let id = unsafe { std::ptr::read_volatile(ids_ptr.add(mi * 8 + s)) } as usize;
                         let weight = unsafe { std::ptr::read_volatile(w_ptr.add(mi * 8 + s)) };
-                        let (slot, is_miss, ev) = st.acquire_full(li as u8, id as u16);
-                        if let Some((ol, oe)) = ev {
-                            unsafe { std::ptr::write_volatile(map.add(ol as usize * 256 + oe as usize), -1) };
-                            slot_map_dirty = true;
-                        }
-                        if is_miss {
-                            unsafe { std::ptr::write_volatile(map.add(li * 256 + id), slot as i32) };
-                            slot_map_dirty = true;
-                            misses.push((slot, layer.experts[id]));
-                        }
+                        let slot = if !is_row_miss[e] {
+                            unsafe { std::ptr::read_volatile(map.add(li * 256 + id)) as usize }
+                        } else {
+                            let (slot, is_miss, ev) = st.acquire_full(li as u8, id as u16);
+                            if let Some((ol, oe)) = ev {
+                                let eidx = ol as usize * 256 + oe as usize;
+                                unsafe { std::ptr::write_volatile(map.add(eidx), -1) };
+                                dirty.push(eidx);
+                                slot_map_dirty = true;
+                            }
+                            if is_miss {
+                                let nidx = li * 256 + id;
+                                unsafe { std::ptr::write_volatile(map.add(nidx), slot as i32) };
+                                dirty.push(nidx);
+                                slot_map_dirty = true;
+                                misses.push((slot, li, id, layer.experts[id]));
+                            }
+                            slot
+                        };
                         let g = layer.expert_gscales[id];
                         ent[ENT.slot + e * 4..ENT.slot + e * 4 + 4].copy_from_slice(&(slot as i32).to_le_bytes());
                         ent[ENT.token + e * 4..ENT.token + e * 4 + 4].copy_from_slice(&(mi as i32).to_le_bytes());
@@ -1224,18 +1248,14 @@ impl Qwen4Engine {
             unsafe {
                 std::ptr::copy_nonoverlapping(ent.as_ptr(), b.h_batch, ent.len());
                 self.ctx.htod_async_raw(b.entries_dev, b.h_batch, ent.len())?;
-                if slot_map_dirty {
-                    self.ctx.htod_async_raw(
-                        self.slot_map_dev,
-                        self.h_slot_map,
-                        self.cfg.num_hidden_layers * 256 * 4,
-                    )?;
-                }
             }
-                slot_map_dirty = false;
-                if !misses.is_empty() {
-                    self.load_expert_batch_into(&self.cache_buf, &misses)?;
-                }
+            if slot_map_dirty {
+                self.patch_slot_map_entries(&dirty)?;
+            }
+            slot_map_dirty = false;
+            if !misses.is_empty() {
+                self.load_expert_batch_cached(&self.cache_buf, &misses)?;
+            }
             }
             if let Some(g) = moe_graphs.get(li).and_then(|x| *x) {
                 self.ctx.launch_graph(g)?;

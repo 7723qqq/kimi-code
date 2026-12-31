@@ -13,8 +13,24 @@ use crate::prelude::*;
 use crate::prelude::*;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use crate::packages::app_core::src::api::types::AppPluginReloadSummary;
 
 impl Desktop {
+    fn native_plugin_details_for_entry(&self, entry: &Value, data: &Value, cx: &mut Context<Self>) -> AnyElement {
+        use crate::packages::app_components::src::settings::PluginDetails::NativePluginDetails;
+        let id = Self::settings_pick(entry, &["id", "plugin_id", "marketplace_id"]);
+        let installed = Self::settings_array(&data["plugins"], &["plugins", "items"]).iter()
+            .any(|plugin| Self::settings_pick(plugin, &["id", "plugin_id"]) == id);
+        let desktop = cx.entity().downgrade();
+        NativePluginDetails::new(SharedString::from(format!("plugin-details:{id}")), id, if installed { "installed" } else { "marketplace" },
+            self.plugin_market_source.clone(), data.to_string(), self.locale(), self.cmd_tx.clone(), move |_, events, _, cx| {
+                let _ = desktop.update(cx, |desktop, cx| {
+                    if events.iter().any(|event| matches!(event, crate::packages::app_components::src::settings::PluginDetails::PluginDetailsEvent::Back)) { desktop.plugin_detail_entry = None; }
+                    if let Err(error) = desktop.cmd_tx.send(UiCmd::SettingsFetch("plugins".into())) { desktop.context_error = Some(error.to_string()); }
+                    cx.notify();
+                });
+            }).into_any_element()
+    }
 
     pub fn settings_plugins(
         &mut self,
@@ -32,7 +48,7 @@ impl Desktop {
                 .px(px(10.))
                 .py(px(8.))
                 .rounded(px(8.))
-                .border(px(0.5))
+                .border(px(1.))
                 .border_color(th.accent)
                 .child(
                     div()
@@ -61,14 +77,14 @@ impl Desktop {
             col = col.child(pv);
         }
         if let Some(entry) = self.plugin_detail_entry.clone() {
-            let mut pv = div()
+            let pv = div()
                 .flex()
                 .flex_col()
                 .gap_1()
                 .px(px(10.))
                 .py(px(8.))
                 .rounded(px(8.))
-                .border(px(0.5))
+                .border(px(1.))
                 .border_color(th.accent)
                 .child(
                     div()
@@ -83,535 +99,10 @@ impl Desktop {
                                 cx.notify();
                             })
                         }),
+                )
+                .child(
+                    self.native_plugin_details_for_entry(&entry, data, cx),
                 );
-            for (k, v) in Self::settings_scalar_rows(&entry) {
-                pv = pv.child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .text_size(px(12.))
-                        .child(div().w(px(120.)).flex_none().text_color(th.muted).child(k))
-                        .child(div().flex_1().min_w_0().text_color(th.text).child(v)),
-                );
-            }
-            if let Some(caps) = entry.get("capabilities").and_then(Value::as_array) {
-                for cap in caps {
-                    let cap_text = cap
-                        .as_str()
-                        .map(|x| x.to_string())
-                        .unwrap_or_else(|| Self::settings_pick(cap, &["name", "id", "kind"]));
-                    if !cap_text.is_empty() {
-                        pv = pv.child(
-                            div()
-                                .px(px(10.))
-                                .text_size(px(12.))
-                                .text_color(th.muted)
-                                .child(tr_fmt_named(self.locale(), "能力: {cap_text}", &[("cap_text", (cap_text).to_string())])),
-                        );
-                    }
-                }
-            }
-            let detail_pid = Self::settings_pick(&entry, &["id", "plugin_id", "name"]);
-            {
-                let info_match = self.plugin_info.clone().filter(|info| {
-                    Self::settings_pick(info, &["id", "plugin_id"]) == detail_pid
-                });
-                let pick_of = |src: &Value, keys: &[&str]| -> String {
-                    Self::settings_pick(src, keys)
-                };
-                let cmds: Vec<(String, String, String)> = self
-                    .plugin_commands
-                    .iter()
-                    .filter(|c| c.0 == detail_pid)
-                    .cloned()
-                    .collect();
-                if !cmds.is_empty() {
-                    pv = pv.child(
-                        div()
-                            .px(px(10.))
-                            .pt(px(4.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(th.text)
-                            .child("命令"),
-                    );
-                    for (_cpid, cname, cdesc) in &cmds {
-                        pv = pv.child(
-                            div()
-                                .px(px(10.))
-                                .text_size(px(12.))
-                                .text_color(th.muted)
-                                .child(format!(
-                                    "/{detail_pid}:{cname}{}",
-                                    if cdesc.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!(" · {cdesc}")
-                                    }
-                                )),
-                        );
-                    }
-                }
-                let hooks_src: Vec<Value> = info_match
-                    .as_ref()
-                    .and_then(|i| i.get("hooks"))
-                    .or_else(|| entry.get("hooks"))
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                if !hooks_src.is_empty() {
-                    pv = pv.child(
-                        div()
-                            .px(px(10.))
-                            .pt(px(4.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(th.text)
-                            .child("钩子"),
-                    );
-                    for hook in &hooks_src {
-                        let ev = Self::settings_pick(hook, &["event"]);
-                        let matcher = Self::settings_pick(hook, &["matcher"]);
-                        let command = Self::settings_pick(hook, &["command"]);
-                        pv = pv.child(
-                            div()
-                                .px(px(10.))
-                                .text_size(px(12.))
-                                .text_color(th.muted)
-                                .child(format!(
-                                    "{ev}{} {command}",
-                                    if matcher.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!(" [{matcher}]")
-                                    }
-                                )),
-                        );
-                    }
-                }
-                let agents_src: Vec<String> = info_match
-                    .as_ref()
-                    .and_then(|i| i.get("agents"))
-                    .or_else(|| entry.get("agents"))
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if !agents_src.is_empty() {
-                    pv = pv.child(
-                        div()
-                            .px(px(10.))
-                            .pt(px(4.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(th.text)
-                            .child("智能体"),
-                    );
-                    for agent in &agents_src {
-                        pv = pv.child(
-                            div()
-                                .px(px(10.))
-                                .text_size(px(12.))
-                                .text_color(th.muted)
-                                .child(agent.clone()),
-                        );
-                    }
-                }
-                let diags_src: Vec<Value> = info_match
-                    .as_ref()
-                    .and_then(|i| i.get("diagnostics"))
-                    .or_else(|| entry.get("diagnostics"))
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                if !diags_src.is_empty() {
-                    pv = pv.child(
-                        div()
-                            .px(px(10.))
-                            .pt(px(4.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(th.text)
-                            .child("诊断"),
-                    );
-                    for diag in &diags_src {
-                        let sev = Self::settings_pick(diag, &["severity"]);
-                        let sev_label = match sev.as_str() {
-                            "error" => "错误",
-                            "warn" => "警告",
-                            _ => "信息",
-                        };
-                        let msg = Self::settings_pick(diag, &["message"]);
-                        pv = pv.child(
-                            div()
-                                .px(px(10.))
-                                .text_size(px(12.))
-                                .text_color(if sev == "error" {
-                                    th.danger
-                                } else if sev == "warn" {
-                                    th.warning
-                                } else {
-                                    th.muted
-                                })
-                                .child(format!("{sev_label}: {msg}")),
-                        );
-                    }
-                }
-                let source_summary: String = info_match
-                    .as_ref()
-                    .and_then(|i| {
-                        let gh = i.get("github")?;
-                        let owner = gh.get("owner")?.as_str()?;
-                        let repo = gh.get("repo")?.as_str()?;
-                        let r = gh.get("ref")?;
-                        let kind = r.get("kind").and_then(Value::as_str).unwrap_or("");
-                        let value = r.get("value").and_then(Value::as_str).unwrap_or("");
-                        Some(format!("{owner}/{repo} ({kind}: {value})"))
-                    })
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| {
-                        pick_of(
-                            info_match.as_ref().unwrap_or(&entry),
-                            &["originalSource", "original_source", "source"],
-                        )
-                    });
-                let author_label: String = info_match
-                    .as_ref()
-                    .and_then(|i| {
-                        let a = i.get("author")?;
-                        let name = a.get("name").and_then(Value::as_str).unwrap_or("");
-                        let email = a.get("email").and_then(Value::as_str).unwrap_or("");
-                        match (name.is_empty(), email.is_empty()) {
-                            (false, false) => Some(format!("{name} <{email}>")),
-                            (false, true) => Some(name.to_string()),
-                            (true, false) => Some(email.to_string()),
-                            (true, true) => None,
-                        }
-                    })
-                    .unwrap_or_default();
-                let license = pick_of(
-                    info_match.as_ref().unwrap_or(&entry),
-                    &["license"],
-                );
-                let root_path = pick_of(info_match.as_ref().unwrap_or(&entry), &["root"]);
-                let manifest_path =
-                    pick_of(info_match.as_ref().unwrap_or(&entry), &["manifestPath", "manifest_path"]);
-                let shadowed_path = pick_of(
-                    info_match.as_ref().unwrap_or(&entry),
-                    &["shadowedManifestPath", "shadowed_manifest_path"],
-                );
-                let hook_count = info_match
-                    .as_ref()
-                    .and_then(|i| i.get("hookCount").or_else(|| i.get("hook_count")))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let command_count = info_match
-                    .as_ref()
-                    .and_then(|i| i.get("commandCount").or_else(|| i.get("command_count")))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                if !source_summary.is_empty()
-                    || !author_label.is_empty()
-                    || !license.is_empty()
-                    || !root_path.is_empty()
-                    || hook_count > 0
-                    || command_count > 0
-                {
-                    pv = pv.child(
-                        div()
-                            .px(px(10.))
-                            .pt(px(4.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(th.text)
-                            .child("详情"),
-                    );
-                    let meta_rows: [(&str, String); 6] = [
-                        ("来源", source_summary),
-                        ("作者", author_label),
-                        ("许可证", license),
-                        ("安装路径", root_path.clone()),
-                        ("清单路径", manifest_path),
-                        ("被遮蔽清单", shadowed_path),
-                    ];
-                    for (label, value) in &meta_rows {
-                        if value.is_empty() {
-                            continue;
-                        }
-                        pv = pv.child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .px(px(10.))
-                                .text_size(px(12.))
-                                .child(
-                                    div().w(px(90.)).flex_none().text_color(th.muted).child(label.to_string()),
-                                )
-                                .child(div().flex_1().min_w_0().text_color(th.text).child(value.clone())),
-                        );
-                    }
-                    if !root_path.is_empty() {
-                        let reveal_path = root_path.clone();
-                        let btn_reveal = self.settings_btn(
-                            "plugin-detail-reveal",
-                            "打开文件夹",
-                            th,
-                            cx,
-                            move |this, cx| {
-                                if let Some(sid) = this.selected.clone() {
-                                    let _ = this.cmd_tx.send(UiCmd::FsReveal(sid, reveal_path.clone()));
-                                }
-                                cx.notify();
-                            },
-                        );
-                        pv = pv.child(div().px(px(10.)).child(btn_reveal));
-                    }
-                    if hook_count > 0 || command_count > 0 {
-                        pv = pv.child(
-                            div()
-                                .px(px(10.))
-                                .text_size(px(11.))
-                                .text_color(th.muted)
-                                .child(format!("钩子 {hook_count} · 命令 {command_count}")),
-                        );
-                    }
-                }
-            }
-            if !detail_pid.is_empty() {
-                if let Some(info) = self.plugin_info.clone() {
-                    if Self::settings_pick(&info, &["id", "plugin_id"]) == detail_pid {
-                        if let Some(servers) = info.get("mcpServers").and_then(Value::as_array) {
-                            if !servers.is_empty() {
-                                pv = pv.child(
-                                    div()
-                                        .px(px(10.))
-                                        .pt(px(4.))
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(th.text)
-                                        .child(t(self.locale(), "pl.mcp_servers")),
-                                );
-                                for srv in servers {
-                                    let sname = Self::settings_pick(srv, &["name"]);
-                                    if sname.is_empty() {
-                                        continue;
-                                    }
-                                    let s_enabled =
-                                        srv.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-                                    let s_label = Self::settings_pick(
-                                        srv,
-                                        &["displayName", "display_name", "name"],
-                                    );
-                                    let mut srow = div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .px(px(10.))
-                                        .text_size(px(12.))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .text_color(th.text)
-                                                .child(format!(
-                                                    "{} · {}",
-                                                    s_label,
-                                                    if s_enabled { "已启用" } else { "已停用" }
-                                                )),
-                                        );
-                                    let pid_c = detail_pid.clone();
-                                    let sname_c = sname.clone();
-                                    let busy =
-                                        self.plugin_info_busy.as_deref() == Some(sname.as_str());
-                                    let detail_managed =
-                                        entry.get("managed").and_then(Value::as_bool).unwrap_or(false);
-                                    if detail_managed {
-                                        srow = srow.child(
-                                            div()
-                                                .flex_none()
-                                                .px(px(6.))
-                                                .py(px(2.))
-                                                .rounded(px(4.))
-                                                .bg(th.accent_soft)
-                                                .text_size(px(11.))
-                                                .text_color(th.text)
-                                                .child(self.tr_text("企业受管")),
-                                        );
-                                    } else {
-                                        let btn = self.settings_btn(
-                                            "plugin-mcp-toggle",
-                                            if busy {
-                                                "…"
-                                            } else if s_enabled {
-                                                "停用"
-                                            } else {
-                                                "启用"
-                                            },
-                                            th,
-                                            cx,
-                                            move |this, cx| {
-                                                if this.plugin_info_busy.is_none() {
-                                                    this.plugin_info_busy = Some(sname_c.clone());
-                                                    let _ = this.cmd_tx.send(UiCmd::PluginMcpToggle(
-                                                        pid_c.clone(),
-                                                        sname_c.clone(),
-                                                        !s_enabled,
-                                                    ));
-                                                }
-                                                cx.notify();
-                                            },
-                                        );
-                                        srow = srow.child(btn);
-                                    }
-                                    let s_transport = Self::settings_pick(srv, &["transport"]);
-                                    if !s_transport.is_empty() && s_transport != "stdio" {
-                                        for (bid, blabel, verb) in [
-                                            ("plugin-mcp-authorize", "授权", "begin"),
-                                            ("plugin-mcp-auth-reset", "重置授权", "reset"),
-                                        ] {
-                                            let pid2 = detail_pid.clone();
-                                            let sname2 = sname.clone();
-                                            let btn2 = self.settings_btn(
-                                                bid,
-                                                blabel,
-                                                th,
-                                                cx,
-                                                move |this, cx| {
-                                                    let body = json!({
-                                                        "source": "plugin",
-                                                        "pluginId": pid2,
-                                                        "serverName": sname2,
-                                                    });
-                                                    this.settings_act(
-                                                        "mcp",
-                                                        "POST",
-                                                        format!("/api/v1/mcp/auth:{verb}"),
-                                                        Some(body),
-                                                        cx,
-                                                    );
-                                                },
-                                            );
-                                            srow = srow.child(btn2);
-                                        }
-                                    }
-                                    pv = pv.child(srow);
-                                    let s_desc = Self::settings_pick(srv, &["description"]);
-                                    if !s_desc.is_empty() {
-                                        pv = pv.child(
-                                            div()
-                                                .px(px(10.))
-                                                .text_size(px(11.))
-                                                .text_color(th.muted)
-                                                .child(s_desc),
-                                        );
-                                    }
-                                    let mut transport_lines: Vec<String> = Vec::new();
-                                    let s_command = Self::settings_pick(srv, &["command"]);
-                                    if s_transport == "stdio" && !s_command.is_empty() {
-                                        let mut parts = vec![s_command];
-                                        if let Some(args) = srv.get("args").and_then(Value::as_array) {
-                                            for a in args {
-                                                if let Some(s) = a.as_str() {
-                                                    parts.push(s.to_string());
-                                                }
-                                            }
-                                        }
-                                        transport_lines.push(tr_fmt_named(
-                                            self.locale(),
-                                            "命令：{command}",
-                                            &[("command", parts.join(" "))],
-                                        ));
-                                    }
-                                    let s_url = Self::settings_pick(srv, &["url"]);
-                                    if !s_url.is_empty() {
-                                        transport_lines.push(tr_fmt_named(
-                                            self.locale(),
-                                            "地址：{url}",
-                                            &[("url", s_url)],
-                                        ));
-                                    }
-                                    let s_cwd = Self::settings_pick(srv, &["cwd"]);
-                                    if !s_cwd.is_empty() {
-                                        transport_lines.push(tr_fmt_named(
-                                            self.locale(),
-                                            "工作目录：{cwd}",
-                                            &[("cwd", s_cwd)],
-                                        ));
-                                    }
-                                    for (keys_key, template) in [
-                                        ("envKeys", "环境变量：{keys}"),
-                                        ("headerKeys", "请求头：{keys}"),
-                                    ] {
-                                        let keys: Vec<String> = srv
-                                            .get(keys_key)
-                                            .and_then(Value::as_array)
-                                            .map(|a| {
-                                                a.iter()
-                                                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                                                    .collect()
-                                            })
-                                            .unwrap_or_default();
-                                        if !keys.is_empty() {
-                                            transport_lines.push(tr_fmt_named(
-                                                self.locale(),
-                                                template,
-                                                &[("keys", keys.join(", "))],
-                                            ));
-                                        }
-                                    }
-                                    for line in transport_lines {
-                                        pv = pv.child(
-                                            div()
-                                                .px(px(10.))
-                                                .text_size(px(11.))
-                                                .text_color(th.faint)
-                                                .child(line),
-                                        );
-                                    }
-                                }
-                            }
-                            if let Some(skills) = info.get("skills").and_then(Value::as_array) {
-                                if !skills.is_empty() {
-                                    pv = pv.child(
-                                        div()
-                                            .px(px(10.))
-                                            .pt(px(4.))
-                                            .text_size(px(12.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(th.text)
-                                            .child(self.tr_text("技能")),
-                                    );
-                                    for skill in skills {
-                                        let skill_name = Self::settings_pick(
-                                            skill,
-                                            &["displayName", "display_name", "name"],
-                                        );
-                                        if skill_name.is_empty() {
-                                            continue;
-                                        }
-                                        let skill_desc = Self::settings_pick(skill, &["description"]);
-                                        let skill_desc = if skill_desc.is_empty() {
-                                            self.tr_text("使用指引")
-                                        } else {
-                                            skill_desc
-                                        };
-                                        pv = pv.child(
-                                            div()
-                                                .px(px(10.))
-                                                .text_size(px(12.))
-                                                .text_color(th.text)
-                                                .child(format!("{skill_name} · {skill_desc}")),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             col = col.child(pv);
         }
         if self.plugin_detail_entry.is_some() || self.plugin_preview.is_some() {
@@ -643,7 +134,85 @@ impl Desktop {
                 .child(btn_updates),
         );
         let plugins_data = data.get("plugins").cloned().unwrap_or(Value::Null);
-        for entry in Self::settings_array(&plugins_data, &["plugins", "items"]) {
+        let installed_arr = Self::settings_array(&plugins_data, &["plugins", "items"]);
+        let (installed_custom_vms, installed_market_vms): (
+            Vec<crate::packages::app_client::src::composables::usePlugins::PluginViewModel>,
+            Vec<crate::packages::app_client::src::composables::usePlugins::PluginViewModel>,
+        ) = installed_arr
+            .iter()
+            .fold((Vec::new(), Vec::new()), |(mut custom, mut market), entry| {
+                let id = Self::settings_pick(entry, &["id", "plugin_id", "name"]);
+                let origin = Self::settings_pick(entry, &["source", "origin", "marketplace"]);
+                let mut vm = crate::packages::app_client::src::composables::usePlugins::PluginViewModel {
+                    id: id.clone(),
+                    installId: id,
+                    catalogEntry: None,
+                    installedPlugin: None,
+                    capability: None,
+                    capabilityRequired: false,
+                    capabilityUnavailable: false,
+                    cloudOnly: false,
+                    official: entry.get("official").and_then(Value::as_bool).unwrap_or(false),
+                    displayName: Self::settings_pick(entry, &["name", "display_name", "id"]),
+                    shortDescription: Self::settings_pick(
+                        entry,
+                        &["shortDescription", "short_description", "description", "desc"],
+                    ),
+                    longDescription: None,
+                    iconUrl: None,
+                    updateAvailable: entry.get("updateAvailable").and_then(Value::as_bool).unwrap_or(false),
+                    updateStatus: None,
+                };
+                let sel_key = crate::packages::app_components::src::settings::usePluginDetails::plugin_selection_id(
+                    &vm,
+                    if origin == "marketplace" {
+                        crate::packages::app_components::src::settings::usePluginDetails::PluginSourceView::Marketplace
+                    } else {
+                        crate::packages::app_components::src::settings::usePluginDetails::PluginSourceView::Installed
+                    },
+                );
+                if !sel_key.is_empty() {
+                    vm.installId = sel_key;
+                }
+                if origin == "marketplace" {
+                    market.push(vm);
+                } else {
+                    custom.push(vm);
+                }
+                (custom, market)
+            });
+        if !installed_custom_vms.is_empty() || !installed_market_vms.is_empty() {
+            let mut plugin_sections: Vec<crate::packages::app_components::src::settings::plugin_section_list::PluginListSection> = Vec::new();
+            if !installed_custom_vms.is_empty() {
+                plugin_sections.push(crate::packages::app_components::src::settings::plugin_section_list::PluginListSection {
+                    key: "custom".to_string(),
+                    title: self.tr_text("自定义"),
+                    rows: installed_custom_vms.clone(),
+                });
+            }
+            if !installed_market_vms.is_empty() {
+                plugin_sections.push(crate::packages::app_components::src::settings::plugin_section_list::PluginListSection {
+                    key: "marketplace".to_string(),
+                    title: self.tr_text("市场"),
+                    rows: installed_market_vms.clone(),
+                });
+            }
+            col = col.child(
+                crate::packages::app_components::src::settings::installed_plugins::installed_plugins_el(
+                    &installed_custom_vms,
+                    &installed_market_vms,
+                    self.locale(),
+                    th,
+                ),
+            );
+            col = col.child(
+                crate::packages::app_components::src::settings::plugin_section_list::plugin_section_list_el(
+                    &plugin_sections,
+                    th,
+                ),
+            );
+        }
+        for entry in installed_arr {
             let id = Self::settings_pick(&entry, &["id", "plugin_id", "name"]);
             let title = Self::settings_pick(&entry, &["name", "display_name", "id"]);
             let version = Self::settings_pick(&entry, &["version"]);
@@ -681,22 +250,28 @@ impl Desktop {
                         .child(short_desc),
                 );
             }
+            let icon_glyph = title
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_else(|| "P".to_string());
             let mut row = div()
                 .flex()
                 .items_center()
                 .gap_2()
+                .child(crate::packages::app_components::src::settings::PluginIcon::plugin_icon_el(
+                    "md",
+                    &icon_glyph,
+                    th,
+                ))
                 .child(text_cell);
             if managed {
                 row = row.child(
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .py(px(2.))
-                        .rounded(px(4.))
-                        .bg(th.accent_soft)
-                        .text_size(px(11.))
-                        .text_color(th.text)
-                        .child(self.tr_text("企业受管")),
+                    crate::packages::app_components::src::settings::plugin_membership_badge::plugin_membership_badge_el(
+                        self.locale(),
+                        th,
+                    )
+                    .flex_none(),
                 );
             }
             let load_error = entry.get("state").and_then(Value::as_str) == Some("error")
@@ -918,11 +493,13 @@ impl Desktop {
             }
             let row_error_raw = Self::settings_pick(&entry, &["error"]);
             if !row_error_raw.is_empty() {
+                let err_msg = Self::plugin_error_message(&row_error_raw, self.locale());
                 row_block = row_block.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(th.danger)
-                        .child(Self::plugin_error_message(&row_error_raw, self.locale())),
+                    crate::packages::app_components::src::settings::PluginStatus::plugin_status_el(
+                        &err_msg,
+                        true,
+                        th,
+                    ),
                 );
             }
             col = col.child(row_block);
@@ -940,7 +517,7 @@ impl Desktop {
                 .px(px(10.))
                 .py(px(8.))
                 .rounded(px(8.))
-                .border(px(0.5))
+                .border(px(1.))
                 .border_color(th.accent)
                 .child(
                     div()
@@ -977,31 +554,49 @@ impl Desktop {
                     },
                 ));
             }
-            let mut guide_foot = div().flex().gap_2();
-            guide_foot = guide_foot.child(self.settings_btn(
-                "plugin-webbridge-later",
-                "稍后再说",
-                th,
-                cx,
-                |this, cx| {
-                    this.plugin_webbridge_guide_dismissed = true;
-                    cx.notify();
-                },
-            ));
-            guide_foot = guide_foot.child(self.settings_btn(
-                "plugin-webbridge-done",
-                "已完成",
-                th,
-                cx,
-                |this, cx| {
-                    this.plugin_webbridge_guide_dismissed = true;
-                    cx.notify();
-                },
-            ));
-            guide = guide.child(guide_foot);
-            col = col.child(guide);
+            col = col.child(
+                crate::packages::app_components::src::settings::WebBridgeGuideDialog::web_bridge_guide_dialog_el(
+                    true,
+                    &self.tr_text("浏览器扩展指引"),
+                    th,
+                    vec![
+                        self.settings_btn(
+                            "plugin-webbridge-later",
+                            "稍后再说",
+                            th,
+                            cx,
+                            |this, cx| {
+                                this.plugin_webbridge_guide_dismissed = true;
+                                cx.notify();
+                            },
+                        )
+                        .into_any_element(),
+                        self.settings_btn(
+                            "plugin-webbridge-done",
+                            "已完成",
+                            th,
+                            cx,
+                            |this, cx| {
+                                this.plugin_webbridge_guide_dismissed = true;
+                                cx.notify();
+                            },
+                        )
+                        .into_any_element(),
+                    ],
+                )
+                .child(guide),
+            );
         }
-        col = col.child(self.settings_input_el(&self.plugin_source_in, th));
+        let src_preview = self.plugin_source_in.read(cx).value().trim().to_string();
+        col = col.child(
+            crate::packages::app_components::src::settings::add_plugin_dialog::add_plugin_dialog_el(
+                &src_preview,
+                false,
+                None,
+                th,
+                vec![self.settings_input_el(&self.plugin_source_in, th).into_any_element()],
+            ),
+        );
         if self.plugin_custom_trust_pending {
             let src_now = self.plugin_source_in.read(cx).value().trim().to_string();
             col = col.child(
@@ -1092,8 +687,59 @@ impl Desktop {
         col = col.child(div().text_size(px(12.)).text_color(th.muted).child(self.tr_text("市场")));
         col = col.child(self.settings_input_el(&self.plugin_search_in, th));
         let plugin_query = self.plugin_search_in.read(cx).value().trim().to_lowercase();
+        if !plugin_query.is_empty() {
+            col = col.child(
+                crate::packages::app_ui::src::components::ui::MenuSearch::Props {
+                    modelValue: plugin_query.clone(),
+                    placeholder: self.tr_text("搜索插件"),
+                    ariaLabel: self.tr_text("搜索插件"),
+                    divider: false,
+                    activeDescendant: String::new(),
+                    controls: String::new(),
+                }
+                .menu_search_el(),
+            );
+        }
         if let Some(market) = data.get("marketplace") {
-            for entry in Self::settings_array(market, &["entries", "items", "marketplace"]) {
+            let market_arr = Self::settings_array(market, &["entries", "items", "marketplace"]);
+            let market_vms: Vec<crate::packages::app_client::src::composables::usePlugins::PluginViewModel> =
+                market_arr
+                    .iter()
+                    .map(|entry| {
+                        let mid = Self::settings_pick(entry, &["id", "marketplace_id", "plugin_id"]);
+                        crate::packages::app_client::src::composables::usePlugins::PluginViewModel {
+                            id: mid.clone(),
+                            installId: mid,
+                            catalogEntry: None,
+                            installedPlugin: None,
+                            capability: None,
+                            capabilityRequired: false,
+                            capabilityUnavailable: false,
+                            cloudOnly: false,
+                            official: entry.get("official").and_then(Value::as_bool).unwrap_or(false),
+                            displayName: Self::settings_pick(entry, &["name", "display_name", "id"]),
+                            shortDescription: Self::settings_pick(
+                                entry,
+                                &["short_description", "description", "desc"],
+                            ),
+                            longDescription: None,
+                            iconUrl: None,
+                            updateAvailable: false,
+                            updateStatus: None,
+                        }
+                    })
+                    .collect();
+            if !market_vms.is_empty() {
+                col = col.child(
+                    crate::packages::app_components::src::settings::plugin_marketplace::plugin_marketplace_el(
+                        &market_vms,
+                        &plugin_query,
+                        self.locale(),
+                        th,
+                    ),
+                );
+            }
+            for entry in market_arr {
                 let mid = Self::settings_pick(&entry, &["id", "marketplace_id", "plugin_id"]);
                 let title = Self::settings_pick(&entry, &["name", "display_name", "id"]);
                 if !plugin_query.is_empty() {
@@ -1105,25 +751,30 @@ impl Desktop {
                     }
                 }
                 let version = Self::settings_pick(&entry, &["version"]);
+                let icon_glyph = title
+                    .chars()
+                    .next()
+                    .map(|c| c.to_uppercase().to_string())
+                    .unwrap_or_else(|| "P".to_string());
                 let mut row = div()
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child(crate::packages::app_components::src::settings::PluginIcon::plugin_icon_el(
+                        "md",
+                        &icon_glyph,
+                        th,
+                    ))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .text_color(th.text)
-                            .child(format!(
-                                "{}{}",
-                                title,
-                                if version.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(" {version}")
-                                }
-                            )),
+                        crate::packages::app_components::src::settings::PluginRow::plugin_row_el(
+                            &title,
+                            (!version.is_empty()).then_some(version.as_str()),
+                            None,
+                            th,
+                            None,
+                        )
+                        .flex_1()
+                        .min_w_0(),
                     );
                 if !mid.is_empty() {
                     let preview_id = mid.clone();
@@ -1248,6 +899,39 @@ impl Desktop {
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let mut col = div().flex().flex_col().gap_2();
         col = col.child(div().text_size(px(13.)).text_color(th.text).child(t(self.locale(), "hdr.skills_session")));
+        let skill_entries: Vec<crate::packages::app_components::src::dialogs::SkillsDialog::SkillEntry> =
+            Self::settings_array(data, &["skills", "items"])
+                .into_iter()
+                .map(|sk| {
+                    let name = Self::settings_pick(&sk, &["name", "id"]);
+                    let description = Self::settings_pick(&sk, &["description", "desc"]);
+                    let path = Self::settings_pick(&sk, &["path"]);
+                    let source = Self::settings_pick(&sk, &["source"]);
+                    let ws_dir = Self::settings_pick(&sk, &["workspaceDir", "workspace_dir"]);
+                    let cmd = crate::packages::app_components::src::dialogs::SkillsDialog::skill_command(&source, &name);
+                    crate::packages::app_components::src::dialogs::SkillsDialog::SkillEntry {
+                        skill: crate::packages::app_core::src::api::types::AppSkill {
+                            name,
+                            description,
+                            path: path.clone(),
+                            source: source.clone(),
+                            workspaceDir: ws_dir,
+                        },
+                        command: cmd,
+                        source_label: (!source.is_empty()).then_some(source),
+                        can_reveal: !path.is_empty(),
+                    }
+                })
+                .collect();
+        if !skill_entries.is_empty() {
+            col = col.child(
+                crate::packages::app_components::src::dialogs::SkillsDialog::skills_dialog_el(
+                    &skill_entries,
+                    "",
+                    th,
+                ),
+            );
+        }
         if let Some(err) = data.get("error").and_then(Value::as_str) {
             return content.child(
                 div()
@@ -1260,6 +944,8 @@ impl Desktop {
         for entry in Self::settings_array(data, &["skills", "items"]) {
             let name = Self::settings_pick(&entry, &["name", "id"]);
             let desc = Self::settings_pick(&entry, &["description", "summary"]);
+            let source = Self::settings_pick(&entry, &["source", "origin"]);
+            let cmd = crate::packages::app_components::src::dialogs::SkillsDialog::skill_command(&source, &name);
             let mut row = div()
                 .flex()
                 .items_center()
@@ -1270,7 +956,14 @@ impl Desktop {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(12.)).text_color(th.text).child(name.clone()))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().text_size(px(12.)).text_color(th.text).child(name.clone()))
+                                .child(div().text_size(px(11.)).font_family(code_font_name()).text_color(th.faint).child(cmd)),
+                        )
                         .child(
                             div()
                                 .text_size(px(11.))
@@ -1299,5 +992,343 @@ impl Desktop {
             col = col.child(row);
         }
         content.child(col)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PluginsPanelRow {
+    pub id: String,
+    pub display_name: String,
+    pub short_description: Option<String>,
+    pub installed_id: Option<String>,
+}
+
+pub trait PluginsPanelHost {
+    fn translate(&self, key: &str) -> String {
+        key.to_string()
+    }
+    fn toast(&mut self, variant: &str, title: &str, message: Option<&str>);
+    fn pick_path(&mut self, _kind: &str) -> Option<String> {
+        None
+    }
+    fn install_source(&mut self, _source: &str) -> Result<Option<(String, String)>, String> {
+        Ok(None)
+    }
+    fn authorize_plugin(&mut self, _id: &str) {}
+    fn set_marketplace_source(&mut self, _source: Option<&str>) {}
+    fn reload_plugins(&mut self) -> Option<AppPluginReloadSummary> {
+        None
+    }
+    fn check_updates(&mut self) -> Option<(usize, Option<String>)> {
+        Some((0, None))
+    }
+}
+
+pub struct DesktopPluginsPanelHost<'a> {
+    pub shelf: &'a mut crate::packages::app_client::src::composables::usePlugins::PluginsShelfState,
+    pub commands: DesktopCommandSender,
+    pub pick_plugin_path: &'a mut dyn FnMut(&str) -> Option<String>,
+    pub show_toast: &'a mut dyn FnMut(&str, &str, Option<&str>),
+    pub persist_source: &'a mut dyn FnMut(Option<&str>),
+    pub locale: Locale,
+}
+
+impl PluginsPanelHost for DesktopPluginsPanelHost<'_> {
+    fn translate(&self, key: &str) -> String { t(self.locale, key).to_string() }
+    fn toast(&mut self, variant: &str, title: &str, message: Option<&str>) { (self.show_toast)(variant, title, message); }
+    fn pick_path(&mut self, kind: &str) -> Option<String> { (self.pick_plugin_path)(kind) }
+    fn install_source(&mut self, source: &str) -> Result<Option<(String, String)>, String> {
+        use super::PluginActions::plugin_rpc;
+        use crate::packages::app_client::src::composables::usePlugins::{busy_key, DesktopPluginsApi, CUSTOM_INSTALL_ROW_ID};
+        let key = busy_key(CUSTOM_INSTALL_ROW_ID, "install");
+        if self.shelf.busy.get(&key) == Some(&true) { return Err("plugin installation is already running".into()); }
+        self.shelf.busy.insert(key.clone(), true); self.shelf.row_errors.remove(CUSTOM_INSTALL_ROW_ID);
+        let result = plugin_rpc("installPlugin", json!([source])).and_then(|installed| {
+            let id = installed["id"].as_str().filter(|id| !id.is_empty()).ok_or("installed plugin requires id")?.to_string();
+            let name = installed["displayName"].as_str().unwrap_or(&id).to_string(); Ok(Some((id, name)))
+        });
+        self.shelf.busy.remove(&key);
+        match &result { Ok(_) => self.shelf.refresh(&DesktopPluginsApi, true), Err(error) => { self.shelf.row_errors.insert(CUSTOM_INSTALL_ROW_ID.into(), error.clone()); } }
+        result
+    }
+    fn authorize_plugin(&mut self, id: &str) {
+        use super::PluginActions::PluginActionsHost;
+        let mut host = super::PluginActions::DesktopPluginActionsHost { state: self.shelf.list_state_view(), marketplace_source: self.shelf.marketplace_source.clone(), command_sender: Some(self.commands.clone()) };
+        host.authorize_plugin(id);
+        self.shelf.row_errors = host.state.row_errors;
+    }
+    fn set_marketplace_source(&mut self, source: Option<&str>) {
+        self.shelf.marketplace_source = source.map(str::trim).filter(|source| !source.is_empty()).map(str::to_string);
+        self.shelf.catalog_error = None;
+        (self.persist_source)(self.shelf.marketplace_source.as_deref());
+        self.shelf.refresh(&crate::packages::app_client::src::composables::usePlugins::DesktopPluginsApi, true);
+    }
+    fn reload_plugins(&mut self) -> Option<AppPluginReloadSummary> {
+        if self.shelf.reloading { return None; }
+        self.shelf.reloading = true;
+        let result = super::PluginActions::plugin_rpc("reloadPlugins", json!([])).and_then(|value| {
+            let ids = |key: &str| -> Result<Vec<String>, String> {
+                value[key].as_array().ok_or_else(|| format!("plugin reload response requires {key}"))?.iter()
+                    .map(|id| id.as_str().map(str::to_string).ok_or_else(|| format!("plugin reload {key} requires plugin ids"))).collect()
+            };
+            let summary = AppPluginReloadSummary { added: ids("added")?, removed: ids("removed")?,
+                errors: value["errors"].as_array().ok_or("plugin reload response requires errors")?.clone() };
+            if summary.errors.iter().any(|error| !error["id"].is_string() || !error["message"].is_string()) { return Err("plugin reload errors require id and message".into()); }
+            self.shelf.last_reload_summary = Some(value);
+            self.shelf.refresh(&crate::packages::app_client::src::composables::usePlugins::DesktopPluginsApi, true);
+            Ok(summary)
+        });
+        self.shelf.reloading = false;
+        match result { Ok(summary) => Some(summary), Err(error) => { self.shelf.error = Some(error); None } }
+    }
+    fn check_updates(&mut self) -> Option<(usize, Option<String>)> {
+        if self.shelf.checking_updates { return None; }
+        self.shelf.checking_updates = true;
+        let result = super::PluginActions::plugin_rpc("checkPluginUpdates", json!([])).and_then(|value| {
+            use crate::packages::app_client::src::composables::usePlugins::UpdateStatus;
+            let updates = value.as_array().ok_or("plugin update response requires an array")?;
+            let mut next = std::collections::HashMap::new();
+            for update in updates {
+                let id = update["id"].as_str().filter(|id| !id.is_empty()).ok_or("plugin update requires id")?;
+                let available = update["updateAvailable"].as_bool().ok_or("plugin update requires updateAvailable")?;
+                next.insert(id.to_string(), UpdateStatus { updateAvailable: Some(available) });
+            }
+            let available = updates.iter().filter(|update| update["updateAvailable"].as_bool() == Some(true)).count();
+            let failed = updates.iter().find(|update| update["checkFailed"].as_bool() == Some(true))
+                .map(|update| update["errorMessage"].as_str().unwrap_or_default().to_string());
+            self.shelf.updates_by_id = next;
+            Ok((available, failed))
+        });
+        self.shelf.checking_updates = false;
+        match result { Ok(summary) => Some(summary), Err(error) => { self.shelf.error = Some(error); None } }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PluginsPanelController {
+    pub active_view: String,
+    pub selected_row_id: Option<String>,
+    pub details_return_row_id: Option<String>,
+    pub search: String,
+    pub custom_open: bool,
+    pub custom_source: String,
+    pub custom_busy: bool,
+    pub custom_error: Option<String>,
+    pub source_open: bool,
+    pub source_input: String,
+    pub marketplace_source: Option<String>,
+    pub loading: bool,
+    pub marketplace_rows: Vec<PluginsPanelRow>,
+    pub installed_rows: Vec<PluginsPanelRow>,
+}
+
+impl PluginsPanelController {
+    pub fn new(initial_view: &str) -> Self {
+        Self {
+            active_view: if initial_view == "installed" {
+                "installed".to_string()
+            } else {
+                "marketplace".to_string()
+            },
+            ..Default::default()
+        }
+    }
+
+    pub fn open_initial_details(&mut self, plugin_id: &str) -> bool {
+        let found = self
+            .marketplace_rows
+            .iter()
+            .find(|r| r.id == plugin_id)
+            .cloned();
+        if let Some(row) = found {
+            self.open_details(&row);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn selection_id(row: &PluginsPanelRow, view: &str) -> String {
+        if view == "installed" {
+            row.installed_id.clone().unwrap_or_else(|| row.id.clone())
+        } else {
+            row.id.clone()
+        }
+    }
+
+    pub fn select_view(&mut self, value: &str) {
+        self.active_view = if value == "installed" {
+            "installed".to_string()
+        } else {
+            "marketplace".to_string()
+        };
+    }
+
+    pub fn matches_search(&self, row: &PluginsPanelRow) -> bool {
+        let query = self.search.trim().to_lowercase();
+        if query.is_empty() {
+            return true;
+        }
+        row.display_name.to_lowercase().contains(&query)
+            || row
+                .short_description
+                .as_deref()
+                .map(|d| d.to_lowercase().contains(&query))
+                .unwrap_or(false)
+    }
+
+    pub fn browse_custom_folder(&mut self, host: &mut dyn PluginsPanelHost) {
+        if let Some(picked) = host.pick_path("directory") {
+            self.custom_source = picked;
+        }
+    }
+
+    pub fn browse_marketplace_source(&mut self, host: &mut dyn PluginsPanelHost) {
+        if let Some(picked) = host.pick_path("file") {
+            self.source_input = picked;
+        }
+    }
+
+    pub fn submit_custom(&mut self, host: &mut dyn PluginsPanelHost) {
+        let source = self.custom_source.trim().to_string();
+        if source.is_empty() || self.custom_busy {
+            return;
+        }
+        self.custom_busy = true;
+        self.custom_error = None;
+        match host.install_source(&source) {
+            Ok(installed) => {
+                if let Some((id, display_name)) = installed {
+                    if id == "kimi-datasource" {
+                        let title = host.translate("settings.plugins.quotaNotice").replace("{name}", &display_name);
+                        host.toast("info", &title, None);
+                    }
+                    host.authorize_plugin(&id);
+                }
+                self.custom_source.clear();
+                self.custom_open = false;
+                self.active_view = "installed".to_string();
+                self.selected_row_id = None;
+            }
+            Err(err) => {
+                self.custom_error = Some(err);
+            }
+        }
+        self.custom_busy = false;
+    }
+
+    pub fn open_custom_dialog(&mut self) {
+        self.custom_error = None;
+        self.custom_open = true;
+    }
+
+    pub fn open_source_dialog(&mut self) {
+        self.source_input = self.marketplace_source.clone().unwrap_or_default();
+        self.source_open = true;
+    }
+
+    pub fn submit_source(&mut self, host: &mut dyn PluginsPanelHost) {
+        if self.loading {
+            return;
+        }
+        let next = self.source_input.trim().to_string();
+        host.set_marketplace_source(Some(&next));
+        self.marketplace_source = if next.is_empty() { None } else { Some(next) };
+        self.source_open = false;
+    }
+
+    pub fn reset_source(&mut self, host: &mut dyn PluginsPanelHost) {
+        if self.loading {
+            return;
+        }
+        self.source_input.clear();
+        host.set_marketplace_source(None);
+        self.marketplace_source = None;
+        self.source_open = false;
+    }
+
+    pub fn run_reload(&self, host: &mut dyn PluginsPanelHost) {
+        let Some(summary) = host.reload_plugins() else { return; };
+        if !summary.errors.is_empty() {
+            let title = host.translate("settings.plugins.reloadErrors").replace("{count}", &summary.errors.len().to_string());
+            let message = summary.errors.iter().map(|error| format!("{}: {}", error["id"].as_str().unwrap_or_default(), error["message"].as_str().unwrap_or_default())).collect::<Vec<_>>().join("; ");
+            host.toast("danger", &title, Some(&message));
+        } else {
+            let title = host.translate("settings.plugins.reloadSuccess").replace("{added}", &summary.added.len().to_string()).replace("{removed}", &summary.removed.len().to_string());
+            host.toast("success", &title, None);
+        }
+    }
+
+    pub fn run_check_updates(&self, host: &mut dyn PluginsPanelHost) {
+        let Some((available, failed_msg)) = host.check_updates() else { return; };
+        if available > 0 {
+            let title = host.translate("settings.plugins.updatesFound").replace("{count}", &available.to_string());
+            host.toast("info", &title, None);
+        } else if let Some(message) = failed_msg {
+            let title = host.translate("settings.plugins.updatesCheckError").replace("{message}", &message);
+            host.toast("danger", &title, None);
+        } else {
+            host.toast("success", &host.translate("settings.plugins.updatesUpToDate"), None);
+        }
+    }
+
+    pub fn open_details(&mut self, row: &PluginsPanelRow) {
+        self.details_return_row_id = Some(row.id.clone());
+        self.custom_open = false;
+        self.selected_row_id = Some(Self::selection_id(row, &self.active_view));
+    }
+
+    pub fn close_details(&mut self) -> Option<String> {
+        self.selected_row_id = None;
+        self.details_return_row_id.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Host {
+        reload: Option<AppPluginReloadSummary>, updates: Option<(usize, Option<String>)>,
+        toasts: Vec<(String, String, Option<String>)>, installed: Option<(String, String)>, authorized: Vec<String>,
+    }
+    impl PluginsPanelHost for Host {
+        fn translate(&self, key: &str) -> String { match key {
+            "settings.plugins.reloadSuccess" => "{added} added, {removed} removed",
+            "settings.plugins.reloadErrors" => "{count} errors",
+            "settings.plugins.updatesFound" => "{count} updates",
+            "settings.plugins.updatesCheckError" => "check failed: {message}",
+            "settings.plugins.quotaNotice" => "{name} uses quota",
+            _ => key,
+        }.into() }
+        fn toast(&mut self, variant: &str, title: &str, message: Option<&str>) { self.toasts.push((variant.into(), title.into(), message.map(str::to_string))); }
+        fn reload_plugins(&mut self) -> Option<AppPluginReloadSummary> { self.reload.clone() }
+        fn check_updates(&mut self) -> Option<(usize, Option<String>)> { self.updates.clone() }
+        fn install_source(&mut self, _source: &str) -> Result<Option<(String, String)>, String> { Ok(self.installed.clone()) }
+        fn authorize_plugin(&mut self, id: &str) { self.authorized.push(id.into()); }
+    }
+
+    #[core::prelude::v1::test]
+    fn panel_actions_include_reload_and_update_results_in_copy() {
+        let panel = PluginsPanelController::new("installed");
+        let mut host = Host { reload: Some(AppPluginReloadSummary { added: vec!["a".into(), "b".into()], removed: vec!["c".into()], ..Default::default() }), updates: Some((3, None)), ..Default::default() };
+        panel.run_reload(&mut host); panel.run_check_updates(&mut host);
+        assert_eq!(host.toasts, vec![("success".into(), "2 added, 1 removed".into(), None), ("info".into(), "3 updates".into(), None)]);
+        host.reload = Some(AppPluginReloadSummary { errors: vec![json!({ "id": "a", "message": "invalid" }), json!({ "id": "b", "message": "missing" })], ..Default::default() });
+        host.updates = Some((0, Some("offline".into())));
+        panel.run_reload(&mut host); panel.run_check_updates(&mut host);
+        assert_eq!(host.toasts[2], ("danger".into(), "2 errors".into(), Some("a: invalid; b: missing".into())));
+        assert_eq!(host.toasts[3], ("danger".into(), "check failed: offline".into(), None));
+    }
+
+    #[core::prelude::v1::test]
+    fn custom_install_includes_plugin_name_and_authorizes() {
+        let mut panel = PluginsPanelController::new("marketplace"); panel.custom_source = "plugin-source".into(); panel.custom_open = true;
+        let mut host = Host { installed: Some(("kimi-datasource".into(), "Data source".into())), ..Default::default() };
+        panel.submit_custom(&mut host);
+        assert_eq!(host.toasts, vec![("info".into(), "Data source uses quota".into(), None)]);
+        assert_eq!(host.authorized, vec!["kimi-datasource"]);
+        assert_eq!(panel.active_view, "installed"); assert!(!panel.custom_open); assert!(panel.custom_source.is_empty());
     }
 }

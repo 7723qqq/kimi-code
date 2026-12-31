@@ -29,6 +29,20 @@ pub trait AttachmentUrlApi {
     fn get_session_media_url(&self, session_id: &str, file_id: &str) -> String;
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopAttachmentUrlApi {
+    pub origin: String,
+}
+
+impl AttachmentUrlApi for DesktopAttachmentUrlApi {
+    fn get_file_url(&self, file_id: &str) -> String {
+        format!("{}/api/files/{file_id}", self.origin.trim_end_matches('/'))
+    }
+    fn get_session_media_url(&self, session_id: &str, file_id: &str) -> String {
+        format!("{}/api/sessions/{session_id}/media/{file_id}", self.origin.trim_end_matches('/'))
+    }
+}
+
 pub fn prompt_attachment_to_turn_attachment(
     api: &dyn AttachmentUrlApi,
     att: &PromptAttachment,

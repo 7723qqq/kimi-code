@@ -3,6 +3,14 @@
 use super::quote_blocks::{build_quote_wire_lines, encode_quote_source_header};
 use super::wire_codec::serialize_quote_wire;
 
+pub fn parse_clipboard_text(text: &str) -> String {
+    normalize_clipboard_text(text)
+}
+
+pub fn serialize_clipboard_slice(text: &str, comment: &str, source: &str) -> String {
+    quote_wire_text_from_wire_fields(text, comment, source)
+}
+
 pub fn normalize_clipboard_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();

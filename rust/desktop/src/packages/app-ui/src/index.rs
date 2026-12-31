@@ -9,3 +9,17 @@ pub use super::composables::ime_composition::ImeCompositionState;
 pub use super::composables::menu_navigation::{focus_menu_container_item, menu_navigation_index};
 pub use super::lib::select_menu::{compute_select_menu_layout, should_block_behind_scroll};
 pub use super::lib::terminal_theme::{TerminalTheme, TERMINAL_ANSI_SLOTS, TERMINAL_MINIMUM_CONTRAST_RATIO};
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::composables::dialog_stack::DialogStack",
+    "super::composables::menu_stack::{MenuStack, MenuSurfaceEntry}",
+    "super::composables::ime_composition::ImeCompositionState",
+    "super::composables::menu_navigation::{focus_menu_container_item, menu_navigation_index}",
+    "super::lib::select_menu::{compute_select_menu_layout, should_block_behind_scroll}",
+    "super::lib::terminal_theme::{TerminalTheme, TERMINAL_ANSI_SLOTS, TERMINAL_MINIMUM_CONTRAST_RATIO}"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

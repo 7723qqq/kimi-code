@@ -43,6 +43,14 @@ pub struct BrowserTabTitleStore {
     pub segments: Vec<BrowserTabTitleSegment>,
 }
 
+pub fn reload_browser_tab_title(store: &mut BrowserTabTitleStore, next: Vec<BrowserTabTitleSegment>) {
+    store.set_segments(next);
+}
+
+pub fn use_browser_tab_title(segments: Vec<BrowserTabTitleSegment>) -> BrowserTabTitleStore {
+    BrowserTabTitleStore::new(segments)
+}
+
 impl BrowserTabTitleStore {
     pub fn new(segments: Vec<BrowserTabTitleSegment>) -> Self {
         Self { segments }

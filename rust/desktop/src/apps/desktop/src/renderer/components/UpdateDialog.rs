@@ -12,6 +12,25 @@ use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
 impl Desktop {
+    pub fn request_manual_update_check(&mut self, cx: &mut Context<Self>) {
+        if self.update_check_pending {
+            return;
+        }
+        if !update_supported() {
+            self.update_check_message = Some(t(self.locale(), "settings.updateCheckUnsupported").to_string());
+        } else {
+            self.update_check_pending = true;
+            self.update_check_message = Some(t(self.locale(), "settings.updateChecking").to_string());
+            if self.cmd_tx.send(UiCmd::UpdateCheckManual).is_err() {
+                self.update_check_pending = false;
+                self.update_check_message = Some(t(self.locale(), "settings.updateCheckFailed").to_string());
+            }
+        }
+        if let Some(message) = &self.update_check_message {
+            self.status = message.clone();
+        }
+        cx.notify();
+    }
 
     // useUpdateStatus.ts visible: idle hidden; an available version the user
     // skipped stays hidden until a manual check or pill click clears it.
@@ -19,8 +38,25 @@ impl Desktop {
         match self.update_status.state {
             UpdateState::Idle => false,
             UpdateState::Available => {
-                !(self.update_status.version.is_some()
-                    && self.update_status.version == self.update_skipped_version)
+                if self.update_status.version.is_some()
+                    && self.update_status.version == self.update_skipped_version
+                {
+                    return false;
+                }
+                let ver = self.update_status.version.clone().unwrap_or_default();
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                crate::apps::desktop::src::main::release::update_rollout::is_update_rollout_eligible(
+                    &crate::apps::desktop::src::main::release::update_rollout::UpdateRolloutInfo {
+                        version: ver,
+                        published_at: None,
+                        rollout: None,
+                    },
+                    "",
+                    now_ms,
+                )
             }
             _ => true,
         }
@@ -33,6 +69,58 @@ impl Desktop {
         }
     }
 
+    pub fn version_props(&self) -> Value {
+        match &self.update_status.version {
+            Some(version) => json!({ "version": version }),
+            None => json!({}),
+        }
+    }
+
+    pub fn track_action(&self, action: &str) -> Value {
+        let current = env!("CARGO_PKG_VERSION");
+        let channel = if current.contains("-canary.") {
+            "canary"
+        } else {
+            "latest"
+        };
+        let mut props = self.version_props();
+        if let Some(map) = props.as_object_mut() {
+            map.insert("action".to_string(), json!(action));
+            map.insert("channel".to_string(), json!(channel));
+        }
+        props
+    }
+
+    pub fn on_download(&mut self, cx: &mut Context<Self>) {
+        let action = if self.update_status.state == UpdateState::Error {
+            "retry"
+        } else {
+            "download"
+        };
+        let _ = self.track_action(action);
+        let _ = self.cmd_tx.send(UiCmd::UpdateDownload);
+        cx.notify();
+    }
+
+    pub fn on_skip(&mut self, cx: &mut Context<Self>) {
+        let _ = self.track_action("skip");
+        if self.update_status.state == UpdateState::Available {
+            if let Some(version) = self.update_status.version.clone() {
+                self.update_skipped_version = Some(version.clone());
+                update_write_ui_state_key("updateSkippedVersion", Value::String(version));
+            }
+        }
+        self.update_dialog_open = false;
+        cx.notify();
+    }
+
+    pub fn on_restart_now(&mut self, cx: &mut Context<Self>) {
+        let _ = self.track_action("restart");
+        self.update_install_now(cx);
+        self.update_dialog_open = false;
+        cx.notify();
+    }
+
     // CustomTitleBar.vue:191 mounts UpdateIndicator after the menubar; the
     // pill click opens the update dialog (tracker openDialog semantics).
     pub fn update_pill_el(&self, th: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -41,12 +129,25 @@ impl Desktop {
         }
         let locale = self.locale();
         let status = &self.update_status;
-        let (text, glyph) = match status.state {
-            UpdateState::Available => (t(locale, "sidebar.update").to_string(), "↓"),
-            UpdateState::Downloading => (format!("{}%", status.percent.unwrap_or(0)), "↓"),
-            UpdateState::Downloaded => (t(locale, "sidebar.updateDone").to_string(), "↓"),
-            UpdateState::Error => (t(locale, "sidebar.updateFailed").to_string(), "⚠"),
+        let state_str = match status.state {
+            UpdateState::Available => "available",
+            UpdateState::Downloading => "downloading",
+            UpdateState::Downloaded => "downloaded",
+            UpdateState::Error => "error",
             UpdateState::Idle => return None,
+        };
+        let text = crate::apps::desktop::src::renderer::components::UpdateIndicator::pill_text(
+            state_str,
+            status.percent.map(|p| p as u64),
+            locale,
+        );
+        let icon_path = if crate::apps::desktop::src::renderer::components::UpdateIndicator::icon_name(
+            state_str,
+        ) == "alert-triangle"
+        {
+            "kimi/warning.svg"
+        } else {
+            "kimi/download.svg"
         };
         Some(
             div()
@@ -55,7 +156,7 @@ impl Desktop {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap(px(5.))
                 .px(px(10.))
                 .py(px(3.))
                 .rounded_full()
@@ -64,7 +165,7 @@ impl Desktop {
                 .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(0.0, 0.0, 1.0, 1.0))
-                .child(glyph)
+                .child(svg().path(icon_path).size(px(12.)).text_color(hsla(0.0, 0.0, 1.0, 1.0)))
                 .child(text)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -78,36 +179,13 @@ impl Desktop {
         )
     }
 
-    // updater.ts install(): the state must be downloaded; the launch is
-    // spawn-installer + restore inherited env + mark_clean_exit + exit,
-    // mirroring relaunch_self's hook order.
     pub fn update_install_now(&mut self, cx: &mut Context<Self>) {
-        if self.update_status.state != UpdateState::Downloaded {
-            return;
-        }
-        {
-            let mut shared = update_lock();
-            if shared.install_pending {
-                return;
-            }
-            shared.install_pending = true;
-        }
-        let launched = update_lock()
-            .downloaded_path
-            .clone()
-            .map(|path| update_launch_installer(&path))
-            .unwrap_or(false);
-        if !launched {
-            update_lock().install_pending = false;
-            self.update_install_confirm = false;
+        if self.update_status.state != UpdateState::Downloaded { return; }
+        if !crate::app::native_lifecycle::request_update() {
             self.status = t(self.locale(), "fu.installer_managed").to_string();
-            cx.notify();
-            return;
         }
-        mark_quit_started();
-        restore_inherited_runtime_env();
-        mark_clean_exit();
-        std::process::exit(0);
+        self.update_install_confirm = false;
+        cx.notify();
     }
 
     // UpdateDialog.vue state machine: available (skip/download), downloading
@@ -227,8 +305,8 @@ impl Desktop {
                 .flex_none()
                 .px(px(12.))
                 .py(px(5.))
-                .rounded(px(6.))
-                .border(px(0.5))
+                .rounded(px(7.))
+                .border(px(1.))
                 .border_color(th.line)
                 .cursor_pointer()
                 .hover(|d| d.bg(th.hover))
@@ -256,7 +334,7 @@ impl Desktop {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _ev, _w, cx| {
-                        this.update_install_now(cx);
+                        this.on_restart_now(cx);
                     }),
                 );
             col = col.child(
@@ -279,8 +357,8 @@ impl Desktop {
                         .flex_none()
                         .px(px(12.))
                         .py(px(5.))
-                        .rounded(px(6.))
-                        .border(px(0.5))
+                        .rounded(px(7.))
+                        .border(px(1.))
                         .border_color(th.line)
                         .cursor_pointer()
                         .hover(|d| d.bg(th.hover))
@@ -290,17 +368,7 @@ impl Desktop {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _ev, _w, cx| {
-                                if this.update_status.state == UpdateState::Available {
-                                    if let Some(version) = this.update_status.version.clone() {
-                                        this.update_skipped_version = Some(version.clone());
-                                        update_write_ui_state_key(
-                                            "updateSkippedVersion",
-                                            Value::String(version),
-                                        );
-                                    }
-                                }
-                                this.update_dialog_open = false;
-                                cx.notify();
+                                this.on_skip(cx);
                             }),
                         );
                     let btn_download = div()
@@ -317,8 +385,7 @@ impl Desktop {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _ev, _w, cx| {
-                                let _ = this.cmd_tx.send(UiCmd::UpdateDownload);
-                                cx.notify();
+                                this.on_download(cx);
                             }),
                         );
                     row = row.child(btn_skip).child(btn_download);
@@ -329,8 +396,8 @@ impl Desktop {
                         .flex_none()
                         .px(px(12.))
                         .py(px(5.))
-                        .rounded(px(6.))
-                        .border(px(0.5))
+                        .rounded(px(7.))
+                        .border(px(1.))
                         .border_color(th.line)
                         .cursor_pointer()
                         .hover(|d| d.bg(th.hover))
@@ -368,8 +435,8 @@ impl Desktop {
                         .flex_none()
                         .px(px(12.))
                         .py(px(5.))
-                        .rounded(px(6.))
-                        .border(px(0.5))
+                        .rounded(px(7.))
+                        .border(px(1.))
                         .border_color(th.line)
                         .cursor_pointer()
                         .hover(|d| d.bg(th.hover))
@@ -418,8 +485,7 @@ impl Desktop {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _ev, _w, cx| {
-                                let _ = this.cmd_tx.send(UiCmd::UpdateDownload);
-                                cx.notify();
+                                this.on_download(cx);
                             }),
                         );
                     row = row.child(btn_retry);
@@ -467,10 +533,10 @@ impl Desktop {
             div()
                 .mx(px(16.))
                 .mt(px(8.))
-                .rounded(px(10.))
-                .border(px(0.5))
+                .rounded(px(18.))
+                .border(px(1.))
                 .border_color(th.line)
-                .bg(th.raised)
+                .bg(th.bg)
                 .shadow_sm()
                 .px(px(16.))
                 .py(px(12.))

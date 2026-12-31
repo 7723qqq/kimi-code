@@ -730,7 +730,7 @@ fn workspace_to_value(workspace: &AppWorkspace) -> Value {
     })
 }
 
-fn merged_workspace_from_value(value: &Value) -> AppWorkspace {
+pub fn merged_workspace_from_value(value: &Value) -> AppWorkspace {
     AppWorkspace {
         id: string_field(value, "id"),
         root: string_field(value, "root"),
@@ -1797,6 +1797,33 @@ impl WorkspacesStore {
         self.lock_state().removalClock
     }
 
+    pub fn holdRemoval(&self, id: &str) {
+        self.lock_state()
+            .removalSettledAt
+            .insert(id.to_string(), f64::INFINITY);
+    }
+
+    pub fn setStoredActiveWorkspaceId(&self, id: Option<String>) {
+        self.lock_state().storedActiveWorkspaceId = id.clone();
+        match id {
+            Some(id) if !id.is_empty() => self.lock_prefs().save_active_workspace(&id),
+            _ => self.lock_prefs().remove_active_workspace(),
+        }
+    }
+
+    pub fn setWorkspaceRecencyFloor(&self, next: HashMap<String, f64>) {
+        self.lock_state().workspaceRecencyFloor = next.clone();
+        self.lock_prefs().save_workspace_recency_floor(&next);
+    }
+
+    pub fn removeHostWorkspaceEntries(&self, host_ids: &HashSet<String>, workspace_ids: &[String]) {
+        self.lock_state()
+            .workspaces
+            .retain(|w| w.hostId.is_empty() || !host_ids.contains(&w.hostId));
+        self.clearWorkspaceTrustState(workspace_ids, true);
+        self.clearWorkspacePaginationState(workspace_ids);
+    }
+
     pub fn settleRemoval(&self, id: &str) {
         let mut state = self.lock_state();
         state.removalClock += 1;
@@ -2275,7 +2302,11 @@ pub fn useWorkspacesStore() -> WorkspacesStore {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     if guard.is_none() {
-        let prefs = WorkspacePreferences::new(Box::new(ProcessWorkspacesStorage::default()));
+        #[cfg(test)]
+        let storage = Box::new(ProcessWorkspacesStorage::default());
+        #[cfg(not(test))]
+        let storage = Box::new(crate::packages::app_core::src::lib::safe_storage::DesktopStringStorage::shared());
+        let prefs = WorkspacePreferences::new(storage);
         *guard = Some(WorkspacesStore::with_default_seams(prefs));
     }
     guard.as_ref().unwrap().clone()
@@ -2289,6 +2320,16 @@ pub fn reset_workspaces_store_for_tests() {
     *global_workspaces_store()
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = None;
+}
+
+pub fn observe_recency(store: &WorkspacesStore) -> bool {
+    crate::packages::app_client::src::composables::useWorkspaceRecency::observe_workspace_recency(store)
+}
+
+pub fn workspace_views_snapshot(
+    store: &WorkspacesStore,
+) -> crate::packages::app_client::src::composables::useWorkspaceViews::WorkspaceViewsSnapshot {
+    crate::packages::app_client::src::composables::useWorkspaceViews::use_workspace_views(store)
 }
 
 #[cfg(test)]

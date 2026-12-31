@@ -28,3 +28,36 @@ pub use super::contract::mediaRef::*;
 pub use super::contract::promptContent::*;
 pub use super::contract::origin::*;
 pub use super::contract::projections::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::model::ids::*",
+    "super::model::turn::*",
+    "super::model::frame::*",
+    "super::model::interaction::*",
+    "super::model::attachment::*",
+    "super::model::item::*",
+    "super::model::task::*",
+    "super::model::prompt::*",
+    "super::ops::operation::*",
+    "super::store::agentTranscript::*",
+    "super::store::transcriptStore::*",
+    "super::granularity::grade::*",
+    "super::granularity::filterOps::*",
+    "super::view::registry::*",
+    "super::pagination::paginate::*",
+    "super::history::groupTurns::*",
+    "super::history::foldFacts::*",
+    "super::history::foldPrompts::*",
+    "super::projector::wireProjector::*",
+    "super::contract::schema::*",
+    "super::contract::events::*",
+    "super::contract::mediaRef::*",
+    "super::contract::promptContent::*",
+    "super::contract::origin::*",
+    "super::contract::projections::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

@@ -14,10 +14,13 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("BrowserReceiptImage", "interface"),
     ("BrowserReceipt", "interface"),
     ("BrowserReceiptReader", "type"),
+    ("BrowserReceiptReaderKey", "const"),
     ("BrowserReceiptState", "type"),
     ("loadBrowserReceipt", "function"),
     ("useBrowserReceipt", "function"),
 ];
+
+pub const BROWSER_RECEIPT_READER_KEY: &str = "symbol:BrowserReceiptReader";
 
 pub const CACHE_LIMIT: usize = 96;
 

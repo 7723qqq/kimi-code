@@ -125,6 +125,13 @@ pub trait ProseMirrorDomHost {
     fn closest_prosemirror(&self, pill: u64) -> Option<u64>;
 }
 
+#[derive(Default)]
+pub struct DesktopProseMirrorDomHost;
+
+impl ProseMirrorDomHost for DesktopProseMirrorDomHost {
+    fn closest_prosemirror(&self, _pill: u64) -> Option<u64> { None }
+}
+
 pub fn update_composer_pasted_text(host: &dyn ProseMirrorDomHost, pill: u64, text: &str) -> bool {
     let Some(dom) = host.closest_prosemirror(pill) else { return false; };
     let mut guard = editor_by_dom().lock().unwrap();

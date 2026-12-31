@@ -42,8 +42,8 @@ pub fn load_saved_window_bounds() -> Option<(f32, f32, Option<f32>, Option<f32>)
     if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
         return None;
     }
-    let x = parsed.get("x").and_then(Value::as_f64).map(|v| v as f32);
-    let y = parsed.get("y").and_then(Value::as_f64).map(|v| v as f32);
+    let x = parsed.get("x").and_then(Value::as_f64).map(|v| v as f32).filter(|value| value.is_finite());
+    let y = parsed.get("y").and_then(Value::as_f64).map(|v| v as f32).filter(|value| value.is_finite());
     Some((width, height, x, y))
 }
 
@@ -58,7 +58,7 @@ pub fn save_window_bounds(bounds: Bounds<Pixels>) {
         "x": f32::from(bounds.origin.x),
         "y": f32::from(bounds.origin.y),
     });
-    let _ = std::fs::write(&path, value.to_string());
+    if let Err(error) = crate::app::atomic_json::write_atomic_json_sync(&path, &value) { crate::diagnostics::log::warn(&format!("Could not persist native window bounds: {error}")); }
 }
 
 pub fn initial_window_bounds(displays: &[Bounds<Pixels>]) -> WindowBounds {
@@ -130,3 +130,7 @@ pub fn initial_window_bounds(displays: &[Bounds<Pixels>]) -> WindowBounds {
 pub mod main_window;
 #[path = "window-diagnostics.rs"]
 pub mod window_diagnostics;
+#[path = "window-registry.rs"]
+pub mod window_registry;
+#[path = "native-quit-window.rs"]
+pub mod native_quit_window;

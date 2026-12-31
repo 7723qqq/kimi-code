@@ -20,6 +20,18 @@ pub fn track_event(bridge: Option<&dyn TrackBridge>, event: &str, properties: &V
     true
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DesktopTrackBridge;
+
+impl TrackBridge for DesktopTrackBridge {
+    fn track(&self, event: &str, properties: &Value) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(
+            event,
+            properties.clone(),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::track_event;

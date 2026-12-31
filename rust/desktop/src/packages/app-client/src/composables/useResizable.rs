@@ -76,6 +76,21 @@ pub trait ResizableHost {
     fn cancel_animation_frame(&mut self, id: u64);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopResizableHost {
+    pub storage: std::collections::BTreeMap<String, String>,
+}
+
+impl ResizableHost for DesktopResizableHost {
+    fn storage_get(&mut self, key: &str) -> Option<String> { self.storage.get(key).cloned() }
+    fn storage_set(&mut self, key: &str, value: &str) { self.storage.insert(key.to_string(), value.to_string()); }
+    fn create_shield(&mut self, _cursor: &str) -> Option<Box<dyn ResizableShield>> { None }
+    fn add_window_blur_listener(&mut self) {}
+    fn remove_window_blur_listener(&mut self) {}
+    fn request_animation_frame(&mut self, _callback: Box<dyn FnMut()>) -> Option<u64> { None }
+    fn cancel_animation_frame(&mut self, _id: u64) {}
+}
+
 pub struct ResizablePointerEvent {
     pub client_x: f64,
     pub client_y: f64,
@@ -249,6 +264,20 @@ fn write_width(shared: &Shared, host: &HostCell, value: f64) {
     write_stored(host, &key, value);
 }
 
+fn write(shared: &Shared, host: &HostCell, value: f64) {
+    write_width(shared, host, value);
+}
+
+fn set_drag_cursor(shared: &Shared, w: f64) {
+    let cursor = cursor_for(&shared.inner.borrow(), w);
+    let mut inner = shared.inner.borrow_mut();
+    if let Some(shield) = inner.shield.as_mut() {
+        if shield.cursor() != cursor {
+            shield.set_cursor(&cursor);
+        }
+    }
+}
+
 fn set_width_state(shared: &Shared, host: &HostCell, value: f64) {
     let next = {
         let inner = shared.inner.borrow();
@@ -298,6 +327,10 @@ fn lower_shield_state(shared: &Shared, host: &HostCell) {
     host.host.borrow_mut().remove_window_blur_listener();
 }
 
+fn lower_shield(shared: &Shared, host: &HostCell) {
+    lower_shield_state(shared, host);
+}
+
 fn raise_shield_state(shared: &Shared, host: &HostCell, w: f64) {
     let cursor = cursor_for(&shared.inner.borrow(), w);
     let shield = host.host.borrow_mut().create_shield(&cursor);
@@ -309,6 +342,10 @@ fn raise_shield_state(shared: &Shared, host: &HostCell, w: f64) {
     }
     shared.inner.borrow_mut().shield = Some(shield);
     host.host.borrow_mut().add_window_blur_listener();
+}
+
+fn raise_shield(shared: &Shared, host: &HostCell, w: f64) {
+    raise_shield_state(shared, host, w);
 }
 
 fn end_drag_state(shared: &Rc<Shared>, host: &HostCell) {

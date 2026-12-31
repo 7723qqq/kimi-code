@@ -81,6 +81,56 @@ pub trait FileDiffsHost {
     fn log_warn(&mut self, message: &str);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopFileDiffsHost {
+    pub active_session: Option<String>,
+}
+
+fn diff_api_error(message: String) -> DiffError {
+    let code = message.strip_prefix("api code ").and_then(|rest| rest.split_once(':')).and_then(|(code, _)| code.parse().ok()).unwrap_or(0);
+    DiffError { code, message }
+}
+
+impl FileDiffsHost for DesktopFileDiffsHost {
+    fn active_session_id(&self) -> Option<String> { self.active_session.clone() }
+    fn read_file(&mut self, session_id: &str, request: &FileDiffRead) -> Result<FileReadResult, DiffError> {
+        use serde_json::Value;
+        let data = crate::packages::app_client::src::client::deps::get_kimi_web_api().and_then(|api| api.call("readFile", &serde_json::json!([session_id,
+            { "path": request.path, "length": request.length, "allowExternalSymlinks": request.allow_external_symlinks }]))).map_err(diff_api_error)?;
+        Ok(FileReadResult { path: data.get("path").and_then(Value::as_str).unwrap_or(&request.path).into(),
+            content: data.get("content").and_then(Value::as_str).ok_or_else(|| diff_api_error("readFile: missing content".into()))?.into(),
+            encoding: data.get("encoding").and_then(Value::as_str).unwrap_or("utf-8").into(), mime: data.get("mime").and_then(Value::as_str).unwrap_or("").into(),
+            languageId: data.get("languageId").and_then(Value::as_str).map(str::to_string), isBinary: data.get("isBinary").and_then(Value::as_bool).unwrap_or(false),
+            size: data.get("size").and_then(Value::as_u64).unwrap_or(0), lineCount: data.get("lineCount").and_then(Value::as_u64),
+            truncated: data.get("truncated").and_then(Value::as_bool).unwrap_or(false) })
+    }
+    fn get_file_diff(&mut self, session_id: &str, path: &str, root: Option<&str>, signal: &FileDiffSignal) -> Result<FileDiffResult, DiffError> {
+        if signal.is_aborted() { return Err(diff_api_error("aborted".into())); }
+        let mut options = serde_json::json!({});
+        if let Some(root) = root { options["root"] = serde_json::json!(root); }
+        let data = crate::packages::app_client::src::client::deps::get_kimi_web_api().and_then(|api| api.call("getFileDiff", &serde_json::json!([session_id, path, options]))).map_err(diff_api_error)?;
+        if signal.is_aborted() { return Err(diff_api_error("aborted".into())); }
+        Ok(FileDiffResult { diff: data.get("diff").and_then(serde_json::Value::as_str).ok_or_else(|| diff_api_error("getFileDiff: missing diff".into()))?.into(),
+            truncated: data.get("truncated").and_then(serde_json::Value::as_bool).unwrap_or(false) })
+    }
+    fn parse_diff(&mut self, diff: &str) -> Vec<DiffViewLine> { crate::packages::app_core::src::client::parse_diff::parse_diff(diff) }
+    fn build_full_diff_texts(
+        &mut self,
+        rows: &[DiffViewLine],
+        truncated: bool,
+        read_new_text: &mut dyn FnMut(&mut dyn FileDiffsHost) -> Option<String>,
+    ) -> Option<DiffFullTexts> {
+        let value = crate::packages::app_core::src::client::diff_full_texts::build_full_diff_texts(rows, truncated, || read_new_text(self))?;
+        Some(DiffFullTexts { before: value.before, after: value.after })
+    }
+    fn resolve_local_path(&mut self, root: &str, path: &str) -> String {
+        std::path::Path::new(root).join(path).to_string_lossy().to_string()
+    }
+    fn log_warn(&mut self, message: &str) {
+        crate::apps::desktop::src::main::diagnostics::log::warn(message);
+    }
+}
+
 pub struct UseFileDiffs<'a> {
     pub store: &'a mut FileDiffState,
     pub host: &'a mut dyn FileDiffsHost,

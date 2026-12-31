@@ -16,6 +16,13 @@ impl WorkspacePathSeparator {
             WorkspacePathSeparator::Back => '\\',
         }
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WorkspacePathSeparator::Forward => "/",
+            WorkspacePathSeparator::Back => "\\",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -9,6 +9,17 @@ pub const DESKTOP_PRODUCT_NAME: &str = "kimi-code-desktop";
 pub const DESKTOP_MSH_PLATFORM: &str = "kimi_code_desktop";
 pub const DESKTOP_DISPLAY_NAME: &str = "Kimi Code";
 
+pub fn native_desktop_version() -> &'static str { env!("KIMI_DESKTOP_BUILD_VERSION") }
+
+pub fn native_app_id() -> String {
+    let (version, packaged) = crate::release::pr_preview_launcher::host_identity();
+    crate::release::release_channel::windows_app_id(packaged, &version)
+}
+
+pub fn native_package_identity() -> serde_json::Value {
+    serde_json::json!({"runtime":"gpui","version":native_desktop_version(),"packaged":!cfg!(debug_assertions),"target":format!("{}-{}", crate::release::pr_preview_runtime::native_preview_platform(), crate::release::pr_preview_runtime::native_preview_arch())})
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KimiHostIdentity {
     pub product_name: String,

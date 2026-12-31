@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/conversation.ts` (locale data, 147 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/conversation.ts` (locale data, 148 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/conversation.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "jumpToLatestAria": "跳到最新消息",
   "backToBottom": "回到底部",
   "toc": "对话目录",
@@ -19,10 +19,10 @@ pub fn locale_tree() -> Value {
   "requesting": "请求中…",
   "working": "工作中…",
   "workingRetry": "正在重试（{n}/{max}）",
-  "retryDelaySeconds": "{secs}s",
+  "retryDelaySeconds": "{duration}",
   "retrySending": "正在重新请求…",
   "retryNoDetail": "（无详细错误信息）",
-  "retryAttemptDetail": "第 {n}/{max} 次尝试 · {delayMs}ms 后重试",
+  "retryAttemptDetail": "第 {n}/{max} 次尝试 · {duration}后重试",
   "steerSending": "正在发送引导消息…",
   "steerWaiting": "正在等待上一个步骤完成，完成后立即插入",
   "steerInjected": "已插入，正在继续处理",
@@ -52,6 +52,7 @@ pub fn locale_tree() -> Value {
   "turnInterrupted": "已手动终止",
   "turnFailed": "模型请求失败，本轮对话已中断",
   "turnFailedMaxSteps": "达到本轮步数上限，对话已中断",
+  "turnBlocked": "提示词已被 Hook 拦截",
   "turnFailedResume": "继续",
   "turnFailedResumeText": "继续",
   "sessionRatingQuestion": "这次会话中，Kimi 表现如何？",
@@ -183,7 +184,7 @@ pub fn locale_tree() -> Value {
   "requestDebugInput": "输入 {tokens}",
   "requestDebugCache": "缓存 {pct}%",
   "requestDebugOutput": "输出 {tokens}"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -200,10 +201,10 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("requesting", "请求中…"),
         ("working", "工作中…"),
         ("workingRetry", "正在重试（{n}/{max}）"),
-        ("retryDelaySeconds", "{secs}s"),
+        ("retryDelaySeconds", "{duration}"),
         ("retrySending", "正在重新请求…"),
         ("retryNoDetail", "（无详细错误信息）"),
-        ("retryAttemptDetail", "第 {n}/{max} 次尝试 · {delayMs}ms 后重试"),
+        ("retryAttemptDetail", "第 {n}/{max} 次尝试 · {duration}后重试"),
         ("steerSending", "正在发送引导消息…"),
         ("steerWaiting", "正在等待上一个步骤完成，完成后立即插入"),
         ("steerInjected", "已插入，正在继续处理"),
@@ -233,6 +234,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("turnInterrupted", "已手动终止"),
         ("turnFailed", "模型请求失败，本轮对话已中断"),
         ("turnFailedMaxSteps", "达到本轮步数上限，对话已中断"),
+        ("turnBlocked", "提示词已被 Hook 拦截"),
         ("turnFailedResume", "继续"),
         ("turnFailedResumeText", "继续"),
         ("sessionRatingQuestion", "这次会话中，Kimi 表现如何？"),

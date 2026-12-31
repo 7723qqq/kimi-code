@@ -11,6 +11,14 @@ pub trait VideoRailMediaApi {
     fn get_file_blob(&mut self, file_id: &str, prefix_bytes: usize) -> Result<Vec<u8>, ()>;
 }
 
+#[derive(Default)]
+pub struct DesktopVideoRailMediaApi;
+
+impl VideoRailMediaApi for DesktopVideoRailMediaApi {
+    fn get_session_media_blob(&mut self, _session_id: &str, _file_id: &str, _prefix_bytes: usize) -> Result<Vec<u8>, ()> { Err(()) }
+    fn get_file_blob(&mut self, _file_id: &str, _prefix_bytes: usize) -> Result<Vec<u8>, ()> { Err(()) }
+}
+
 pub trait VideoThumbnailer {
     fn create_video_thumbnail(&mut self, blob: &[u8], aborted: &impl Fn() -> bool) -> Result<String, ()>;
 }

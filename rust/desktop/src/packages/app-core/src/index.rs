@@ -7,3 +7,15 @@ pub use super::api::*;
 pub use super::client::*;
 pub use super::composables::*;
 pub use super::contracts::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::api::*",
+    "super::client::*",
+    "super::composables::*",
+    "super::contracts::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

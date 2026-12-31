@@ -74,6 +74,23 @@ pub struct WindowsLidState {
     state: WindowsLidStateData,
 }
 
+pub fn owner_id() -> String { super::prevent_lid_sleep::lid_owner_id() }
+
+pub fn open_windows_lid_state(file: &str, owner: &str) -> Result<WindowsLidState, String> {
+    WindowsLidState::new(file, owner)
+}
+
+pub fn with_windows_lid_lock<R>(
+    file: &str,
+    owner: &str,
+    f: impl FnOnce(&mut WindowsLidState) -> Result<R, String>,
+) -> Result<R, String> {
+    super::prevent_lid_sleep::with_windows_lid_lock_for_path(Path::new(file), || {
+        let mut state = WindowsLidState::new(file, owner)?;
+        f(&mut state)
+    })
+}
+
 impl WindowsLidState {
     pub fn new(file: &str, owner: &str) -> Result<Self, String> {
         let state = match fs::read_to_string(file) {
@@ -88,20 +105,7 @@ impl WindowsLidState {
     }
 
     fn save(&self) -> Result<(), String> {
-        let parent = Path::new(&self.file).parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
-        fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let temporary = format!("{}.{}-{nanos}.tmp", self.file, std::process::id());
-        let result = (|| -> Result<(), String> {
-            fs::write(&temporary, state_to_json(&self.state).to_string()).map_err(|e| e.to_string())?;
-            if fs::metadata(&self.file).is_ok() {
-                let _ = fs::remove_file(&self.file);
-            }
-            fs::rename(&temporary, &self.file).map_err(|e| e.to_string())?;
-            Ok(())
-        })();
-        let _ = fs::remove_file(&temporary);
-        result
+        crate::app::atomic_json::write_atomic_json_sync(Path::new(&self.file), &state_to_json(&self.state)).map_err(|error| error.to_string())
     }
 
     fn add_owner(&mut self, id: &str, original: LidActions) {
@@ -114,6 +118,7 @@ impl WindowsLidState {
 
     pub fn migrate(&mut self, backups: &BTreeMap<String, LidActions>) -> Result<(), String> {
         for (id, original) in backups {
+            if !valid_uuid(id) || !(0..=3).contains(&original.ac) || !(0..=3).contains(&original.dc) { return Err("Invalid power scheme backups".into()); }
             if let Some(existing) = self.state.plans.get(id) {
                 if existing.actions != *original {
                     return Err("Conflicting legacy power scheme backups; manual recovery is required".into());
@@ -128,6 +133,7 @@ impl WindowsLidState {
     }
 
     pub fn claim(&mut self, id: &str, original: LidActions) -> Result<(), String> {
+        if !valid_uuid(id) || !(0..=3).contains(&original.ac) || !(0..=3).contains(&original.dc) || self.owner.is_empty() { return Err("Invalid power scheme backup claim".into()); }
         self.add_owner(id, original);
         self.save()
     }

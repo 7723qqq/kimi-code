@@ -47,6 +47,53 @@ impl ToastHubState {
     }
 }
 
+pub struct KimiToastHost {
+    pub state: ToastHubState,
+    pub mounted: bool,
+    listeners: Vec<Box<dyn Fn(&ToastEvent)>>,
+}
+
+impl Default for KimiToastHost {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl KimiToastHost {
+    pub fn new() -> Self {
+        Self {
+            state: ToastHubState::new(),
+            mounted: false,
+            listeners: Vec::new(),
+        }
+    }
+
+    pub fn mount_host(&mut self) -> bool {
+        if self.mounted {
+            return false;
+        }
+        self.mounted = true;
+        true
+    }
+
+    pub fn on_toast(&mut self, listener: impl Fn(&ToastEvent) + 'static) {
+        self.listeners.push(Box::new(listener));
+    }
+
+    pub fn emit(&mut self, event: &ToastEvent) {
+        let _ = self.mount_host();
+        for listener in &self.listeners {
+            listener(event);
+        }
+    }
+}
+
+pub fn create_kimi_toast() -> KimiToastHost {
+    let mut host = KimiToastHost::new();
+    let _ = host.mount_host();
+    host
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

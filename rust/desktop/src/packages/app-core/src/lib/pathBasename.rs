@@ -14,3 +14,7 @@ pub fn path_basename(path: &str) -> String {
         .unwrap_or(trimmed)
         .to_string()
 }
+
+pub fn basename(path: &str) -> String {
+    path_basename(path)
+}

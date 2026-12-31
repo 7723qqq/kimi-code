@@ -2,8 +2,8 @@ use serde_json::{Map, Value};
 use crate::js;
 use crate::js::*;
 use crate::port::{
-    cannot_read, field_str, items_of, js_id_eq, js_id_field, js_id_of_obj, js_id_of_value,
-    js_id_svz_eq, num_field, obj, obj_mut, str_field, turn_result, undoable_opener_index, JsId,
+    cannot_read, field_str, items_of, js_id_eq, js_id_field, js_id_of_value,
+    js_id_svz_eq, num_field, obj, turn_result, undoable_opener_index, JsId,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -82,7 +82,7 @@ fn find_ascii_ci(units: &[u16], needle_lower: &[u16], from: usize) -> Option<usi
             .zip(needle_lower.iter())
             .all(|(u, n)| {
                 let c = if (0x41..=0x5A).contains(u) { u + 32 } else { *u };
-                c == *n as u16
+                c == *n
             })
     })
 }
@@ -9317,7 +9317,7 @@ pub fn parse_cron_list_result(output: Option<&[Value]>) -> Result<Option<Value>,
     };
     let mut jobs: Vec<Value> = Vec::new();
     let mut block: Vec<Vec<u16>> = Vec::new();
-    let mut flush = |block: &mut Vec<Vec<u16>>, jobs: &mut Vec<Value>| {
+    let flush = |block: &mut Vec<Vec<u16>>, jobs: &mut Vec<Value>| {
         let fields = cron_fields(block);
         block.clear();
         if ["id", "cron", "prompt", "recurring"]
@@ -10847,9 +10847,9 @@ pub fn resolve_local_path(root: &[u16], path: &[u16]) -> Vec<u16> {
 pub fn resolve_relative_path(src: &[u16], base: &[u16]) -> Vec<u16> {
     // UNC: ^((?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+)
     let unc_root_len = |base: &[u16]| -> Option<usize> {
-        let starts = (base.len() >= 2
+        let starts = base.len() >= 2
             && ((base[0] == b'\\' as u16 && base[1] == b'\\' as u16)
-                || (base[0] == b'/' as u16 && base[1] == b'/' as u16)));
+                || (base[0] == b'/' as u16 && base[1] == b'/' as u16));
         if !starts {
             return None;
         }
@@ -11889,7 +11889,7 @@ mod ts_parity_tests_4 {
 // OBJ allow bit: tolerant object parsing, everything else strict.
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum PartialErr {
+pub enum PartialErr {
     Partial,
     Malformed,
 }
@@ -17279,7 +17279,7 @@ pub fn rebase_default_tools_config(
     next: Option<&Value>,
 ) -> Value {
     let mut candidates: Vec<Value> = Vec::new();
-    let mut push_all = |list: Option<Vec<Value>>, candidates: &mut Vec<Value>| {
+    let push_all = |list: Option<Vec<Value>>, candidates: &mut Vec<Value>| {
         if let Some(list) = list {
             for v in list {
                 if !candidates.iter().any(|c| strict_val_eq(c, &v)) {
@@ -26266,7 +26266,7 @@ impl LayoutModel {
             return Value::Object(m);
         }
         let mut chosen: Vec<usize> = Vec::new();
-        let mut push_chosen = |idx: usize, chosen: &mut Vec<usize>| {
+        let push_chosen = |idx: usize, chosen: &mut Vec<usize>| {
             if !chosen.contains(&idx) {
                 chosen.push(idx);
             }
@@ -26861,7 +26861,7 @@ pub fn safe_export_file_name(
     let Some(cd) = content_disposition else {
         return fallback.to_vec();
     };
-    let mut candidate: Option<Vec<u16>> = None;
+    let candidate: Option<Vec<u16>>;
     // filename* = UTF-8''<capture>
     let mut encoded_capture: Option<Vec<u16>> = None;
     let mut search_from = 0usize;
@@ -27614,7 +27614,7 @@ fn form_decode_lenient(units: &[u16]) -> Vec<u16> {
                     i += 3;
                 }
                 _ => {
-                    bytes.push(b'%' as u8);
+                    bytes.push(b'%');
                     i += 1;
                 }
             }
@@ -31976,7 +31976,7 @@ fn merge_capabilities(existing_caps: Option<&Value>, remote_caps: Option<&Value>
         return None;
     }
     let mut set: Vec<Vec<u16>> = Vec::new();
-    let mut push_trimmed = |item: &Value, set: &mut Vec<Vec<u16>>| {
+    let push_trimmed = |item: &Value, set: &mut Vec<Vec<u16>>| {
         if let Some(units) = js::string_units(item) {
             let trimmed = js::js_trim_units(&units);
             if !trimmed.is_empty() && !set.contains(&trimmed.to_vec()) {
@@ -32940,7 +32940,7 @@ pub fn parse_model_reasoning(value: &Value) -> Value {
 
 pub fn capabilities_for_model_managed(model: &Value) -> Option<Vec<Value>> {
     let mut caps: Vec<&'static str> = Vec::new();
-    let mut push = |cap: &'static str, caps: &mut Vec<&'static str>| {
+    let push = |cap: &'static str, caps: &mut Vec<&'static str>| {
         if !caps.contains(&cap) {
             caps.push(cap);
         }

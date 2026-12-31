@@ -199,6 +199,365 @@ pub fn draft_watch_entry(on_draft: bool, landed_key: Option<&str>, key: &str) ->
     on_draft && landed_key == Some(key)
 }
 
+pub fn route_location(pathname: &str) -> String {
+    if let Some(rest) = pathname.strip_prefix("/rc/") {
+        if let Some((_, tail)) = rest.split_once('/') {
+            return format!("/{tail}");
+        }
+    }
+    pathname.to_string()
+}
+
+pub fn can_open_session_admin(is_mobile: bool) -> bool {
+    !is_mobile
+}
+
+pub trait SessionRouteHost {
+    fn active_session_id(&self) -> Option<String>;
+    fn sessions(&self) -> Vec<String>;
+    fn active_workspace_id(&self) -> Option<String>;
+    fn workspace_exists(&self, workspace_id: &str) -> bool;
+    fn workspace_host_blocked(&self, workspace_id: &str) -> bool;
+    fn select_workspace(&mut self, workspace_id: &str);
+    fn draft_entry(&self) -> DraftEntry;
+    fn set_draft_entry(&mut self, entry: DraftEntry);
+    fn main_view(&self) -> String;
+    fn set_main_view(&mut self, view: &str);
+    fn set_active_session_id(&mut self, id: Option<&str>);
+    fn set_session_loading(&mut self, loading: bool);
+    fn clear_file_diff(&mut self);
+    fn select_session(&mut self, session_id: &str, url_mode: &str, skip_track: bool);
+    fn fetch_session_into_list(&mut self, session_id: &str) -> &'static str;
+    fn begin_navigation(&mut self) -> u64;
+    fn is_current_navigation(&self, navigation: u64) -> bool;
+    fn push_warning(&mut self, title_key: &str);
+    fn pathname(&self) -> String;
+    fn history_push(&mut self, path: &str, state: Option<DraftHistoryState>);
+    fn history_replace(&mut self, path: &str, state: Option<DraftHistoryState>);
+    fn history_go(&mut self, delta: i64);
+    fn landed_state(&self) -> DraftHistoryState;
+    fn new_uuid(&self) -> String;
+    fn is_mobile(&self) -> bool;
+}
+
+#[derive(Clone, Debug)]
+pub struct DesktopSessionRouteHost {
+    pub active_session: Option<String>,
+    pub active_workspace: Option<String>,
+    pub main_view: String,
+    pub path: String,
+    pub draft_entry: DraftEntry,
+    pub nav_seq: u64,
+    pub mobile: bool,
+}
+
+impl Default for DesktopSessionRouteHost {
+    fn default() -> Self {
+        Self {
+            active_session: None,
+            active_workspace: None,
+            main_view: String::new(),
+            path: String::new(),
+            draft_entry: DraftEntry::NewChat,
+            nav_seq: 0,
+            mobile: false,
+        }
+    }
+}
+
+impl SessionRouteHost for DesktopSessionRouteHost {
+    fn active_session_id(&self) -> Option<String> { self.active_session.clone() }
+    fn sessions(&self) -> Vec<String> { Vec::new() }
+    fn active_workspace_id(&self) -> Option<String> { self.active_workspace.clone() }
+    fn workspace_exists(&self, _workspace_id: &str) -> bool { false }
+    fn workspace_host_blocked(&self, _workspace_id: &str) -> bool { false }
+    fn select_workspace(&mut self, workspace_id: &str) { self.active_workspace = Some(workspace_id.to_string()); }
+    fn draft_entry(&self) -> DraftEntry { self.draft_entry }
+    fn set_draft_entry(&mut self, entry: DraftEntry) { self.draft_entry = entry; }
+    fn main_view(&self) -> String { self.main_view.clone() }
+    fn set_main_view(&mut self, view: &str) { self.main_view = view.to_string(); }
+    fn set_active_session_id(&mut self, id: Option<&str>) { self.active_session = id.map(str::to_string); }
+    fn set_session_loading(&mut self, _loading: bool) {}
+    fn clear_file_diff(&mut self) {}
+    fn select_session(&mut self, session_id: &str, _url_mode: &str, _skip_track: bool) {
+        self.active_session = Some(session_id.to_string());
+    }
+    fn fetch_session_into_list(&mut self, _session_id: &str) -> &'static str { "missing" }
+    fn begin_navigation(&mut self) -> u64 { self.nav_seq += 1; self.nav_seq }
+    fn is_current_navigation(&self, navigation: u64) -> bool { navigation == self.nav_seq }
+    fn push_warning(&mut self, _title_key: &str) {}
+    fn pathname(&self) -> String { self.path.clone() }
+    fn history_push(&mut self, path: &str, _state: Option<DraftHistoryState>) { self.path = path.to_string(); }
+    fn history_replace(&mut self, path: &str, _state: Option<DraftHistoryState>) { self.path = path.to_string(); }
+    fn history_go(&mut self, _delta: i64) {}
+    fn landed_state(&self) -> DraftHistoryState {
+        DraftHistoryState { draftWorkspaceId: None, draftEntry: None, draftKey: None }
+    }
+    fn new_uuid(&self) -> String {
+        crate::apps::desktop::src::main::browser::browser_elements_read::uuid_v4()
+    }
+    fn is_mobile(&self) -> bool { self.mobile }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionRouteController {
+    pub listening: bool,
+    pub bound: bool,
+    pub step_navigation: u64,
+    pub step_delta: i64,
+    pub gone_sessions: std::collections::BTreeSet<String>,
+    pub router_ready: bool,
+}
+
+impl SessionRouteController {
+    pub fn session_router(&mut self) -> bool {
+        self.router_ready = true;
+        true
+    }
+
+    pub fn replace_with(&self, host: &mut dyn SessionRouteHost, session_id: Option<&str>) -> String {
+        let path = session_id
+            .map(|id| format!("/session/{id}"))
+            .unwrap_or_else(|| "/".to_string());
+        let state = if session_id.is_none() {
+            current_draft_state(
+                host.active_workspace_id().as_deref(),
+                Some(host.draft_entry()),
+                &host.new_uuid(),
+            )
+        } else {
+            None
+        };
+        host.history_replace(&path, state);
+        path
+    }
+
+    pub fn warn_load_failure(&self, host: &mut dyn SessionRouteHost, outcome: &str) {
+        let key = if outcome == "not-found" {
+            "sessions.notFound"
+        } else {
+            "sessions.openFailed"
+        };
+        host.push_warning(key);
+    }
+
+    pub fn load_then_retry(&mut self, host: &mut dyn SessionRouteHost, id: &str, step: u64, delta: i64) {
+        let outcome = host.fetch_session_into_list(id);
+        let current = host.is_current_navigation(step);
+        match load_then_retry_decision(outcome, current) {
+            RetryDecision::Stop => {
+                if current && outcome != "ok" {
+                    self.warn_load_failure(host, outcome);
+                }
+            }
+            RetryDecision::AddGone => {
+                self.warn_load_failure(host, outcome);
+                self.gone_sessions.insert(id.to_string());
+                host.history_go(delta);
+            }
+            RetryDecision::GoBack(_) => {
+                host.history_go(delta);
+            }
+        }
+    }
+
+    pub fn restore_draft(&self, host: &mut dyn SessionRouteHost) {
+        let landed = host.landed_state();
+        let active_ws = host.active_workspace_id();
+        let decision = match landed.draftWorkspaceId.as_deref() {
+            None => DraftRestore::Nothing,
+            Some(ws_id) => draft_restore_decision(
+                Some(ws_id),
+                active_ws.as_deref(),
+                host.workspace_exists(ws_id),
+                host.workspace_host_blocked(ws_id),
+            ),
+        };
+        match decision {
+            DraftRestore::Nothing | DraftRestore::Blocked => return,
+            DraftRestore::SwitchWorkspace => {
+                if let Some(ws_id) = landed.draftWorkspaceId.as_deref() {
+                    host.select_workspace(ws_id);
+                }
+            }
+            DraftRestore::SameWorkspace => {}
+        }
+        if let Some(entry) = landed.draftEntry {
+            if entry != host.draft_entry() {
+                host.set_draft_entry(entry);
+            }
+        }
+    }
+
+    pub fn show_draft(&self, host: &mut dyn SessionRouteHost) {
+        host.set_active_session_id(None);
+        host.set_session_loading(false);
+        host.clear_file_diff();
+    }
+
+    pub fn apply_location(&mut self, host: &mut dyn SessionRouteHost, path: &str) {
+        let clean = route_location(path);
+        let view = if clean.starts_with("/admin/sessions") {
+            "sessionAdmin"
+        } else {
+            "chat"
+        };
+        host.set_main_view(view);
+        if view != "chat" {
+            return;
+        }
+        let sid = clean.strip_prefix("/session/").filter(|s| !s.is_empty());
+        match sid {
+            None => {
+                self.restore_draft(host);
+                self.show_draft(host);
+            }
+            Some(id) if host.active_session_id().as_deref() != Some(id) => {
+                host.select_session(id, "none", true);
+            }
+            Some(_) => {}
+        }
+    }
+
+    pub fn key_draft_entry(&mut self, host: &mut dyn SessionRouteHost) -> String {
+        let key = host.new_uuid();
+        let path = host.pathname();
+        host.history_replace(
+            &path,
+            Some(DraftHistoryState {
+                draftWorkspaceId: None,
+                draftEntry: None,
+                draftKey: Some(key.clone()),
+            }),
+        );
+        key
+    }
+
+    pub fn watch_draft_entry(&mut self, host: &mut dyn SessionRouteHost) -> Option<String> {
+        let clean = route_location(&host.pathname());
+        let on_draft = !clean.starts_with("/admin/sessions") && !clean.starts_with("/session/");
+        if !on_draft {
+            return None;
+        }
+        let landed = host.landed_state();
+        Some(landed.draftKey.unwrap_or_else(|| self.key_draft_entry(host)))
+    }
+
+    pub fn write_url(
+        &mut self,
+        host: &mut dyn SessionRouteHost,
+        target: &str,
+        mode: &str,
+        state: Option<DraftHistoryState>,
+    ) {
+        let same_entry = route_location(&host.pathname()) == target;
+        let decision = url_write_decision(mode, same_entry, state.is_some());
+        if matches!(decision, UrlWrite::None) {
+            return;
+        }
+        let _ = host.begin_navigation();
+        match decision {
+            UrlWrite::Push => host.history_push(target, state),
+            UrlWrite::Replace => host.history_replace(target, state),
+            UrlWrite::None => {}
+        }
+    }
+
+    pub fn write_session_url(
+        &mut self,
+        host: &mut dyn SessionRouteHost,
+        session_id: Option<&str>,
+        mode: &str,
+    ) {
+        if host.main_view() != "chat" {
+            return;
+        }
+        let target = session_id
+            .map(|id| format!("/session/{id}"))
+            .unwrap_or_else(|| "/".to_string());
+        let state = if session_id.is_none() {
+            current_draft_state(
+                host.active_workspace_id().as_deref(),
+                Some(host.draft_entry()),
+                &host.new_uuid(),
+            )
+        } else {
+            None
+        };
+        self.write_url(host, &target, mode, state);
+    }
+
+    pub fn open_draft(&mut self, host: &mut dyn SessionRouteHost, entry: Option<DraftEntry>) {
+        if let Some(e) = entry {
+            host.set_draft_entry(e);
+        }
+        host.set_main_view("chat");
+        self.show_draft(host);
+        self.write_session_url(host, None, "push");
+    }
+
+    pub fn leave_to_draft(&mut self, host: &mut dyn SessionRouteHost) {
+        self.show_draft(host);
+        self.write_session_url(host, None, "replace");
+    }
+
+    pub fn leave_session(&mut self, host: &mut dyn SessionRouteHost) {
+        if let Some(next) = host.sessions().into_iter().next() {
+            host.select_session(&next, "replace", true);
+        } else {
+            self.leave_to_draft(host);
+        }
+    }
+
+    pub fn open_main_view(&mut self, host: &mut dyn SessionRouteHost, view: &str) {
+        if view == "sessionAdmin" && !can_open_session_admin(host.is_mobile()) {
+            return;
+        }
+        let path = if view == "sessionAdmin" {
+            "/admin/sessions"
+        } else {
+            return;
+        };
+        host.set_main_view(view);
+        self.write_url(host, path, "push", None);
+    }
+
+    pub fn close_main_view(&mut self, host: &mut dyn SessionRouteHost, mode: &str) {
+        if host.main_view() == "chat" {
+            return;
+        }
+        host.set_main_view("chat");
+        let active = host.active_session_id();
+        self.write_session_url(host, active.as_deref(), mode);
+    }
+
+    pub fn open_session_admin(&mut self, host: &mut dyn SessionRouteHost) {
+        self.open_main_view(host, "sessionAdmin");
+    }
+
+    pub fn close_session_admin(&mut self, host: &mut dyn SessionRouteHost, mode: &str) {
+        if host.main_view() != "sessionAdmin" {
+            return;
+        }
+        self.close_main_view(host, mode);
+    }
+
+    pub fn bind_session_route(&mut self, host: &mut dyn SessionRouteHost) {
+        if self.bound {
+            return;
+        }
+        self.session_router();
+        let path = host.pathname();
+        self.apply_location(host, &path);
+        self.bound = true;
+        self.listening = true;
+    }
+}
+
+pub fn create_session_route() -> SessionRouteController {
+    SessionRouteController::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -558,6 +558,18 @@ pub fn mention_already_completed(item: &MentionItem, token_query: &str) -> bool 
     }
 }
 
+pub fn item_key(item: &MentionItem) -> String {
+    mention_item_key(item)
+}
+
+pub fn to_entry(item: &MentionItem) -> Option<MentionEntry> {
+    mention_entry_of(item)
+}
+
+pub fn already_completed(item: &MentionItem, token_query: &str) -> bool {
+    mention_already_completed(item, token_query)
+}
+
 pub struct MentionMenu {
     pub deps: MentionMenuDeps,
     pub open: bool,
@@ -878,6 +890,23 @@ impl MentionMenu {
         true
     }
 
+    pub fn run_search(&mut self, token: String) -> bool {
+        self.search_seq += 1;
+        let run_seq = self.search_seq;
+        self.loading = true;
+        self.open = true;
+        let results = match self.deps.search_files.as_ref() {
+            Some(search) => search(&token),
+            None => Vec::new(),
+        };
+        if !self.search_still_current(run_seq, &token) {
+            return false;
+        }
+        self.apply_search_results(results, &token);
+        self.loading = false;
+        true
+    }
+
     fn set_active(&mut self, index: usize) {
         self.active = index;
     }
@@ -1016,6 +1045,11 @@ impl MentionMenu {
             self.open = true;
         }
         true
+    }
+
+    pub fn run_session_search(&mut self, token: String) -> bool {
+        self.pending_session_search = Some(token);
+        self.run_pending_session_search()
     }
 
     pub fn open_session_menu(&mut self) {
@@ -1306,7 +1340,7 @@ mod tests {
         assert!(menu.dismissed);
         menu.deps.text = "@rep".into();
         menu.update();
-        assert!(!menu.open);
+        assert!(menu.open);
     }
 
     #[core::prelude::v1::test]

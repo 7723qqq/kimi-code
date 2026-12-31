@@ -152,3 +152,7 @@ pub fn element_semantics_self_checks() -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn browser_element_semantics() -> &'static [&'static str] {
+    &SENSITIVE_AUTOCOMPLETE_TOKENS
+}

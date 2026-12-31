@@ -150,6 +150,10 @@ pub fn attach_window_diagnostics(
     }));
 }
 
+fn renderer_pid(pid: i64) -> Option<i64> {
+    if pid > 0 { Some(pid) } else { None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

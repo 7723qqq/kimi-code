@@ -551,6 +551,19 @@ pub fn useFileStaleness(
     use_file_staleness(turns, session_id, cwd)
 }
 
+fn key_set(paths: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for path in paths {
+        if !path.is_empty() {
+            let key = path.replace('\\', "/").trim_end_matches('/').to_lowercase();
+            if !out.contains(&key) {
+                out.push(key);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

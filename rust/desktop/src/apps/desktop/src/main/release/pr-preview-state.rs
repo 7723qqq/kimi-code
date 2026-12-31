@@ -1,10 +1,15 @@
-//! Ported from apps/desktop/src/main/release/pr-preview-state.ts (318 lines).
+//! Ported from apps/desktop/src/main/release/pr-preview-state.ts (359 lines).
 //! Paths, the persisted-state parser, the rollback notice and the bundle
 //! integrity checks; the compatibility fingerprint comparison stays in the
 //! start flow.
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::app::atomic_json::write_atomic_json_sync;
+use crate::apps::desktop::src::main::release::pr_preview::check_bundle_compatibility;
+use crate::apps::desktop::src::shared::pr_preview::{
+    as_pr_preview_active_info, as_pr_preview_manifest, as_pr_preview_update_info,
+    normalize_active_pr_preview_update, HostCompatFingerprint, PrPreviewUpdateInfo,
+};
 use crate::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -47,8 +52,17 @@ pub fn empty_persisted_pr_preview_state() -> Value {
     })
 }
 
+pub fn pr_preview_update_info_to_value(update: &PrPreviewUpdateInfo) -> Value {
+    json!({
+        "latestCommitSha": update.latest_commit_sha,
+        "latestShortSha": update.latest_short_sha,
+        "phase": update.phase.as_str(),
+    })
+}
+
 /// pr-preview-state.ts: readPersistedPrPreviewState — a missing or malformed
 /// file yields the empty state; `bootFailures` must be a non-negative integer.
+/// Validates and normalizes `update` against `active` and omits it when absent.
 pub fn read_persisted_pr_preview_state(user_data_dir: &str) -> Value {
     let path = pr_preview_state_path(user_data_dir);
     if !path.exists() {
@@ -68,15 +82,17 @@ pub fn read_persisted_pr_preview_state(user_data_dir: &str) -> Value {
         .and_then(|v| v.as_i64())
         .filter(|n| *n >= 0)
         .unwrap_or(0);
+    let active_value = match obj.get("active") {
+        Some(Value::Null) | None => Value::Null,
+        Some(active) => active.clone(),
+    };
+    let active_info = as_pr_preview_active_info(&active_value);
+    let parsed_update = obj.get("update").and_then(as_pr_preview_update_info);
+    let update = normalize_active_pr_preview_update(active_info.as_ref(), parsed_update.as_ref());
+
     let mut out = serde_json::Map::new();
     out.insert("schemaVersion".into(), json!(1));
-    out.insert(
-        "active".into(),
-        match obj.get("active") {
-            Some(Value::Null) | None => Value::Null,
-            Some(active) => active.clone(),
-        },
-    );
+    out.insert("active".into(), active_value);
     out.insert("bootFailures".into(), json!(boot_failures));
     if let Some(error) = obj.get("lastBootError").and_then(|v| v.as_str()) {
         out.insert("lastBootError".into(), json!(error));
@@ -88,6 +104,14 @@ pub fn read_persisted_pr_preview_state(user_data_dir: &str) -> Value {
             Some(rollback) => rollback.clone(),
         },
     );
+    if let Some(update) = update {
+        out.insert("update".into(), pr_preview_update_info_to_value(&update));
+    }
+    if active_info.is_some() {
+        if let Some(native) = obj.get("native").filter(|value| value.is_object()) {
+            out.insert("native".into(), native.clone());
+        }
+    }
     Value::Object(out)
 }
 
@@ -187,6 +211,43 @@ fn dir_size(dir: &Path) -> i64 {
             }
         })
         .sum()
+}
+
+fn directory_bytes_sync(dir_path: &Path) -> i64 {
+    dir_size(dir_path)
+}
+
+/// pr-preview-state.ts: findLatestCompatibleCachedBundleForPrSync — ranks
+/// compatible cached bundles for `pr` by manifest `builtAt` (falling back to mtime).
+pub fn find_latest_compatible_cached_bundle_for_pr_sync(
+    user_data_dir: &str,
+    pr: u64,
+    host_compat: &HostCompatFingerprint,
+    platform: &str,
+    arch: &str,
+) -> Option<String> {
+    let mut candidates: Vec<(i64, String, String)> = Vec::new();
+    for (_sha, bundle_dir, mtime_ms, _bytes) in inspect_cached_bundles_sync(user_data_dir) {
+        let path = Path::new(&bundle_dir);
+        let Some(manifest_raw) = read_bundle_manifest_sync(path) else {
+            continue;
+        };
+        let Some(manifest) = as_pr_preview_manifest(&manifest_raw) else {
+            continue;
+        };
+        if manifest.pr != pr {
+            continue;
+        }
+        if !check_bundle_compatibility(path, &manifest, host_compat, platform, arch).ok {
+            continue;
+        }
+        candidates.push((mtime_ms, manifest.built_at, bundle_dir));
+    }
+    candidates.sort_by(|a, b| match (a.1.as_str(), b.1.as_str()) {
+        (la, lb) if !la.is_empty() && !lb.is_empty() => lb.cmp(la).then_with(|| b.0.cmp(&a.0)),
+        _ => b.0.cmp(&a.0),
+    });
+    candidates.into_iter().next().map(|(_, _, dir)| dir)
 }
 
 /// pr-preview-state.ts: pruneCachedBundlesSync — keep the newest

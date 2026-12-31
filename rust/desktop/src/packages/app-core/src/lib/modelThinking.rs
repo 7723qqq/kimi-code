@@ -220,3 +220,74 @@ pub fn strip_attachment_link_labels(text: &str) -> String {
     }
     out
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelThinkingInfo {
+    pub capabilities: Vec<String>,
+    pub supportEfforts: Vec<String>,
+    pub defaultEffort: String,
+    pub adaptiveThinking: bool,
+}
+
+pub fn model_thinking_availability(model: Option<&ModelThinkingInfo>) -> &'static str {
+    match model {
+        None => "toggle",
+        Some(model) => {
+            let adaptive = model.adaptiveThinking;
+            thinking_availability(&model.capabilities, adaptive, true)
+        }
+    }
+}
+
+pub fn default_thinking_level_for(model: Option<&ModelThinkingInfo>) -> String {
+    let availability = model_thinking_availability(model);
+    if availability == "unsupported" {
+        return "off".to_string();
+    }
+    let Some(model) = model else {
+        return "on".to_string();
+    };
+    if model.supportEfforts.is_empty() {
+        return "on".to_string();
+    }
+    thinking_default_level(
+        &model.supportEfforts,
+        (!model.defaultEffort.is_empty()).then_some(model.defaultEffort.as_str()),
+        availability,
+    )
+}
+
+pub fn segments_for(model: Option<&ModelThinkingInfo>) -> Vec<String> {
+    let availability = model_thinking_availability(model);
+    let efforts = model.map(|model| model.supportEfforts.as_slice()).unwrap_or(&[]);
+    thinking_segments(efforts, availability)
+}
+
+pub fn level_declared_by_model(model: Option<&ModelThinkingInfo>, level: &str) -> bool {
+    level_declared_by(&segments_for(model), level)
+}
+
+pub fn efforts_of(model: Option<&ModelThinkingInfo>) -> &[String] {
+    model.map(|m| m.supportEfforts.as_slice()).unwrap_or(&[])
+}
+
+pub fn middle_of(efforts: &[String]) -> Option<&str> {
+    efforts.get(efforts.len() / 2).map(String::as_str)
+}
+
+pub fn commit_level(model: Option<&ModelThinkingInfo>, draft: &str) -> String {
+    let default = default_thinking_level_for(model);
+    commit_thinking_level(draft, &default)
+}
+
+pub fn mark_thinking_pending(pending: &mut PendingThinking, session_id: &str) -> u64 {
+    pending.mark(session_id)
+}
+
+pub fn ack_thinking_pending(
+    pending: &mut PendingThinking,
+    session_id: &str,
+    token: Option<u64>,
+) -> bool {
+    pending.ack(session_id, token)
+}

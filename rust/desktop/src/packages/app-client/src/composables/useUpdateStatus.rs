@@ -134,6 +134,40 @@ pub trait UpdateBridge: Send + Sync {
     }
 }
 
+pub struct DesktopUpdateBridge {
+    pub ui_state_path: std::path::PathBuf,
+}
+
+impl Default for DesktopUpdateBridge {
+    fn default() -> Self {
+        Self {
+            ui_state_path: crate::apps::desktop::src::main::app::ui_state::default_ui_state_file(),
+        }
+    }
+}
+
+impl UpdateBridge for DesktopUpdateBridge {
+    fn get_update_status(&self) -> Result<UpdateStatus, String> {
+        Err("auto-updater IPC bridge is not attached".to_string())
+    }
+    fn on_update_status(&self, _callback: Arc<dyn Fn(UpdateStatus) + Send + Sync>) {}
+    fn download_update(&self) -> Result<(), String> {
+        Err("auto-updater IPC bridge is not attached".to_string())
+    }
+    fn install_update(&self) -> Result<(), String> {
+        Err("auto-updater IPC bridge is not attached".to_string())
+    }
+    fn has_get_update_auto_download(&self) -> bool { true }
+    fn get_update_auto_download(&self) -> Option<Result<bool, String>> {
+        Some(Ok(crate::apps::desktop::src::main::app::ui_state::is_update_auto_download_enabled(&self.ui_state_path)))
+    }
+    fn has_set_update_auto_download(&self) -> bool { true }
+    fn set_update_auto_download(&self, enabled: bool) -> Option<Result<(), String>> {
+        crate::apps::desktop::src::main::app::ui_state::set_update_auto_download_enabled(enabled, &self.ui_state_path);
+        Some(Ok(()))
+    }
+}
+
 pub trait UpdateStringStorage: StringStorage + Send {}
 impl<T: StringStorage + Send> UpdateStringStorage for T {}
 

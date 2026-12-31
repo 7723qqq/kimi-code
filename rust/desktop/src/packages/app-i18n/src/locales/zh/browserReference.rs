@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/browserReference.ts` (locale data, 62 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/browserReference.ts` (locale data, 63 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/browserReference.t
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "details": {
     "item": "个",
     "annotation": "标注",
@@ -48,6 +48,7 @@ pub fn locale_tree() -> Value {
   "retryScreenshot": "重试上传截图",
   "title": "标注网页",
   "cancelPick": "取消标注",
+  "pickHint": "点击选择元素 · {modifier}+滚轮 选择父元素 · Esc 取消",
   "group": "网页",
   "comment": "评论",
   "commentPlaceholder": "描述希望如何修改，或直接加入输入框",
@@ -74,7 +75,7 @@ pub fn locale_tree() -> Value {
   "discardDraftMessage": "已输入的评论尚未保存，关闭后将丢失。",
   "discardDraftConfirm": "丢弃",
   "discardDraftCancel": "取消"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -118,6 +119,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("retryScreenshot", "重试上传截图"),
         ("title", "标注网页"),
         ("cancelPick", "取消标注"),
+        ("pickHint", "点击选择元素 · {modifier}+滚轮 选择父元素 · Esc 取消"),
         ("group", "网页"),
         ("comment", "评论"),
         ("commentPlaceholder", "描述希望如何修改，或直接加入输入框"),

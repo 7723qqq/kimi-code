@@ -36,6 +36,18 @@ const GENERIC_FAMILIES: &[&str] = &[
 pub const PROBE_TEXT_LATIN: &str = "mmmmmmmmmmlli WQ@#0123";
 pub const PROBE_TEXT_CJK: &str = "永和九年岁在癸丑暮春之初";
 
+pub fn family_renders<F: FnMut(&str, FontScript) -> bool>(
+    family: &str,
+    script: FontScript,
+    mut renders: F,
+) -> bool {
+    renders(family, script)
+}
+
+pub fn read_system_font_families(value: &str) -> Vec<String> {
+    parse_font_family_list(value)
+}
+
 pub fn is_generic_font_family(family: &str) -> bool {
     let name = family.trim().to_lowercase();
     GENERIC_FAMILIES.contains(&name.as_str())

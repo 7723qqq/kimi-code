@@ -30,7 +30,7 @@ use crate::apps::desktop::src::shared::browser_automation::{
 use crate::apps::desktop::src::shared::browser_local_file::local_file_address_url;
 use crate::apps::desktop::src::shared::browser_run::BrowserSubagentRun;
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-tool.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/browser-tool.ts";
 pub const TS_LINES: usize = 200;
 
 pub const TS_FUNCTIONS: &[&str] = &[
@@ -305,6 +305,15 @@ pub trait DesktopBrowserBridge {
         run: Option<&BrowserSubagentRun>,
         image_max_edge_px: f64,
     ) -> Result<Value, String>;
+    fn takeover_refusal(
+        &mut self,
+        _input: &Value,
+        _session_id: &str,
+        _run: Option<&BrowserSubagentRun>,
+        _signal: Option<std::sync::Arc<BrowserAbortSignal>>,
+    ) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
     fn track(&mut self, event: &str, properties: Option<&Value>);
 }
 
@@ -438,6 +447,96 @@ impl DesktopBrowserToolEnv {
     }
 }
 
+pub fn refuse_desktop_browser_tool_after_takeover(
+    bridge: &mut dyn DesktopBrowserBridge,
+    access: &dyn DesktopBrowserAccess,
+    request: DesktopBrowserToolRequest,
+) -> Result<Option<DesktopBrowserToolResult>, String> {
+    refuse_desktop_browser_tool_after_takeover_with(
+        bridge,
+        access,
+        request,
+        &DesktopBrowserToolEnv::default(),
+    )
+}
+
+fn track_browser_operation(
+    bridge: &mut dyn DesktopBrowserBridge,
+    env: &DesktopBrowserToolEnv,
+    operation: String,
+    error_code: Option<String>,
+    started_at: f64,
+    caller: BrowserOperationCaller,
+    session_id: String,
+) {
+    let track = DesktopBrowserTrack::new(
+        operation,
+        error_code,
+        (env.now)() - started_at,
+        caller,
+        session_id,
+    );
+    let tracked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bridge.track(BROWSER_OPERATION_RESULT_EVENT, Some(&track.to_value()));
+    }));
+    if let Err(payload) = tracked {
+        let detail = payload
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let message = if detail.is_empty() {
+            "[browser-tool] failed to track browser_operation_result".to_string()
+        } else {
+            format!("[browser-tool] failed to track browser_operation_result: {detail}")
+        };
+        (env.warn)(&message);
+    }
+}
+
+pub fn refuse_desktop_browser_tool_after_takeover_with(
+    bridge: &mut dyn DesktopBrowserBridge,
+    access: &dyn DesktopBrowserAccess,
+    request: DesktopBrowserToolRequest,
+    env: &DesktopBrowserToolEnv,
+) -> Result<Option<DesktopBrowserToolResult>, String> {
+    let DesktopBrowserToolRequest { sessionId, args, run, signal, .. } = request;
+    if !access.allows(&sessionId) {
+        return Ok(None);
+    }
+    let local_files_enabled = bridge.local_files_enabled();
+    let platform = env.platform.clone();
+    let options = BrowserRunRequestOptions {
+        isLocalFileAddress: Some(Rc::new(move |url: &str| {
+            local_files_enabled && local_file_address_url(url, &platform).is_some()
+        })),
+    };
+    let Some(input) = as_browser_run_request_with(&args, &options) else {
+        return Ok(None);
+    };
+    let started_at = (env.now)();
+    let Some(raw_result) = bridge.takeover_refusal(&input, &sessionId, run.as_ref(), signal)? else {
+        return Ok(None);
+    };
+    let operation = raw_result
+        .get("operation")
+        .map(js_string)
+        .unwrap_or_else(|| browser_operation_of(&args));
+    let error_code = raw_result
+        .get("error")
+        .and_then(|error| error.get("code"))
+        .filter(|code| !code.is_null())
+        .map(js_string)
+        .unwrap_or_else(|| "INTERNAL_ERROR".to_string());
+    let caller = if run.is_some() {
+        BrowserOperationCaller::Subagent
+    } else {
+        BrowserOperationCaller::Main
+    };
+    track_browser_operation(bridge, env, operation, Some(error_code), started_at, caller, sessionId);
+    Ok(Some(refusal(format_browser_tool_result(&raw_result))))
+}
+
 /// `runDesktopBrowserTool(bridge, access, request)`.
 ///
 /// The TS `finally` always records one `browser_operation_result` event with
@@ -525,29 +624,7 @@ pub fn run_desktop_browser_tool_with(
         }
         Ok(DesktopBrowserToolResult { content, isError: !ok })
     })();
-    let track = DesktopBrowserTrack::new(
-        operation,
-        error_code,
-        (env.now)() - started_at,
-        caller,
-        sessionId,
-    );
-    let tracked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        bridge.track(BROWSER_OPERATION_RESULT_EVENT, Some(&track.to_value()));
-    }));
-    if let Err(payload) = tracked {
-        let detail = payload
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_string())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_default();
-        let message = if detail.is_empty() {
-            "[browser-tool] failed to track browser_operation_result".to_string()
-        } else {
-            format!("[browser-tool] failed to track browser_operation_result: {detail}")
-        };
-        (env.warn)(&message);
-    }
+    track_browser_operation(bridge, env, operation, error_code, started_at, caller, sessionId);
     outcome
 }
 

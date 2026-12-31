@@ -4,6 +4,9 @@
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/lib/localHtmlFiles.ts";
 pub const TS_LINES: usize = 154;
 
+use crate::prelude::*;
+use crate::apps::desktop::src::main::browser::native_local_pages::{prepare_local_page, PreparedLocalPage};
+
 fn is_html_path(path: &str) -> bool {
     if path.len() < 5 { return false; }
     let lower = path.to_lowercase();
@@ -68,6 +71,25 @@ pub struct LocalHtmlContext { pub session_id: Option<String>, pub workspace_id: 
 
 pub trait LocalHtmlBridge {
     fn open_local_file(&mut self, browser_id: &str, target: &str, url_suffix: &str) -> Result<(), ()>;
+}
+
+pub struct DesktopLocalHtmlBridge<'a, 'cx> {
+    desktop: &'a mut Desktop,
+    window: &'a mut Window,
+    cx: &'a mut Context<'cx, Desktop>,
+    prepared: Option<PreparedLocalPage>,
+    origin: String,
+    activate: bool,
+    pub last_error: Option<String>,
+}
+
+impl LocalHtmlBridge for DesktopLocalHtmlBridge<'_, '_> {
+    fn open_local_file(&mut self, browser_id: &str, target: &str, url_suffix: &str) -> Result<(), ()> {
+        let result = self.prepared.take().map(Ok).unwrap_or_else(|| prepare_local_page(target, url_suffix)).and_then(|page| {
+            self.desktop.install_native_local_html(browser_id, page, &self.origin, self.activate, self.window, self.cx)
+        });
+        result.map_err(|error| { self.last_error = Some(error); })
+    }
 }
 
 pub struct LocalHtmlOpenerHost<'a> {
@@ -192,5 +214,240 @@ mod tests {
         host.enabled = false;
         assert_eq!(open_local_html(Some(&mut bridge), "b5", "/e.html", "", &mut host), LocalHtmlOpenResult::Failed);
         assert!(discarded.borrow().is_empty());
+    }
+}
+
+pub fn available(has_bridge: bool, enabled: bool) -> bool {
+    has_bridge && enabled
+}
+
+pub fn is_current(
+    origin: &LocalHtmlContext,
+    current: &LocalHtmlContext,
+    promotion: Option<&LocalHtmlContext>,
+) -> bool {
+    is_local_html_context_current(origin, current, promotion)
+}
+
+pub fn destroyed(session_id: Option<&str>, session_destroyed: impl Fn(&str) -> bool) -> bool {
+    session_id.is_some_and(session_destroyed)
+}
+
+pub struct LocalHtmlOpener {
+    pub has_bridge: bool,
+    pub enabled: bool,
+}
+
+pub fn create_local_html_opener(has_bridge: bool, enabled: bool) -> LocalHtmlOpener {
+    LocalHtmlOpener { has_bridge, enabled }
+}
+
+pub fn open_file_or_local_html(
+    request: &LocalFilePreviewRequest,
+    opener: &LocalHtmlOpener,
+    cwd: &str,
+) -> Result<String, &'static str> {
+    let eligible = request.line.is_none()
+        && request.content.is_none()
+        && !request.assumed
+        && available(opener.has_bridge, opener.enabled);
+    if !eligible {
+        return Err("preview");
+    }
+    local_html_path_target(&request.path, cwd).ok_or("preview")
+}
+
+pub fn open_local_html_file_url(
+    url: &str,
+    result: LocalHtmlOpenResult,
+) -> Option<LocalFilePreviewRequest> {
+    if result != LocalHtmlOpenResult::Failed {
+        return None;
+    }
+    let path = file_url_path(url)?;
+    Some(LocalFilePreviewRequest {
+        path,
+        ..Default::default()
+    })
+}
+
+pub fn report_local_html_open_failure(result: LocalHtmlOpenResult, notify: impl FnOnce()) {
+    if result == LocalHtmlOpenResult::Failed {
+        notify();
+    }
+}
+
+pub fn local_html_link_handler(
+    url: &str,
+    result: LocalHtmlOpenResult,
+    before_open: impl FnOnce(),
+) -> Option<LocalFilePreviewRequest> {
+    before_open();
+    open_local_html_file_url(url, result)
+}
+impl Desktop {
+    pub(crate) fn browser_navigate_native_url(&mut self, browser_id: &str, raw: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        use crate::apps::desktop::src::main::browser::native_local_pages;
+        let index = self.browser_tabs.iter().position(|tab| tab.id == browser_id).ok_or("Browser tab was closed")?;
+        let view = self.browser_tabs[index].view.clone().ok_or("Browser view is unavailable")?;
+        let raw = raw.trim();
+        if raw.is_empty() { return Ok(()); }
+        if raw.len() > 4096 || raw.chars().any(char::is_control) { return Err(t(self.locale(), "browser.invalidAddress").into()); }
+        let existing = native_local_pages::existing_local_page_url(browser_id, raw);
+        let new_local = raw.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:")) && existing.is_none();
+        if new_local {
+            if !native_local_pages::local_pages_allowed() { return Err(t(self.locale(), "browser.invalidAddress").into()); }
+            let tab = &mut self.browser_tabs[index];
+            tab.generation = tab.generation.wrapping_add(1);
+            let generation = tab.generation;
+            let browser_id = browser_id.to_string();
+            let target = raw.to_string();
+            let work = cx.background_executor().spawn(async move { prepare_local_page(&target, "") });
+            cx.spawn(async move |owner, cx| {
+                let result = work.await;
+                let _ = owner.update(cx, |desktop, cx| {
+                    let Some(index) = desktop.browser_tabs.iter().position(|tab| tab.id == browser_id && tab.generation == generation) else { return; };
+                    let result = result.and_then(|page| native_local_pages::attach_local_page(&browser_id, page)).and_then(|url| {
+                        view.update(cx, |view, _| view.raw().load_url(&url)).map_err(|error| error.to_string())?;
+                        let tab = &mut desktop.browser_tabs[index];
+                        tab.url = url;
+                        tab.loading = true;
+                        if let Ok(mut live) = browser_live_state().lock() { live.remove(&browser_id); }
+                        Ok(())
+                    });
+                    if let Err(error) = result { desktop.browser_error = Some(error); }
+                    if index == desktop.browser_active_tab {
+                        desktop.browser_sync_active();
+                        desktop.browser_input_pending_value = Some(desktop.browser_display_address());
+                    }
+                    cx.notify();
+                });
+            }).detach();
+        } else {
+            let url = existing.map(Ok).unwrap_or_else(|| normalize_browser_address(raw))?;
+            if native_local_pages::is_native_local_url(&url) && (!native_local_pages::local_pages_allowed() || !native_local_pages::local_page_navigation(browser_id, &url)) {
+                return Err(t(self.locale(), "browser.invalidAddress").into());
+            }
+            view.update(cx, |view, _| view.raw().load_url(&url)).map_err(|error| error.to_string())?;
+            let tab = &mut self.browser_tabs[index];
+            tab.generation = tab.generation.wrapping_add(1);
+            tab.url = url;
+            tab.loading = true;
+            if let Ok(mut live) = browser_live_state().lock() { live.remove(browser_id); }
+            if index == self.browser_active_tab {
+                self.browser_sync_active();
+                self.browser_input_pending_value = Some(self.browser_display_address());
+            }
+        }
+        native_download_attribute_user(browser_id);
+        self.browser_error = None;
+        cx.notify();
+        Ok(())
+    }
+
+    pub(crate) fn restore_native_browser_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::apps::desktop::src::main::browser::build_hidden_browser_webview;
+        let missing = self.panel_tabs.iter().filter(|tab| tab.page == PanelPage::Browser && !tab.browser_id.is_empty() && !self.browser_tabs.iter().any(|browser| browser.id == tab.browser_id))
+            .map(|tab| tab.browser_id.clone()).collect::<Vec<_>>();
+        if !missing.is_empty() {
+            let prefs = read_local_json_for_init();
+            let entries = prefs.get("kimi-web.panel-tabs.v1").and_then(|sessions| sessions.get(self.panel_context_key())).and_then(|session| session.get("tabs")).and_then(Value::as_array);
+            for id in missing {
+                if id.len() > 128 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) { continue; }
+                let saved = entries.and_then(|entries| entries.iter().filter_map(|entry| entry.get("payload")).find(|entry| entry["browserId"].as_str() == Some(&id)));
+                let url = saved.and_then(|saved| saved["url"].as_str()).unwrap_or("").to_string();
+                let view = match build_hidden_browser_webview(&id, window, cx) {
+                    Ok(view) => Some(cx.new(|_| view)),
+                    Err(error) => { self.browser_error = Some(error); None }
+                };
+                if let Some(sequence) = id.strip_prefix("tab-").and_then(|value| value.parse::<u64>().ok()) { self.browser_next_tab_seq = self.browser_next_tab_seq.max(sequence.saturating_add(1)); }
+                self.browser_tabs.push(BrowserTabState {
+                    id: id.clone(), view, url: String::new(), generation: 0,
+                    title_cache: saved.and_then(|saved| saved["title"].as_str()).unwrap_or("").into(),
+                    custom_title: saved.and_then(|saved| saved["customTitle"].as_str()).unwrap_or("").into(),
+                    favicon: None, loading: false, muted: false, zoom_factor: 1.0, device: None, emulate_focus: false, controlled: None,
+                });
+                if !url.is_empty() {
+                    if let Err(error) = self.browser_navigate_native_url(&id, &url, cx) { self.browser_error = Some(error); }
+                }
+            }
+        }
+        let selected = self.panel_active_tab.and_then(|index| self.panel_tabs.get(index)).filter(|tab| tab.page == PanelPage::Browser).map(|tab| tab.browser_id.as_str());
+        if let Some(index) = selected.and_then(|id| self.browser_tabs.iter().position(|browser| browser.id == id)) {
+            self.browser_active_tab = index;
+            self.browser_sync_active();
+        }
+    }
+
+    fn install_native_local_html(&mut self, browser_id: &str, page: PreparedLocalPage, origin: &str, activate: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        use crate::apps::desktop::src::main::browser::{build_hidden_browser_webview, native_local_pages};
+        if browser_id.is_empty() || !browser_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) { return Err("Invalid native browser id".into()); }
+        if !activate && origin != self.panel_context_key() && !self.panel_snapshots.contains_key(origin) { return Err("Local HTML opening context was closed".into()); }
+        let title = page.title();
+        let display = page.file_url.clone();
+        let view = build_hidden_browser_webview(browser_id, window, cx)?;
+        let url = native_local_pages::attach_local_page(browser_id, page)?;
+        if let Err(error) = view.raw().load_url(&url) { browser_live_forget(browser_id); return Err(error.to_string()); }
+        let view = cx.new(|_| view);
+        let index = self.browser_tabs.len();
+        self.browser_tabs.push(BrowserTabState {
+            view: Some(view), url, id: browser_id.to_string(), generation: 0, title_cache: title, custom_title: String::new(),
+            favicon: None, loading: true, muted: false, zoom_factor: 1.0, device: None, emulate_focus: false, controlled: None,
+        });
+        let tab = PanelTab { page: PanelPage::Browser, key: browser_id.to_string(), browser_id: browser_id.to_string(), seq: 0, agent_id: String::new(), parent_id: String::new() };
+        if activate {
+            self.open_panel_keyed(PanelPage::Browser, browser_id.to_string(), cx);
+            self.browser_active_tab = index;
+            self.browser_sync_active();
+            self.browser_error = None;
+            self.browser_input.update(cx, |input, cx| input.set_value(display, window, cx));
+        } else if origin == self.panel_context_key() {
+            self.panel_tabs.push(tab);
+        } else if let Some(snapshot) = self.panel_snapshots.get_mut(origin) {
+            snapshot.tabs.push(tab);
+            self.panel_snapshot_persist_store(origin);
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    pub(crate) fn open_file_or_native_local_html(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::apps::desktop::src::main::browser::native_local_pages::local_pages_allowed() { self.select_preview(path); return; }
+        let cwd = self.session_workspace_root();
+        let remote = self.selected.as_deref().is_some_and(|session| {
+            crate::apps::desktop::src::renderer::lib::daemonConnection::desktop_daemon_http().map(|http| http.host_router.ownerOf(session).is_some()).unwrap_or(true)
+        });
+        let Some(target) = local_html_path_target(&path.to_string_lossy(), &cwd).filter(|_| !remote) else { self.select_preview(path); return; };
+        let origin_session = self.selected.clone();
+        let origin = self.panel_context_key();
+        let version = super::sideChatFocus::native_interaction_version(cx.entity_id());
+        let owner = cx.entity_id();
+        let handle = window.window_handle();
+        let prepared_target = target.clone();
+        let work = cx.background_executor().spawn(async move { prepare_local_page(&prepared_target, "") });
+        cx.spawn(async move |weak, cx| {
+            let result = work.await;
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |desktop, cx| {
+                    let same_version = super::sideChatFocus::native_interaction_version(owner) == version;
+                    let current = desktop.panel_context_key() == origin || origin_session.is_none() && same_version && desktop.session_workspace_root() == cwd;
+                    let activate = current && same_version && window.is_window_active();
+                    if !activate && origin_session.is_none() { return; }
+                    if !current && !desktop.panel_snapshots.contains_key(&origin) { return; }
+                    let page = match result {
+                        Ok(page) => page,
+                        Err(error) => { if current && same_version { desktop.status = error; desktop.select_preview(path); cx.notify(); } return; }
+                    };
+                    let browser_id = crate::apps::desktop::src::shared::browser::create_browser_id();
+                    let destination = if current { desktop.panel_context_key() } else { origin };
+                    let mut bridge = DesktopLocalHtmlBridge { desktop, window, cx, prepared: Some(page), origin: destination, activate, last_error: None };
+                    if bridge.open_local_file(&browser_id, &target, "").is_err() && current && same_version {
+                        bridge.desktop.status = bridge.last_error.take().unwrap_or_else(|| "Local HTML could not be opened".to_string());
+                        bridge.desktop.select_preview(path);
+                        bridge.cx.notify();
+                    }
+                });
+            });
+        }).detach();
     }
 }

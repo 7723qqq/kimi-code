@@ -18,12 +18,12 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("sessionListStore", "function"),
 ];
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct SessionListHooks {
-    pub pushOperationFailure: Value,
-    pub onSessionsArchivedLocally: Value,
-    pub onSessionDeletedLocally: Value,
-    pub notify: Value,
+    pub pushOperationFailure: Option<std::sync::Arc<dyn Fn(&str, &str) + Send + Sync>>,
+    pub onSessionsArchivedLocally: Option<std::sync::Arc<dyn Fn(&[String]) + Send + Sync>>,
+    pub onSessionDeletedLocally: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
+    pub notify: Option<std::sync::Arc<dyn Fn(&Value) + Send + Sync>>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InitialSessionsLoad {
@@ -52,6 +52,7 @@ pub struct SessionTombstones {
     archive_serial: u64,
     deleted: Vec<String>,
     restored_recently: Vec<String>,
+    restored_at_by_session: Vec<(String, i64)>,
     pool_inserts: Vec<String>,
 }
 
@@ -112,6 +113,30 @@ impl SessionTombstones {
         Self::evict_oldest(&mut self.restored_recently);
     }
 
+    pub fn restored_at(&self, session_id: &str) -> Option<i64> {
+        self.restored_at_by_session
+            .iter()
+            .find(|(id, _)| id == session_id)
+            .map(|(_, at)| *at)
+    }
+
+    pub fn mark_restored_recently(&mut self, session_id: &str, now_ms: i64) {
+        self.restored_at_by_session.retain(|(id, _)| id != session_id);
+        while self.restored_at_by_session.len() >= ARCHIVE_TOMBSTONE_CAP {
+            self.restored_at_by_session.remove(0);
+        }
+        self.restored_at_by_session.push((session_id.to_string(), now_ms));
+    }
+
+    pub fn clear_restored_recently(&mut self, id: &str) {
+        self.restored_recently.retain(|existing| existing != id);
+        self.restored_at_by_session.retain(|(existing, _)| existing != id);
+    }
+
+    pub fn tombstones_empty(&self) -> bool {
+        self.archived.is_empty() && self.deleted.is_empty()
+    }
+
     pub fn note_pool_insert(&mut self, session_id: &str) {
         if !self.pool_inserts.iter().any(|existing| existing == session_id) {
             self.pool_inserts.push(session_id.to_string());
@@ -144,6 +169,76 @@ impl SessionTombstones {
     }
 }
 
+/// Cursor-time, live-hydration & title-generation bookkeeping from `stores/sessionList.ts`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionListRuntimeState {
+    cursor_times: std::collections::BTreeMap<String, i64>,
+    pending_live_hydrate_ids: Vec<String>,
+    title_gen_attempts: std::collections::BTreeMap<String, (usize, bool)>,
+}
+
+impl SessionListRuntimeState {
+    pub fn note_cursor_time(&mut self, session_id: &str, updated_at: &str) -> Option<String> {
+        if let Some(ms) = parse_iso_ms(updated_at) {
+            self.cursor_times.insert(session_id.to_string(), ms);
+        }
+        Some(session_id.to_string())
+    }
+
+    pub fn reanchor_cursor(&mut self, sessions: &[ListSession], listed_at_ms: i64) -> Option<String> {
+        let mut anchor: Option<&ListSession> = None;
+        for s in sessions {
+            let Some(ms) = parse_iso_ms(&s.updated_at) else {
+                continue;
+            };
+            if ms <= listed_at_ms {
+                continue;
+            }
+            let replace = match anchor {
+                None => true,
+                Some(cur) => parse_iso_ms(&cur.updated_at).map(|c| ms < c).unwrap_or(true),
+            };
+            if replace {
+                anchor = Some(s);
+            }
+        }
+        let target = anchor?;
+        self.note_cursor_time(&target.id, &target.updated_at)
+    }
+
+    pub fn enqueue_live_hydrate(&mut self, session_id: &str) {
+        if !self.pending_live_hydrate_ids.iter().any(|id| id == session_id) {
+            self.pending_live_hydrate_ids.push(session_id.to_string());
+        }
+    }
+
+    pub fn take_pending_live_hydrate_ids(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_live_hydrate_ids)
+    }
+
+    pub fn can_attempt_title_gen(&self, session_id: &str) -> bool {
+        match self.title_gen_attempts.get(session_id) {
+            None => true,
+            Some((attempts, done)) => !done && *attempts < TITLE_GEN_MAX_ATTEMPTS,
+        }
+    }
+
+    pub fn record_title_gen_attempt(&mut self, session_id: &str, done: bool) {
+        let entry = self
+            .title_gen_attempts
+            .entry(session_id.to_string())
+            .or_insert((0, false));
+        entry.0 += 1;
+        entry.1 = done;
+    }
+
+    pub fn reset_session_list(&mut self) {
+        self.cursor_times.clear();
+        self.pending_live_hydrate_ids.clear();
+        self.title_gen_attempts.clear();
+    }
+}
+
 /// `withFallbackSessionTitle`: an empty title falls back to the last prompt or
 /// the first 12 characters of the id.
 pub fn with_fallback_session_title(title: &str, last_prompt: Option<&str>, id: &str) -> String {
@@ -158,6 +253,1038 @@ pub fn with_fallback_session_title(title: &str, last_prompt: Option<&str>, id: &
 
 pub const TITLE_GEN_MAX_ATTEMPTS: usize = 3;
 pub const FLAT_LOAD_MORE_MAX_PAGES: usize = 5;
+
+thread_local! {
+    static SESSION_LIST_HOOKS: std::cell::RefCell<Option<SessionListHooks>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_session_list_hooks(next: Option<SessionListHooks>) {
+    SESSION_LIST_HOOKS.with(|slot| *slot.borrow_mut() = next);
+}
+
+/// Full stateful counterpart of `useSessionListStore` in
+/// `packages/app-client/src/stores/sessionList.ts`.
+#[derive(Clone, Debug, Default)]
+pub struct SessionListStore {
+    pub sessions_fully_loaded: bool,
+    pub flat_sessions_next_page_token: Option<String>,
+    pub flat_sessions_has_more: bool,
+    pub flat_sessions_loading: bool,
+    pub flat_sessions_loading_more: bool,
+    pub flat_sessions_seeded: bool,
+    pub done_sessions: Vec<ListSession>,
+    pub done_sessions_next_page_token: Option<String>,
+    pub done_sessions_has_more: bool,
+    pub done_sessions_loading: bool,
+    pub done_sessions_loading_more: bool,
+    pub done_sessions_seeded: bool,
+    pub tombstones: SessionTombstones,
+    pub runtime: SessionListRuntimeState,
+    pub grouped_drain_serial: u64,
+    pub background_generation: u64,
+    pub archive_in_flight_ids: std::collections::HashSet<String>,
+    pub archive_confirmed_ids: std::collections::HashSet<String>,
+}
+
+impl SessionListStore {
+    pub fn new() -> Self {
+        Self {
+            flat_sessions_has_more: true,
+            done_sessions_has_more: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn background_read_options(&self) -> (bool, u64) {
+        (true, self.background_generation)
+    }
+
+    pub fn cancel_background_reads(&mut self) {
+        self.background_generation = self.background_generation.wrapping_add(1);
+        self.grouped_drain_serial = self.grouped_drain_serial.wrapping_add(1);
+        let _ = self.runtime.take_pending_live_hydrate_ids();
+        self.flat_sessions_loading = false;
+        self.flat_sessions_loading_more = false;
+        self.done_sessions_loading = false;
+        self.done_sessions_loading_more = false;
+    }
+
+    pub fn apply_sessions_archived_locally(
+        &mut self,
+        ids: &[String],
+        archived: bool,
+        live_sessions: &mut Vec<ListSession>,
+        on_end_rating: &mut dyn FnMut(&str),
+        on_archived_locally: &mut dyn FnMut(&[String]),
+    ) {
+        let id_set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        if archived {
+            for id in ids {
+                on_end_rating(id);
+                self.tombstones.add_archive_tombstone(id);
+            }
+            let updated = archive_locally(&self.done_sessions, live_sessions, ids);
+            self.done_sessions = updated;
+            live_sessions.retain(|s| !id_set.contains(s.id.as_str()));
+            on_archived_locally(ids);
+            let hooks = SESSION_LIST_HOOKS.with(|slot| slot.borrow().clone());
+            if let Some(callback) = hooks.and_then(|hooks| hooks.onSessionsArchivedLocally) { callback(ids); }
+            return;
+        }
+        for id in ids {
+            self.tombstones.clear_archive_tombstone(id);
+            self.tombstones.add_restored_recently(id);
+        }
+        let copies: Vec<ListSession> = self
+            .done_sessions
+            .iter()
+            .filter(|s| id_set.contains(s.id.as_str()))
+            .cloned()
+            .collect();
+        self.done_sessions.retain(|s| !id_set.contains(s.id.as_str()));
+        for mut copy in copies {
+            if !live_sessions.iter().any(|s| s.id == copy.id) {
+                copy.archived = false;
+                self.tombstones.note_pool_insert(&copy.id);
+                live_sessions.push(copy);
+            }
+        }
+        sort_desc(live_sessions);
+    }
+
+    pub fn note_session_deleted(&mut self, session_id: &str) {
+        self.tombstones.add_deleted_tombstone(session_id);
+    }
+
+    pub fn apply_session_deleted_locally(
+        &mut self,
+        id: &str,
+        live_sessions: &mut Vec<ListSession>,
+        on_end_rating: &mut dyn FnMut(&str),
+        on_deleted_locally: &mut dyn FnMut(&str),
+    ) {
+        on_end_rating(id);
+        self.tombstones.add_deleted_tombstone(id);
+        live_sessions.retain(|s| s.id != id);
+        self.done_sessions.retain(|s| s.id != id);
+        on_deleted_locally(id);
+        let hooks = SESSION_LIST_HOOKS.with(|slot| slot.borrow().clone());
+        if let Some(callback) = hooks.and_then(|hooks| hooks.onSessionDeletedLocally) { callback(id); }
+    }
+
+    pub fn archive_session(
+        &mut self,
+        id: &str,
+        live_sessions: &mut Vec<ListSession>,
+        api_archive: &mut dyn FnMut(&str) -> Result<(), String>,
+        on_end_rating: &mut dyn FnMut(&str),
+        on_archived_locally: &mut dyn FnMut(&[String]),
+    ) -> Result<(), String> {
+        on_end_rating(id);
+        self.archive_confirmed_ids.remove(id);
+        self.archive_in_flight_ids.insert(id.to_string());
+        let result = api_archive(id);
+        self.archive_in_flight_ids.remove(id);
+        match result {
+            Ok(()) => {
+                self.archive_confirmed_ids.remove(id);
+                self.apply_sessions_archived_locally(
+                    &[id.to_string()],
+                    true,
+                    live_sessions,
+                    on_end_rating,
+                    on_archived_locally,
+                );
+                Ok(())
+            }
+            Err(err) => {
+                if self.archive_confirmed_ids.remove(id) {
+                    Ok(())
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+
+    pub fn delete_session_with_options(
+        &mut self,
+        id: &str,
+        live_sessions: &mut Vec<ListSession>,
+        api_delete: &mut dyn FnMut(&str) -> Result<(), String>,
+        on_end_rating: &mut dyn FnMut(&str),
+        on_deleted_locally: &mut dyn FnMut(&str),
+    ) -> bool {
+        on_end_rating(id);
+        match api_delete(id) {
+            Ok(()) => {
+                self.apply_session_deleted_locally(id, live_sessions, on_end_rating, on_deleted_locally);
+                true
+            }
+            Err(_) if self.tombstones.has_deleted_tombstone(id) => {
+                self.apply_session_deleted_locally(id, live_sessions, on_end_rating, on_deleted_locally);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub fn delete_session(
+        &mut self,
+        id: &str,
+        live_sessions: &mut Vec<ListSession>,
+        api_delete: &mut dyn FnMut(&str) -> Result<(), String>,
+        on_end_rating: &mut dyn FnMut(&str),
+        on_deleted_locally: &mut dyn FnMut(&str),
+    ) -> bool {
+        self.delete_session_with_options(id, live_sessions, api_delete, on_end_rating, on_deleted_locally)
+    }
+
+    pub fn apply_remote_session_archived(
+        &mut self,
+        id: &str,
+        live_sessions: &mut Vec<ListSession>,
+        on_end_rating: &mut dyn FnMut(&str),
+        on_archived_locally: &mut dyn FnMut(&[String]),
+    ) -> bool {
+        if self.archive_in_flight_ids.remove(id) {
+            self.archive_confirmed_ids.insert(id.to_string());
+        }
+        self.tombstones.clear_restored_recently(id);
+        self.tombstones.add_archive_tombstone(id);
+        self.apply_sessions_archived_locally(
+            &[id.to_string()],
+            true,
+            live_sessions,
+            on_end_rating,
+            on_archived_locally,
+        );
+        true
+    }
+
+    pub fn apply_remote_session_restored(
+        &mut self,
+        session: ListSession,
+        live_sessions: &mut Vec<ListSession>,
+        on_end_rating: &mut dyn FnMut(&str),
+        on_archived_locally: &mut dyn FnMut(&[String]),
+    ) -> bool {
+        let already_live = live_sessions.iter().any(|s| s.id == session.id);
+        if !should_restore_remote(
+            self.tombstones.has_deleted_tombstone(&session.id),
+            self.tombstones.has_archive_tombstone(&session.id),
+            already_live,
+        ) {
+            return false;
+        }
+        if session.archived {
+            return false;
+        }
+        let id = session.id.clone();
+        self.tombstones.note_pool_insert(&id);
+        live_sessions.retain(|s| s.id != id);
+        live_sessions.push(session);
+        sort_desc(live_sessions);
+        self.apply_sessions_archived_locally(&[id], false, live_sessions, on_end_rating, on_archived_locally);
+        true
+    }
+
+    pub fn restore_session(
+        &mut self,
+        id: &str,
+        live_sessions: &mut Vec<ListSession>,
+        api_restore: &mut dyn FnMut(&str) -> Result<ListSession, String>,
+        on_end_rating: &mut dyn FnMut(&str),
+        on_archived_locally: &mut dyn FnMut(&[String]),
+    ) -> bool {
+        let Ok(restored) = api_restore(id) else { return false };
+        if self.tombstones.has_deleted_tombstone(id) {
+            return false;
+        }
+        self.tombstones.note_pool_insert(&restored.id);
+        live_sessions.retain(|s| s.id != restored.id);
+        live_sessions.push(restored);
+        sort_desc(live_sessions);
+        self.apply_sessions_archived_locally(
+            &[id.to_string()],
+            false,
+            live_sessions,
+            on_end_rating,
+            on_archived_locally,
+        );
+        true
+    }
+
+    pub fn maybe_generate_session_title(
+        &mut self,
+        session_id: &str,
+        auto_session_title: bool,
+        generate: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> Option<String> {
+        if !auto_session_title || !self.runtime.can_attempt_title_gen(session_id) {
+            return None;
+        }
+        let title = generate(session_id);
+        self.runtime.record_title_gen_attempt(session_id, title.is_some());
+        title
+    }
+
+    pub fn rename_session(
+        &mut self,
+        id: &str,
+        title: &str,
+        live_sessions: &mut [ListSession],
+        api_update: &mut dyn FnMut(&str, &str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        api_update(id, title)?;
+        if let Some(s) = live_sessions.iter_mut().find(|s| s.id == id) {
+            s.title = title.to_string();
+        }
+        if let Some(s) = self.done_sessions.iter_mut().find(|s| s.id == id) {
+            s.title = title.to_string();
+        }
+        Ok(())
+    }
+
+    pub fn regenerate_session_title(
+        &mut self,
+        id: &str,
+        api_gen: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> Option<String> {
+        let title = api_gen(id)?;
+        if let Some(s) = self.done_sessions.iter_mut().find(|s| s.id == id) {
+            s.title = title.clone();
+        }
+        Some(title)
+    }
+
+    pub fn load_archived_sessions(
+        &self,
+        api_list: &mut dyn FnMut() -> Result<Vec<ListSession>, String>,
+    ) -> Result<Vec<ListSession>, String> {
+        api_list()
+    }
+
+    pub fn loaded_in_workspace(&self, live_sessions: &[ListSession], workspace_id: &str) -> Vec<ListSession> {
+        live_sessions
+            .iter()
+            .filter(|s| s.workspace_id.as_deref() == Some(workspace_id))
+            .cloned()
+            .collect()
+    }
+
+    pub fn list_all_sessions_global(
+        &self,
+        api: &dyn SessionListApi,
+    ) -> Result<(Vec<ListSession>, bool), String> {
+        let page = api.list_sessions_global()?;
+        let sessions = page
+            .items
+            .into_iter()
+            .map(|mut s| {
+                s.title = with_fallback_session_title(&s.title, s.last_prompt.as_deref(), &s.id);
+                s
+            })
+            .collect();
+        Ok((sessions, page.unavailable_hosts.is_empty()))
+    }
+
+    pub fn set_sessions_preserving_live_usage(
+        &self,
+        incoming: Vec<ListSession>,
+        live_sessions: &mut Vec<ListSession>,
+        session_event_count: &dyn Fn(&str) -> usize,
+    ) {
+        let filtered = self.tombstones.filter_tombstoned(&incoming);
+        let merged = self.tombstones.merge_concurrent_inserts(filtered, live_sessions);
+        let live_by_id: std::collections::HashMap<String, ListSession> = live_sessions
+            .iter()
+            .cloned()
+            .map(|s| (s.id.clone(), s))
+            .collect();
+        *live_sessions = merged
+            .into_iter()
+            .map(|s| match live_by_id.get(&s.id) {
+                Some(live) if session_event_count(&s.id) > 0 => live.clone(),
+                _ => s,
+            })
+            .collect();
+    }
+
+    pub fn map_session_groups(
+        &mut self,
+        groups: &[SessionGroupInput],
+        workspaces: &[(String, String)],
+        complete: bool,
+    ) -> MappedSessionGroupsResult {
+        let group_by_id: std::collections::HashMap<&str, &SessionGroupInput> = groups
+            .iter()
+            .map(|g| (g.workspace_id.as_str(), g))
+            .collect();
+        let mut loaded = Vec::new();
+        let mut loaded_ids = std::collections::HashSet::new();
+        let mut has_more = std::collections::BTreeMap::new();
+        let mut cursors = std::collections::BTreeMap::new();
+        let mut counts = std::collections::BTreeMap::new();
+        for (ws_id, ws_root) in workspaces {
+            let Some(group) = group_by_id.get(ws_id.as_str()) else {
+                has_more.insert(ws_id.clone(), !complete);
+                cursors.insert(ws_id.clone(), None);
+                counts.insert(ws_id.clone(), SESSIONS_EXPAND_BATCH as usize);
+                continue;
+            };
+            let items: Vec<ListSession> = group
+                .sessions
+                .iter()
+                .filter(|s| {
+                    !self.tombstones.has_archive_tombstone(&s.id)
+                        && !self.tombstones.has_deleted_tombstone(&s.id)
+                        && s.last_prompt.as_deref().is_some_and(|p| !p.is_empty())
+                })
+                .map(|s| {
+                    let mut next = s.clone();
+                    if next.cwd.is_empty() {
+                        next.cwd = ws_root.clone();
+                    }
+                    next.title = with_fallback_session_title(&next.title, next.last_prompt.as_deref(), &next.id);
+                    next
+                })
+                .collect();
+            for s in &items {
+                if loaded_ids.insert(s.id.clone()) {
+                    loaded.push(s.clone());
+                }
+            }
+            has_more.insert(ws_id.clone(), (items.len() as f64) < group.total);
+            let cursor = items
+                .last()
+                .and_then(|s| self.runtime.note_cursor_time(&s.id, &s.updated_at));
+            cursors.insert(ws_id.clone(), cursor);
+            counts.insert(ws_id.clone(), items.len().max(SESSIONS_EXPAND_BATCH as usize));
+        }
+        let mut live_ids = Vec::new();
+        for group in groups {
+            for item in &group.sessions {
+                if item.busy || item.pending_interaction == "approval" || item.pending_interaction == "question" {
+                    live_ids.push(item.id.clone());
+                }
+            }
+        }
+        sort_desc(&mut loaded);
+        MappedSessionGroupsResult { loaded, has_more, cursors, counts, live_ids }
+    }
+
+    pub fn fire_first_session_group_page(
+        &mut self,
+        api: &dyn SessionListApi,
+    ) -> (Result<SessionGroupsApiPage, String>, u64) {
+        self.cancel_background_reads();
+        self.grouped_drain_serial += 1;
+        let serial = self.grouped_drain_serial;
+        let page = api.list_session_groups(SESSIONS_EXPAND_BATCH as usize, None);
+        (page, serial)
+    }
+
+    pub fn drain_remaining_session_groups(
+        &mut self,
+        api: &dyn SessionListApi,
+        first_page: SessionGroupsApiPage,
+        serial: u64,
+        workspaces: &[(String, String)],
+        live_sessions: &mut Vec<ListSession>,
+        session_event_count: &dyn Fn(&str) -> usize,
+    ) -> Result<(), String> {
+        let mut groups = first_page.groups;
+        let mut page_token = first_page.next_page_token;
+        while let Some(token) = page_token {
+            if serial != self.grouped_drain_serial {
+                return Ok(());
+            }
+            let next = api.list_session_groups(SESSIONS_EXPAND_BATCH as usize, Some(&token))?;
+            groups.extend(next.groups);
+            page_token = next.next_page_token;
+        }
+        if serial != self.grouped_drain_serial {
+            return Ok(());
+        }
+        let mapped = self.map_session_groups(&groups, workspaces, true);
+        if self.sessions_fully_loaded {
+            let fresh_ids: std::collections::HashSet<&str> = mapped.loaded.iter().map(|s| s.id.as_str()).collect();
+            let mut merged = mapped.loaded.clone();
+            merged.extend(live_sessions.iter().filter(|s| !fresh_ids.contains(s.id.as_str())).cloned());
+            sort_desc(&mut merged);
+            self.set_sessions_preserving_live_usage(merged, live_sessions, session_event_count);
+        } else {
+            self.set_sessions_preserving_live_usage(mapped.loaded, live_sessions, session_event_count);
+        }
+        for id in mapped.live_ids {
+            self.hydrate_live_session(api, &id, live_sessions, session_event_count);
+        }
+        Ok(())
+    }
+
+    pub fn hydrate_live_session(
+        &self,
+        api: &dyn SessionListApi,
+        session_id: &str,
+        live_sessions: &mut [ListSession],
+        session_event_count: &dyn Fn(&str) -> usize,
+    ) -> bool {
+        if self.tombstones.has_archive_tombstone(session_id)
+            || self.tombstones.has_deleted_tombstone(session_id)
+        {
+            return false;
+        }
+        let start_events = session_event_count(session_id);
+        let started_restored_at = self.tombstones.restored_at(session_id);
+        let Ok(fresh) = api.get_session(session_id) else {
+            return false;
+        };
+        if self.tombstones.has_archive_tombstone(session_id)
+            || self.tombstones.has_deleted_tombstone(session_id)
+            || self.tombstones.restored_at(session_id) != started_restored_at
+            || session_event_count(session_id) != start_events
+        {
+            return false;
+        }
+        if let Some(target) = live_sessions.iter_mut().find(|s| s.id == session_id) {
+            target.busy = fresh.busy;
+            target.pending_interaction = fresh.pending_interaction;
+            return true;
+        }
+        false
+    }
+
+    pub fn load_initial_sessions_by_workspace(
+        &mut self,
+        api: &dyn SessionListApi,
+        workspaces: &[(String, String)],
+        live_sessions: &mut Vec<ListSession>,
+    ) -> Result<Vec<ListSession>, String> {
+        let _ = self.runtime.take_pending_live_hydrate_ids();
+        if workspaces.is_empty() {
+            let (sessions, complete) = self.list_all_sessions_global(api)?;
+            let final_sessions = if complete {
+                sessions
+            } else {
+                merge_partial_sessions_with_cached(&sessions, live_sessions)
+            };
+            self.sessions_fully_loaded = complete;
+            return Ok(final_sessions);
+        }
+        let (first_res, _serial) = self.fire_first_session_group_page(api);
+        let first_page = first_res?;
+        let complete = first_page.next_page_token.is_none();
+        let mapped = self.map_session_groups(&first_page.groups, workspaces, complete);
+        self.sessions_fully_loaded = false;
+        for id in &mapped.live_ids {
+            self.runtime.enqueue_live_hydrate(id);
+        }
+        Ok(mapped.loaded)
+    }
+
+    pub fn upsert_flat_sessions_page(
+        &mut self,
+        page: SessionsApiPage,
+        live_sessions: &mut Vec<ListSession>,
+        visible_workspace_ids: &std::collections::HashSet<String>,
+        exclude_pinned: Option<&std::collections::HashSet<String>>,
+    ) -> usize {
+        let existing: std::collections::HashSet<String> = live_sessions.iter().map(|s| s.id.clone()).collect();
+        let mut fresh: Vec<ListSession> = page
+            .items
+            .iter()
+            .filter(|s| {
+                !existing.contains(&s.id)
+                    && !self.tombstones.has_archive_tombstone(&s.id)
+                    && !self.tombstones.has_deleted_tombstone(&s.id)
+                    && s.last_prompt.as_deref().is_some_and(|p| !p.is_empty())
+            })
+            .map(|s| {
+                let mut next = s.clone();
+                next.title = with_fallback_session_title(&next.title, next.last_prompt.as_deref(), &next.id);
+                next
+            })
+            .collect();
+        for next in &fresh {
+            self.tombstones.note_pool_insert(&next.id);
+        }
+        if !fresh.is_empty() {
+            live_sessions.append(&mut fresh);
+            sort_desc(live_sessions);
+        }
+        self.flat_sessions_next_page_token = page.next_page_token;
+        self.flat_sessions_has_more = page.has_more;
+        page.items
+            .iter()
+            .filter(|s| {
+                if s.last_prompt.as_deref().unwrap_or("").is_empty()
+                    || self.tombstones.has_archive_tombstone(&s.id)
+                    || self.tombstones.has_deleted_tombstone(&s.id)
+                {
+                    return false;
+                }
+                let wid = s.workspace_id.as_deref().unwrap_or("");
+                if !visible_workspace_ids.contains(wid) {
+                    return false;
+                }
+                if exclude_pinned.is_some_and(|set| set.contains(wid)) {
+                    return false;
+                }
+                true
+            })
+            .count()
+    }
+
+    pub fn fetch_flat_sessions_first_page(
+        &mut self,
+        api: &dyn SessionListApi,
+        live_sessions: &mut Vec<ListSession>,
+        visible_workspace_ids: &std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        let page = api.list_sessions_flat(FLAT_SESSIONS_PAGE_SIZE as usize, None, false)?;
+        let _ = self.upsert_flat_sessions_page(page, live_sessions, visible_workspace_ids, None);
+        self.flat_sessions_seeded = true;
+        Ok(())
+    }
+
+    pub fn ensure_flat_sessions(
+        &mut self,
+        api: &dyn SessionListApi,
+        live_sessions: &mut Vec<ListSession>,
+        visible_workspace_ids: &std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        if self.flat_sessions_seeded || self.flat_sessions_loading {
+            return Ok(());
+        }
+        self.flat_sessions_loading = true;
+        let res = self.fetch_flat_sessions_first_page(api, live_sessions, visible_workspace_ids);
+        self.flat_sessions_loading = false;
+        res
+    }
+
+    pub fn load_more_flat_sessions(
+        &mut self,
+        api: &dyn SessionListApi,
+        live_sessions: &mut Vec<ListSession>,
+        visible_workspace_ids: &std::collections::HashSet<String>,
+        exclude_pinned: Option<&std::collections::HashSet<String>>,
+    ) -> Result<(), String> {
+        if self.flat_sessions_loading || self.flat_sessions_loading_more || !self.flat_sessions_has_more {
+            return Ok(());
+        }
+        self.flat_sessions_loading_more = true;
+        let outcome = (|| -> Result<(), String> {
+            if !self.flat_sessions_seeded {
+                self.fetch_flat_sessions_first_page(api, live_sessions, visible_workspace_ids)?;
+                return Ok(());
+            }
+            for _ in 0..FLAT_LOAD_MORE_MAX_PAGES {
+                let Some(token) = self.flat_sessions_next_page_token.clone() else {
+                    break;
+                };
+                if !self.flat_sessions_has_more {
+                    break;
+                }
+                let page = api.list_sessions_flat(FLAT_SESSIONS_PAGE_SIZE as usize, Some(&token), false)?;
+                let added = self.upsert_flat_sessions_page(page, live_sessions, visible_workspace_ids, exclude_pinned);
+                if added > 0 {
+                    break;
+                }
+            }
+            Ok(())
+        })();
+        self.flat_sessions_loading_more = false;
+        outcome
+    }
+
+    pub fn ensure_sidebar_flat_sessions(
+        &mut self,
+        api: &dyn SessionListApi,
+        live_sessions: &mut Vec<ListSession>,
+        visible_workspace_ids: &std::collections::HashSet<String>,
+        pinned_workspace_ids: &std::collections::HashSet<String>,
+        min_unpinned_count: usize,
+    ) -> Result<(), String> {
+        self.ensure_flat_sessions(api, live_sessions, visible_workspace_ids)?;
+        let unpinned = live_sessions
+            .iter()
+            .filter(|s| {
+                let wid = s.workspace_id.as_deref().unwrap_or("");
+                visible_workspace_ids.contains(wid) && !pinned_workspace_ids.contains(wid)
+            })
+            .count();
+        if self.flat_sessions_seeded && self.flat_sessions_has_more && unpinned < min_unpinned_count {
+            self.load_more_flat_sessions(api, live_sessions, visible_workspace_ids, Some(pinned_workspace_ids))?;
+        }
+        Ok(())
+    }
+
+    pub fn fetch_done_sessions_first_page(&mut self, api: &dyn SessionListApi) -> Result<(), String> {
+        let page = api.list_sessions_flat(FLAT_SESSIONS_PAGE_SIZE as usize, None, true)?;
+        let mut seen = std::collections::HashSet::new();
+        let fresh: Vec<ListSession> = page
+            .items
+            .into_iter()
+            .filter(|s| s.last_prompt.as_deref().is_some_and(|p| !p.is_empty()))
+            .filter(|s| !self.tombstones.has_restored_recently(&s.id) && !self.tombstones.has_deleted_tombstone(&s.id))
+            .filter(|s| seen.insert(s.id.clone()))
+            .map(|mut s| {
+                s.title = with_fallback_session_title(&s.title, s.last_prompt.as_deref(), &s.id);
+                s
+            })
+            .collect();
+        let mut preserved: Vec<ListSession> = self
+            .done_sessions
+            .iter()
+            .filter(|s| self.tombstones.has_archive_tombstone(&s.id) && !seen.contains(&s.id))
+            .cloned()
+            .collect();
+        preserved.extend(fresh);
+        self.done_sessions = preserved;
+        self.done_sessions_next_page_token = page.next_page_token;
+        self.done_sessions_has_more = page.has_more;
+        Ok(())
+    }
+
+    pub fn ensure_done_sessions(&mut self, api: &dyn SessionListApi) -> Result<(), String> {
+        if self.done_sessions_seeded || self.done_sessions_loading {
+            return Ok(());
+        }
+        self.done_sessions_loading = true;
+        let res = self.fetch_done_sessions_first_page(api);
+        if res.is_ok() {
+            self.done_sessions_seeded = true;
+        }
+        self.done_sessions_loading = false;
+        res
+    }
+
+    pub fn load_more_done_sessions(&mut self, api: &dyn SessionListApi) -> Result<(), String> {
+        if self.done_sessions_loading || self.done_sessions_loading_more || !self.done_sessions_has_more {
+            return Ok(());
+        }
+        self.done_sessions_loading_more = true;
+        let outcome = (|| -> Result<(), String> {
+            if !self.done_sessions_seeded {
+                self.fetch_done_sessions_first_page(api)?;
+                self.done_sessions_seeded = true;
+                return Ok(());
+            }
+            let mut pages_left = 3usize;
+            loop {
+                let Some(token) = self.done_sessions_next_page_token.clone() else {
+                    break;
+                };
+                let page = api.list_sessions_flat(FLAT_SESSIONS_PAGE_SIZE as usize, Some(&token), true)?;
+                let existing: std::collections::HashSet<String> = self.done_sessions.iter().map(|s| s.id.clone()).collect();
+                let fresh: Vec<ListSession> = page
+                    .items
+                    .into_iter()
+                    .filter(|s| {
+                        !existing.contains(&s.id)
+                            && !self.tombstones.has_restored_recently(&s.id)
+                            && !self.tombstones.has_deleted_tombstone(&s.id)
+                            && s.last_prompt.as_deref().is_some_and(|p| !p.is_empty())
+                    })
+                    .map(|mut s| {
+                        s.title = with_fallback_session_title(&s.title, s.last_prompt.as_deref(), &s.id);
+                        s
+                    })
+                    .collect();
+                let added = !fresh.is_empty();
+                if added {
+                    self.done_sessions.extend(fresh);
+                }
+                self.done_sessions_next_page_token = page.next_page_token;
+                self.done_sessions_has_more = page.has_more;
+                pages_left -= 1;
+                if added || !page.has_more || pages_left == 0 {
+                    break;
+                }
+            }
+            Ok(())
+        })();
+        self.done_sessions_loading_more = false;
+        outcome
+    }
+
+    pub fn load_first_workspace_page(
+        &mut self,
+        api: &dyn SessionListApi,
+        workspace_id: &str,
+        live_sessions: &mut Vec<ListSession>,
+    ) -> Result<(Option<String>, bool), String> {
+        let page = api.list_workspace_sessions(workspace_id, SESSIONS_EXPAND_BATCH as usize, None)?;
+        let existing: std::collections::HashSet<String> = live_sessions.iter().map(|s| s.id.clone()).collect();
+        let mut fresh: Vec<ListSession> = page
+            .items
+            .iter()
+            .filter(|s| {
+                !existing.contains(&s.id)
+                    && !self.tombstones.has_archive_tombstone(&s.id)
+                    && !self.tombstones.has_deleted_tombstone(&s.id)
+            })
+            .map(|s| {
+                let mut next = s.clone();
+                next.title = with_fallback_session_title(&next.title, next.last_prompt.as_deref(), &next.id);
+                next
+            })
+            .collect();
+        for next in &fresh {
+            self.tombstones.note_pool_insert(&next.id);
+        }
+        if !fresh.is_empty() {
+            live_sessions.append(&mut fresh);
+            sort_desc(live_sessions);
+        }
+        let cursor = page
+            .items
+            .last()
+            .and_then(|s| self.runtime.note_cursor_time(&s.id, &s.updated_at));
+        Ok((cursor, page.has_more))
+    }
+
+    pub fn load_more_sessions(
+        &mut self,
+        api: &dyn SessionListApi,
+        workspace_id: &str,
+        before_id: Option<&str>,
+        live_sessions: &mut Vec<ListSession>,
+    ) -> Result<(Option<String>, bool), String> {
+        let page = api.list_workspace_sessions(workspace_id, SESSIONS_EXPAND_BATCH as usize, before_id)?;
+        let existing: std::collections::HashSet<String> = live_sessions.iter().map(|s| s.id.clone()).collect();
+        let mut fresh: Vec<ListSession> = page
+            .items
+            .iter()
+            .filter(|s| {
+                !existing.contains(&s.id)
+                    && !self.tombstones.has_archive_tombstone(&s.id)
+                    && !self.tombstones.has_deleted_tombstone(&s.id)
+            })
+            .map(|s| {
+                let mut next = s.clone();
+                next.title = with_fallback_session_title(&next.title, next.last_prompt.as_deref(), &next.id);
+                next
+            })
+            .collect();
+        for next in &fresh {
+            self.tombstones.note_pool_insert(&next.id);
+        }
+        if !fresh.is_empty() {
+            live_sessions.append(&mut fresh);
+            sort_desc(live_sessions);
+        }
+        let tail = page
+            .items
+            .iter()
+            .rev()
+            .find(|s| !self.tombstones.has_archive_tombstone(&s.id) && !self.tombstones.has_deleted_tombstone(&s.id));
+        let next_cursor = tail
+            .and_then(|s| self.runtime.note_cursor_time(&s.id, &s.updated_at))
+            .or_else(|| before_id.map(str::to_string));
+        Ok((next_cursor, page.has_more))
+    }
+
+    pub fn remove_host_sessions(
+        &mut self,
+        live_sessions: &mut Vec<ListSession>,
+        host_ids: &[String],
+        workspace_ids: &[String],
+    ) -> Vec<String> {
+        if host_ids.is_empty() && workspace_ids.is_empty() {
+            return Vec::new();
+        }
+        let mut removed_ids = Vec::new();
+        live_sessions.retain(|s| {
+            if self.tombstones.session_matches_hosts(s, host_ids, workspace_ids) {
+                removed_ids.push(s.id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        self.done_sessions.retain(|s| {
+            if self.tombstones.session_matches_hosts(s, host_ids, workspace_ids) {
+                if !removed_ids.contains(&s.id) {
+                    removed_ids.push(s.id.clone());
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if !removed_ids.is_empty() {
+            self.flat_sessions_next_page_token = None;
+            self.flat_sessions_seeded = false;
+            self.flat_sessions_has_more = true;
+            self.done_sessions_next_page_token = None;
+            self.done_sessions_seeded = false;
+            self.done_sessions_has_more = true;
+        }
+        removed_ids
+    }
+
+    pub fn backfill_workspace_sessions(
+        &mut self,
+        api: &dyn SessionListApi,
+        workspace_id: &str,
+        target: usize,
+        mut cursor: Option<String>,
+        mut has_more: bool,
+        live_sessions: &mut Vec<ListSession>,
+    ) -> (Option<String>, bool) {
+        let mut pages_left = 3usize;
+        while pages_left > 0 && self.loaded_in_workspace(live_sessions, workspace_id).len() < target && has_more {
+            let loaded_before = self.loaded_in_workspace(live_sessions, workspace_id).len();
+            let prev_cursor = cursor.clone();
+            let res = match cursor.as_deref() {
+                None => self.load_first_workspace_page(api, workspace_id, live_sessions),
+                Some(c) => self.load_more_sessions(api, workspace_id, Some(c), live_sessions),
+            };
+            match res {
+                Ok((next_cursor, next_more)) => {
+                    cursor = next_cursor;
+                    has_more = next_more;
+                }
+                Err(_) => break,
+            }
+            pages_left -= 1;
+            if self.loaded_in_workspace(live_sessions, workspace_id).len() == loaded_before && cursor == prev_cursor {
+                break;
+            }
+        }
+        (cursor, has_more)
+    }
+
+    pub fn load_all_sessions(
+        &mut self,
+        api: &dyn SessionListApi,
+        live_sessions: &mut Vec<ListSession>,
+        session_event_count: &dyn Fn(&str) -> usize,
+    ) -> bool {
+        if self.sessions_fully_loaded {
+            return true;
+        }
+        let Ok((sessions, complete)) = self.list_all_sessions_global(api) else {
+            return false;
+        };
+        let final_sessions = if complete {
+            sessions
+        } else {
+            merge_partial_sessions_with_cached(&sessions, live_sessions)
+        };
+        self.set_sessions_preserving_live_usage(final_sessions, live_sessions, session_event_count);
+        self.sessions_fully_loaded = complete;
+        complete
+    }
+
+    pub fn reset_session_list(&mut self) {
+        self.cancel_background_reads();
+        self.tombstones.reset();
+        self.runtime.reset_session_list();
+        self.sessions_fully_loaded = false;
+        self.flat_sessions_next_page_token = None;
+        self.flat_sessions_has_more = true;
+        self.flat_sessions_seeded = false;
+        self.done_sessions.clear();
+        self.done_sessions_next_page_token = None;
+        self.done_sessions_has_more = true;
+        self.done_sessions_seeded = false;
+        self.archive_in_flight_ids.clear();
+        self.archive_confirmed_ids.clear();
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionsApiPage {
+    pub items: Vec<ListSession>,
+    pub next_page_token: Option<String>,
+    pub has_more: bool,
+    pub unavailable_hosts: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionGroupsApiPage {
+    pub groups: Vec<SessionGroupInput>,
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MappedSessionGroupsResult {
+    pub loaded: Vec<ListSession>,
+    pub has_more: std::collections::BTreeMap<String, bool>,
+    pub cursors: std::collections::BTreeMap<String, Option<String>>,
+    pub counts: std::collections::BTreeMap<String, usize>,
+    pub live_ids: Vec<String>,
+}
+
+pub trait SessionListApi {
+    fn list_sessions_global(&self) -> Result<SessionsApiPage, String>;
+    fn list_session_groups(&self, group_page_size: usize, page_token: Option<&str>) -> Result<SessionGroupsApiPage, String>;
+    fn list_sessions_flat(&self, page_size: usize, page_token: Option<&str>, archived: bool) -> Result<SessionsApiPage, String>;
+    fn list_workspace_sessions(&self, workspace_id: &str, page_size: usize, before_id: Option<&str>) -> Result<SessionsApiPage, String>;
+    fn get_session(&self, session_id: &str) -> Result<ListSession, String>;
+}
+
+#[derive(Default)]
+pub struct DesktopSessionListApi;
+
+fn list_session_from_api(value: &Value) -> Result<ListSession, String> {
+    let required = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("session response requires {key}"));
+    let optional = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
+    Ok(ListSession { id: required("id")?, title: optional("title").unwrap_or_default(), last_prompt: optional("lastPrompt"),
+        updated_at: required("updatedAt")?, cwd: optional("cwd").unwrap_or_default(), workspace_id: optional("workspaceId"), host_id: optional("hostId"),
+        archived: value.get("archived").and_then(Value::as_bool).unwrap_or(false), busy: value.get("busy").and_then(Value::as_bool).unwrap_or(false),
+        pending_interaction: optional("pendingInteraction").unwrap_or_default(), message_count: value.get("messageCount").and_then(Value::as_f64).unwrap_or(0.0) })
+}
+
+impl DesktopSessionListApi {
+    fn page(&self, input: Value) -> Result<SessionsApiPage, String> {
+        let data = crate::packages::app_client::src::client::deps::get_kimi_web_api()?.call("listSessions", &serde_json::json!([input]))?;
+        Ok(SessionsApiPage { items: data.get("items").and_then(Value::as_array).ok_or("listSessions: missing items")?.iter().map(list_session_from_api).collect::<Result<_, _>>()?,
+            next_page_token: data.get("nextPageToken").and_then(Value::as_str).map(str::to_string),
+            has_more: data.get("hasMore").and_then(Value::as_bool).unwrap_or(false),
+            unavailable_hosts: data.get("unavailableHosts").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect() })
+    }
+}
+
+impl SessionListApi for DesktopSessionListApi {
+    fn list_sessions_global(&self) -> Result<SessionsApiPage, String> { self.page(serde_json::json!({ "hasPrompt": true })) }
+    fn list_session_groups(&self, group_page_size: usize, page_token: Option<&str>) -> Result<SessionGroupsApiPage, String> {
+        let mut input = serde_json::json!({ "groupPageSize": group_page_size });
+        if let Some(token) = page_token { input["pageToken"] = serde_json::json!(token); }
+        let data = crate::packages::app_client::src::client::deps::get_kimi_web_api()?.call("listSessionGroups", &serde_json::json!([input]))?;
+        let groups = data.get("groups").and_then(Value::as_array).ok_or("listSessionGroups: missing groups")?.iter().map(|group| Ok(SessionGroupInput {
+            workspace_id: group.get("workspaceId").and_then(Value::as_str).unwrap_or("").into(), total: group.get("total").and_then(Value::as_f64).unwrap_or(0.0),
+            sessions: group.get("sessions").and_then(Value::as_array).ok_or("listSessionGroups: missing sessions")?.iter().map(list_session_from_api).collect::<Result<_, String>>()?,
+        })).collect::<Result<_, String>>()?;
+        Ok(SessionGroupsApiPage { groups, next_page_token: data.get("nextPageToken").and_then(Value::as_str).map(str::to_string) })
+    }
+    fn list_sessions_flat(&self, page_size: usize, page_token: Option<&str>, archived: bool) -> Result<SessionsApiPage, String> {
+        let mut input = serde_json::json!({ "pageSize": page_size, "archived": archived, "hasPrompt": true });
+        if let Some(token) = page_token { input["pageToken"] = serde_json::json!(token); }
+        self.page(input)
+    }
+    fn list_workspace_sessions(&self, workspace_id: &str, page_size: usize, before_id: Option<&str>) -> Result<SessionsApiPage, String> {
+        let mut input = serde_json::json!({ "workspaceId": workspace_id, "pageSize": page_size });
+        if let Some(id) = before_id { input["beforeId"] = serde_json::json!(id); }
+        self.page(input)
+    }
+    fn get_session(&self, session_id: &str) -> Result<ListSession, String> {
+        list_session_from_api(&crate::packages::app_client::src::client::deps::get_kimi_web_api()?.call("getSession", &serde_json::json!([session_id]))?)
+    }
+}
+
+pub fn session_list_store() -> SessionListStore {
+    SessionListStore::new()
+}
+
+pub fn shared_session_list_store() -> std::sync::Arc<std::sync::Mutex<SessionListStore>> {
+    static STORE: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<SessionListStore>>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(SessionListStore::new()))).clone()
+}
 
 #[cfg(test)]
 mod tombstones {
@@ -616,5 +1743,54 @@ mod list_logic {
         let ids: Vec<&str> = page.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, vec!["kept", "a"]);
         assert_eq!(page[1].title, "hello");
+    }
+
+    #[core::prelude::v1::test]
+    fn tracks_restored_at_lru_and_tombstones_empty() {
+        let mut tombstones = SessionTombstones::new();
+        assert!(tombstones.tombstones_empty());
+        tombstones.add_archive_tombstone("s1");
+        assert!(!tombstones.tombstones_empty());
+        tombstones.clear_archive_tombstone("s1");
+        assert!(tombstones.tombstones_empty());
+
+        tombstones.mark_restored_recently("r1", 1000);
+        tombstones.mark_restored_recently("r2", 2000);
+        tombstones.mark_restored_recently("r1", 3000);
+        assert_eq!(tombstones.restored_at("r1"), Some(3000));
+        tombstones.clear_restored_recently("r1");
+        assert_eq!(tombstones.restored_at("r1"), None);
+
+        for i in 0..(ARCHIVE_TOMBSTONE_CAP + 5) {
+            tombstones.mark_restored_recently(&format!("k{i}"), i as i64);
+        }
+        assert_eq!(tombstones.restored_at("k0"), None);
+        assert_eq!(tombstones.restored_at("k504"), Some(504));
+    }
+
+    #[core::prelude::v1::test]
+    fn tracks_cursor_reanchor_live_hydrate_and_title_gen_cap() {
+        let mut rt = SessionListRuntimeState::default();
+        let rows = vec![
+            session("s1", "t1", "2026-01-01T00:00:10.000Z"),
+            session("s2", "t2", "2026-01-01T00:00:05.000Z"),
+            session("s3", "t3", "2026-01-01T00:00:01.000Z"),
+        ];
+        let listed_at = parse_iso_ms("2026-01-01T00:00:02.000Z").unwrap();
+        assert_eq!(rt.reanchor_cursor(&rows, listed_at).as_deref(), Some("s2"));
+
+        rt.enqueue_live_hydrate("a");
+        rt.enqueue_live_hydrate("a");
+        rt.enqueue_live_hydrate("b");
+        assert_eq!(rt.take_pending_live_hydrate_ids(), vec!["a", "b"]);
+        assert!(rt.take_pending_live_hydrate_ids().is_empty());
+
+        for _ in 0..TITLE_GEN_MAX_ATTEMPTS {
+            assert!(rt.can_attempt_title_gen("s1"));
+            rt.record_title_gen_attempt("s1", false);
+        }
+        assert!(!rt.can_attempt_title_gen("s1"));
+        rt.reset_session_list();
+        assert!(rt.can_attempt_title_gen("s1"));
     }
 }

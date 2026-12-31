@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/worktreeManage.ts"
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "tabLabel": "Worktrees",
   "title": "Created Worktrees",
   "total": "Total: {size}.",
@@ -94,7 +94,7 @@ pub fn locale_tree() -> Value {
   "existingProjectCreate": "Create New Project Anyway",
   "existingProjectSwitch": "Switch to Existing Project",
   "switchedToProject": "Switched to {project}."
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

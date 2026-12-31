@@ -254,6 +254,50 @@ pub trait SessionInfoApi {
     }
 }
 
+#[derive(Default)]
+pub struct DesktopSessionInfoApi;
+
+impl DesktopSessionInfoApi {
+    fn call(&self, method: &str, params: Value, options: Option<&ReadRequestOptions>) -> Result<Value, SessionInfoApiError> {
+        if options_aborted(options) { return Err(SessionInfoApiError::aborted("aborted")); }
+        let result = crate::packages::app_client::src::client::deps::get_kimi_web_api().and_then(|api| api.call(method, &params)).map_err(|message| {
+            if let Some(code) = message.strip_prefix("api code ").and_then(|rest| rest.split_once(':')).and_then(|(code, _)| code.parse::<i64>().ok()) {
+                SessionInfoApiError::from_daemon(DaemonError::Api(crate::packages::app_core::src::api::errors::DaemonApiError::new(Some(code), message, "")))
+            } else { SessionInfoApiError::from_message(message) }
+        });
+        if options_aborted(options) { return Err(SessionInfoApiError::aborted("aborted")); }
+        result
+    }
+}
+
+impl SessionInfoApi for DesktopSessionInfoApi {
+    fn get_git_status_batch(&self, session_id: &str, roots: &[String], include_pull_request: bool, options: Option<&ReadRequestOptions>) -> Result<GitStatusBatch, SessionInfoApiError> {
+        let data = self.call("getGitStatusBatch", json!([session_id, { "roots": roots, "includePullRequest": include_pull_request }, { "background": options.map(|options| options.background).unwrap_or(true) }]), options)?;
+        let results = data.get("results").and_then(Value::as_object).ok_or_else(|| SessionInfoApiError::from_message("getGitStatusBatch: missing results"))?.iter()
+            .map(|(root, status)| (root.clone(), crate::packages::app_core::src::api::daemon::mappers::app_git_status_from_value(status))).collect();
+        let errors = data.get("errors").and_then(Value::as_object).into_iter().flatten().map(|(root, error)| (root.clone(), GitBatchError {
+            code: error.get("code").and_then(Value::as_f64).unwrap_or(0.0), msg: error.get("msg").and_then(Value::as_str).unwrap_or("").into(),
+        })).collect();
+        Ok(GitStatusBatch { results, errors })
+    }
+    fn get_pull_request_batch(&self, session_id: &str, roots: &[String], options: Option<&ReadRequestOptions>) -> Result<PullRequestBatchResult, SessionInfoApiError> {
+        let data = self.call("getPullRequestBatch", json!([session_id, { "roots": roots }, { "background": options.map(|options| options.background).unwrap_or(true) }]), options)?;
+        Ok(PullRequestBatchResult { results: data.get("results").cloned().unwrap_or(json!({})), statuses: data.get("statuses").cloned().unwrap_or(json!({})), errors: data.get("errors").cloned().unwrap_or(json!({})) })
+    }
+    fn get_session_context_summary(&self, session_id: &str, agent_id: Option<&str>, options: Option<&ReadRequestOptions>) -> Option<Result<SessionContextSummary, SessionInfoApiError>> {
+        Some(self.call("getSessionContextSummary", json!([session_id, agent_id, { "background": options.map(|options| options.background).unwrap_or(true) }]), options).and_then(|data| {
+            let groups = data.get("groups").and_then(Value::as_array).into_iter().flatten().map(|group| crate::packages::app_core::src::api::types::SessionContextGroup {
+                role: group.get("role").and_then(Value::as_str).unwrap_or("").into(), count: group.get("count").and_then(Value::as_f64).unwrap_or(0.0), tokens: group.get("tokens").and_then(Value::as_f64).unwrap_or(0.0),
+            }).collect();
+            let tokens = data.get("tokens").cloned().unwrap_or(Value::Null);
+            Ok(SessionContextSummary { session_id: data.get("session_id").and_then(Value::as_str).ok_or_else(|| SessionInfoApiError::from_message("context summary requires session_id"))?.into(),
+                agent_id: data.get("agent_id").and_then(Value::as_str).unwrap_or("main").into(), captured_at: data.get("captured_at").and_then(Value::as_f64).unwrap_or(0.0),
+                model: data.get("model").and_then(Value::as_str).unwrap_or("").into(), used: tokens.get("used").and_then(Value::as_f64).unwrap_or(0.0),
+                max: tokens.get("max").and_then(Value::as_f64).unwrap_or(0.0), tokens, groups })
+        }))
+    }
+}
+
 /// The `sessionsStore()` / `workspacesStore()` reads and writes this store
 /// performs. `workspace_for_session` is the host's
 /// `workspacesStore().sessionPanelRoots(session)`: it resolves

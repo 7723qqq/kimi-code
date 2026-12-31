@@ -39,7 +39,7 @@ pub fn as_provider_models_fetch_request(value: &Value) -> Option<ProviderModelsF
         }
         for (name, header_value) in map {
             let text = header_value.as_str()?;
-            if name.len() > MAX_HEADER_NAME_LENGTH || text.len() > MAX_HEADER_VALUE_LENGTH {
+            if name.encode_utf16().count() > MAX_HEADER_NAME_LENGTH || text.encode_utf16().count() > MAX_HEADER_VALUE_LENGTH {
                 return None;
             }
             headers.push((name.clone(), text.to_string()));
@@ -55,44 +55,8 @@ pub fn as_provider_models_fetch_request(value: &Value) -> Option<ProviderModelsF
 /// `new URL(url)` plus `parsed.toString()`: scheme and host are lowercased,
 /// the path defaults to `/`, and a default port is dropped.
 fn normalize_http_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let scheme_end = trimmed.find("://")?;
-    let scheme = trimmed[..scheme_end].to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return None;
-    }
-    let rest = &trimmed[scheme_end + 3..];
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    if authority.is_empty() {
-        return None;
-    }
-    let (host, port) = match authority.rfind(':') {
-        Some(idx) if authority[idx + 1..].chars().all(|c| c.is_ascii_digit()) => {
-            (&authority[..idx], Some(&authority[idx + 1..]))
-        }
-        _ => (authority, None),
-    };
-    if host.is_empty() {
-        return None;
-    }
-    let default_port = if scheme == "https" { "443" } else { "80" };
-    let mut out = format!("{scheme}://{}", host.to_ascii_lowercase());
-    if let Some(port) = port {
-        if port != default_port {
-            out.push(':');
-            out.push_str(port);
-        }
-    }
-    let mut tail = if authority_end < rest.len() { &rest[authority_end..] } else { "" };
-    if tail.is_empty() || tail.starts_with(['?', '#']) {
-        out.push('/');
-    }
-    if let Some(idx) = tail.find('#') {
-        tail = &tail[..idx];
-    }
-    out.push_str(tail);
-    Some(out)
+    let parsed = url::Url::parse(raw).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| parsed.to_string())
 }
 
 /// provider-models-fetch.ts: fetchProviderModelsViaNet (blocking port).
@@ -111,9 +75,22 @@ pub fn fetch_provider_models_via_net(request: &ProviderModelsFetchRequest) -> Pr
     match builder.send() {
         Ok(response) => {
             let status = response.status().as_u16();
-            let mut body = response.text().unwrap_or_default();
-            if body.len() > MAX_BODY_LENGTH {
-                body.truncate(MAX_BODY_LENGTH);
+            let mut body = match response.text() {
+                Ok(body) => body,
+                Err(error) => return if error.is_timeout() { ProviderModelsFetchResult::Timeout } else { ProviderModelsFetchResult::Network },
+            };
+            let mut u16_len = 0usize;
+            let mut end = body.len();
+            for (idx, ch) in body.char_indices() {
+                let units = ch.len_utf16();
+                if u16_len + units > MAX_BODY_LENGTH {
+                    end = idx;
+                    break;
+                }
+                u16_len += units;
+            }
+            if end < body.len() {
+                body.truncate(end);
             }
             ProviderModelsFetchResult::Ok { status, body }
         }
@@ -164,4 +141,8 @@ pub fn provider_models_fetch_self_checks() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn is_timeout_error(name: &str) -> bool {
+    matches!(name, "TimeoutError" | "AbortError")
 }

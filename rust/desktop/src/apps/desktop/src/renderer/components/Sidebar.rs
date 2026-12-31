@@ -146,7 +146,12 @@ impl Desktop {
         let _ = self
             .cmd_tx
             .send(UiCmd::DeleteSession(id.clone(), remove_wt, delete_branch));
-        if self.selected.as_deref() == Some(id.as_str()) {
+        let deleted_ids = crate::packages::app_client::src::composables::useStoreHooks::on_session_deleted_locally(
+            &id,
+            self.selected.as_deref(),
+        );
+        if deleted_ids.iter().any(|s| s == &id) {
+            let _ = self.cmd_tx.send(UiCmd::ClearSession);
             self.selected = None;
             self.lines = Vec::new();
             self.view = json!({ "turns": [], "hasMore": false });
@@ -202,6 +207,11 @@ impl Desktop {
     }
 
     pub fn open_session(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.selected.as_deref() != Some(id.as_str()) {
+            self.attachment_generation = self.attachment_generation.wrapping_add(1);
+            self.uploads_in_flight = 0;
+            self.cancel_prompt_optimization();
+        }
         if let Some(row) = self.sessions.iter().find(|s| s.id == id) {
             if !row.updated_at.is_empty() {
                 self.last_seen.insert(id.clone(), row.updated_at.clone());
@@ -215,6 +225,15 @@ impl Desktop {
         if let Some(m) = open_row_perm.filter(|m| !m.is_empty()) {
             self.perm_fold_daemon_mode(&id, &m);
         }
+        if let Some(Some(def_mode)) =
+            crate::packages::app_client::src::composables::usePermissionDefaults::observe_daemon_permission_default(
+                self.settings_data.get("config"),
+            )
+        {
+            if !def_mode.is_empty() && self.perm_mode.is_empty() {
+                self.perm_mode = def_mode;
+            }
+        }
         self.perm_mode = self
             .perm_for_session(&id)
             .unwrap_or_else(|| self.perm_resolved_default());
@@ -224,7 +243,14 @@ impl Desktop {
             self.spec_on = row.spec_mode;
             self.hello_on = row.hello_world_mode;
         }
-        self.unread.insert(id.clone(), false);
+        if crate::packages::app_client::src::composables::usePageEvents::should_clear_active_unread(
+            Some(id.as_str()),
+            self.unread.get(&id).copied().unwrap_or(false),
+            Some("visible"),
+        ) {
+            self.unread.insert(id.clone(), false);
+        }
+        crate::packages::app_client::src::composables::useSessionSelection::notify_session_prefetch(&id);
         self.save_ui_state();
         let prev_selected = self.selected.clone();
         if prev_selected.as_deref() != Some(id.as_str()) {
@@ -395,7 +421,20 @@ impl Desktop {
 
     pub fn archive_session(&mut self, id: String, cx: &mut Context<Self>) {
         let _ = self.cmd_tx.send(UiCmd::ArchiveSession(id.clone()));
-        if self.selected.as_deref() == Some(id.as_str()) {
+        let archived_reset = crate::packages::app_client::src::composables::useStoreHooks::on_sessions_archived_locally(
+            &[id.clone()],
+            self.selected.as_deref(),
+        );
+        let toast_keys = crate::packages::app_client::src::composables::useSessionToasts::archive_toast_body_keys(
+            false,
+            true,
+            false,
+        );
+        if let Some(first_key) = toast_keys.first() {
+            self.status = t(self.locale(), first_key).to_string();
+        }
+        if archived_reset.iter().any(|s| s == &id) {
+            let _ = self.cmd_tx.send(UiCmd::ClearSession);
             self.selected = None;
             self.lines = Vec::new();
             self.view = json!({ "turns": [], "hasMore": false });
@@ -621,7 +660,7 @@ impl Desktop {
         let push_sep = |items: &mut Vec<AnyElement>| {
             items.push(
                 div()
-                    .h(px(0.5))
+                    .h(px(1.))
                     .mx(px(8.))
                     .my(px(4.))
                     .bg(th.line)
@@ -678,7 +717,6 @@ impl Desktop {
         }
         push_sep(&mut menu_items);
         menu_items.push(make_item("删除会话…", mix, sel_id_menu.clone(), cx));
-        mix += 1;
         if self.move_for.as_deref() == Some(sel_id_menu.as_str()) && !self.worktrees.is_empty() {
             push_sep(&mut menu_items);
             for (wix, wt) in self.worktrees.clone().iter().enumerate() {
@@ -719,10 +757,8 @@ impl Desktop {
                         )
                         .into_any_element(),
                 );
-                mix += 1;
             }
         }
-        let _ = mix;
         let session_menu_card: AnyElement = div()
             .id("session-menu")
             .on_mouse_down(
@@ -735,9 +771,9 @@ impl Desktop {
             .top(px(PANEL_HEAD_H))
             .left(px(16.))
             .w(px(224.))
-            .rounded(px(10.))
-            .bg(th.raised)
-            .border(px(0.5))
+            .rounded(px(12.))
+            .bg(th.bg)
+            .border(px(1.))
             .border_color(th.line)
             .shadow(vec![BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.08),
@@ -752,5 +788,240 @@ impl Desktop {
             .children(menu_items)
             .into_any_element();
         session_menu_card
+    }
+}
+
+pub trait SidebarHost {
+    fn sidebar_tabs_enabled(&self) -> bool;
+    fn load_all_sessions(&mut self);
+    fn ensure_done_sessions(&mut self);
+    fn emit_select_session(&mut self, session_id: &str, source: &str);
+    fn emit_create_in_workspace(&mut self, workspace_id: &str);
+    fn emit_add_workspace_paths(&mut self, paths: &[String]);
+    fn locate_session(&mut self, session_id: &str);
+    fn locate_workspace(&mut self, workspace_id: &str);
+    fn expand_group_if_collapsed(&mut self, ws_id: Option<&str>, session_id: Option<&str>);
+    fn reveal_pinned_section(&mut self);
+    fn sibling_order(&self) -> Vec<String>;
+    fn group_of_session(&self, session_id: &str) -> Option<String>;
+    fn open_directory_in_native(&mut self, path: &str) -> bool;
+    fn notify_warning(&mut self, key: &str);
+    fn track_action_invoked(&mut self, action: &str, source: &str);
+    fn switch_dev_backend(&mut self, name: &str) -> bool;
+    fn reload_window(&mut self);
+    fn can_drop_folders(&self) -> bool;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopSidebarHost {
+    pub tabs_enabled: bool,
+    pub drop_enabled: bool,
+    pub selected_session: Option<(String, String)>,
+    pub warnings: Vec<String>,
+    pub reload_calls: u64,
+}
+
+impl SidebarHost for DesktopSidebarHost {
+    fn sidebar_tabs_enabled(&self) -> bool { self.tabs_enabled }
+    fn load_all_sessions(&mut self) {}
+    fn ensure_done_sessions(&mut self) {}
+    fn emit_select_session(&mut self, session_id: &str, source: &str) {
+        self.selected_session = Some((session_id.to_string(), source.to_string()));
+    }
+    fn emit_create_in_workspace(&mut self, _workspace_id: &str) {}
+    fn emit_add_workspace_paths(&mut self, _paths: &[String]) {}
+    fn locate_session(&mut self, _session_id: &str) {}
+    fn locate_workspace(&mut self, _workspace_id: &str) {}
+    fn expand_group_if_collapsed(&mut self, _ws_id: Option<&str>, _session_id: Option<&str>) {}
+    fn reveal_pinned_section(&mut self) {}
+    fn sibling_order(&self) -> Vec<String> { Vec::new() }
+    fn group_of_session(&self, _session_id: &str) -> Option<String> { None }
+    fn open_directory_in_native(&mut self, _path: &str) -> bool { false }
+    fn notify_warning(&mut self, key: &str) {
+        self.warnings.push(key.to_string());
+    }
+    fn track_action_invoked(&mut self, action: &str, source: &str) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(
+            "sidebar_action",
+            json!({ "action": action, "source": source }),
+        );
+    }
+    fn switch_dev_backend(&mut self, _name: &str) -> bool { false }
+    fn reload_window(&mut self) { self.reload_calls += 1; }
+    fn can_drop_folders(&self) -> bool { self.drop_enabled }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SidebarController {
+    pub show_search: bool,
+    pub status_tab: String,
+    pub dev_backend_current: String,
+    pub dev_backend_presets: std::collections::BTreeMap<String, String>,
+    pub folder_drop_depth: usize,
+    pub folder_drop_active: bool,
+    pub backend_menu_open: bool,
+    pub logo_blinking: bool,
+}
+
+impl SidebarController {
+    pub fn preset_url(&self, name: &str) -> String {
+        self.dev_backend_presets.get(name).cloned().unwrap_or_default()
+    }
+
+    pub fn is_current_backend(&self, name: &str) -> bool {
+        self.dev_backend_presets
+            .get(name)
+            .is_some_and(|p| !p.is_empty() && p == &self.dev_backend_current)
+    }
+
+    pub fn open_search(&mut self, host: &mut dyn SidebarHost) {
+        host.load_all_sessions();
+        self.show_search = true;
+    }
+
+    pub fn toggle_search(&mut self, host: &mut dyn SidebarHost) {
+        if self.show_search {
+            self.show_search = false;
+        } else {
+            self.open_search(host);
+        }
+    }
+
+    pub fn on_search_button_click(&mut self, host: &mut dyn SidebarHost) {
+        host.track_action_invoked("searchSessions", "button");
+        self.open_search(host);
+    }
+
+    pub fn on_search_select_session(&mut self, host: &mut dyn SidebarHost, session_id: &str) {
+        host.emit_select_session(session_id, "search");
+        host.locate_session(session_id);
+    }
+
+    pub fn on_search_select_workspace(&mut self, host: &mut dyn SidebarHost, workspace_id: &str) {
+        host.locate_workspace(workspace_id);
+    }
+
+    pub fn set_status_tab(&mut self, host: &mut dyn SidebarHost, tab: &str) {
+        if !host.sidebar_tabs_enabled() {
+            return;
+        }
+        if matches!(tab, "open" | "done" | "workspaces") {
+            self.status_tab = tab.to_string();
+            if tab == "done" {
+                host.ensure_done_sessions();
+            }
+        }
+    }
+
+    pub fn select_sibling(
+        &mut self,
+        host: &mut dyn SidebarHost,
+        delta: isize,
+        active_workspace_id: &str,
+        active_session_id: &str,
+    ) {
+        let ids = host.sibling_order();
+        if ids.is_empty() {
+            return;
+        }
+        let current = if self.status_tab == "workspaces" {
+            active_workspace_id
+        } else {
+            active_session_id
+        };
+        let len = ids.len() as isize;
+        let idx = ids.iter().position(|id| id == current);
+        let next_idx = match idx {
+            None => if delta > 0 { 0 } else { ids.len() - 1 },
+            Some(i) => ((i as isize + delta).rem_euclid(len)) as usize,
+        };
+        let Some(id) = ids.get(next_idx).cloned() else {
+            return;
+        };
+        if self.status_tab == "workspaces" {
+            host.expand_group_if_collapsed(None, None);
+            host.emit_create_in_workspace(&id);
+            return;
+        }
+        let ws_id = host.group_of_session(&id);
+        host.expand_group_if_collapsed(ws_id.as_deref(), Some(&id));
+        host.emit_select_session(&id, "sidebar");
+    }
+
+    pub fn on_select_session(&self, host: &mut dyn SidebarHost, session_id: &str) {
+        host.emit_select_session(session_id, "sidebar");
+    }
+
+    pub fn on_open_workspace_directory(&self, host: &mut dyn SidebarHost, path: &str) {
+        if !host.open_directory_in_native(path) {
+            host.notify_warning("sidebar.openDirectoryFailed");
+        }
+    }
+
+    pub fn reveal_pinned_section(&self, host: &mut dyn SidebarHost) {
+        host.reveal_pinned_section();
+    }
+
+    pub fn folder_drop_reset(&mut self) {
+        self.folder_drop_depth = 0;
+        self.folder_drop_active = false;
+    }
+
+    pub fn on_folder_drag_enter(&mut self, host: &dyn SidebarHost, is_folder_drag: bool) -> bool {
+        if !host.can_drop_folders() || !is_folder_drag {
+            return false;
+        }
+        self.folder_drop_depth += 1;
+        self.folder_drop_active = true;
+        true
+    }
+
+    pub fn on_folder_drag_over(&self, host: &dyn SidebarHost, is_folder_drag: bool) -> bool {
+        host.can_drop_folders() && is_folder_drag
+    }
+
+    pub fn on_folder_drag_leave(&mut self, host: &dyn SidebarHost, is_folder_drag: bool) {
+        if !host.can_drop_folders() || !is_folder_drag {
+            return;
+        }
+        self.folder_drop_depth = self.folder_drop_depth.saturating_sub(1);
+        if self.folder_drop_depth == 0 {
+            self.folder_drop_active = false;
+        }
+    }
+
+    pub fn on_folder_drop(&mut self, host: &mut dyn SidebarHost, paths: &[String]) {
+        self.folder_drop_reset();
+        if !host.can_drop_folders() || paths.is_empty() {
+            return;
+        }
+        host.emit_add_workspace_paths(paths);
+    }
+
+    pub fn toggle_backend_menu(&mut self) {
+        if self.dev_backend_presets.is_empty() {
+            return;
+        }
+        self.backend_menu_open = !self.backend_menu_open;
+    }
+
+    pub fn choose_backend(&mut self, host: &mut dyn SidebarHost, name: &str) {
+        if self.is_current_backend(name) {
+            self.backend_menu_open = false;
+            return;
+        }
+        if !host.switch_dev_backend(name) {
+            self.backend_menu_open = false;
+            return;
+        }
+        host.reload_window();
+    }
+
+    pub fn blink_once(&mut self) {
+        self.logo_blinking = true;
+    }
+
+    pub fn on_logo_click(&mut self) {
+        self.blink_once();
     }
 }

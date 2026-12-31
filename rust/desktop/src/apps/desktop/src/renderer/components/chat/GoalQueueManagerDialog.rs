@@ -43,6 +43,74 @@ impl Desktop {
         }
         None
     }
+}
+
+pub fn goal_queue_manager_dialog_el(title: &str, items: &[String], th: Theme) -> Div {
+    let mut dialog = div()
+        .rounded(px(18.))
+        .shadow(crate::packages::app_ui::src::theme::sheet_shadow())
+        .border(px(1.))
+        .border_color(th.line)
+        .bg(th.bg)
+        .p(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(th.text_strong).child(title.to_string()));
+    for item in items {
+        dialog = dialog.child(
+            div()
+                .rounded(px(8.))
+                .bg(th.sunken)
+                .px(px(10.))
+                .py(px(6.))
+                .text_size(px(12.))
+                .text_color(th.text)
+                .child(item.clone()),
+        );
+    }
+    dialog
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GoalQueueManagerDialogState {
+    pub open: bool,
+    pub editing_id: Option<String>,
+    pub draft: String,
+    pub criterion_draft: String,
+}
+
+impl GoalQueueManagerDialogState {
+    pub fn start_edit(&mut self, id: &str, objective: &str, completion_criterion: Option<&str>) {
+        self.editing_id = Some(id.to_string());
+        self.draft = objective.to_string();
+        self.criterion_draft = completion_criterion.unwrap_or("").to_string();
+    }
+
+    pub fn cancel_edit(&mut self) {
+        self.editing_id = None;
+        self.draft.clear();
+        self.criterion_draft.clear();
+    }
+
+    pub fn save_edit(&mut self) -> Option<(String, String, String)> {
+        let id = self.editing_id.clone()?;
+        let objective = self.draft.trim().to_string();
+        if objective.is_empty() {
+            return None;
+        }
+        let criterion = self.criterion_draft.trim().to_string();
+        self.cancel_edit();
+        Some((id, objective, criterion))
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.cancel_edit();
+    }
+}
+
+impl Desktop {
 
     // Rust keeps a single selected session, so the TS per-session maps
     // (goalBySession/inFlightBySession/queuedBySession/promotingBySession)
@@ -138,13 +206,20 @@ impl Desktop {
     }
 
     pub fn goal_add(&mut self, cx: &mut Context<Self>) {
+        use crate::packages::app_client::src::composables::useGoalActions::{
+            valid_goal_objective, GOAL_OBJECTIVE_MAX_LENGTH,
+        };
         let Some(sid) = self.selected.clone() else {
             return;
         };
-        let objective = self.goal_input.read(cx).value().trim().to_string();
-        if objective.is_empty() {
+        let raw = self.goal_input.read(cx).value().to_string();
+        let Some(objective) = valid_goal_objective(&raw) else {
+            if !raw.trim().is_empty() {
+                self.status = format!("目标不能为空且不超过 {GOAL_OBJECTIVE_MAX_LENGTH} 字");
+                cx.notify();
+            }
             return;
-        }
+        };
         self.goal_draft_backup = Some(objective.clone());
         if self
             .cmd_tx

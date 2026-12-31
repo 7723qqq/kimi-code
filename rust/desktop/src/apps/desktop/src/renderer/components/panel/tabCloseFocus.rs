@@ -18,6 +18,23 @@ pub trait FocusDom {
     fn focus_tab_main(&mut self, tab: &str);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopFocusDom {
+    pub toggle_visible: bool,
+    pub candidates: Vec<String>,
+    pub active_tab: Option<String>,
+    pub focused: Option<String>,
+}
+
+impl FocusDom for DesktopFocusDom {
+    fn panel_toggle_visible(&self) -> bool { self.toggle_visible }
+    fn focus_panel_toggle(&mut self) { self.focused = Some("panel-toggle".to_string()); }
+    fn visible_panel_candidates(&self) -> Vec<String> { self.candidates.clone() }
+    fn focus_candidate(&mut self, candidate: &str) { self.focused = Some(candidate.to_string()); }
+    fn active_tab_main(&self) -> Option<String> { self.active_tab.clone() }
+    fn focus_tab_main(&mut self, tab: &str) { self.focused = Some(tab.to_string()); }
+}
+
 pub fn focus_closed_panel_toggle(dom: &mut dyn FocusDom) -> bool {
     if dom.panel_toggle_visible() {
         dom.focus_panel_toggle();

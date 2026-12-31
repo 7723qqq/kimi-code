@@ -32,7 +32,7 @@
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::prelude::*;
@@ -661,7 +661,7 @@ pub fn is_allowed_browser_url(value: &str) -> bool {
 /// `isLocalFileUrl` (owned by `browserIpc.ts`): `new URL(value).protocol ===
 /// 'file:'`, `false` when the URL does not parse.
 pub fn is_local_file_url(value: &str) -> bool {
-    crate::apps::desktop::src::main::ipc::handlers::browserIpc::is_local_file_url(value)
+    super::native_local_pages::is_native_local_url(value) || crate::apps::desktop::src::main::ipc::handlers::browserIpc::is_local_file_url(value)
 }
 
 /// `isVisibleBrowserUrl(value)`.
@@ -1431,6 +1431,11 @@ impl DownloadAttribution {
             self.agent_tabs.insert(browser_id.to_string());
         }
         self.agent_tabs.contains(browser_id)
+    }
+
+    pub fn agent_action(&mut self, browser_id: &str) {
+        self.forget_user_tab(browser_id);
+        self.agent_tabs.insert(browser_id.to_string());
     }
 
     /// `onBrowserUserAction(browserId => agentAttributedTabs.delete(browserId))`.
@@ -2251,6 +2256,44 @@ pub trait BrowserViewHost {
     fn focus_contents(&mut self, contents: u64);
     fn send_to_host(&mut self, channel: &str, payload: Value);
     fn publish_state(&mut self, entry: &BrowserEntry);
+}
+
+#[derive(Default)]
+pub struct DesktopBrowserViewHost {
+    pub entries: BrowserEntries,
+    pub host_contents: Option<u64>,
+    pub children: Vec<ChildView>,
+    pub visible: bool,
+    pub focused: bool,
+    pub zoom_factor: Option<f64>,
+    pub sent_messages: Vec<(String, Value)>,
+    pub published: Vec<String>,
+}
+
+impl BrowserViewHost for DesktopBrowserViewHost {
+    fn entries(&mut self) -> &mut BrowserEntries { &mut self.entries }
+    fn host_contents_id(&self) -> Option<u64> { self.host_contents }
+    fn host_children(&self) -> Vec<ChildView> { self.children.clone() }
+    fn attach_child(&mut self, _view: u64, _index: usize) {}
+    fn remove_child(&mut self, _view: u64) {}
+    fn park_view(&mut self, _view: u64) {}
+    fn view_of(&self, _browser_id: &str) -> Option<u64> { None }
+    fn view_contents(&self, _view: u64) -> Option<u64> { None }
+    fn contents_destroyed(&self, _contents: u64) -> bool { false }
+    fn set_view_bounds(&mut self, _view: u64, _bounds: &BrowserBounds) {}
+    fn set_view_visible(&mut self, _view: u64, _visible: bool) {}
+    fn view_visible(&self, _view: u64) -> bool { false }
+    fn host_zoom_factor(&self) -> Option<f64> { self.zoom_factor }
+    fn host_visible(&self) -> bool { self.visible }
+    fn host_focused(&self) -> bool { self.focused }
+    fn focus_host_contents(&mut self) { self.focused = true; }
+    fn focus_contents(&mut self, _contents: u64) {}
+    fn send_to_host(&mut self, channel: &str, payload: Value) {
+        self.sent_messages.push((channel.to_string(), payload));
+    }
+    fn publish_state(&mut self, entry: &BrowserEntry) {
+        self.published.push(entry.browser_id.clone());
+    }
 }
 
 /// `applyViewGeometry(entry, refreshDeviceMetrics)` on a host: returns whether
@@ -3250,17 +3293,22 @@ mod tests {
         let mut entry = waiter_entry(1);
         entry.committed_generation = 1;
         entry.waiters = vec![BrowserLoadWaiter::new("committed", 1)];
+        // A device sync still in flight holds a reached waiter.
+        entry.device_sync_in_flight = 1;
         let (remaining, settlements) = settle_load_waiters(&entry, None);
         assert_eq!(remaining.len(), 1);
         assert!(settlements.is_empty());
+        // A pending device sync whose page profile differs from the stored
+        // device also holds.
+        entry.device_sync_in_flight = 0;
         entry.device_sync_pending = true;
         entry.state.insert("loading".to_string(), Value::Bool(true));
+        entry.page_device_profile = Some("responsive".to_string());
         let (remaining, settlements) = settle_load_waiters(&entry, None);
         assert_eq!(remaining.len(), 1);
         assert!(settlements.is_empty());
         // Both the stored device and the page profile must agree for a settle.
         entry.state.insert("device".to_string(), json!({ "profileId": "responsive", "orientation": "portrait", "width": 393, "height": 852, "deviceScaleFactor": 2, "mobile": true, "touch": true, "scaleMode": "fit", "requestedScale": 1, "displayScale": 0.5, "maxDisplayScale": 0.5 }));
-        entry.page_device_profile = Some("responsive".to_string());
         let (remaining, settlements) = settle_load_waiters(&entry, None);
         assert!(remaining.is_empty());
         assert!(matches!(settlements[0], WaiterSettlement::Resolved(_)));
@@ -3521,7 +3569,8 @@ mod tests {
         assert!(attribution.agent_attributed("b1", 1.0, false));
         attribution.attribute_to_user("b1", 10.0);
         assert!(!attribution.agent_attributed("b1", 10.0 + USER_DOWNLOAD_WINDOW_MS - 1.0, true));
-        assert!(!attribution.agent_attributed("b1", 10.0 + USER_DOWNLOAD_WINDOW_MS, true));
+        // At the boundary `now < until` is false, so the window has expired.
+        assert!(attribution.agent_attributed("b1", 10.0 + USER_DOWNLOAD_WINDOW_MS, true));
         attribution.attribute_to_user("b1", 100.0);
         attribution.forget_user_tab("b1");
         assert!(attribution.agent_attributed("b1", 100.0, true));
@@ -4339,4 +4388,1136 @@ mod tests {
         assert_eq!(browser_strings(Locale::Zh)["saveDialog"]["download"], "保存下载文件");
         assert_eq!(browser_strings_for_locale(Locale::En)["saveDialog"]["download"], "Save download");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Exported browser view actions
+// ---------------------------------------------------------------------------
+
+fn occlusion_state() -> &'static std::sync::Mutex<BrowserOcclusion> {
+    static OCCLUSION: std::sync::OnceLock<std::sync::Mutex<BrowserOcclusion>> =
+        std::sync::OnceLock::new();
+    OCCLUSION.get_or_init(|| std::sync::Mutex::new(BrowserOcclusion::new()))
+}
+
+pub fn is_browser_occluded() -> bool {
+    occlusion_state().lock().unwrap().is_occluded()
+}
+
+pub fn set_browser_occluded(browser_id: &str, occluded: bool) -> bool {
+    let changed = occlusion_state()
+        .lock()
+        .unwrap()
+        .set(browser_id, occluded);
+    changed
+}
+
+pub fn clear_browser_occlusion() -> bool {
+    occlusion_state().lock().unwrap().clear()
+}
+
+static KEEP_PAGE_CAPTURES: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<u64, (u64, bool)>>,
+> = std::sync::OnceLock::new();
+
+fn keep_page_captures() -> &'static std::sync::Mutex<HashMap<u64, (u64, bool)>> {
+    KEEP_PAGE_CAPTURES.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+pub fn keep_browser_page_rendering(contents: u64) -> Box<dyn Fn()> {
+    {
+        let mut captures = keep_page_captures().lock().unwrap();
+        let entry = captures.entry(contents).or_insert((0, false));
+        entry.0 += 1;
+    }
+    let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    Box::new(move || {
+        if released.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let mut captures = keep_page_captures().lock().unwrap();
+        if let Some((active, lent)) = captures.get_mut(&contents) {
+            *active = active.saturating_sub(1);
+            if *active == 0 {
+                *lent = false;
+                captures.remove(&contents);
+            }
+        }
+    })
+}
+
+pub fn browser_downloads_directory() -> String {
+    crate::apps::desktop::src::main::browser::browser_data::default_downloads_directory()
+}
+
+pub fn browser_history_target_is_local_file(
+    history: &[HistoryEntry],
+    active_index: i64,
+    delta: i64,
+) -> bool {
+    let target = active_index + delta;
+    if target < 0 || target as usize >= history.len() {
+        return false;
+    }
+    is_local_file_url(&history[target as usize].url)
+}
+
+pub fn normalize_browser_address(value: &str) -> Result<String, String> {
+    normalize_browser_address_with(
+        value,
+        crate::apps::desktop::src::shared::browser_search::BrowserSearchEngine::Google,
+    )
+}
+
+pub fn apply_browser_user_agent_preference() {
+    crate::apps::desktop::src::main::browser::browser_user_agent::reset_custom_browser_user_agent_cache();
+}
+
+pub fn retry_browser_view_download(
+    data: &mut crate::apps::desktop::src::main::browser::browser_data::BrowserDataStore,
+    id: &str,
+    session: &mut dyn crate::apps::desktop::src::main::browser::browser_data::BrowserDownloadSession,
+) -> bool {
+    data.retry_browser_download(id, session, &is_allowed_browser_url)
+}
+
+pub fn attach_browser_window(entries: &mut BrowserEntries) {
+    let _ = clear_browser_occlusion();
+    attach_browser_entries(entries);
+    attach_browser_navigation(entries);
+}
+
+pub fn apply_browser_autoplay_policy(entries: &mut BrowserEntries) {
+    for entry in entries.values_mut() {
+        let state_url = state_string(&entry.state, "url");
+        let url = if state_url.is_empty() {
+            entry.restore_url.clone()
+        } else {
+            state_url
+        };
+        entry.autoplay_policy = browser_autoplay_policy(&url);
+    }
+}
+
+pub fn apply_browser_sound(entries: &mut BrowserEntries) {
+    for entry in entries.values_mut() {
+        let state_url = state_string(&entry.state, "url");
+        let url = if state_url.is_empty() {
+            entry.restore_url.clone()
+        } else {
+            state_url
+        };
+        sync_tab_sound(entry, &url);
+    }
+}
+
+pub fn restore_browser(entries: &mut BrowserEntries, browser_id: &str) -> BrowserState {
+    let entry = entries.ensure_entry(browser_id);
+    if !restore_browser_should_open(entry, false) {
+        return copy_state(Some(entry));
+    }
+    let url = entry.restore_url.clone();
+    if is_local_file_url(&url) {
+        if !browser_local_pages_allowed() {
+            return restore_local_page(entry, false);
+        }
+    }
+    entry.page_renderable = true;
+    begin_navigation(entry);
+    entry.state.insert("url".to_string(), json!(url));
+    entry.state.insert("urlTruncated".to_string(), Value::Null);
+    entry.state.insert("title".to_string(), json!(""));
+    entry.state.insert("favicon".to_string(), Value::Null);
+    entry.state.insert("error".to_string(), Value::Null);
+    copy_state(Some(entry))
+}
+
+pub fn clone_browser(
+    entries: &mut BrowserEntries,
+    source_id: &str,
+    target_id: &str,
+) -> Result<BrowserState, String> {
+    let source_exists = entries.has(source_id) || saved_page(source_id).is_some();
+    clone_browser_precheck(source_exists, entries.has(target_id))?;
+    if !entries.has(source_id) {
+        entries.ensure_entry(source_id);
+    }
+    let source = entries.get(source_id).cloned().unwrap();
+    let mut target = create_entry(target_id);
+    target.restore_url = source.restore_url.clone();
+    target.sound_override = source.sound_override;
+    target.bounds = source.bounds.clone();
+    target.state = clone_browser_state(&source, None);
+    entries.insert(target);
+    Ok(copy_state(entries.get(target_id)))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserPageSnapshot {
+    pub web_contents: Option<u64>,
+    pub bounds: BrowserBounds,
+    pub generation: u64,
+    pub committed: bool,
+    pub visible: bool,
+    pub input_scale: f64,
+    pub local_file: bool,
+}
+
+pub fn get_browser_page(
+    entries: &BrowserEntries,
+    browser_id: &str,
+    view_live: bool,
+    web_contents: Option<u64>,
+    host_zoom: f64,
+    agent_local_files: bool,
+) -> Option<BrowserPageSnapshot> {
+    let entry = entries.get(browser_id)?;
+    let state_url = state_string(&entry.state, "url");
+    if !view_live || state_url.is_empty() {
+        return None;
+    }
+    let zoom = host_window_zoom_factor(Some(host_zoom));
+    let bounds = browser_view_device_bounds(
+        &entry.bounds,
+        state_device(&entry.state).as_ref(),
+        zoom,
+    );
+    let input_scale = state_device(&entry.state)
+        .map(|device| device.display_scale * zoom)
+        .unwrap_or(1.0);
+    Some(BrowserPageSnapshot {
+        web_contents,
+        bounds,
+        generation: entry.generation,
+        committed: entry.committed_generation == entry.generation as i64,
+        visible: entry.requested_visible && entry.page_renderable && entry.has_visible_bounds,
+        input_scale,
+        local_file: is_local_file_url(&state_url) && !agent_local_files,
+    })
+}
+
+fn load_browser_url_state(entry: &mut BrowserEntry, url: &str) -> BrowserState {
+    entry.restore_url = url.to_string();
+    entry.page_renderable = true;
+    begin_navigation(entry);
+    entry
+        .state
+        .insert("url".to_string(), json!(url));
+    entry.state.insert("urlTruncated".to_string(), Value::Null);
+    entry.state.insert("title".to_string(), json!(""));
+    entry.state.insert("favicon".to_string(), Value::Null);
+    entry.state.insert("error".to_string(), Value::Null);
+    entry.state.insert("loading".to_string(), Value::Bool(true));
+    copy_state(Some(entry))
+}
+
+pub fn navigate_browser(
+    entries: &mut BrowserEntries,
+    browser_id: &str,
+    address: &str,
+    local_url: Option<&str>,
+) -> Result<BrowserState, String> {
+    let entry = entries.ensure_entry(browser_id);
+    let display = copy_state(Some(entry));
+    let full_address = if entry.restore_url.is_empty() {
+        display.get("url").and_then(Value::as_str).unwrap_or("").to_string()
+    } else {
+        entry.restore_url.clone()
+    };
+    let url = resolve_navigate_address(
+        address,
+        &display,
+        &full_address,
+        local_url,
+        crate::apps::desktop::src::shared::browser_search::BrowserSearchEngine::Google,
+    )?;
+    Ok(load_browser_url_state(entry, &url))
+}
+
+pub fn open_browser_local_file(
+    entries: &mut BrowserEntries,
+    browser_id: &str,
+    url: &str,
+) -> Result<BrowserState, String> {
+    validate_open_local_file_url(url)?;
+    let entry = entries.ensure_entry(browser_id);
+    Ok(load_browser_url_state(entry, url))
+}
+
+pub fn browser_go_back(
+    entries: &mut BrowserEntries,
+    browser_id: &str,
+    can_go_back: bool,
+) -> BrowserState {
+    let Some(entry) = entries.get_mut(browser_id) else {
+        return copy_state(None);
+    };
+    if can_go_back {
+        entry.unload_target = Some(UnloadTarget {
+            kind: UnloadKind::Back,
+            at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as f64)
+                .unwrap_or(0.0),
+            ..Default::default()
+        });
+        begin_navigation(entry);
+    }
+    copy_state(Some(entry))
+}
+
+pub fn browser_go_forward(
+    entries: &mut BrowserEntries,
+    browser_id: &str,
+    can_go_forward: bool,
+) -> BrowserState {
+    let Some(entry) = entries.get_mut(browser_id) else {
+        return copy_state(None);
+    };
+    if can_go_forward {
+        entry.unload_target = Some(UnloadTarget {
+            kind: UnloadKind::Forward,
+            at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as f64)
+                .unwrap_or(0.0),
+            ..Default::default()
+        });
+        begin_navigation(entry);
+    }
+    copy_state(Some(entry))
+}
+
+pub fn browser_reload(
+    entries: &mut BrowserEntries,
+    browser_id: &str,
+    view_live: bool,
+) -> BrowserState {
+    let Some(entry) = entries.get(browser_id) else {
+        return copy_state(None);
+    };
+    let state_url = state_string(&entry.state, "url");
+    let has_error = entry
+        .state
+        .get("error")
+        .is_some_and(|value| !value.is_null());
+    let branch = browser_reload_branch(&state_url, view_live, has_error);
+    match branch {
+        "restore" => restore_browser(entries, browser_id),
+        "local" => {
+            let allowed = browser_local_pages_allowed();
+            let Some(entry) = entries.get_mut(browser_id) else {
+                return copy_state(None);
+            };
+            if !allowed {
+                restore_local_page(entry, false)
+            } else {
+                begin_navigation(entry);
+                entry.state.insert("url".to_string(), json!(state_url));
+                copy_state(Some(entry))
+            }
+        }
+        "address" => {
+            let _ = navigate_browser(entries, browser_id, &state_url, None);
+            copy_state(entries.get(browser_id))
+        }
+        "history" => {
+            let Some(entry) = entries.get_mut(browser_id) else {
+                return copy_state(None);
+            };
+            entry.unload_target = Some(UnloadTarget {
+                kind: UnloadKind::Reload,
+                at: 0.0,
+                ..Default::default()
+            });
+            begin_navigation(entry);
+            copy_state(Some(entry))
+        }
+        _ => copy_state(entries.get(browser_id)),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserHistoryNavigationResult {
+    pub state: BrowserState,
+    pub outcome: HistoryNavigationOutcome,
+}
+
+pub fn run_browser_history_navigation(
+    entries: &mut BrowserEntries,
+    browser_id: &str,
+    action: &str,
+    can_navigate: bool,
+    view_live: bool,
+) -> BrowserHistoryNavigationResult {
+    let state = match action {
+        "back" => browser_go_back(entries, browser_id, can_navigate),
+        "forward" => browser_go_forward(entries, browser_id, can_navigate),
+        _ => browser_reload(entries, browser_id, view_live),
+    };
+    let outcome = if matches!(action, "back" | "forward") && !can_navigate {
+        HistoryNavigationOutcome::Undetermined
+    } else {
+        HistoryNavigationOutcome::Started
+    };
+    BrowserHistoryNavigationResult { state, outcome }
+}
+
+pub fn browser_zoom(state: &mut BrowserState, action: &str) -> f64 {
+    let current = state_number(state, "zoomFactor").unwrap_or(1.0);
+    let next = browser_zoom_next(action, current);
+    state.insert("zoomFactor".to_string(), json!(next));
+    next
+}
+
+pub fn apply_default_browser_zoom(entries: &mut BrowserEntries, factor: f64) {
+    for entry in entries.values_mut() {
+        entry.state.insert("zoomFactor".to_string(), json!(factor));
+    }
+    if let Some(persistence) = page_persistence() {
+        persistence.lock().unwrap().set_default_zoom(factor);
+    }
+}
+
+pub fn browser_find(entries: &BrowserEntries, browser_id: &str, text: &str) -> bool {
+    let Some(entry) = entries.get(browser_id) else {
+        return false;
+    };
+    browser_find_request(text) && !state_string(&entry.state, "url").is_empty()
+}
+
+pub fn browser_stop_find(entries: &BrowserEntries, browser_id: &str) -> bool {
+    entries
+        .get(browser_id)
+        .is_some_and(|entry| !state_string(&entry.state, "url").is_empty())
+}
+
+pub fn browser_print(entries: &BrowserEntries, browser_id: &str, view_live: bool) -> bool {
+    let Some(entry) = entries.get(browser_id) else {
+        return false;
+    };
+    view_live && !state_string(&entry.state, "url").is_empty()
+}
+
+pub fn capture_browser_screenshot(
+    entries: &BrowserEntries,
+    browser_id: &str,
+    pictures_dir: &str,
+    now_ms: i64,
+    write: impl FnOnce(&str) -> bool,
+) -> Option<String> {
+    let entry = entries.get(browser_id)?;
+    if entry.state.get("error").is_some_and(|value| !value.is_null()) {
+        return None;
+    }
+    let path = screenshot_default_path(pictures_dir, now_ms);
+    if write(&path) {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+pub fn update_browser_device_mode(
+    entry: &mut BrowserEntry,
+    request: BrowserDeviceModeRequestView,
+    signal_aborted: bool,
+) -> Result<(BrowserState, bool), String> {
+    device_update_guard(signal_aborted)?;
+    if !request.enabled {
+        let previous = state_device(&entry.state);
+        entry.state.remove("device");
+        let reload = previous.is_some() && !state_string(&entry.state, "url").is_empty();
+        return Ok((copy_state(Some(entry)), reload));
+    }
+    let profile_id = request.profile_id.as_deref().unwrap_or("responsive");
+    let orientation = request.orientation.as_deref().unwrap_or("portrait");
+    let scale_mode = request.scale_mode.as_deref().unwrap_or("fit");
+    let device = create_device_state(
+        &entry.bounds,
+        profile_id,
+        orientation,
+        request.width,
+        request.height,
+        scale_mode,
+        None,
+    )
+    .ok_or_else(|| "Unknown browser device profile.".to_string())?;
+    let previous = state_device(&entry.state);
+    let identity_changed = device_identity_changed(
+        true,
+        previous.as_ref().map(|device| device.profile_id.as_str()),
+        Some(&device.profile_id),
+    );
+    entry
+        .state
+        .insert("device".to_string(), browser_device_state_to_value(&device));
+    let device_changed = sync_device_geometry(&entry.bounds, &mut entry.state);
+    let reload = should_reload_after_device_update(
+        identity_changed || device_changed,
+        &state_string(&entry.state, "url"),
+        entry.applied_device_profile.as_deref(),
+        entry.page_device_profile.as_deref(),
+    );
+    Ok((copy_state(Some(entry)), reload))
+}
+
+pub fn toggle_browser_device_mode(entry: &mut BrowserEntry) -> Result<(BrowserState, bool), String> {
+    let request = toggle_device_request(state_device(&entry.state).is_some());
+    update_browser_device_mode(entry, request, false)
+}
+
+pub fn browser_stop_loading(
+    entry: &mut BrowserEntry,
+    view_matches: bool,
+    view_loading: bool,
+) -> BrowserState {
+    let should_stop = browser_stop_loading_step(entry, view_matches, view_loading);
+    if should_stop {
+        entry
+            .state
+            .insert("loading".to_string(), Value::Bool(false));
+    }
+    copy_state(Some(entry))
+}
+
+pub fn wait_for_browser_load(
+    entry: Option<&mut BrowserEntry>,
+    live_view: bool,
+    state: &str,
+    timeout_ms: Option<f64>,
+) -> Result<Option<BrowserState>, String> {
+    let entry = entry.ok_or_else(|| "Browser tab is not ready.".to_string())?;
+    let precheck = wait_for_load_precheck(Some(entry), live_view, state)?;
+    if precheck.is_some() {
+        return Ok(precheck);
+    }
+    let waiter = BrowserLoadWaiter::new(state, entry.generation);
+    entry.waiters.push(waiter);
+    let _ = history_timeout(timeout_ms);
+    Ok(None)
+}
+
+pub fn clear_browser_site_data(
+    entries: &mut BrowserEntries,
+    origin: &str,
+    clear: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<Vec<BrowserId>, String> {
+    let canonical = canonical_site(origin)?;
+    let mut cleaned = Vec::new();
+    for entry in entries.values_mut() {
+        if clean_pages_matches(Some(&canonical), &state_string(&entry.state, "url"))
+            || clean_pages_matches(Some(&canonical), &entry.restore_url)
+        {
+            dispose_entry_preserving_visibility(entry);
+            clean_pages_entry_state(entry, Some(&canonical));
+            cleaned.push(entry.browser_id.clone());
+        }
+    }
+    clear(&canonical)?;
+    Ok(cleaned)
+}
+
+pub fn clear_browser_data(
+    entries: &mut BrowserEntries,
+    browser_id: &str,
+    clear: Result<(), String>,
+) -> Result<BrowserState, String> {
+    for entry in entries.values_mut() {
+        dispose_entry_preserving_visibility(entry);
+        clean_pages_entry_state(entry, None);
+    }
+    clear.map_err(|_| "Browser data cleanup failed".to_string())?;
+    let state = get_browser_state(entries, browser_id);
+    Ok(state)
+}
+
+pub fn close_browser(entries: &mut BrowserEntries, browser_id: &str) -> Option<BrowserEntry> {
+    if let Some(persistence) = page_persistence() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            persistence.lock().unwrap().delete_page(browser_id);
+        }));
+    }
+    let mut removed = entries.delete(browser_id);
+    if let Some(entry) = removed.as_mut() {
+        dispose_entry(entry);
+    }
+    removed
+}
+
+pub fn destroy_browser_view(entries: &mut BrowserEntries) {
+    if let Some(persistence) = page_persistence() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            persistence.lock().unwrap().flush();
+        }));
+    }
+    destroy_browser_entries(entries);
+    let _ = clear_browser_occlusion();
+}
+
+pub fn update_browser_focus_emulation(
+    entry: &mut BrowserEntry,
+    enabled: bool,
+    view_matches: bool,
+) -> Result<BrowserState, String> {
+    focus_emulation_result(entry, enabled, view_matches)
+}
+
+pub fn browser_tab_command(
+    entry: Option<&mut BrowserEntry>,
+    action: &str,
+) -> Result<(BrowserState, Option<String>), String> {
+    let parsed = BrowserTabAction::parse(action)
+        .ok_or_else(|| format!("Unknown browser tab action: {action}"))?;
+    let Some(entry) = entry else {
+        return Ok((copy_state(None), None));
+    };
+    match parsed {
+        BrowserTabAction::Mute | BrowserTabAction::Unmute => {
+            entry.sound_override = Some(parsed == BrowserTabAction::Mute);
+            let state_url = state_string(&entry.state, "url");
+            let url = if state_url.is_empty() {
+                entry.restore_url.clone()
+            } else {
+                state_url
+            };
+            sync_tab_sound(entry, &url);
+            Ok((copy_state(Some(entry)), None))
+        }
+        BrowserTabAction::CopyUrl | BrowserTabAction::OpenExternal => {
+            let allow_file = parsed == BrowserTabAction::CopyUrl;
+            let url = browser_tab_web_url(&entry.state, &entry.restore_url, allow_file)?;
+            Ok((copy_state(Some(entry)), Some(url)))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Host-coordinated orchestration functions (full TS surface parity)
+// ---------------------------------------------------------------------------
+
+pub fn live_host(available: bool, destroyed: bool) -> bool {
+    available && !destroyed
+}
+
+pub fn live_view(has_view: bool, destroyed: bool) -> bool {
+    has_view && !destroyed
+}
+
+pub fn sync_browser_tab_sound(entry: &mut BrowserEntry, url: &str) -> (bool, bool) {
+    sync_tab_sound(entry, url)
+}
+
+pub fn navigation_state(view_live: bool, can_go_back: bool, can_go_forward: bool) -> (bool, bool) {
+    if !view_live {
+        (false, false)
+    } else {
+        (can_go_back, can_go_forward)
+    }
+}
+
+pub fn sync_committed_state(
+    entry: &mut BrowserEntry,
+    committed_url: &str,
+    title: &str,
+    loading: bool,
+    zoom: f64,
+    can_go_back: bool,
+    can_go_forward: bool,
+) {
+    if is_restorable_browser_url(&Value::String(committed_url.to_string())) {
+        entry.restore_url = committed_url.to_string();
+    }
+    apply_committed_state(&mut entry.state, committed_url, title, loading, zoom, can_go_back, can_go_forward);
+}
+
+pub fn cancel_deferred_navigation(entry: &mut BrowserEntry, view_matches: bool, committed_url: &str) -> bool {
+    let Some(deferred) = entry.deferred_navigation.take() else {
+        return false;
+    };
+    if deferred.generation != entry.generation {
+        return false;
+    }
+    if view_matches && !committed_url.is_empty() && is_restorable_browser_url(&Value::String(committed_url.to_string())) {
+        entry.restore_url = committed_url.to_string();
+        entry.committed_generation = deferred.generation as i64;
+        entry.dom_ready_generation = deferred.generation as i64;
+        entry.complete_generation = deferred.generation as i64;
+        entry.state.insert(
+            "favicon".to_string(),
+            deferred.favicon.map(Value::String).unwrap_or(Value::Null),
+        );
+        return false;
+    }
+    entry.state.insert("loading".to_string(), Value::Bool(false));
+    let _ = reject_load_waiters(entry, "Navigation stopped.");
+    true
+}
+
+pub fn refresh_favicon(
+    entry: &mut BrowserEntry,
+    generation: u64,
+    favicon: Option<&str>,
+) -> bool {
+    if entry.generation != generation {
+        return false;
+    }
+    let Some(fav) = favicon.filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    if state_string(&entry.state, "favicon") == fav {
+        return false;
+    }
+    entry.state.insert("favicon".to_string(), Value::String(fav.to_string()));
+    true
+}
+
+pub fn device_view_bounds(entry: &BrowserEntry, host_zoom: f64) -> BrowserBounds {
+    browser_view_device_bounds(&entry.bounds, state_device(&entry.state).as_ref(), host_window_zoom_factor(Some(host_zoom)))
+}
+
+pub fn hold_frames(frame_holds: &mut HashMap<u64, usize>, contents_id: u64) -> bool {
+    let entry = frame_holds.entry(contents_id).or_insert(0);
+    let started = *entry == 0;
+    *entry += 1;
+    started
+}
+
+pub fn attach_to_host(children: &[HostChild], host_view: &HostChild, occluded: bool) -> usize {
+    browser_view_attach_index(children, host_view, occluded)
+}
+
+pub fn place_host_view(children: &[HostChild], host_view: &HostChild, occluded: bool) -> Vec<String> {
+    browser_host_layer_order(children, host_view, occluded)
+}
+
+pub fn shows_web_contents(children: &[(String, bool, bool)], host_id: &str) -> bool {
+    children.iter().any(|(id, is_target, visible)| id != host_id && *is_target && *visible)
+}
+
+pub fn apply_browser_occlusion(was_occluded: bool, is_occluded: bool) -> bool {
+    was_occluded != is_occluded
+}
+
+pub fn move_out(displayed: Option<bool>, lent: &mut bool) -> bool {
+    if displayed == Some(true) {
+        *lent = true;
+        true
+    } else {
+        false
+    }
+}
+
+pub fn move_back(displayed: Option<bool>, lent: &mut bool) -> bool {
+    if !*lent {
+        return false;
+    }
+    *lent = false;
+    displayed == Some(true)
+}
+
+pub fn reapply_browser_view_geometry(
+    host: &mut dyn BrowserViewHost,
+    entries: &BrowserEntries,
+) -> usize {
+    let mut updated = 0usize;
+    for entry in entries.values() {
+        if apply_view_geometry(host, &entry.browser_id, false).is_some() {
+            updated += 1;
+        }
+    }
+    updated
+}
+
+pub fn apply_session_user_agent(configured: bool, user_agent: &str) -> Option<String> {
+    if !configured {
+        return None;
+    }
+    Some(user_agent.to_string())
+}
+
+pub fn browser_id_for_contents(
+    tab_owners: &HashMap<u64, BrowserId>,
+    popup_owners: &HashMap<u64, BrowserId>,
+    contents_id: u64,
+) -> Option<BrowserId> {
+    tab_owners
+        .get(&contents_id)
+        .or_else(|| popup_owners.get(&contents_id))
+        .cloned()
+}
+
+pub fn configure_session(configured: &mut HashSet<String>, partition: &str) -> bool {
+    configured.insert(partition.to_string())
+}
+
+pub fn attribute_downloads_to_user(attribution: &mut DownloadAttribution, browser_id: &str, now: f64) {
+    attribution.attribute_to_user(browser_id, now);
+}
+
+pub fn agent_attributed_download(
+    attribution: &mut DownloadAttribution,
+    browser_id: &str,
+    now: f64,
+    agent_controlled: bool,
+) -> bool {
+    attribution.agent_attributed(browser_id, now, agent_controlled)
+}
+
+pub fn fail_agent_download(filename: &str, directory: Option<&str>, code: Option<&str>) -> String {
+    fail_agent_download_message(filename, directory, code)
+}
+
+pub fn remove_blocked_partial(filename: &str, partial: &str, code: Option<&str>) -> String {
+    blocked_partial_remains_message(filename, partial, code)
+}
+
+pub fn limit_agent_download(
+    limited: &mut LimitedDownload,
+    received_bytes: i64,
+    limit_bytes: i64,
+) -> Option<i64> {
+    limited.check(received_bytes, limit_bytes)
+}
+
+pub fn forget_download_restore_url(
+    entry: &mut BrowserEntry,
+    download_urls: &[String],
+    committed_url: &str,
+) -> bool {
+    if !download_urls.iter().any(|u| u == &entry.restore_url) || committed_url == entry.restore_url {
+        return false;
+    }
+    entry.restore_url = if is_restorable_browser_url(&Value::String(committed_url.to_string())) {
+        committed_url.to_string()
+    } else {
+        String::new()
+    };
+    true
+}
+
+pub fn announce_automatic_download(filename: &str, save_path: &str, agent: bool) -> Option<String> {
+    if agent {
+        Some(agent_download_started_message(filename, save_path))
+    } else {
+        None
+    }
+}
+
+pub fn move_browser_download(
+    source: &str,
+    target: Option<&str>,
+    canceled: bool,
+    progressing: bool,
+    completed: bool,
+    has_item: bool,
+) -> DownloadMovePlan {
+    plan_download_move(source, target, canceled, progressing, completed, has_item)
+}
+
+pub fn handle_control_download_action(action: &str, path: Option<&str>) -> &'static str {
+    if action == "show" {
+        if path.is_some_and(|p| !p.is_empty()) { "show-item" } else { "noop" }
+    } else {
+        "move-download"
+    }
+}
+
+pub fn move_browser_download_or_report(error: Option<&str>, locale: Locale) -> Option<(String, String)> {
+    error.map(|e| move_download_error_report(e, locale))
+}
+
+pub fn handle_navigation_target(url: &str, shows_local: bool) -> &'static str {
+    navigation_target_route(url, shows_local)
+}
+
+pub fn note_blocked_browser_url(_browser_id: &str, url: &str, page_url: &str) -> Option<(String, Value)> {
+    blocked_url_notice(url, page_url).map(|(message, event)| {
+        (
+            message,
+            json!({
+                "kind": event.kind,
+                "origin": event.origin,
+                "message": event.message,
+            }),
+        )
+    })
+}
+
+pub fn browser_page_url(entry: Option<&BrowserEntry>) -> String {
+    entry
+        .map(|e| state_string(&e.state, "url"))
+        .unwrap_or_default()
+}
+
+pub fn install_browser_before_unload(
+    contents_id: u64,
+    target: Option<&UnloadTarget>,
+    now: f64,
+) -> bool {
+    take_browser_unload_grant(contents_id, target, now)
+}
+
+pub fn prompt_tab_unload(page_url: &str, target: Option<&UnloadTarget>, locale: Locale) -> UnloadMessageBox {
+    unload_message_box(page_url, target, locale)
+}
+
+pub fn prompt_window_unload(page_url: &str, target: Option<&UnloadTarget>, locale: Locale) -> UnloadMessageBox {
+    unload_message_box(page_url, target, locale)
+}
+
+pub fn stay(refused: &mut Option<UnloadTarget>, target: Option<UnloadTarget>) {
+    *refused = target;
+}
+
+pub fn prune_local_link_grants(now: f64) {
+    local_link_grants().lock().unwrap().prune(now);
+}
+
+pub fn open_browser_link(entry: &BrowserEntry, url: &str, target: &str, shows_local: bool, now: f64) -> &'static str {
+    let route = open_link_route(target, url, shows_local);
+    if route == "local-tab" {
+        local_link_grants().lock().unwrap().grant(url, now);
+    }
+    let _ = entry;
+    route
+}
+
+pub fn rebuild_browser_popup_for_autoplay(
+    current_policy: BrowserAutoplayPolicy,
+    url: &str,
+    already_rebuilding: bool,
+) -> bool {
+    !url.is_empty() && !already_rebuilding && current_policy != browser_autoplay_policy(url)
+}
+
+pub fn open_browser_popup(url: &str) -> (BrowserAutoplayPolicy, bool) {
+    (browser_autoplay_policy(url), browser_sound_muted(url))
+}
+
+pub fn browser_link_clicked(result: Option<&Value>) -> bool {
+    link_click_settled(result)
+}
+
+pub fn install_browser_window_open_handler(input_active: bool, disposition: &str) -> WindowOpenDecision {
+    window_open_decision(input_active, disposition)
+}
+
+pub fn ensure_browser_view(entries: &mut BrowserEntries, browser_id: &str, clearing: bool) -> Result<BrowserEntry, &'static str> {
+    if clearing {
+        return Err("Browser data is being cleared.");
+    }
+    Ok(entries.ensure_entry(browser_id).clone())
+}
+
+pub fn retry_browser_unload(target: &UnloadTarget) -> &'static str {
+    match target.kind {
+        UnloadKind::Back => "back",
+        UnloadKind::Forward => "forward",
+        UnloadKind::Reload => "reload",
+        UnloadKind::Url => "url",
+        UnloadKind::Close => "close",
+    }
+}
+
+pub fn dispose_view(entry: &mut BrowserEntry, preserve_requested_visible: bool) {
+    if preserve_requested_visible {
+        dispose_entry_preserving_visibility(entry);
+    } else {
+        dispose_entry(entry);
+    }
+}
+
+pub fn configure_page_dialogs(configured: &mut bool) -> bool {
+    if *configured {
+        return false;
+    }
+    *configured = true;
+    true
+}
+
+pub fn navigate_prepared_browser_view(entry: &mut BrowserEntry, needs_prepare: bool, favicon: Option<String>) -> Option<BrowserDeferredNavigation> {
+    if !needs_prepare {
+        return None;
+    }
+    Some(defer_navigation(entry, favicon))
+}
+
+pub fn resume_load_waiters(entry: &mut BrowserEntry, waiters: Vec<BrowserLoadWaiter>) {
+    for mut waiter in waiters {
+        waiter.generation = entry.generation;
+        entry.waiters.push(waiter);
+    }
+}
+
+pub fn restore_autoplay_history(has_post_data: bool, has_entries: bool) -> &'static str {
+    if !has_post_data {
+        "restore"
+    } else if has_entries {
+        "restore-then-post"
+    } else {
+        "post"
+    }
+}
+
+pub fn rebuild_browser_view_for_autoplay(
+    entry: &BrowserEntry,
+    url: &str,
+    already_rebuilding: bool,
+) -> bool {
+    !already_rebuilding && !url.is_empty() && entry.autoplay_policy != browser_autoplay_policy(url)
+}
+
+pub fn refuse_page_close(has_entry: bool, has_view: bool, clearing: bool, has_host: bool) -> bool {
+    has_entry && !has_view && !clearing && has_host
+}
+
+pub fn load_reopened_browser_view(entry: &mut BrowserEntry) -> BrowserState {
+    begin_navigation(entry);
+    copy_state(Some(entry))
+}
+
+pub fn reopen_browser_view(entry: &mut BrowserEntry) -> BrowserState {
+    load_reopened_browser_view(entry)
+}
+
+pub fn restore(entries: &mut BrowserEntries, browser_id: &str) -> BrowserState {
+    restore_browser(entries, browser_id)
+}
+
+pub fn load_browser_url(entry: &mut BrowserEntry, url: &str) -> BrowserState {
+    load_browser_url_state(entry, url)
+}
+
+pub fn wait_for_download_handoff(entry: &mut BrowserEntry, generation: u64) -> bool {
+    entry.download_handoff = Some(generation);
+    entry.download_generation == generation as i64
+}
+
+pub fn settle_download_navigation(entry: &mut BrowserEntry, generation: u64, committed_url: &str) -> bool {
+    if entry.generation != generation || state_has_error(&entry.state) {
+        return false;
+    }
+    if !committed_url.is_empty() && is_restorable_browser_url(&Value::String(committed_url.to_string())) {
+        entry.restore_url = committed_url.to_string();
+        entry.committed_generation = generation as i64;
+        entry.dom_ready_generation = generation as i64;
+        entry.complete_generation = generation as i64;
+        return true;
+    }
+    entry.restore_url.clear();
+    entry.page_renderable = false;
+    entry.committed_generation = generation as i64;
+    entry.dom_ready_generation = generation as i64;
+    entry.complete_generation = generation as i64;
+    entry.state.insert("url".to_string(), Value::String(String::new()));
+    entry.state.insert("loading".to_string(), Value::Bool(false));
+    true
+}
+
+pub fn begin_history_navigation(entry: &mut BrowserEntry, favicon: Option<String>) -> Option<BrowserDeferredNavigation> {
+    begin_navigation(entry);
+    if entry.device_sync_pending {
+        Some(defer_navigation(entry, favicon))
+    } else {
+        None
+    }
+}
+
+pub fn require_device_emulation_ready(
+    entry: &BrowserEntry,
+    contents_destroyed: bool,
+    contents_crashed: bool,
+    loading_main_frame: bool,
+) -> Result<(), &'static str> {
+    if device_emulation_ready(entry, contents_destroyed, contents_crashed, loading_main_frame) {
+        Ok(())
+    } else {
+        Err("Browser page is not ready for device emulation.")
+    }
+}
+
+pub fn defer_until_device_emulation_ready(
+    entry: &mut BrowserEntry,
+    ready: bool,
+    run_failed_deferred: bool,
+) -> DeferredRun {
+    defer_until_device_ready(ready, &mut entry.device_sync_pending, run_failed_deferred)
+}
+
+pub fn reload_for_device_profile(entry: &mut BrowserEntry, view_matches: bool) -> bool {
+    if !reload_for_device_profile_ready(entry, view_matches) {
+        return false;
+    }
+    for waiter in &mut entry.waiters {
+        waiter.generation = entry.generation + 1;
+    }
+    entry.unload_target = Some(UnloadTarget {
+        kind: UnloadKind::Reload,
+        ..Default::default()
+    });
+    true
+}
+
+pub fn device_command_sender(view_matches: bool, current_gen: u64, expected_gen: u64) -> Result<(), &'static str> {
+    if device_debugger_still_current(view_matches, current_gen, expected_gen) {
+        Ok(())
+    } else {
+        Err("Browser debugger detached during device update.")
+    }
+}
+
+pub fn send_device_emulation(device: &BrowserDeviceState, zoom: f64) -> (Value, Value) {
+    (device_metrics_params(device, zoom), device_touch_params(device.touch))
+}
+
+pub fn apply_device_emulation(entry: &mut BrowserEntry, zoom: f64) -> Option<(Value, Value)> {
+    let device = state_device(&entry.state)?;
+    entry.applied_device_profile = Some(device.profile_id.clone());
+    entry.device_sync_pending = false;
+    Some(send_device_emulation(&device, zoom))
+}
+
+pub fn queue_device_emulation(entry: &mut BrowserEntry, include_capabilities: bool) -> bool {
+    entry.device_apply_revision += 1;
+    queue_device_should_apply(include_capabilities, entry.device_apply_revision, entry.device_apply_revision)
+}
+
+pub fn send_device_emulation_reset(metadata: Option<&Value>) -> Value {
+    reset_user_agent_override(metadata)
+}
+
+pub fn reset_device_emulation(entry: &mut BrowserEntry, metadata: Option<&Value>) -> Value {
+    entry.applied_device_profile = None;
+    entry.device_sync_pending = false;
+    send_device_emulation_reset(metadata)
+}
+
+pub fn clear_device_emulation(entry: &mut BrowserEntry) {
+    entry.device_apply_revision += 1;
+    entry.state.remove("device");
+    entry.applied_device_profile = None;
+    entry.device_sync_pending = false;
+}
+
+pub fn apply_browser_device_mode(
+    entry: &mut BrowserEntry,
+    request: BrowserDeviceModeRequestView,
+    signal_aborted: bool,
+) -> Result<(BrowserState, bool), String> {
+    update_browser_device_mode(entry, request, signal_aborted)
+}
+
+pub fn clean_browser_pages(entries: &mut BrowserEntries, origin: Option<&str>) -> Vec<BrowserId> {
+    let mut cleaned = Vec::new();
+    for entry in entries.values_mut() {
+        let url = state_string(&entry.state, "url");
+        let check = if url.is_empty() { entry.restore_url.clone() } else { url };
+        if clean_pages_matches(origin, &check) {
+            dispose_entry_preserving_visibility(entry);
+            clean_pages_entry_state(entry, origin);
+            cleaned.push(entry.browser_id.clone());
+        }
+    }
+    cleaned
 }

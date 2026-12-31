@@ -138,6 +138,7 @@ pub struct FeedbackAccount {
     pub controller: CancelFlag,
     pub turnStates: std::collections::BTreeMap<String, TurnFeedback>,
     pub thanksTimers: std::collections::BTreeMap<String, u64>,
+    pub thanks_deadlines: std::collections::BTreeMap<String, (i64, i64)>,
     pub sessionUploads: std::collections::BTreeMap<String, CancelFlag>,
     pub identity: Option<String>,
     pub userId: Option<String>,
@@ -149,6 +150,7 @@ impl Default for FeedbackAccount {
             controller: CancelFlag::new(),
             turnStates: std::collections::BTreeMap::new(),
             thanksTimers: std::collections::BTreeMap::new(),
+            thanks_deadlines: std::collections::BTreeMap::new(),
             sessionUploads: std::collections::BTreeMap::new(),
             identity: None,
             userId: None,
@@ -372,6 +374,94 @@ pub trait FeedbackHost {
     }
 }
 
+#[derive(Default)]
+pub struct DesktopFeedbackHost {
+    pub storage: std::collections::BTreeMap<String, String>,
+    pub next_timer: u64,
+    pub active_timers: std::collections::BTreeSet<u64>,
+    pub last_login_host: Option<String>,
+    pub login_opened: bool,
+    pub last_error: Option<String>,
+    pub receipts: Vec<i64>,
+}
+
+impl FeedbackHost for DesktopFeedbackHost {
+    fn storage_get(&mut self, key: &str) -> Option<String> {
+        let path = crate::apps::desktop::src::main::app::ui_state::default_ui_state_file();
+        match crate::apps::desktop::src::main::app::ui_state::load_ui_state_strict(&path) {
+            Ok(state) => state.get(key).and_then(Value::as_str).map(str::to_string),
+            Err(error) => { self.last_error = Some(error.to_string()); None }
+        }
+    }
+    fn storage_set(&mut self, key: &str, value: &str) {
+        let path = crate::apps::desktop::src::main::app::ui_state::default_ui_state_file();
+        match crate::apps::desktop::src::main::app::ui_state::write_ui_state_strict(&[(key.to_string(), Some(json!(value)))], &path) {
+            Ok(()) => { self.storage.insert(key.to_string(), value.to_string()); }
+            Err(error) => { self.last_error = Some(error.to_string()); crate::diagnostics::log::warn(&format!("Feedback contact persistence failed: {error}")); }
+        }
+    }
+    fn storage_remove(&mut self, key: &str) {
+        let path = crate::apps::desktop::src::main::app::ui_state::default_ui_state_file();
+        match crate::apps::desktop::src::main::app::ui_state::write_ui_state_strict(&[(key.to_string(), None)], &path) {
+            Ok(()) => { self.storage.remove(key); }
+            Err(error) => { self.last_error = Some(error.to_string()); crate::diagnostics::log::warn(&format!("Feedback contact persistence failed: {error}")); }
+        }
+    }
+    fn now_ms(&self) -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+    fn set_timeout(&mut self, _delay_ms: u64) -> u64 {
+        self.next_timer += 1;
+        let id = self.next_timer;
+        self.active_timers.insert(id);
+        id
+    }
+    fn clear_timeout(&mut self, handle: u64) {
+        self.active_timers.remove(&handle);
+    }
+    fn track(&mut self, event: &str, properties: &Value) {
+        crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(
+            event,
+            properties.clone(),
+        );
+    }
+    fn open_login(&mut self) {
+        self.login_opened = true;
+        if let Ok(http) = crate::apps::desktop::src::renderer::lib::daemonConnection::desktop_daemon_http() { crate::apps::desktop::src::renderer::components::feedback::FeedbackLogin::request_login(&http, None); }
+    }
+    fn open_host_login(&mut self, host_id: &str) {
+        self.last_login_host = Some(host_id.to_string());
+        if let Ok(http) = crate::apps::desktop::src::renderer::lib::daemonConnection::desktop_daemon_http() { crate::apps::desktop::src::renderer::components::feedback::FeedbackLogin::request_login(&http, Some(host_id)); }
+    }
+    fn show_feedback_error(&mut self, failure_key: &str, cancel: &CancelFlag) {
+        if cancel.is_aborted() { return; }
+        self.last_error = Some(failure_key.to_string());
+        crate::apps::desktop::src::renderer::lib::feedbackReceipt::show_feedback_error(
+            std::sync::Arc::new(crate::apps::desktop::src::renderer::lib::feedbackReceipt::DesktopFeedbackToastHost::default()),
+            &crate::apps::desktop::src::renderer::lib::feedbackReceipt::DesktopFeedbackTranslator(crate::app::ui_state::initial_locale()), failure_key, cancel,
+        );
+    }
+    fn show_feedback_receipt(&mut self, request: &FeedbackReceiptRequest) {
+        if request.signal.is_aborted() { return; }
+        let result = (|| {
+            let http = crate::apps::desktop::src::renderer::lib::daemonConnection::desktop_daemon_http().map_err(|error| error.message())?;
+            let session_id = request.attachments.iter().find_map(|item| if let FeedbackAttachment::Session { session_id } = item { Some(session_id.clone()) } else { None });
+            let primary = request.signal.primary.clone().unwrap_or_default();
+            let (signal, bindings) = match &request.signal.secondary { Some(secondary) => primary.linked(secondary), None => (primary, Vec::new()) };
+            let route_host = if request.global_feedback { None } else { request.host_id.clone() };
+            let user_id = crate::apps::desktop::src::renderer::lib::feedbackReceipt::native_feedback_account_id(&http, route_host.as_deref(), &signal)?;
+            let receipt = crate::apps::desktop::src::renderer::lib::feedbackReceipt::start_native_feedback_receipt(http, request.feedback_id, request.attachments.clone(), session_id, request.host_id.clone(), route_host, request.global_feedback, user_id, signal, crate::app::ui_state::initial_locale());
+            receipt.bind_cancellation(bindings);
+            if !request.global_feedback { receipt.show_submitted(Vec::new()); }
+            Ok::<(), String>(())
+        })();
+        match result { Ok(()) => { self.receipts.push(request.feedback_id); }, Err(error) => { self.last_error = Some(error); self.show_feedback_error("feedback.globalSubmitFailed", &request.signal.primary.clone().unwrap_or_default()); } }
+    }
+}
+
 /// `AbortSignal.any([...])` over [`CancelFlag`]s: aborted when any input is.
 #[derive(Clone, Default)]
 pub struct FeedbackSignal {
@@ -401,6 +491,7 @@ pub struct FeedbackReceiptRequest {
     pub signal: FeedbackSignal,
     pub host_id: Option<String>,
     pub authorize_session: Option<AuthorizeSessionRequest>,
+    pub global_feedback: bool,
 }
 
 /// What `authorizeSession` must prove before the session upload proceeds.
@@ -467,6 +558,56 @@ pub trait FeedbackWebApi {
     fn create_feedback(&mut self, body: &Value) -> Result<i64, FeedbackCallError>;
     fn update_feedback(&mut self, feedback_id: i64, body: &Value, session_id: Option<&str>) -> Result<(), FeedbackCallError>;
     fn get_user_info(&mut self) -> Result<Option<String>, FeedbackCallError>;
+}
+
+#[derive(Default)]
+pub struct DesktopFeedbackWebApi;
+
+impl DesktopFeedbackWebApi {
+    fn session_route(path: &str, session_id: Option<&str>) -> Result<String, FeedbackCallError> {
+        let http = crate::apps::desktop::src::renderer::lib::daemonConnection::desktop_daemon_http().map_err(|_| FeedbackCallError::network(None, false))?;
+        Ok(match session_id.and_then(|session| http.host_router.ownerOf(session)) {
+            Some(host) => format!("/api/v1/hosts/{}/proxy{path}", crate::pathEncoding::url_escape_segment(&host)),
+            None => path.to_string(),
+        })
+    }
+
+    fn request(method: &str, path: &str, body: Option<Value>) -> Result<Value, FeedbackCallError> {
+        crate::apps::desktop::src::renderer::lib::daemonConnection::request(method, path, body).map_err(|error| {
+            match error {
+                crate::packages::app_core::src::api::errors::DaemonError::Api(error) => FeedbackCallError { name: Some("DaemonApiError".into()), code: error.code, is_api: true, ..Default::default() },
+                crate::packages::app_core::src::api::errors::DaemonError::Network(error) => FeedbackCallError::network(error.status.map(|status| status as u16), error.message.to_ascii_lowercase().contains("timed out")),
+                _ => FeedbackCallError::network(None, false),
+            }
+        })
+    }
+
+    fn invalid_response() -> FeedbackCallError {
+        FeedbackCallError { name: Some("InvalidResponse".into()), ..Default::default() }
+    }
+}
+
+impl FeedbackWebApi for DesktopFeedbackWebApi {
+    fn create_feedback(&mut self, body: &Value) -> Result<i64, FeedbackCallError> {
+        let session = (body["kind"].as_str() == Some("turn")).then(|| body["session_id"].as_str()).flatten();
+        let path = Self::session_route("/api/v1/feedback", session)?;
+        Self::request("POST", &path, Some(body.clone()))?["feedback_id"].as_i64().filter(|id| *id > 0).ok_or_else(Self::invalid_response)
+    }
+
+    fn update_feedback(&mut self, feedback_id: i64, body: &Value, session_id: Option<&str>) -> Result<(), FeedbackCallError> {
+        let path = Self::session_route(&format!("/api/v1/feedback/{feedback_id}"), session_id)?;
+        let value = Self::request("PATCH", &path, Some(body.clone()))?;
+        if value["feedback_id"].as_i64() == Some(feedback_id) { Ok(()) } else { Err(Self::invalid_response()) }
+    }
+
+    fn get_user_info(&mut self) -> Result<Option<String>, FeedbackCallError> {
+        let value = Self::request("GET", "/api/v1/oauth/userinfo", None)?;
+        match value["kind"].as_str() {
+            Some("ok") => value["userInfo"]["userId"].as_str().map(|id| Some(id.to_string())).ok_or_else(Self::invalid_response),
+            Some("error") => Ok(None),
+            _ => Err(Self::invalid_response()),
+        }
+    }
 }
 
 fn safe_get_json(host: &mut dyn FeedbackHost, key: &str) -> Option<Value> {
@@ -873,11 +1014,13 @@ impl<H: FeedbackHost> DesktopFeedback<H> {
     pub fn state(&self, target: Option<&TurnFeedbackTarget>) -> Option<TurnFeedback> {
         let target = target?;
         let host = self.session_host(&target.sessionId);
-        self.accounts
-            .get(&host)?
-            .turnStates
-            .get(&turn_feedback_key(target))
-            .cloned()
+        let account = self.accounts.get(&host)?;
+        let key = turn_feedback_key(target);
+        let mut state = account.turnStates.get(&key)?.clone();
+        if let TurnFeedback::Recorded { record } = &mut state {
+            if account.thanks_deadlines.get(&key).is_some_and(|(feedback_id, deadline)| *feedback_id == record.feedbackId && self.host.now_ms() >= *deadline) { record.status = None; }
+        }
+        Some(state)
     }
 
     pub fn is_popover_open(&self, target: Option<&TurnFeedbackTarget>) -> bool {
@@ -930,6 +1073,10 @@ impl<H: FeedbackHost> DesktopFeedback<H> {
     /// Start a `revalidateForm` request; returns the id of an in-flight one.
     /// When the host's device API is unavailable the request resolves to null
     /// immediately and the cache is left untouched.
+    pub fn revalidate_form(&mut self, host: Option<&str>) -> u64 {
+        self.begin_form_revalidation(host)
+    }
+
     pub fn begin_form_revalidation(&mut self, host: Option<&str>) -> u64 {
         let key = account_key(host);
         if let Some(existing) = self.form_cache.get(&key).and_then(|entry| entry.inflight) {
@@ -1099,7 +1246,9 @@ impl<H: FeedbackHost> DesktopFeedback<H> {
     /// `authorizeSession` of the receipt: returns the host signal only when the
     /// check passes.
     pub fn authorize_session(&mut self, request: &AuthorizeSessionRequest, api: &mut dyn FeedbackWebApi) -> Option<CancelFlag> {
-        if !self.require_login(Some(&request.session_id)) {
+        if !self.require_login(Some(&request.session_id))
+            || self.host_accounts.get(&request.host).map(String::as_str) == Some("signedOut")
+        {
             return None;
         }
         let host = request.host.clone();
@@ -1131,8 +1280,10 @@ impl<H: FeedbackHost> DesktopFeedback<H> {
             self.host.clear_timeout(handle);
         }
         let handle = self.host.set_timeout(FEEDBACK_THANKS_MS);
-        self.account_for(host).thanksTimers.insert(key.to_string(), handle);
-        let _ = feedback_id;
+        let deadline = self.host.now_ms().saturating_add(FEEDBACK_THANKS_MS as i64);
+        let account = self.account_for(host);
+        account.thanksTimers.insert(key.to_string(), handle);
+        account.thanks_deadlines.insert(key.to_string(), (feedback_id, deadline));
     }
 
     /// The timer callback: drop `thanks` when the record is unchanged.
@@ -1147,6 +1298,7 @@ impl<H: FeedbackHost> DesktopFeedback<H> {
             }
         }
         account.thanksTimers.remove(key);
+        account.thanks_deadlines.remove(key);
     }
 
     /// `chooseRating`: the rating / cancel state machine.
@@ -1176,7 +1328,10 @@ impl<H: FeedbackHost> DesktopFeedback<H> {
         }
         let mut previous = current.as_ref().and_then(TurnFeedback::record).cloned();
         let toggling_off = previous.as_ref().map(|record| record.rating.as_str()) == Some(rating);
-        let timer = self.accounts.get_mut(&account_key(host.as_deref())).and_then(|account| account.thanksTimers.remove(&key));
+        let timer = self.accounts.get_mut(&account_key(host.as_deref())).and_then(|account| {
+            account.thanks_deadlines.remove(&key);
+            account.thanksTimers.remove(&key)
+        });
         if let Some(handle) = timer {
             self.host.clear_timeout(handle);
             if let Some(record) = previous.clone() {
@@ -1309,7 +1464,7 @@ impl<H: FeedbackHost> DesktopFeedback<H> {
         let host = session.as_deref().and_then(|session_id| self.session_host(session_id));
         let submitter = self.active_account_id.clone();
         let upload_session = session.is_some();
-        let upload_logs = attachments.iter().any(|item| matches!(item, FeedbackAttachment::Diagnostics));
+        let upload_logs = attachments.iter().any(|item| matches!(item, FeedbackAttachment::Diagnostics | FeedbackAttachment::DiagnosticsFile { .. }));
         let media_count = attachments.iter().filter(|item| matches!(item, FeedbackAttachment::Media { .. })).count();
         let session_id = session.clone().or_else(|| input.session_id.clone());
         let host_kind = global_host_kind(session.is_some(), host.as_deref());
@@ -1338,6 +1493,7 @@ impl<H: FeedbackHost> DesktopFeedback<H> {
                     signal: FeedbackSignal::from_flag(signal.clone()),
                     host_id: host.clone(),
                     authorize_session,
+                    global_feedback: true,
                 });
                 let base = global_submit_base(self.elapsed(started_at), upload_session, upload_logs, media_count, session_id.as_deref(), host_kind);
                 self.track_with("feedback_submit_result", with_feedback_id(merge_objects(base, outcome_props("succeeded", None)), Some(id)));
@@ -1447,9 +1603,14 @@ impl<H: FeedbackHost> DesktopFeedback<H> {
             signal: FeedbackSignal::combined(signal, session_upload),
             host_id: host,
             authorize_session,
+            global_feedback: false,
         });
         None
     }
+}
+
+pub fn use_desktop_feedback<H: FeedbackHost>(host: H) -> DesktopFeedback<H> {
+    DesktopFeedback::new(host)
 }
 
 #[cfg(test)]
@@ -1770,7 +1931,7 @@ mod tests {
         // timer entry it is given; the status only drops for the same id.
         feedback.on_thanks_timer(None, &key, 3);
         assert!(feedback.accounts[&none_key()].thanksTimers.is_empty());
-        assert_eq!(feedback.state(Some(&second)), Some(TurnFeedback::Recorded { record: RecordedRating { rating: "up".into(), feedbackId: 3, status: Some("thanks".into()) } }));
+        assert_eq!(feedback.state(Some(&second)), Some(TurnFeedback::Recorded { record: RecordedRating { rating: "up".into(), feedbackId: 3, status: None } }));
     }
 
     #[core::prelude::v1::test]

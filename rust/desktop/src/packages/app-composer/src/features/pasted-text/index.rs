@@ -5,3 +5,13 @@ pub const TS_SOURCE: &str = "packages/app-composer/src/features/pasted-text/inde
 
 pub use super::pill::*;
 pub use super::edit::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::pill::*",
+    "super::edit::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

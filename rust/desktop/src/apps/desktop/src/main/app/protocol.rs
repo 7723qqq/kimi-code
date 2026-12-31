@@ -142,6 +142,76 @@ pub fn report_asset_failure(status: u16, request_url: &str, mut report: impl FnM
     true
 }
 
+pub fn register_app_schemes() -> [&'static str; 2] {
+    [RENDERER_SCHEME, "shot"]
+}
+
+pub fn is_regular_file(path: &std::path::Path) -> bool {
+    std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false)
+}
+
+pub fn create_asset_failure_reporter() -> impl FnMut(u16, &str) -> Option<String> {
+    let mut reported: HashSet<String> = HashSet::new();
+    move |status: u16, request_url: &str| {
+        let path = request_url
+            .split_once("://")
+            .and_then(|(_, rest)| rest.find('/').map(|idx| &rest[idx..]))
+            .map(|p| p.split(['?', '#']).next().unwrap_or(p))
+            .unwrap_or("?");
+        let key = format!("{status} {path}");
+        if reported.contains(&key) || reported.len() >= MAX_REPORTED_ASSET_FAILURES {
+            return None;
+        }
+        reported.insert(key.clone());
+        Some(format!("[asset] {key}"))
+    }
+}
+
+pub fn handle_renderer_request(
+    request_url: &str,
+    dist_root: Option<&std::path::Path>,
+) -> (u16, &'static str, Option<std::path::PathBuf>) {
+    let rest = match request_url.split_once("://") {
+        Some((_, r)) => r,
+        None => return (403, "text/plain; charset=utf-8", None),
+    };
+    let raw_target = rest.find('/').map(|i| &rest[i..]).unwrap_or("/");
+    let raw_path = raw_target.split(['?', '#']).next().unwrap_or("/");
+    if has_traversal_segment(raw_path) {
+        return (403, "text/plain; charset=utf-8", None);
+    }
+    let decoded = percent_decode(raw_path);
+    if has_traversal_segment(&decoded) {
+        return (403, "text/plain; charset=utf-8", None);
+    }
+    let Some(root) = dist_root else {
+        return (404, "text/plain; charset=utf-8", None);
+    };
+    let rel = if decoded == "/" {
+        "index.html"
+    } else {
+        decoded.trim_start_matches('/')
+    };
+    let candidate = root.join(rel);
+    if is_regular_file(&candidate) {
+        let mime = mime_for(&candidate.to_string_lossy());
+        return (200, mime, Some(candidate));
+    }
+    if std::path::Path::new(&decoded).extension().is_some() {
+        return (404, "text/plain; charset=utf-8", None);
+    }
+    let index = root.join("index.html");
+    if is_regular_file(&index) {
+        (200, mime_for("index.html"), Some(index))
+    } else {
+        (404, "text/plain; charset=utf-8", None)
+    }
+}
+
+pub fn register_renderer_protocol() -> &'static str {
+    RENDERER_SCHEME
+}
+
 pub fn protocol_self_checks() -> Result<(), String> {
     if mime_for("/a/b/index.html") != "text/html; charset=utf-8" || mime_for("x.JS") != "text/javascript; charset=utf-8" {
         return Err("mime".into());

@@ -14,6 +14,30 @@ pub trait DownloadDeps {
     fn downloads_dir(&self) -> &str;
 }
 
+pub struct DesktopDownloadDeps {
+    pub downloads_dir: String,
+    pub selected_path: Option<String>,
+}
+
+impl Default for DesktopDownloadDeps {
+    fn default() -> Self {
+        Self {
+            downloads_dir: crate::apps::desktop::src::main::home::kimi_home()
+                .join("downloads")
+                .to_string_lossy()
+                .to_string(),
+            selected_path: None,
+        }
+    }
+}
+
+impl DownloadDeps for DesktopDownloadDeps {
+    fn show_save_dialog(&mut self, default_path: &str) -> Option<String> {
+        self.selected_path.clone().or_else(|| Some(default_path.to_string()))
+    }
+    fn downloads_dir(&self) -> &str { &self.downloads_dir }
+}
+
 pub trait DownloadItem {
     fn filename(&self) -> String;
     fn cancel(&mut self);
@@ -78,9 +102,8 @@ fn extname(filename: &str) -> &str {
     if dot == 0 { "" } else { &filename[dot..] }
 }
 
-pub fn set_automatic_download_path(item: &mut dyn DownloadItem, directory: &str) -> std::io::Result<()> {
-    let raw_filename = item.filename();
-    let basename_value = basename(&raw_filename);
+pub fn reserve_automatic_download_path(raw_filename: &str, directory: &str) -> std::io::Result<(PathBuf, fs::Metadata)> {
+    let basename_value = basename(raw_filename);
     let filename = if basename_value.is_empty() { "download".to_string() } else { basename_value.to_string() };
     let extension = extname(&filename).to_string();
     let stem = filename[..filename.len() - extension.len()].to_string();
@@ -102,6 +125,11 @@ pub fn set_automatic_download_path(item: &mut dyn DownloadItem, directory: &str)
             Err(error) => return Err(error),
         }
     };
+    Ok((destination, reservation))
+}
+
+pub fn set_automatic_download_path(item: &mut dyn DownloadItem, directory: &str) -> std::io::Result<()> {
+    let (destination, reservation) = reserve_automatic_download_path(&item.filename(), directory)?;
     let destination_string = destination.to_string_lossy().to_string();
     let destination_for_release = destination.clone();
     let release = move || -> std::io::Result<()> {

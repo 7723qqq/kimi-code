@@ -411,3 +411,296 @@ mod tests {
         assert!(!overlay_bridge_available(true, true, false, true, true));
     }
 }
+
+pub trait BrowserOverlayMenuBridge {
+    fn browser_overlay_supported(&self) -> bool;
+    fn has_open_menu(&self) -> bool;
+    fn has_close_menu(&self) -> bool;
+    fn has_on_action(&self) -> bool;
+    fn has_on_closed(&self) -> bool;
+    fn browser_overlay_open_menu(&mut self, request: &Value);
+    fn browser_overlay_close_menu(&mut self, menu_id: &str);
+    fn register_external_menu_surface(&mut self) -> u64;
+    fn release_external_menu_surface(&mut self, token: u64);
+    fn document_has_focus(&self) -> bool;
+    fn focus_trigger(&mut self, trigger_id: &str);
+    fn on_select(&mut self, item_id: &str);
+    fn on_model_action(&mut self, action: &ModelSelectMenuAction);
+    fn on_close(&mut self, closed: &OverlayClosed);
+    fn on_dismiss(&mut self);
+    fn current_items(&self) -> Vec<Value>;
+    fn next_menu_id(&mut self) -> String;
+}
+
+pub fn bridge_candidate(
+    supported: bool,
+    has_open: bool,
+    has_close: bool,
+    has_action: bool,
+    has_closed: bool,
+) -> Option<(bool, bool, bool, bool, bool)> {
+    Some((supported, has_open, has_close, has_action, has_closed))
+}
+
+pub fn browser_overlay_bridge(bridge: &dyn BrowserOverlayMenuBridge) -> bool {
+    overlay_bridge_available(
+        bridge.browser_overlay_supported(),
+        bridge.has_open_menu(),
+        bridge.has_close_menu(),
+        bridge.has_on_action(),
+        bridge.has_on_closed(),
+    )
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowserOverlayMenuState {
+    pub id: String,
+    pub available: bool,
+    pub open: bool,
+    pub closing: bool,
+    pub disposed: bool,
+    pub native_menu_id: String,
+    pub action_consumed: bool,
+    pub pending_refocus: bool,
+    pub surface_token: Option<u64>,
+    pub trigger_id: Option<String>,
+    pub toggle_trigger_id: Option<String>,
+    pub current_anchor: Option<Value>,
+    pub current_placement: Option<String>,
+    pub current_offset: Option<f64>,
+    pub width: f64,
+    pub max_height: Option<f64>,
+    pub auto_width: bool,
+    pub preserve_focus: Option<bool>,
+    pub submit_on_ctrl_enter: bool,
+}
+
+impl BrowserOverlayMenuState {
+    pub fn request<T>(
+        &self,
+        bridge: &dyn BrowserOverlayMenuBridge,
+        cancelled: bool,
+        load: impl FnOnce() -> T,
+    ) -> Option<T> {
+        if self.disposed || cancelled {
+            return None;
+        }
+        let result = load();
+        if cancelled || self.disposed || !bridge.document_has_focus() {
+            None
+        } else {
+            Some(result)
+        }
+    }
+
+    pub fn finish(&mut self, bridge: &mut dyn BrowserOverlayMenuBridge, refocus: bool) {
+        if !self.open && self.surface_token.is_none() {
+            return;
+        }
+        self.open = false;
+        self.closing = false;
+        if let Some(tok) = self.surface_token.take() {
+            bridge.release_external_menu_surface(tok);
+        }
+        self.toggle_trigger_id = None;
+        self.current_anchor = None;
+        if refocus {
+            if let Some(target) = self.trigger_id.clone() {
+                if !self.disposed && !self.open {
+                    bridge.focus_trigger(&target);
+                }
+            }
+        }
+    }
+
+    pub fn on_document_mousedown(
+        &mut self,
+        bridge: &mut dyn BrowserOverlayMenuBridge,
+        inside_toggle_trigger: bool,
+    ) {
+        if inside_toggle_trigger {
+            return;
+        }
+        self.close(bridge, false);
+    }
+
+    pub fn handle_action(
+        &mut self,
+        bridge: &mut dyn BrowserOverlayMenuBridge,
+        action: &OverlayAction,
+    ) {
+        match route_overlay_action(action, &self.native_menu_id, self.disposed, self.action_consumed) {
+            OverlayActionEffect::Ignored => {}
+            OverlayActionEffect::Model { action, finish } => {
+                if finish {
+                    self.action_consumed = true;
+                    self.finish(bridge, false);
+                }
+                bridge.on_model_action(&action);
+            }
+            OverlayActionEffect::Select { item_id, finish } => {
+                if finish {
+                    self.action_consumed = true;
+                    self.finish(bridge, false);
+                }
+                bridge.on_select(&item_id);
+            }
+        }
+    }
+
+    pub fn handle_closed(
+        &mut self,
+        bridge: &mut dyn BrowserOverlayMenuBridge,
+        closed: &OverlayClosed,
+    ) {
+        let eff = route_overlay_closed(closed, &self.native_menu_id, self.disposed, self.pending_refocus);
+        if !eff.finish {
+            return;
+        }
+        if eff.consumed {
+            self.action_consumed = true;
+        }
+        self.pending_refocus = false;
+        self.finish(bridge, eff.refocus);
+        if eff.notify_close {
+            bridge.on_close(closed);
+        }
+        if eff.notify_dismiss {
+            bridge.on_dismiss();
+        }
+    }
+
+    pub fn show_at(
+        &mut self,
+        bridge: &mut dyn BrowserOverlayMenuBridge,
+        anchor: Value,
+        placement: Option<&str>,
+        offset: Option<f64>,
+        focus_return: Option<&str>,
+        refresh_opening: bool,
+    ) {
+        if !browser_overlay_bridge(bridge) || self.disposed {
+            return;
+        }
+        let refreshing = refresh_opening && self.open && !self.closing;
+        if !refreshing {
+            self.native_menu_id = bridge.next_menu_id();
+            self.action_consumed = false;
+        }
+        self.closing = false;
+        self.current_anchor = Some(anchor.clone());
+        self.current_placement = placement.map(str::to_string);
+        self.current_offset = offset;
+        self.trigger_id = focus_return.map(str::to_string);
+        self.toggle_trigger_id = None;
+        self.pending_refocus = false;
+        if !self.open {
+            self.open = true;
+            self.surface_token = Some(bridge.register_external_menu_surface());
+        }
+        let req = build_open_menu_request(
+            &self.native_menu_id,
+            &OverlayOpenInput {
+                refreshing,
+                anchor,
+                placement: self.current_placement.clone(),
+                offset: self.current_offset,
+                width: Some(self.width),
+                max_height: self.max_height,
+                auto_width: self.auto_width,
+                preserve_focus: self.preserve_focus,
+                submit_on_ctrl_enter: self.submit_on_ctrl_enter,
+                items: bridge.current_items(),
+                ..OverlayOpenInput::default()
+            },
+        );
+        bridge.browser_overlay_open_menu(&req);
+    }
+
+    pub fn show(
+        &mut self,
+        bridge: &mut dyn BrowserOverlayMenuBridge,
+        trigger_id: &str,
+        anchor: Value,
+        placement: Option<&str>,
+        offset: Option<f64>,
+    ) {
+        self.show_at(bridge, anchor, placement, offset, Some(trigger_id), false);
+        self.toggle_trigger_id = Some(trigger_id.to_string());
+    }
+
+    pub fn close(&mut self, bridge: &mut dyn BrowserOverlayMenuBridge, refocus: bool) {
+        if !self.open {
+            return;
+        }
+        self.pending_refocus = self.pending_refocus || refocus;
+        if !browser_overlay_bridge(bridge) {
+            let do_refocus = self.pending_refocus;
+            self.pending_refocus = false;
+            self.finish(bridge, do_refocus);
+            return;
+        }
+        self.closing = true;
+        bridge.browser_overlay_close_menu(&self.native_menu_id);
+    }
+
+    pub fn refresh(&mut self, bridge: &mut dyn BrowserOverlayMenuBridge) {
+        if !can_refresh(self.open, self.closing, self.current_anchor.is_some()) {
+            return;
+        }
+        let Some(anchor) = self.current_anchor.clone() else {
+            return;
+        };
+        let trigger = self.toggle_trigger_id.clone();
+        let placement = self.current_placement.clone();
+        let offset = self.current_offset;
+        let focus_return = self.trigger_id.clone();
+        self.show_at(
+            bridge,
+            anchor,
+            placement.as_deref(),
+            offset,
+            focus_return.as_deref(),
+            true,
+        );
+        self.toggle_trigger_id = trigger;
+    }
+
+    pub fn toggle(
+        &mut self,
+        bridge: &mut dyn BrowserOverlayMenuBridge,
+        trigger_id: &str,
+        anchor: Value,
+        placement: Option<&str>,
+        offset: Option<f64>,
+    ) {
+        if self.open {
+            self.close(bridge, true);
+        } else {
+            self.show(bridge, trigger_id, anchor, placement, offset);
+        }
+    }
+
+    pub fn dispose(&mut self, bridge: &mut dyn BrowserOverlayMenuBridge) {
+        if self.disposed {
+            return;
+        }
+        self.disposed = true;
+        if self.open {
+            bridge.browser_overlay_close_menu(&self.native_menu_id);
+        }
+        self.finish(bridge, false);
+    }
+}
+
+pub fn register_browser_overlay_menu(
+    id: &str,
+    bridge: &dyn BrowserOverlayMenuBridge,
+) -> BrowserOverlayMenuState {
+    BrowserOverlayMenuState {
+        id: id.to_string(),
+        available: browser_overlay_bridge(bridge),
+        width: 220.0,
+        ..BrowserOverlayMenuState::default()
+    }
+}

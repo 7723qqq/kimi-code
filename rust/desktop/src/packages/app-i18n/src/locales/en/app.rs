@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/app.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "connecting": "Connecting…",
   "connectingStageAuth": "Checking sign-in…",
   "connectingStageServer": "Connecting to the Kimi Code service…",
@@ -48,7 +48,7 @@ pub fn locale_tree() -> Value {
   "updateRestartMessageRemoteControl": "Remote Control is running and will be interrupted by the restart",
   "updateRestartContinueSessions": "Continue these sessions after restart",
   "updateRestartConfirm": "Restart & Update"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

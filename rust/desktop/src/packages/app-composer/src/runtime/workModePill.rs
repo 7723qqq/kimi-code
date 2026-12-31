@@ -68,6 +68,11 @@ pub fn work_mode_pill_layout(
     }
 }
 
+pub fn build_work_mode_pill(mode: &str, label: &str, dismiss_label: &str) -> (String, String, String, String) {
+    let icon = if mode == "goal" { "target" } else { "file-edit" };
+    (mode.to_string(), icon.to_string(), label.to_string(), dismiss_label.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

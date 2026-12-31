@@ -31,6 +31,40 @@ pub fn collect_feedback_diagnostics(bridge: Option<&dyn FeedbackDiagnosticsBridg
     Ok(FeedbackFile { file_name, bytes, mime: "application/zip".into() })
 }
 
+#[derive(Clone, Debug)]
+pub struct DesktopFeedbackDiagnosticsBridge {
+    pub server_version: String,
+    pub endpoint_addr: String,
+    pub locale: String,
+    pub theme: String,
+    pub prevent_sleep: String,
+    pub session_count: usize,
+    pub selected: Option<String>,
+    pub shortcut_overrides: usize,
+}
+
+impl Default for DesktopFeedbackDiagnosticsBridge {
+    fn default() -> Self {
+        Self {
+            server_version: String::new(),
+            endpoint_addr: String::new(),
+            locale: "en".to_string(),
+            theme: "system".to_string(),
+            prevent_sleep: "allow-sleep".to_string(),
+            session_count: 0,
+            selected: None,
+            shortcut_overrides: 0,
+        }
+    }
+}
+
+impl FeedbackDiagnosticsBridge for DesktopFeedbackDiagnosticsBridge {
+    fn collect_feedback_diagnostics(&self) -> Result<(String, Vec<u8>), String> {
+        let archive = crate::apps::desktop::src::main::diagnostics::diagnostics_export::collect_feedback_diagnostics_archive()?;
+        Ok((archive.file_name, archive.bytes))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{can_collect_feedback_diagnostics, collect_feedback_diagnostics, FeedbackDiagnosticsBridge};

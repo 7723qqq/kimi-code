@@ -220,3 +220,60 @@ pub fn session_continue_self_checks() -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn auth_headers(token: Option<&str>) -> Vec<(&'static str, String)> {
+    match token.filter(|t| !t.is_empty()) {
+        Some(t) => vec![("Authorization", format!("Bearer {t}"))],
+        None => Vec::new(),
+    }
+}
+
+pub fn busy_sessions_page_url(origin: &str, page_token: Option<&str>) -> String {
+    let base = format!(
+        "{}/api/v1/sessions?busy=true&archived=all&page_size={BUSY_SESSIONS_PAGE_SIZE}",
+        origin.trim_end_matches('/')
+    );
+    match page_token.filter(|t| !t.is_empty()) {
+        Some(t) => format!("{base}&page_token={}", url_escape_segment(t)),
+        None => base,
+    }
+}
+
+pub fn page_data(payload: &Value) -> &Value {
+    payload.get("data").unwrap_or(&Value::Null)
+}
+
+pub fn error_message(error: &str) -> String {
+    error.to_string()
+}
+
+pub fn continue_session(origin: &str, session_id: &str, token: Option<&str>) -> (String, Vec<(&'static str, String)>) {
+    let url = format!(
+        "{}/api/v1/sessions/{}:continue",
+        origin.trim_end_matches('/'),
+        url_escape_segment(session_id)
+    );
+    let mut headers = auth_headers(token);
+    headers.push(("Content-Type", "application/json".to_string()));
+    (url, headers)
+}
+
+pub fn list_busy_sessions(
+    origin: &str,
+    token: Option<&str>,
+    mut fetch_page: impl FnMut(&str, &[(&'static str, String)]) -> Result<Value, String>,
+) -> Result<Vec<BusySession>, String> {
+    let headers = auth_headers(token);
+    let mut sessions = Vec::new();
+    let mut token_opt: Option<String> = None;
+    for _ in 0..BUSY_SESSIONS_PAGE_LIMIT {
+        let url = busy_sessions_page_url(origin, token_opt.as_deref());
+        let payload = fetch_page(&url, &headers)?;
+        sessions.extend(busy_sessions_from_page(&payload));
+        token_opt = next_page_token(&payload);
+        if token_opt.is_none() {
+            break;
+        }
+    }
+    Ok(sessions)
+}

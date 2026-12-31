@@ -7,3 +7,15 @@ pub use super::types::*;
 pub use super::candidates::*;
 pub use super::headers::*;
 pub use super::parse::*;
+
+
+pub const EXPORT_SURFACE: &[&str] = &[
+    "super::types::*",
+    "super::candidates::*",
+    "super::headers::*",
+    "super::parse::*"
+];
+
+pub fn export_surface() -> &'static [&'static str] {
+    EXPORT_SURFACE
+}

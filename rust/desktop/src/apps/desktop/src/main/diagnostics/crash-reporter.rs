@@ -4,6 +4,8 @@
 pub const TS_SOURCE: &str = "apps/desktop/src/main/diagnostics/crash-reporter.ts";
 pub const TS_LINES: usize = 22;
 pub const CRASH_DUMPS_DIR: &str = "desktop-crashes";
+#[path = "native-crash.rs"]
+mod native;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrashReporterStatus {
@@ -26,17 +28,65 @@ pub trait CrashReporterHost {
     fn tildify(&self, path: &str) -> String;
 }
 
+#[derive(Clone, Debug)]
+pub struct DesktopCrashReporterHost {
+    pub version: String,
+    pub is_packaged: bool,
+    pub crash_dumps_dir: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    pub started_channel: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl Default for DesktopCrashReporterHost {
+    fn default() -> Self {
+        Self {
+            version: crate::release::pr_preview_launcher::host_identity().0,
+            is_packaged: crate::release::pr_preview_launcher::host_identity().1,
+            crash_dumps_dir: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            started_channel: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+}
+
+impl CrashReporterHost for DesktopCrashReporterHost {
+    fn version(&self) -> String { self.version.clone() }
+    fn is_packaged(&self) -> bool { self.is_packaged }
+    fn logs_dir(&self) -> String {
+        crate::apps::desktop::src::main::diagnostics::log::logs_dir()
+    }
+    fn ensure_dir(&self, path: &str) -> Result<(), String> {
+        std::fs::create_dir_all(path).map_err(|e| e.to_string())
+    }
+    fn set_crash_dumps_dir(&self, path: &str) -> Result<(), String> {
+        *self.crash_dumps_dir.lock().map_err(|_| "Native crash directory state poisoned")? = Some(path.to_string());
+        Ok(())
+    }
+    fn start_local(&self, channel: &str) -> Result<(), String> {
+        let directory = self.crash_dumps_dir.lock().map_err(|_| "Native crash directory state poisoned")?.clone().ok_or("Native crash directory is not configured")?;
+        native::start(std::path::Path::new(&directory))?;
+        *self.started_channel.lock().map_err(|_| "Native crash reporter state poisoned")? = Some(channel.to_string());
+        Ok(())
+    }
+    fn add_diagnostic_root(&self, root: &str) {
+        crate::apps::desktop::src::main::diagnostics::log::add_diagnostic_root(root);
+    }
+    fn log_info(&self, message: &str) {
+        crate::apps::desktop::src::main::diagnostics::log::log_info(message);
+    }
+    fn log_warn(&self, message: &str) {
+        crate::apps::desktop::src::main::diagnostics::log::warn(message);
+    }
+    fn tildify(&self, path: &str) -> String {
+        crate::apps::desktop::src::main::diagnostics::log::tildify(path)
+    }
+}
+
 pub fn join_path(root: &str, dir: &str, channel: &str) -> String {
     let sep = if root.contains('\\') { '\\' } else { '/' };
     format!("{}{sep}{dir}{sep}{channel}", root.trim_end_matches(['/', '\\']))
 }
 
 pub fn release_channel_name(version: &str, is_packaged: bool) -> String {
-    if !is_packaged || version.contains('-') {
-        let suffix = version.split('-').nth(1).unwrap_or("dev");
-        return suffix.split('.').next().unwrap_or("dev").to_string();
-    }
-    "stable".to_string()
+    crate::release::release_channel::release_channel_name(version, is_packaged).to_string()
 }
 
 pub fn start_crash_reporter(host: &impl CrashReporterHost) -> CrashReporterStatus {
@@ -84,6 +134,9 @@ mod tests {
     fn starts_and_logs_errors() {
         assert_eq!(join_path("/a", "desktop-crashes", "stable"), "/a/desktop-crashes/stable");
         assert_eq!(release_channel_name("1.0.0", true), "stable");
+        assert_eq!(release_channel_name("1.0.0-canary.2", false), "dev");
+        assert_eq!(release_channel_name("1.0.0-preview.2", true), "preview");
+        assert_eq!(release_channel_name("1.0.0-beta.2", true), "stable");
         let host = Host { fail: false, logs: RefCell::new(Vec::new()) };
         let status = start_crash_reporter(&host);
         assert!(status.started);

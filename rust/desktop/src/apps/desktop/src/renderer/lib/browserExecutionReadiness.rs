@@ -45,6 +45,21 @@ pub fn browser_command_takes_control(action: &str) -> bool {
     action == "create_tab" || action == "activate_tab"
 }
 
+pub fn browser_control_turn(
+    main_turn_number: Option<u64>,
+    execution: &crate::packages::app_client::src::lib::session_execution_readiness::SessionExecutionState,
+    blocked: bool,
+) -> Result<String, String> {
+    use crate::packages::app_client::src::lib::session_execution_readiness::SessionExecutionStatus;
+    if main_turn_number.is_none() || execution.status != SessionExecutionStatus::Running || execution.turn_id.is_none() {
+        return Err("Browser control requires a running turn.".to_string());
+    }
+    if blocked {
+        return Err("Browser control changed; request a new operation under the current control.".to_string());
+    }
+    Ok(execution.turn_id.clone().unwrap_or_default())
+}
+
 pub trait BrowserCommandSession {
     fn received_at(&self) -> u64;
     fn controlled(&self) -> bool;
@@ -170,5 +185,14 @@ mod tests {
         assert!(out.is_none());
         let mut fail_session = Session { received: 0, controlled: true, resolving: false, released: rel.clone(), fail: true };
         assert!(gate.enter("create_tab", "s2", &mut fail_session, false).is_err());
+        use crate::packages::app_client::src::lib::session_execution_readiness::{SessionExecutionState, SessionExecutionStatus};
+        let running = SessionExecutionState { turn_id: Some("turn-7".into()), status: SessionExecutionStatus::Running, resolving: false };
+        assert_eq!(browser_control_turn(Some(1), &running, false), Ok("turn-7".into()));
+        assert_eq!(browser_control_turn(None, &running, false), Err("Browser control requires a running turn.".into()));
+        assert_eq!(browser_control_turn(Some(1), &running, true), Err("Browser control changed; request a new operation under the current control.".into()));
+        let paused = SessionExecutionState { status: SessionExecutionStatus::Paused, ..running.clone() };
+        assert_eq!(browser_control_turn(Some(1), &paused, false), Err("Browser control requires a running turn.".into()));
+        let no_turn = SessionExecutionState { turn_id: None, ..running };
+        assert_eq!(browser_control_turn(Some(1), &no_turn, false), Err("Browser control requires a running turn.".into()));
     }
 }

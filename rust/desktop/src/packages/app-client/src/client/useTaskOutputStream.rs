@@ -31,6 +31,10 @@ fn key(session_id: &str, agent_id: &str, task_id: &str) -> String {
 impl TaskOutputStream {
     pub fn new() -> Self { Self { entries: HashMap::new(), frame_scheduled: false, pending_notifies: 0 } }
 
+    fn schedule_frame(&mut self) {
+        self.notify_next_frame();
+    }
+
     fn notify_next_frame(&mut self) {
         if self.frame_scheduled { return; }
         self.frame_scheduled = true;
@@ -81,6 +85,10 @@ impl TaskOutputStream {
 }
 
 impl Default for TaskOutputStream { fn default() -> Self { Self::new() } }
+
+pub fn use_task_output_stream() -> TaskOutputStream {
+    TaskOutputStream::new()
+}
 
 #[cfg(test)]
 mod tests {

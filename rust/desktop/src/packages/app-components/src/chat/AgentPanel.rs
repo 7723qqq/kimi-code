@@ -8,9 +8,7 @@ use crate::formatTokens;
 use crate::i18n;
 use crate::promptId;
 use crate::api::*;
-use crate::prelude::*;
-use crate::prelude::*;
-use crate::prelude::*;
+use crate::packages::app_components::src::chat::BashTaskPanel::COPIED_RESET_MS;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
@@ -51,7 +49,7 @@ impl Desktop {
                 .get(&(sid.clone(), "main".to_string(), task.task_id.clone()))
                 .cloned();
             let mut col = div()
-                .id("agent-panel-scroll")
+                .id("agent-panel-scroll-detail")
                 .overflow_y_scroll()
                 .track_scroll(&self.preview_scroll)
                 .flex()
@@ -99,9 +97,9 @@ impl Desktop {
                     .px(px(8.))
                     .py(px(3.))
                     .rounded(px(6.))
-                    .border(px(0.5))
+                    .border(px(1.))
                     .border_color(th.line)
-                    .bg(th.raised)
+                    .bg(th.bg)
                     .cursor_pointer()
                     .text_size(px(11.))
                     .text_color(th.muted)
@@ -114,7 +112,7 @@ impl Desktop {
                                 task_id.clone(),
                                 kind.to_string(),
                                 std::time::Instant::now()
-                                    + std::time::Duration::from_millis(1400),
+                                    + std::time::Duration::from_millis(COPIED_RESET_MS),
                             ));
                             cx.notify();
                         }),
@@ -325,7 +323,7 @@ impl Desktop {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().h(px(0.5)).bg(th.line))
+                    .child(div().flex_1().h(px(1.)).bg(th.line))
                     .child(
                         div()
                             .flex_none()
@@ -333,7 +331,7 @@ impl Desktop {
                             .text_color(th.muted)
                             .child(meta_label),
                     )
-                    .child(div().flex_1().h(px(0.5)).bg(th.line)),
+                    .child(div().flex_1().h(px(1.)).bg(th.line)),
             );
         } else {
             col = col.child(
@@ -389,7 +387,7 @@ impl Desktop {
                         .h(px(36.))
                         .bg(linear_gradient(
                             180.,
-                            linear_color_stop(hsla(0.0, 0.0, 0.0, 0.0), 0.),
+                            linear_color_stop(crate::packages::app_ui::src::theme::transparent_surface(th.user_bubble), 0.),
                             linear_color_stop(th.user_bubble, 1.),
                         )),
                 );
@@ -416,8 +414,8 @@ impl Desktop {
                         .px(px(10.))
                         .py(px(3.))
                         .rounded_full()
-                        .bg(th.raised)
-                        .border(px(0.5))
+                        .bg(th.bg)
+                        .border(px(1.))
                         .border_color(th.line)
                         .cursor_pointer()
                         .text_size(px(11.))

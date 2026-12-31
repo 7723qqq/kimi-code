@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/onboarding.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "continue": "继续",
   "back": "上一步",
   "skip": "跳过",
@@ -33,7 +33,7 @@ pub fn locale_tree() -> Value {
     "finish": "完成",
     "skip": "跳过，稍后再说"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.

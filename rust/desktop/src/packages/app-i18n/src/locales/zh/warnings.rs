@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/zh/warnings.ts` (locale data, 76 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/zh/warnings.ts` (locale data, 77 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/warnings.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "dismiss": "关闭",
   "errorLabel": "错误",
   "noteLabel": "提示",
@@ -56,6 +56,7 @@ pub fn locale_tree() -> Value {
   "operationFailedMessage": "刚才的操作没有完成，请稍后重试。",
   "operationFailedTitle": "操作失败",
   "promptFailedMessage": "消息未能开始处理，可能是钩子或附件出错。检查后重新发送",
+  "promptTooLargeMessage": "消息内容超过 {limit} 上限，请删减后重新发送，或把长文本保存为文件再作为附件发送",
   "providerRefreshFailedMessage": "{provider}：{reason}",
   "providerRefreshFailedTitle": "模型列表刷新失败",
   "modelMigrationRetiredTitle": "默认模型已停用",
@@ -94,9 +95,15 @@ pub fn locale_tree() -> Value {
     "notResumable": "这个目标无法恢复（可能已取消或已完成）。",
     "objectiveTooLong": "目标描述太长了，请精简后重试。",
     "objectiveEmpty": "目标描述不能为空。",
-    "editComplete": "这个目标已经完成，无法再修改目标描述。"
+    "editComplete": "这个目标已经完成，无法再修改目标描述。",
+    "optimizeBusy": "目标优化器正在运行，请等它结束后再试。",
+    "optimizeDisabled": "当前会话没有开启目标优化。",
+    "optimizeEmptyObjective": "目标描述不能为空。",
+    "optimizeInputTooLong": "目标描述太长，无法优化，请精简后重试。",
+    "optimizeInvalidOutput": "优化器返回的结果无法使用，请重试。",
+    "optimizeTimeout": "目标优化超时，请重试。"
   }
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -146,6 +153,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("operationFailedMessage", "刚才的操作没有完成，请稍后重试。"),
         ("operationFailedTitle", "操作失败"),
         ("promptFailedMessage", "消息未能开始处理，可能是钩子或附件出错。检查后重新发送"),
+        ("promptTooLargeMessage", "消息内容超过 {limit} 上限，请删减后重新发送，或把长文本保存为文件再作为附件发送"),
         ("providerRefreshFailedMessage", "{provider}：{reason}"),
         ("providerRefreshFailedTitle", "模型列表刷新失败"),
         ("modelMigrationRetiredTitle", "默认模型已停用"),
@@ -178,5 +186,11 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("goal.objectiveTooLong", "目标描述太长了，请精简后重试。"),
         ("goal.objectiveEmpty", "目标描述不能为空。"),
         ("goal.editComplete", "这个目标已经完成，无法再修改目标描述。"),
+        ("goal.optimizeBusy", "目标优化器正在运行，请等它结束后再试。"),
+        ("goal.optimizeDisabled", "当前会话没有开启目标优化。"),
+        ("goal.optimizeEmptyObjective", "目标描述不能为空。"),
+        ("goal.optimizeInputTooLong", "目标描述太长，无法优化，请精简后重试。"),
+        ("goal.optimizeInvalidOutput", "优化器返回的结果无法使用，请重试。"),
+        ("goal.optimizeTimeout", "目标优化超时，请重试。"),
     ]
 }

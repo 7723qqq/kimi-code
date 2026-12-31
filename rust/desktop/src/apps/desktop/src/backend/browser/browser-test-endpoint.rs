@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-test-endpoint.ts";
+pub const TS_SOURCE: &str = "apps/desktop/src/main/browser/browser-test-endpoint.ts";
 pub const TS_LINES: usize = 55;
 
 pub trait BrowserTestHost: Send + Sync {
@@ -85,6 +85,19 @@ impl Drop for BrowserTestEndpoint {
     fn drop(&mut self) { self.close(); }
 }
 
+fn read_body(stream: &mut TcpStream, buffer: &mut Vec<u8>, header_end: usize, content_length: usize) -> Option<String> {
+    let mut chunk = [0u8; 4096];
+    while buffer.len() < header_end + content_length {
+        let read = stream.read(&mut chunk).ok()?;
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+    let body_end = (header_end + content_length).min(buffer.len());
+    Some(String::from_utf8_lossy(&buffer[header_end..body_end]).to_string())
+}
+
 fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Option<String>, String)> {
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let mut buffer = Vec::new();
@@ -113,13 +126,7 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Option<S
             if name.eq_ignore_ascii_case("authorization") { authorization = Some(value.trim().to_string()); }
         }
     }
-    while buffer.len() < header_end + content_length {
-        let read = stream.read(&mut chunk).ok()?;
-        if read == 0 { break; }
-        buffer.extend_from_slice(&chunk[..read]);
-    }
-    let body_end = (header_end + content_length).min(buffer.len());
-    let body = String::from_utf8_lossy(&buffer[header_end..body_end]).to_string();
+    let body = read_body(stream, &mut buffer, header_end, content_length)?;
     Some((method, url, authorization, body))
 }
 

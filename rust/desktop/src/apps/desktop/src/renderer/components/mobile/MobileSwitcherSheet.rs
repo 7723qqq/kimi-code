@@ -3,6 +3,7 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
+use std::collections::{HashMap, HashSet};
 use crate::conversation;
 use crate::formatTokens;
 use crate::i18n;
@@ -31,16 +32,20 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let drag_top = self.sheet_drag_offset;
-        let mut panel = div()
+        let mut panel = crate::packages::app_components::src::dialogs::BottomSheet::bottom_sheet_el(
+            &title,
+            div().into_any_element(),
+            th,
+        )
             .relative()
             .when(drag_top > 0.0, |d| d.top(px(drag_top)))
             .flex()
             .flex_col()
             .w_full()
-            .max_h(relative(0.86))
-            .rounded(px(16.))
-            .bg(th.raised)
-            .border(px(0.5))
+            .max_h(relative(crate::packages::app_components::src::dialogs::BottomSheet::DEFAULT_MAX_HEIGHT_RATIO as f32))
+            .rounded(px(12.))
+            .bg(th.bg)
+            .border(px(1.))
             .border_color(th.line)
             .shadow(vec![BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.25),
@@ -145,6 +150,13 @@ impl Desktop {
         } else {
             row.updated_at.chars().take(16).collect()
         };
+        let is_unread = self.unread.get(&id).copied().unwrap_or(false) && !row.busy;
+        let badge = crate::apps::desktop::src::renderer::components::mobile::mobile_session_row::row_badge_kind(
+            None,
+            0,
+            row.busy,
+            is_unread,
+        );
         let menu_open = self.mobile_menu_for.as_deref() == Some(id.as_str());
         let row_id = id.clone();
         let mut el = div()
@@ -156,7 +168,7 @@ impl Desktop {
             .min_h(px(44.))
             .mx(px(8.))
             .px(px(12.))
-            .rounded(px(10.))
+            .rounded(px(8.))
             .cursor_pointer()
             .when(cur, |d| d.bg(th.accent_soft))
             .hover(|d| d.bg(th.hover))
@@ -167,28 +179,17 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(13.))
-                                    .text_color(if cur { th.accent } else { th.text })
-                                    .child(row.title.clone()),
-                            )
-                            .when(row.busy, |d| {
-                                d.child(
-                                    div()
-                                        .w(px(6.))
-                                        .h(px(6.))
-                                        .rounded_full()
-                                        .bg(th.accent)
-                                        .flex_none(),
-                                )
-                            }),
+                        crate::apps::desktop::src::renderer::components::mobile::mobile_session_row::mobile_session_row_el(
+                            &row.title,
+                            cur,
+                            badge,
+                            th,
+                        )
+                        .bg(rgba(0))
+                        .px(px(0.))
+                        .py(px(0.))
+                        .rounded(px(0.))
+                        .text_color(if cur { th.accent } else { th.text }),
                     )
                     .when(sub_ws.is_some(), |d| {
                         d.child(
@@ -251,9 +252,9 @@ impl Desktop {
                 .right(px(12.))
                 .top(px(44.))
                 .w(px(150.))
-                .rounded(px(10.))
-                .bg(th.raised)
-                .border(px(0.5))
+                .rounded(px(12.))
+                .bg(th.bg)
+                .border(px(1.))
                 .border_color(th.line)
                 .shadow(vec![BoxShadow {
                     color: hsla(0.0, 0.0, 0.0, 0.18),
@@ -358,7 +359,7 @@ impl Desktop {
                 .min_h(px(44.))
                 .mx(px(8.))
                 .px(px(12.))
-                .rounded(px(10.))
+                .rounded(px(8.))
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(th.accent)
@@ -411,7 +412,15 @@ impl Desktop {
                     ),
             );
         }
-        body = body.child(seg);
+        body = body.child(
+            crate::packages::app_ui::src::components::ui::SegmentedControl::Props {
+                modelValue: if flat { "flat" } else { "grouped" }.to_string(),
+                options: json!([]),
+                size: "sm".to_string(),
+                disabled: false,
+            }
+            .segmented_control_el(seg),
+        );
         let sessions = self.sessions.clone();
         let selected_id = self.selected.clone().unwrap_or_default();
         if flat {
@@ -423,6 +432,7 @@ impl Desktop {
                 div().px(px(16.)).py(px(24.)).text_size(px(13.)).text_color(th.faint).child(t(locale, "mobile.emptySessions")),
             );
             }
+            let mut rows_els: Vec<AnyElement> = Vec::new();
             for (ix, s) in rows.iter().enumerate() {
                 let sub = {
                     let root = if s.workspace_root.is_empty() {
@@ -432,8 +442,14 @@ impl Desktop {
                     };
                     path_basename(&root)
                 };
-                body = body.child(self.mobile_session_row(th, s, ix, Some(sub), cx));
+                rows_els.push(self.mobile_session_row(th, s, ix, Some(sub), cx));
             }
+            body = body.child(
+                crate::apps::desktop::src::renderer::components::mobile::mobile_session_list_view::mobile_session_list_view_el(
+                    rows_els,
+                    th,
+                ),
+            );
         } else {
             let mut groups: Vec<(String, String, Vec<SessionRow>)> = Vec::new();
             for s in sessions.iter().filter(|s| !s.archived) {
@@ -456,10 +472,21 @@ impl Desktop {
                 body = body.child(
                     div().px(px(16.)).py(px(24.)).text_size(px(13.)).text_color(th.faint).child(t(locale, "mobile.emptyWs")),
                 );
+            } else {
+                let project_names: Vec<String> = groups.iter().map(|(_, lbl, _)| lbl.clone()).collect();
+                body = body.child(
+                    crate::apps::desktop::src::renderer::components::mobile::mobile_projects_view::mobile_projects_view_el(
+                        &project_names,
+                        th,
+                    ),
+                );
             }
             let mut ix = 0usize;
             for (root, label, grows) in groups {
-                let collapsed = self.mobile_collapsed.contains(&root);
+                let collapsed = crate::apps::desktop::src::renderer::components::mobile::mobile_session_list_view::is_group_collapsed(
+                    self.mobile_collapsed.contains(&root),
+                    "",
+                );
                 let root_c = root.clone();
                 let mut head = div()
                     .id(("mobile-group-head", ix))
@@ -469,7 +496,7 @@ impl Desktop {
                     .min_h(px(44.))
                     .mx(px(8.))
                     .px(px(12.))
-                    .rounded(px(10.))
+                    .rounded(px(8.))
                     .cursor_pointer()
                     .hover(|d| d.bg(th.hover))
                     .child(div().text_size(px(13.)).text_color(th.muted).child(if collapsed { "▸" } else { "▾" }))
@@ -507,17 +534,42 @@ impl Desktop {
                 } else {
                     GROUP_INITIAL_COUNT + usize::from(grows.len() > GROUP_INITIAL_COUNT)
                 };
-                let mut visible: Vec<SessionRow> = grows.iter().take(limit).cloned().collect();
-                if !expanded && !selected_id.is_empty() && !visible.iter().any(|s| s.id == selected_id) {
-                    if let Some(active_row) = grows.iter().find(|s| s.id == selected_id) {
-                        visible.push(active_row.clone());
-                    }
-                }
+                let grow_vals: Vec<Value> = grows
+                    .iter()
+                    .map(|s| json!({ "id": s.id }))
+                    .collect();
+                let visible_ids: Vec<String> =
+                    crate::apps::desktop::src::renderer::components::mobile::mobile_session_group::visible_items(
+                        &grow_vals,
+                        limit,
+                        if expanded { "" } else { selected_id.as_str() },
+                    )
+                    .into_iter()
+                    .filter_map(|v| v.get("id").and_then(Value::as_str).map(String::from))
+                    .collect();
+                let visible: Vec<SessionRow> = visible_ids
+                    .iter()
+                    .filter_map(|id| grows.iter().find(|s| s.id == *id).cloned())
+                    .collect();
+                let mut group_row_els: Vec<AnyElement> = Vec::new();
                 for s in visible.iter() {
-                    body = body.child(self.mobile_session_row(th, s, ix, None, cx));
+                    group_row_els.push(self.mobile_session_row(th, s, ix, None, cx));
                     ix += 1;
                 }
-                if grows.len() > GROUP_INITIAL_COUNT {
+                body = body.child(
+                    crate::apps::desktop::src::renderer::components::mobile::mobile_session_group::mobile_session_group_el(
+                        &label,
+                        group_row_els,
+                        false,
+                        th,
+                    ),
+                );
+                if crate::apps::desktop::src::renderer::components::mobile::mobile_session_group::can_expand(
+                    grows.len(),
+                    GROUP_INITIAL_COUNT,
+                    false,
+                    false,
+                ) {
                     let root_c2 = root.clone();
                     let lbl = if expanded {
                         t(locale, "mobile.showLess").to_string()
@@ -536,7 +588,7 @@ impl Desktop {
                             .text_color(th.muted)
                             .cursor_pointer()
                             .hover(|d| d.bg(th.hover))
-                            .rounded(px(10.))
+                            .rounded(px(8.))
                             .child(lbl)
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -555,6 +607,273 @@ impl Desktop {
                 }
             }
         }
-        self.sheet_shell(th, String::new(), body.into_any_element(), cx)
+        let model_rows: Vec<AnyElement> = self
+            .models
+            .iter()
+            .take(8)
+            .map(|m| {
+                div()
+                    .text_size(px(12.))
+                    .text_color(th.text)
+                    .child(m.label.clone())
+                    .into_any_element()
+            })
+            .collect();
+        if !model_rows.is_empty() {
+            body = body.child(
+                crate::packages::app_components::src::composer::ModelSelectSheet::model_select_sheet_el(
+                    &t(locale, "status.statusModel"),
+                    model_rows,
+                    th,
+                ),
+            );
+        }
+        let active_title = self
+            .selected
+            .as_ref()
+            .and_then(|id| self.sessions.iter().find(|s| &s.id == id))
+            .map(|s| s.title.clone())
+            .unwrap_or_else(|| t(locale, "mobile.tabSessions").to_string());
+        let header_el = crate::apps::desktop::src::renderer::components::mobile::mobile_chat_header::mobile_chat_header_el(
+            &crate::apps::desktop::src::renderer::components::mobile::mobile_chat_header::Props {
+                title: active_title,
+                subtitle: String::new(),
+                permission: String::new(),
+                showBack: true,
+                canManageSession: self.selected.is_some(),
+                pinned: false,
+            },
+            th,
+        )
+        .into_any_element();
+        let tab_bar_el = crate::apps::desktop::src::renderer::components::mobile::mobile_tab_bar::mobile_tab_bar_el(
+            if flat { "sessions" } else { "projects" },
+            locale,
+            th,
+        )
+        .into_any_element();
+        let shell_body = crate::apps::desktop::src::renderer::components::mobile::mobile_app_shell::mobile_app_shell_el(
+            header_el,
+            body.into_any_element(),
+            tab_bar_el,
+            th,
+        )
+        .into_any_element();
+        self.sheet_shell(th, String::new(), shell_body, cx)
+    }
+}
+
+pub const MOBILE_SWITCHER_EXPAND_BATCH: usize = 20;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MobileSwitcherSessionItem {
+    pub id: String,
+    pub title: String,
+    pub updated_at_ms: i64,
+    pub busy: bool,
+    pub last_turn_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MobileSwitcherWorkspaceGroup {
+    pub workspace_id: String,
+    pub workspace_name: String,
+    pub workspace_root: String,
+    pub initial_count: usize,
+    pub has_more: bool,
+    pub loading_more: bool,
+    pub sessions: Vec<MobileSwitcherSessionItem>,
+}
+
+pub trait MobileSwitcherSheetHost {
+    fn emit_open(&mut self, _open: bool) {}
+    fn emit_select(&mut self, _session_id: &str, _source: &str) {}
+    fn emit_create(&mut self) {}
+    fn emit_create_in_workspace(&mut self, _workspace_id: &str) {}
+    fn emit_add_workspace(&mut self) {}
+    fn emit_rename(&mut self, _id: &str, _title: &str) {}
+    fn emit_archive(&mut self, _id: &str) {}
+    fn emit_delete(&mut self, _id: &str) {}
+    fn emit_delete_workspace(&mut self, _workspace_id: &str) {}
+    fn emit_load_more(&mut self, _workspace_id: &str) {}
+    fn copy_text(&mut self, _text: &str) -> bool {
+        true
+    }
+    fn prompt_rename(&mut self, _current_title: &str) -> Option<String> {
+        None
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopMobileSwitcherSheetHost {
+    pub open: bool,
+    pub selected: Option<(String, String)>,
+    pub last_copied: Option<String>,
+}
+
+impl MobileSwitcherSheetHost for DesktopMobileSwitcherSheetHost {
+    fn emit_open(&mut self, open: bool) {
+        self.open = open;
+    }
+    fn emit_select(&mut self, session_id: &str, source: &str) {
+        self.selected = Some((session_id.to_string(), source.to_string()));
+    }
+    fn copy_text(&mut self, text: &str) -> bool {
+        self.last_copied = Some(text.to_string());
+        true
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MobileSwitcherSheetController {
+    pub groups: Vec<MobileSwitcherWorkspaceGroup>,
+    pub active_id: String,
+    pub attention_by_workspace: HashMap<String, usize>,
+    pub collapsed_ids: HashSet<String>,
+    pub visible_limits: HashMap<String, usize>,
+    pub menu_for: Option<String>,
+    pub ws_menu_for: Option<String>,
+}
+
+impl MobileSwitcherSheetController {
+    pub fn new(groups: Vec<MobileSwitcherWorkspaceGroup>, active_id: String) -> Self {
+        Self {
+            groups,
+            active_id,
+            attention_by_workspace: HashMap::new(),
+            collapsed_ids: HashSet::new(),
+            visible_limits: HashMap::new(),
+            menu_for: None,
+            ws_menu_for: None,
+        }
+    }
+
+    pub fn close(&self, host: &mut dyn MobileSwitcherSheetHost) {
+        host.emit_open(false);
+    }
+
+    pub fn on_select_session(&self, host: &mut dyn MobileSwitcherSheetHost, id: &str) {
+        host.emit_select(id, "sidebar");
+        self.close(host);
+    }
+
+    pub fn on_create_in_workspace(&self, host: &mut dyn MobileSwitcherSheetHost, id: &str) {
+        host.emit_create_in_workspace(id);
+        self.close(host);
+    }
+
+    pub fn on_create(&self, host: &mut dyn MobileSwitcherSheetHost) {
+        host.emit_create();
+        self.close(host);
+    }
+
+    pub fn on_add_workspace(&self, host: &mut dyn MobileSwitcherSheetHost) {
+        host.emit_add_workspace();
+        self.close(host);
+    }
+
+    pub fn is_collapsed(&self, id: &str) -> bool {
+        self.collapsed_ids.contains(id)
+    }
+
+    pub fn toggle_collapse(&mut self, id: &str) {
+        if !self.collapsed_ids.remove(id) {
+            self.collapsed_ids.insert(id.to_string());
+        }
+        self.menu_for = None;
+        self.ws_menu_for = None;
+    }
+
+    pub fn display_limit_for(&self, group: &MobileSwitcherWorkspaceGroup) -> usize {
+        self.visible_limits
+            .get(&group.workspace_id)
+            .copied()
+            .unwrap_or(group.initial_count)
+    }
+
+    pub fn visible_sessions(&self, group: &MobileSwitcherWorkspaceGroup) -> Vec<MobileSwitcherSessionItem> {
+        let limit = self.display_limit_for(group);
+        let mut head: Vec<MobileSwitcherSessionItem> = group.sessions.iter().take(limit).cloned().collect();
+        if !self.active_id.is_empty() && !head.iter().any(|s| s.id == self.active_id) {
+            if let Some(active) = group.sessions.iter().find(|s| s.id == self.active_id) {
+                head.push(active.clone());
+            }
+        }
+        head
+    }
+
+    pub fn can_expand(&self, group: &MobileSwitcherWorkspaceGroup) -> bool {
+        group.sessions.len() > self.display_limit_for(group) || group.has_more || group.loading_more
+    }
+
+    pub fn can_collapse(&self, group: &MobileSwitcherWorkspaceGroup) -> bool {
+        self.display_limit_for(group) > group.initial_count
+    }
+
+    pub fn on_expand(&mut self, host: &mut dyn MobileSwitcherSheetHost, id: &str) {
+        let Some(group) = self.groups.iter().find(|g| g.workspace_id == id).cloned() else {
+            return;
+        };
+        let next = self.display_limit_for(&group) + MOBILE_SWITCHER_EXPAND_BATCH;
+        self.visible_limits.insert(id.to_string(), next);
+        if group.sessions.len() < next && group.has_more {
+            host.emit_load_more(id);
+        }
+    }
+
+    pub fn on_collapse(&mut self, id: &str) {
+        self.visible_limits.remove(id);
+    }
+
+    pub fn ws_attention(&self, id: &str) -> usize {
+        self.attention_by_workspace.get(id).copied().unwrap_or(0)
+    }
+
+    pub fn toggle_menu(&mut self, id: &str) {
+        self.menu_for = if self.menu_for.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_string())
+        };
+        self.ws_menu_for = None;
+    }
+
+    pub fn on_rename(&mut self, host: &mut dyn MobileSwitcherSheetHost, session: &MobileSwitcherSessionItem) {
+        self.menu_for = None;
+        if let Some(next) = host.prompt_rename(&session.title) {
+            let trimmed = next.trim();
+            if !trimmed.is_empty() {
+                host.emit_rename(&session.id, trimmed);
+            }
+        }
+    }
+
+    pub fn on_archive(&mut self, host: &mut dyn MobileSwitcherSheetHost, id: &str) {
+        self.menu_for = None;
+        host.emit_archive(id);
+    }
+
+    pub fn on_delete(&mut self, host: &mut dyn MobileSwitcherSheetHost, id: &str) {
+        self.menu_for = None;
+        host.emit_delete(id);
+    }
+
+    pub fn toggle_ws_menu(&mut self, id: &str) {
+        self.ws_menu_for = if self.ws_menu_for.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_string())
+        };
+        self.menu_for = None;
+    }
+
+    pub fn on_copy_ws_path(&mut self, host: &mut dyn MobileSwitcherSheetHost, root: &str) {
+        let _ = host.copy_text(root);
+        self.ws_menu_for = None;
+    }
+
+    pub fn on_delete_workspace(&mut self, host: &mut dyn MobileSwitcherSheetHost, workspace_id: &str) {
+        self.ws_menu_for = None;
+        host.emit_delete_workspace(workspace_id);
     }
 }

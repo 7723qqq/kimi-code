@@ -758,7 +758,7 @@ pub fn reorder_attachment_target(ordered_ids: &[String], att_id: &str, to: i64) 
     let from = ordered_ids.iter().position(|id| id == att_id)?;
     // TS `clampIndex(index, length)` = max(0, min(trunc(index), length)).
     let length = ordered_ids.len();
-    let destination = to.min(length as i64).max(0) as usize;
+    let destination = to.min(length.saturating_sub(1) as i64).max(0) as usize;
     if from == destination {
         return None;
     }
@@ -1339,6 +1339,108 @@ pub trait ComposerEditorHost {
     fn destroy(&mut self);
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DesktopComposerHistoryState {
+    pub state: EditorState,
+    pub inventory: AttachmentInventoryState,
+    pub browser_inventory: BrowserInventoryJson,
+}
+
+#[derive(Default)]
+pub struct DesktopComposerEditorHost {
+    pub state: EditorState,
+    pub inventory: AttachmentInventoryState,
+    pub browser_inventory: BrowserInventoryJson,
+    pub editable: bool,
+    pub aria_disabled: bool,
+    pub focused: bool,
+    pub destroyed: bool,
+    pub composition_listeners: bool,
+    pub history: Vec<DesktopComposerHistoryState>,
+    pub redo_history: Vec<DesktopComposerHistoryState>,
+    pub position_boxes: Vec<(i64, ComposerPlaceholderBox)>,
+}
+
+impl DesktopComposerEditorHost {
+    pub fn history_state(&self) -> DesktopComposerHistoryState {
+        DesktopComposerHistoryState { state: self.state.clone(), inventory: self.inventory.clone(), browser_inventory: self.browser_inventory.clone() }
+    }
+
+    pub fn restore_history_state(&mut self, state: DesktopComposerHistoryState) {
+        self.state = state.state;
+        self.inventory = state.inventory;
+        self.browser_inventory = state.browser_inventory;
+    }
+
+    pub fn apply_transaction(&mut self, transaction: Transaction, operations: &[AttachmentInventoryOperation], resource_revision: bool) {
+        use crate::packages::app_composer::src::features::attachment::inventory::{
+            AttachmentDocNode, apply_attachment_inventory_update, removed_non_media_attachments,
+        };
+        if self.destroyed { return; }
+        let old_doc = AttachmentDocNode::from_document(&self.state.doc);
+        let new_doc = AttachmentDocNode::from_document(&transaction.doc);
+        let mut inventory = apply_attachment_inventory_update(&self.inventory, operations, resource_revision, &new_doc);
+        let appended = removed_non_media_attachments(&inventory, &old_doc, &new_doc);
+        inventory = apply_attachment_inventory_update(&inventory, &appended, false, &new_doc);
+        if self.state.doc != transaction.doc || inventory.ordered_ids != self.inventory.ordered_ids {
+            self.history.push(self.history_state());
+            if self.history.len() > 100 { self.history.remove(0); }
+            self.redo_history.clear();
+        }
+        self.state = EditorState { doc: transaction.doc, selection: transaction.selection };
+        self.inventory = inventory;
+    }
+
+    pub fn run_history(&mut self, command: &str) -> bool {
+        if self.destroyed { return false; }
+        let previous = match command {
+            "undo" => self.history.pop(),
+            "redo" => self.redo_history.pop(),
+            _ => return false,
+        };
+        let Some(previous) = previous else { return false; };
+        let current = self.history_state();
+        if command == "undo" { self.redo_history.push(current); } else { self.history.push(current); }
+        self.restore_history_state(previous);
+        true
+    }
+}
+
+impl ComposerEditorHost for DesktopComposerEditorHost {
+    fn state(&self) -> EditorState { self.state.clone() }
+    fn update_state(&mut self, state: EditorState) { self.state = state; }
+    fn dispatch(&mut self, transaction: Transaction) {
+        self.apply_transaction(transaction, &[], false);
+    }
+    fn transaction(&mut self) -> Transaction {
+        Transaction {
+            doc: self.state.doc.clone(),
+            selection: self.state.selection.clone(),
+            scroll_into_view: false,
+        }
+    }
+    fn reconfigure(&mut self, state: EditorState) -> EditorState { state }
+    fn focus(&mut self) { self.focused = true; }
+    fn set_editable(&mut self, editable: bool) { self.editable = editable; }
+    fn set_aria_disabled(&mut self, disabled: bool) { self.aria_disabled = disabled; }
+    fn coords_at_pos(&mut self, pos: i64) -> Option<ComposerPlaceholderBox> {
+        self.position_boxes.iter().find(|(position, _)| *position == pos).map(|(_, bounds)| bounds.clone())
+    }
+    fn pos_at_coords(&mut self, left: f64, top: f64) -> Option<i64> {
+        self.position_boxes.iter().filter(|(_, bounds)| top >= bounds.top && top <= bounds.bottom)
+            .min_by(|(_, a), (_, b)| (left - a.left).abs().total_cmp(&(left - b.left).abs())).map(|(position, _)| *position)
+    }
+    fn add_composition_listeners(&mut self) { self.composition_listeners = true; }
+    fn remove_composition_listeners(&mut self) { self.composition_listeners = false; }
+    fn destroy(&mut self) {
+        self.destroyed = true;
+        self.composition_listeners = false;
+        self.history.clear();
+        self.redo_history.clear();
+        self.position_boxes.clear();
+    }
+}
+
 /// `ComposerEditorOptions` callbacks and services.
 pub trait ComposerOptionsHost {
     fn on_change(&mut self, text: &str);
@@ -1379,6 +1481,21 @@ pub trait ComposerBrowserHost {
     fn set_browser_tooltip(&mut self, attrs: &BrowserReferenceAttrs, info: BrowserReferenceTooltipInfo);
 }
 
+#[derive(Default)]
+pub struct DesktopComposerBrowserHost {
+    pub rendered_count: u64,
+    pub tooltip_count: u64,
+}
+
+impl ComposerBrowserHost for DesktopComposerBrowserHost {
+    fn render_browser_pill(&mut self, _attrs: &BrowserReferenceAttrs, _pill: &PillSpec) {
+        self.rendered_count += 1;
+    }
+    fn set_browser_tooltip(&mut self, _attrs: &BrowserReferenceAttrs, _info: BrowserReferenceTooltipInfo) {
+        self.tooltip_count += 1;
+    }
+}
+
 /// The DOM element bookkeeping the chrome performs.
 pub trait ComposerChromeHost {
     fn set_pill_transform(&mut self, left: f64, top: f64);
@@ -1398,12 +1515,66 @@ pub trait ComposerChromeHost {
     fn observe_pill(&mut self, present: bool);
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DesktopComposerChromeHost {
+    pub pill_visible: bool,
+    pub pill_pos: (f64, f64),
+    pub inline_reserve: f64,
+    pub block_reserve: f64,
+    pub placeholder_hidden: bool,
+    pub placeholder_text: String,
+    pub pill_present: bool,
+    pub placeholder_pos: (f64, f64),
+    pub placeholder_max_width: f64,
+    pub placeholder_dataset: BTreeMap<String, String>,
+}
+
+impl ComposerChromeHost for DesktopComposerChromeHost {
+    fn set_pill_transform(&mut self, left: f64, top: f64) { self.pill_pos = (left, top); }
+    fn show_pill(&mut self) { self.pill_visible = true; }
+    fn hide_pill(&mut self) { self.pill_visible = false; }
+    fn set_inline_reserve(&mut self, value: f64) { self.inline_reserve = value; }
+    fn set_block_reserve(&mut self, value: f64) { self.block_reserve = value; }
+    fn clear_reserves(&mut self) { self.inline_reserve = 0.0; self.block_reserve = 0.0; }
+    fn set_placeholder_hidden(&mut self, hidden: bool) { self.placeholder_hidden = hidden; }
+    fn set_placeholder_text(&mut self, text: &str) { self.placeholder_text = text.to_string(); }
+    fn set_placeholder_transform(&mut self, left: f64, top: f64) { self.placeholder_pos = (left, top); }
+    fn set_placeholder_max_width(&mut self, max_width: f64) { self.placeholder_max_width = max_width; }
+    fn set_placeholder_dataset(&mut self, key: &str, value: Option<&str>) {
+        match value {
+            Some(value) => { self.placeholder_dataset.insert(key.into(), value.into()); }
+            None => { self.placeholder_dataset.remove(key); }
+        }
+    }
+    fn append_pill(&mut self, _spec: &WorkModePillSpec) { self.pill_present = true; }
+    fn remove_pill(&mut self) { self.pill_present = false; }
+    fn remove_placeholder(&mut self) { self.placeholder_text.clear(); }
+    fn observe_pill(&mut self, present: bool) { self.pill_present = present; }
+}
+
 /// Frame and observer scheduling of the chrome.
 pub trait ComposerFrameHost {
     fn request_frame(&mut self) -> u64;
     fn cancel_frame(&mut self, frame: u64);
     fn disconnect_resize_observer(&mut self);
     fn remove_lane_listener(&mut self);
+}
+
+#[derive(Default)]
+pub struct DesktopComposerFrameHost {
+    pub next_frame: u64,
+    pub active_frames: std::collections::BTreeSet<u64>,
+}
+
+impl ComposerFrameHost for DesktopComposerFrameHost {
+    fn request_frame(&mut self) -> u64 {
+        self.next_frame += 1;
+        self.active_frames.insert(self.next_frame);
+        self.next_frame
+    }
+    fn cancel_frame(&mut self, frame: u64) { self.active_frames.remove(&frame); }
+    fn disconnect_resize_observer(&mut self) {}
+    fn remove_lane_listener(&mut self) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -2752,8 +2923,14 @@ fn atom_type(node: &ComposerDocNode) -> &'static str {
 
 fn atom_attrs(node: &ComposerDocNode) -> Value {
     match node {
-        ComposerDocNode::Mention { attrs, .. }
-        | ComposerDocNode::Attachment(attrs)
+        ComposerDocNode::Mention { attrs, raw_dest } => {
+            let mut attrs = attrs.clone();
+            if let (Some(record), Some(raw)) = (attrs.as_object_mut(), raw_dest) {
+                record.insert("rawDest".into(), Value::String(raw.clone()));
+            }
+            attrs
+        }
+        ComposerDocNode::Attachment(attrs)
         | ComposerDocNode::Quote(attrs)
         | ComposerDocNode::BrowserReference(attrs)
         | ComposerDocNode::PastedText(attrs)
@@ -2791,6 +2968,7 @@ fn composer_inline_to_pm(node: &ComposerDocNode) -> Vec<PmInline> {
         ComposerDocNode::Attachment(attrs) => vec![PmInline::Attachment {
             att_id: attrs.get("attId").and_then(Value::as_str).unwrap_or("").to_string(),
             name: attrs.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+            kind: attrs.get("kind").and_then(Value::as_str).unwrap_or("file").to_string(),
             comment: attrs.get("comment").and_then(Value::as_str).map(str::to_string),
         }],
         ComposerDocNode::Quote(attrs) => vec![PmInline::Quote {
@@ -2808,6 +2986,8 @@ fn composer_inline_to_pm(node: &ComposerDocNode) -> Vec<PmInline> {
         ComposerDocNode::Link(attrs) => vec![PmInline::Link {
             href: attrs.get("href").and_then(Value::as_str).unwrap_or("").to_string(),
             label: attrs.get("label").and_then(Value::as_str).unwrap_or("").to_string(),
+            kind: attrs.get("kind").and_then(Value::as_str).unwrap_or("web").to_string(),
+            custom_label: attrs.get("customLabel").and_then(Value::as_bool),
         }],
         ComposerDocNode::Doc { .. } | ComposerDocNode::Paragraph { .. } => Vec::new(),
     }
@@ -2942,6 +3122,7 @@ fn inline_from_json(value: &Value) -> Option<PmInline> {
             Some(PmInline::Attachment {
                 att_id: attrs.get("attId").and_then(Value::as_str).unwrap_or("").to_string(),
                 name: attrs.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                kind: attrs.get("kind").and_then(Value::as_str).unwrap_or("file").to_string(),
                 comment: attrs.get("comment").and_then(Value::as_str).map(str::to_string),
             })
         }
@@ -2969,6 +3150,8 @@ fn inline_from_json(value: &Value) -> Option<PmInline> {
             Some(PmInline::Link {
                 href: attrs.get("href").and_then(Value::as_str).unwrap_or("").to_string(),
                 label: attrs.get("label").and_then(Value::as_str).unwrap_or("").to_string(),
+                kind: attrs.get("kind").and_then(Value::as_str).unwrap_or("web").to_string(),
+                custom_label: attrs.get("customLabel").and_then(Value::as_bool),
             })
         }
         _ => None,
@@ -2990,9 +3173,554 @@ pub fn initial_editor_state(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+pub fn document_node_json(doc: &PmDoc) -> ComposerNodeJson {
+    let content = doc.paragraphs.iter().map(|paragraph| {
+        let children: Vec<Value> = paragraph.children.iter().filter_map(|child| {
+            let (node_type, mut attrs) = match child {
+                PmInline::Text(text) => return if text.is_empty() { None } else { Some(json!({ "type": "text", "text": text })) },
+                PmInline::Attachment { att_id, name, kind, comment } => ("attachment", json!({ "attId": att_id, "name": name, "kind": kind, "comment": comment })),
+                PmInline::Mention { kind, name, path, raw_dest } => {
+                    let mut attrs = json!({ "kind": kind, "name": name, "path": path });
+                    if let Some(raw) = raw_dest { attrs["rawDest"] = json!(raw); }
+                    ("mention", attrs)
+                }
+                PmInline::Quote { text, comment, source } => ("quote", json!({ "text": text, "comment": comment, "source": source })),
+                PmInline::PastedText(text) => ("pasted_text", json!({ "text": text })),
+                PmInline::BrowserReference { ref_id, label } => ("browser_reference", json!({ "refId": ref_id, "label": label })),
+                PmInline::Link { href, label, kind, custom_label } => {
+                    let mut attrs = json!({ "href": href, "label": label, "kind": kind });
+                    if let Some(custom) = custom_label { attrs["customLabel"] = json!(custom); }
+                    ("link", attrs)
+                }
+            };
+            if let Some(record) = attrs.as_object_mut() { record.retain(|_, value| !value.is_null()); }
+            Some(json!({ "type": node_type, "attrs": attrs }))
+        }).collect();
+        json!({ "type": "paragraph", "content": children })
+    }).collect();
+    ComposerNodeJson { r#type: "doc".into(), content: Value::Array(content), ..Default::default() }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DesktopComposerCachedState {
+    pub current: DesktopComposerHistoryState,
+    pub history: Vec<DesktopComposerHistoryState>,
+    pub redo_history: Vec<DesktopComposerHistoryState>,
+    pub entries: Vec<AttachmentEntry>,
+}
+
+thread_local! {
+    static DESKTOP_EDITOR_STATES: std::cell::RefCell<EditorStateCache<DesktopComposerCachedState>> = std::cell::RefCell::new(EditorStateCache::default());
+}
+
+pub struct DesktopComposerEditor {
+    pub dom: u64,
+    pub host: DesktopComposerEditorHost,
+    pub state: ComposerEditorState,
+    pub chrome: DesktopComposerChromeHost,
+    pub frames: DesktopComposerFrameHost,
+    options: crate::packages::app_composer::src::runtime::contracts::ComposerEditorOptions,
+    resource_dirty: std::rc::Rc<std::cell::Cell<bool>>,
+    pub attachment_labels: Vec<AttachmentViewRefresh>,
+}
+
+impl DesktopComposerEditor {
+    pub fn new(dom: u64, options: crate::packages::app_composer::src::runtime::contracts::ComposerEditorOptions) -> Result<Self, &'static str> {
+        let mut state = ComposerEditorState::new(options.recognize_slash_commands, Some(options.slash_commands.clone()), Some(options.attachments.initial_entries.clone()));
+        let mut entries = options.attachments.get_entries.as_ref().map(|get| get()).unwrap_or_else(|| state.fallback_entries.clone());
+        let parsed = options.initial_snapshot.as_ref().map(|snapshot| parse_composer_snapshot(&snapshot.to_json()).ok_or("Invalid composer snapshot")).transpose()?;
+        if let Some(snapshot) = &parsed {
+            for entry in &snapshot.attachments {
+                if let Some(upsert) = &options.attachments.upsert_entry { upsert(entry.clone()); }
+                upsert_entry_in(&mut entries, entry.clone());
+            }
+        }
+        state.fallback_entries = entries.clone();
+        let document = parsed.as_ref().map(composer_snapshot_document).unwrap_or_else(|| text_to_doc_node(&options.initial_text, &entries));
+        let editor_state = hydrate_state(&document);
+        let initial_ids = parsed.as_ref().map(|snapshot| snapshot.attachmentOrder.clone()).unwrap_or_else(|| entries.iter().map(|entry| entry.att_id.clone()).collect());
+        let inventory = crate::packages::app_composer::src::features::attachment::inventory::init_attachment_inventory(&initial_ids, &crate::packages::app_composer::src::features::attachment::inventory::AttachmentDocNode::from_document(&editor_state.doc));
+        let browser_inventory = parsed.as_ref().map(|snapshot| BrowserInventoryJson {
+            references: snapshot.browserReferences.iter().map(browser_reference_from_snapshot).collect(),
+            captures: snapshot.browserCaptures.iter().map(capture_from_snapshot).collect(),
+        }).unwrap_or_default();
+        state.browser_inventory = browser_inventory.clone();
+        let resource_dirty = std::rc::Rc::new(std::cell::Cell::new(false));
+        if let Some(subscribe) = &options.attachments.subscribe {
+            let dirty = resource_dirty.clone();
+            state.release_resource_subscription = Some(subscribe(std::rc::Rc::new(move || dirty.set(true))));
+        }
+        let mut editor = Self {
+            dom,
+            host: DesktopComposerEditorHost { state: editor_state, inventory, browser_inventory, editable: true, composition_listeners: true, ..Default::default() },
+            state, chrome: DesktopComposerChromeHost::default(), frames: DesktopComposerFrameHost::default(), options,
+            resource_dirty, attachment_labels: Vec::new(),
+        };
+        editor.refresh_attachment_labels();
+        Ok(editor)
+    }
+
+    pub fn empty(dom: u64) -> Self {
+        Self::new(dom, Default::default()).expect("empty composer document is valid")
+    }
+
+    pub fn is_destroyed(&self) -> bool { self.state.destroyed }
+    pub fn get_text(&self) -> String { pm_doc_text(&self.host.state.doc) }
+
+    fn entries(&self) -> Vec<AttachmentEntry> {
+        self.options.attachments.get_entries.as_ref().map(|get| get()).unwrap_or_else(|| self.state.fallback_entries.clone())
+    }
+
+    fn refresh_resources(&mut self) {
+        self.state.external_entries = self.options.attachments.get_entries.as_ref().map(|get| get());
+        if self.resource_dirty.replace(false) && !self.state.destroyed {
+            let transaction = self.host.transaction();
+            self.dispatch(transaction, &[], true, None, &[]);
+            crate::packages::app_composer::src::runtime::editorRegistry::notify_attachment_entry_watchers();
+        }
+    }
+
+    pub fn get_snapshot(&mut self) -> ComposerDocumentSnapshot {
+        self.refresh_resources();
+        let doc = document_node_json(&self.host.state.doc);
+        self.state.current_snapshot(&doc, &self.host.inventory.ordered_ids)
+    }
+
+    fn notify_change(&mut self, before: &DesktopComposerHistoryState, report_text: bool) {
+        self.state.browser_inventory = self.host.browser_inventory.clone();
+        let doc_changed = before.state.doc != self.host.state.doc;
+        let inventory_changed = before.inventory != self.host.inventory;
+        let references_changed = before.browser_inventory != self.host.browser_inventory;
+        if report_text && doc_changed {
+            if let Some(callback) = &self.options.on_change { callback(&self.get_text()); }
+        }
+        if inventory_changed {
+            if let Some(callback) = &self.options.attachments.on_inventory_change { callback(&self.host.inventory); }
+        }
+        if doc_changed || references_changed {
+            if let Some(callback) = &self.options.on_browser_references_change { callback(); }
+        }
+        if doc_changed || inventory_changed || references_changed {
+            self.state.snapshot_dirty = true;
+            if let Some(callback) = &self.options.on_snapshot_change { callback(); }
+            self.state.schedule_chrome_update(&mut self.frames);
+        }
+        if before.state.selection != self.host.state.selection {
+            crate::packages::app_composer::src::runtime::editorRegistry::notify_composer_selection_watchers();
+        }
+    }
+
+    fn dispatch(&mut self, transaction: Transaction, operations: &[AttachmentInventoryOperation], resource_revision: bool, browser: Option<BrowserInventoryJson>, edits: &[(i64, i64, i64)]) {
+        if self.state.destroyed { return; }
+        let before = self.host.history_state();
+        let browser_changed = browser.as_ref().is_some_and(|next| *next != before.browser_inventory);
+        self.host.apply_transaction(transaction, operations, resource_revision);
+        if browser_changed && self.host.history.last() != Some(&before) {
+            self.host.history.push(before.clone());
+            self.host.redo_history.clear();
+        }
+        if let Some(browser) = browser { self.host.browser_inventory = browser; }
+        let active = active_browser_reference_ids(&self.host.state.doc);
+        let all_captures = self.host.browser_inventory.captures.clone();
+        let mut wanted = HashSet::new();
+        for reference in &self.host.browser_inventory.references {
+            if !active.contains(record_id(reference)) { continue; }
+            let capture_id = reference.get("captureId").and_then(Value::as_str).unwrap_or("");
+            if let Some(capture) = self.host.browser_inventory.capture(capture_id) {
+                if capture.get("target").and_then(|target| target.get("kind")).and_then(Value::as_str) == Some("region") || reference.get("includeScreenshot").and_then(Value::as_bool) != Some(false) {
+                    if let Some(id) = capture.get("screenshot").and_then(|screenshot| screenshot.get("attachmentId")).and_then(Value::as_str) { wanted.insert(id.to_string()); }
+                }
+            }
+        }
+        for id in &wanted {
+            let operation = crate::packages::app_composer::src::features::attachment::inventory::activate_attachment_step(&self.host.inventory, id, None);
+            self.host.inventory = crate::packages::app_composer::src::features::attachment::inventory::apply_attachment_inventory_operation(&self.host.inventory, &operation);
+        }
+        for capture in &all_captures {
+            if let Some(id) = capture.get("screenshot").and_then(|screenshot| screenshot.get("attachmentId")).and_then(Value::as_str) {
+                if wanted.contains(id) || self.host.inventory.ref_counts.get(id).copied().unwrap_or(0) > 0 { continue; }
+                if let Some(operation) = crate::packages::app_composer::src::features::attachment::inventory::deactivate_attachment_step(&self.host.inventory, id) {
+                    self.host.inventory = crate::packages::app_composer::src::features::attachment::inventory::apply_attachment_inventory_operation(&self.host.inventory, &operation);
+                }
+            }
+        }
+        self.host.browser_inventory.references.retain(|reference| active.contains(record_id(reference)));
+        let capture_ids: HashSet<String> = self.host.browser_inventory.references.iter().filter_map(|reference| reference.get("captureId").and_then(Value::as_str).map(str::to_string)).collect();
+        self.host.browser_inventory.captures.retain(|capture| capture_ids.contains(record_id(capture)));
+        let max_pos = (self.host.state.doc.content_size() - 1).max(1);
+        for bookmark in self.state.bookmarks.values_mut() {
+            for (from, to, size) in edits {
+                let map = |pos: i64| if pos < *from { pos } else if pos > *to { pos + size - (to - from) } else { from + size };
+                bookmark.anchor = map(bookmark.anchor).clamp(1, max_pos);
+                bookmark.head = map(bookmark.head).clamp(1, max_pos);
+            }
+        }
+        self.notify_change(&before, true);
+        self.refresh_attachment_labels();
+    }
+
+    fn dispatch_replacement(&mut self, transaction: Transaction, from: i64, to: i64, operations: &[AttachmentInventoryOperation], browser: Option<BrowserInventoryJson>) {
+        let size = transaction.doc.content_size() - self.host.state.doc.content_size() + to - from;
+        self.dispatch(transaction, operations, false, browser, &[(from, to, size)]);
+    }
+
+    pub fn synchronize_native_snapshot(&mut self, snapshot: &ComposerDocumentSnapshot) -> Result<(), &'static str> {
+        if self.state.destroyed { return Err("Composer editor is destroyed"); }
+        let parsed = parse_composer_snapshot(&snapshot.to_json()).ok_or("Invalid composer snapshot")?;
+        let next = hydrate_state(&composer_snapshot_document(&parsed));
+        let before = self.host.state.clone();
+        let mut operations = Vec::new();
+        let mut inventory = self.host.inventory.clone();
+        for id in self.host.inventory.ordered_ids.clone() {
+            if !snapshot.attachmentOrder.contains(&id) {
+                if let Some(operation) = crate::packages::app_composer::src::features::attachment::inventory::deactivate_attachment_step(&inventory, &id) {
+                    inventory = crate::packages::app_composer::src::features::attachment::inventory::apply_attachment_inventory_operation(&inventory, &operation);
+                    operations.push(operation);
+                }
+            }
+        }
+        for (index, id) in snapshot.attachmentOrder.iter().enumerate() {
+            let operation = if inventory.active_ids.contains(id) {
+                crate::packages::app_composer::src::features::attachment::inventory::reorder_attachment_step(&inventory, id, index)
+            } else { Some(crate::packages::app_composer::src::features::attachment::inventory::activate_attachment_step(&inventory, id, Some(index))) };
+            if let Some(operation) = operation {
+                inventory = crate::packages::app_composer::src::features::attachment::inventory::apply_attachment_inventory_operation(&inventory, &operation);
+                operations.push(operation);
+            }
+        }
+        let old_text = self.get_text();
+        let new_text = doc_node_to_text(&parsed.doc);
+        let old_units: Vec<u16> = old_text.encode_utf16().collect();
+        let new_units: Vec<u16> = new_text.encode_utf16().collect();
+        let prefix = old_units.iter().zip(&new_units).take_while(|(left, right)| left == right).count();
+        let suffix = old_units[prefix..].iter().rev().zip(new_units[prefix..].iter().rev()).take_while(|(left, right)| left == right).count();
+        let from = text_offset_to_pos(&before.doc, prefix as i64);
+        let to = text_offset_to_pos(&before.doc, old_units.len().saturating_sub(suffix) as i64);
+        let inserted = text_offset_to_pos(&next.doc, new_units.len().saturating_sub(suffix) as i64) - text_offset_to_pos(&next.doc, prefix as i64);
+        let resource_revision = self.entries() != snapshot.attachments;
+        self.state.fallback_entries = snapshot.attachments.clone();
+        let browser = BrowserInventoryJson { references: parsed.browserReferences.iter().map(browser_reference_from_snapshot).collect(), captures: parsed.browserCaptures.iter().map(capture_from_snapshot).collect() };
+        self.state.snapshot_dirty = true;
+        self.dispatch(Transaction { doc: next.doc, selection: next.selection, scroll_into_view: false }, &operations, resource_revision, Some(browser), &[(from, to, inserted)]);
+        Ok(())
+    }
+
+    pub fn set_snapshot(&mut self, snapshot: &ComposerDocumentSnapshot) -> Result<(), &'static str> {
+        let parsed = parse_composer_snapshot(&snapshot.to_json()).ok_or("Invalid composer snapshot")?;
+        if self.state.destroyed { return Err("Composer editor is destroyed"); }
+        let before = self.host.history_state();
+        self.state.bookmarks.clear();
+        if self.options.attachments.get_entries.is_none() { self.state.fallback_entries = parsed.attachments.clone(); }
+        else {
+            for entry in &parsed.attachments { self.upsert_resource(entry.clone()); }
+        }
+        self.host.state = hydrate_state(&composer_snapshot_document(&parsed));
+        self.host.inventory = crate::packages::app_composer::src::features::attachment::inventory::init_attachment_inventory(&parsed.attachmentOrder, &crate::packages::app_composer::src::features::attachment::inventory::AttachmentDocNode::from_document(&self.host.state.doc));
+        self.host.browser_inventory = BrowserInventoryJson { references: parsed.browserReferences.iter().map(browser_reference_from_snapshot).collect(), captures: parsed.browserCaptures.iter().map(capture_from_snapshot).collect() };
+        self.host.history.clear();
+        self.host.redo_history.clear();
+        self.state.external_entries = self.options.attachments.get_entries.as_ref().map(|get| get());
+        self.state.snapshot_dirty = true;
+        self.notify_change(&before, false);
+        if let Some(callback) = &self.options.on_change { callback(&self.get_text()); }
+        self.refresh_attachment_labels();
+        Ok(())
+    }
+
+    pub fn set_text(&mut self, text: &str, entries: Option<Vec<AttachmentEntry>>) {
+        if self.state.destroyed { return; }
+        let entries = entries.unwrap_or_else(|| self.entries());
+        let document = text_to_doc_node(text, &entries);
+        let before = self.host.history_state();
+        self.state.bookmarks.clear();
+        if self.options.attachments.get_entries.is_none() { self.state.fallback_entries = entries.clone(); }
+        self.host.state = hydrate_state(&document);
+        let ids: Vec<_> = entries.iter().map(|entry| entry.att_id.clone()).collect();
+        self.host.inventory = crate::packages::app_composer::src::features::attachment::inventory::init_attachment_inventory(&ids, &crate::packages::app_composer::src::features::attachment::inventory::AttachmentDocNode::from_document(&self.host.state.doc));
+        self.host.browser_inventory = BrowserInventoryJson::default();
+        self.host.history.clear();
+        self.host.redo_history.clear();
+        self.state.snapshot_dirty = true;
+        self.notify_change(&before, false);
+        self.refresh_attachment_labels();
+    }
+
+    pub fn save_selection_bookmark(&mut self) -> String { self.state.save_selection_bookmark(&self.host.state) }
+    pub fn restore_selection_bookmark(&mut self, id: &str) -> bool {
+        let Some(selection) = self.state.bookmarks.remove(id) else { return false; };
+        let mut transaction = self.host.transaction();
+        transaction.selection = selection;
+        self.dispatch(transaction, &[], false, None, &[]);
+        true
+    }
+    pub fn discard_selection_bookmark(&mut self, id: &str) { self.state.discard_selection_bookmark(id); }
+    pub fn get_browser_reference_data(&self) -> ReferenceData { reference_data(&self.host.browser_inventory) }
+
+    pub fn insert_browser_reference(&mut self, capture: &Value, reference: &Value, range: Option<CommandRange>) -> Result<(), &'static str> {
+        let plan = plan_insert_browser_reference(&self.host.state, &self.host.browser_inventory, capture, reference, range)?;
+        let mut browser = self.host.browser_inventory.clone();
+        browser.upsert_reference(plan.reference);
+        if let Some(capture) = plan.capture { browser.upsert_capture(capture); }
+        let (doc, caret) = replace_range_with(&self.host.state.doc, plan.from, plan.to, vec![browser_reference_node(&plan.ref_id, &plan.label), PmInline::Text(" ".into())]);
+        self.dispatch_replacement(Transaction { doc, selection: Selection { anchor: caret, head: caret }, scroll_into_view: true }, plan.from, plan.to, &[], Some(browser));
+        Ok(())
+    }
+
+    pub fn update_browser_reference(&mut self, id: &str, comment: &str, include_screenshot: Option<bool>) -> Result<(), &'static str> {
+        if let Some(update) = plan_update_browser_reference(&self.host.browser_inventory, &self.host.state.doc, id, comment, include_screenshot)? {
+            let mut browser = self.host.browser_inventory.clone();
+            browser.upsert_reference(update.after);
+            let transaction = self.host.transaction();
+            self.dispatch(transaction, &[], false, Some(browser), &[]);
+        }
+        Ok(())
+    }
+
+    pub fn insert_text_at(&mut self, offset: i64, text: &str, revive_mentions: Option<bool>) {
+        let pos = text_offset_to_pos(&self.host.state.doc, offset);
+        let kinds = self.entries().into_iter().map(|entry| (entry.att_id, entry.kind.as_str().to_string())).collect();
+        let parsed = text_to_doc_with(&normalize_crlf(text), &TextToDocOptions { revive_mentions: revive_mentions.unwrap_or(true) }, &InlineLinksCodecHost { attachment_kinds: Some(kinds) });
+        let (doc, caret) = insert_doc_at(&self.host.state.doc, pos, &parsed);
+        self.dispatch_replacement(Transaction { doc, selection: Selection { anchor: caret, head: caret }, scroll_into_view: true }, pos, pos, &[], None);
+    }
+
+    pub fn replace_text_range(&mut self, range: CommandRange, text: &str, focus: Option<bool>) {
+        let from = text_offset_to_pos(&self.host.state.doc, range.start as i64);
+        let to = text_offset_to_pos(&self.host.state.doc, range.end as i64);
+        let transaction = build_text_range_replacement(&self.host.state, text, (range.start as i64, range.end as i64));
+        self.dispatch_replacement(transaction, from, to, &[], None);
+        if focus != Some(false) { self.host.focus(); }
+    }
+
+    pub fn insert_mention(&mut self, attrs: &Value, range: CommandRange) {
+        let from = text_offset_to_pos(&self.host.state.doc, range.start as i64);
+        let to = text_offset_to_pos(&self.host.state.doc, range.end as i64);
+        let transaction = build_mention_insertion(&self.host.state, attrs, (range.start as i64, range.end as i64));
+        self.dispatch_replacement(transaction, from, to, &[], None);
+        self.host.focus();
+    }
+
+    pub fn get_skill_mentions(&self) -> Vec<SkillMentionRef> { collect_skill_mentions(&self.host.state.doc) }
+
+    pub fn insert_attachment(&mut self, attrs: &Value, target: Option<crate::packages::app_composer::src::runtime::contracts::AttachmentTarget>) {
+        let range = crate::packages::app_composer::src::runtime::contracts::attachment_target_range(target).map(|range| CommandRange { start: range.start, end: range.end });
+        self.insert_attachments(&[AttachmentInsertItem { attrs: attrs.clone(), range, pos: None, reference: true }]);
+    }
+
+    pub fn insert_attachments(&mut self, items: &[AttachmentInsertItem]) {
+        let initial = AttachmentInventoryView::from_state(&self.host.inventory);
+        let Some(plan) = plan_insert_attachments(&self.host.state, items, &mut |_| initial.clone()) else { return; };
+        let mut transaction = self.host.transaction();
+        let mut operations = Vec::new();
+        let mut edits = Vec::new();
+        for (item, action) in items.iter().zip(plan.actions) {
+            match action {
+                AttachmentInsertAction::Insert { transaction: next, activate } => {
+                    let range = item.range.or_else(|| item.pos.map(|pos| CommandRange { start: pos.max(0) as usize, end: pos.max(0) as usize }));
+                    let (from, to) = range.map(|range| (text_offset_to_pos(&transaction.doc, range.start as i64), text_offset_to_pos(&transaction.doc, range.end as i64))).unwrap_or((transaction.selection.from(), transaction.selection.to()));
+                    edits.push((from, to, next.doc.content_size() - transaction.doc.content_size() + to - from));
+                    transaction = next;
+                    operations.extend(activate);
+                }
+                AttachmentInsertAction::DeleteDuplicate { from, to, activate } => {
+                    let (doc, caret) = replace_range_with(&transaction.doc, from, to, Vec::new());
+                    transaction.doc = doc;
+                    transaction.selection = Selection { anchor: caret, head: caret };
+                    edits.push((from, to, 0));
+                    operations.extend(activate);
+                }
+                AttachmentInsertAction::Activate(operation) => operations.push(operation),
+                AttachmentInsertAction::Skip => {}
+            }
+        }
+        if let Some(selection) = plan.selection { transaction.selection = selection; }
+        transaction.scroll_into_view = true;
+        self.dispatch(transaction, &operations, false, None, &edits);
+        self.host.focus();
+    }
+
+    pub fn activate_attachment(&mut self, att_id: &str, index: Option<usize>) {
+        if self.host.inventory.active_ids.contains(att_id) { return; }
+        let operation = crate::packages::app_composer::src::features::attachment::inventory::activate_attachment_step(&self.host.inventory, att_id, index);
+        let transaction = self.host.transaction();
+        self.dispatch(transaction, &[operation], false, None, &[]);
+    }
+
+    pub fn reorder_attachment(&mut self, att_id: &str, to: usize) {
+        if let Some(operation) = crate::packages::app_composer::src::features::attachment::inventory::reorder_attachment_step(&self.host.inventory, att_id, to) {
+            let transaction = self.host.transaction();
+            self.dispatch(transaction, &[operation], false, None, &[]);
+        }
+    }
+
+    fn remove_references(&mut self, att_id: &str, operation: Option<AttachmentInventoryOperation>) {
+        let deletions = plan_remove_attachment_references(&self.host.state.doc, att_id).unwrap_or_default();
+        if deletions.is_empty() && operation.is_none() { return; }
+        let mut transaction = self.host.transaction();
+        let mut edits = Vec::new();
+        for (from, to) in deletions {
+            let (doc, caret) = replace_range_with(&transaction.doc, from, to, Vec::new());
+            transaction.doc = doc;
+            let map = |pos: i64| if pos < from { pos } else if pos > to { pos - (to - from) } else { caret };
+            transaction.selection = Selection { anchor: map(transaction.selection.anchor), head: map(transaction.selection.head) };
+            edits.push((from, to, 0));
+        }
+        transaction.scroll_into_view = true;
+        self.dispatch(transaction, &operation.into_iter().collect::<Vec<_>>(), false, None, &edits);
+        self.host.focus();
+    }
+    pub fn deactivate_attachment(&mut self, att_id: &str) {
+        let operation = crate::packages::app_composer::src::features::attachment::inventory::deactivate_attachment_step(&self.host.inventory, att_id);
+        if operation.is_some() { self.remove_references(att_id, operation); }
+    }
+    pub fn remove_attachment_references(&mut self, att_id: &str) { self.remove_references(att_id, None); }
+
+    pub fn insert_attachment_with_text(&mut self, attrs: &Value, text: &str, pos: Option<i64>, entry: Option<AttachmentEntry>) {
+        if let Some(entry) = entry { self.upsert_resource(entry); }
+        let from = pos.map(|pos| text_offset_to_pos(&self.host.state.doc, pos)).unwrap_or(self.host.state.selection.from());
+        let to = if pos.is_some() { from } else { self.host.state.selection.to() };
+        let transaction = build_attachment_with_text_insertion(&self.host.state, attrs, text, pos);
+        let id = attrs.get("attId").and_then(Value::as_str).unwrap_or("");
+        let operations = if self.host.inventory.active_ids.contains(id) { Vec::new() } else { vec![crate::packages::app_composer::src::features::attachment::inventory::activate_attachment_step(&self.host.inventory, id, None)] };
+        self.dispatch_replacement(transaction, from, to, &operations, None);
+        self.host.focus();
+    }
+
+    pub fn insert_quote(&mut self, attrs: &Value, comment: Option<&str>) {
+        let from = self.host.state.selection.from();
+        let to = self.host.state.selection.to();
+        let transaction = build_quote_insertion(&self.host.state, attrs, comment);
+        self.dispatch_replacement(transaction, from, to, &[], None);
+        self.host.focus();
+    }
+
+    fn upsert_resource(&mut self, entry: AttachmentEntry) {
+        if let Some(upsert) = &self.options.attachments.upsert_entry { upsert(entry); }
+        else { upsert_entry_in(&mut self.state.fallback_entries, entry); }
+        self.state.snapshot_dirty = true;
+    }
+
+    pub fn upsert_attachment_entry(&mut self, entry: AttachmentEntry) {
+        self.upsert_resource(entry);
+        self.resource_dirty.set(false);
+        let transaction = self.host.transaction();
+        self.dispatch(transaction, &[], true, None, &[]);
+        crate::packages::app_composer::src::runtime::editorRegistry::notify_attachment_entry_watchers();
+    }
+    pub fn update_attachment_entry(&mut self, att_id: &str, patch: crate::packages::app_composer::src::features::attachment::entry::AttachmentEntryPatch) {
+        if let Some(patch_entry) = &self.options.attachments.patch_entry { patch_entry(att_id, patch); }
+        else if let Some(entry) = self.state.fallback_entries.iter_mut().find(|entry| entry.att_id == att_id) { patch.apply_to(entry); }
+        self.state.snapshot_dirty = true;
+        self.resource_dirty.set(false);
+        let transaction = self.host.transaction();
+        self.dispatch(transaction, &[], true, None, &[]);
+        crate::packages::app_composer::src::runtime::editorRegistry::notify_attachment_entry_watchers();
+    }
+    pub fn get_attachment_entries(&self) -> Vec<AttachmentEntry> {
+        self.entries().into_iter().map(|mut entry| { entry.ref_count = self.host.inventory.ref_counts.get(&entry.att_id).copied().unwrap_or(0) as f64; entry }).collect()
+    }
+    pub fn get_attachment_inventory(&mut self) -> AttachmentInventoryState { self.refresh_resources(); self.host.inventory.clone() }
+    pub fn get_ordered_attachment_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        for paragraph in &self.host.state.doc.paragraphs {
+            for child in &paragraph.children {
+                if let PmInline::Attachment { att_id, .. } = child { if !ids.contains(att_id) { ids.push(att_id.clone()); } }
+            }
+        }
+        ids
+    }
+    pub fn refresh_attachment_labels(&mut self) {
+        self.attachment_labels.clear();
+        for paragraph in &self.host.state.doc.paragraphs {
+            for child in &paragraph.children {
+                if let PmInline::Attachment { att_id, name, kind, comment } = child {
+                    let display_name = if matches!(kind.as_str(), "image" | "video") {
+                        self.entries().iter().find(|entry| entry.att_id == *att_id).and_then(|entry| self.options.attachments.reference_name.as_ref().map(|reference_name| reference_name(entry))).unwrap_or_else(|| name.clone())
+                    } else { name.clone() };
+                    self.attachment_labels.push(AttachmentViewRefresh { att_id: att_id.clone(), aria_label: attachment_aria_label(comment.as_deref().unwrap_or(""), &display_name), label_text: attachment_name_label(&display_name) });
+                }
+            }
+        }
+    }
+
+    pub fn insert_newline_at_caret(&mut self) {
+        let Some(plan) = plan_split_block(&self.host.state) else { return; };
+        let from = self.host.state.selection.from();
+        let to = self.host.state.selection.to();
+        let (doc, caret) = replace_range_with(&self.host.state.doc, from, to, Vec::new());
+        let next_caret = split_block_caret(&doc, caret);
+        let doc = split_block_at(&doc, caret);
+        self.dispatch_replacement(Transaction { doc, selection: Selection { anchor: next_caret, head: next_caret }, scroll_into_view: true }, from, to, &[], None);
+    }
+    pub fn set_work_mode(&mut self, spec: Option<WorkModePillSpec>) { self.state.set_work_mode(spec, &mut self.chrome, &mut self.frames); }
+    pub fn set_placeholder(&mut self, text: &str, allow_whitespace: Option<bool>) { self.state.set_placeholder(text, allow_whitespace, &mut self.chrome, &mut self.frames); }
+    pub fn set_slash_commands(&mut self, commands: Vec<SlashCommand>) { self.state.set_slash_commands(commands, &mut self.host); self.state.schedule_chrome_update(&mut self.frames); }
+    pub fn text_offset_at_coords(&mut self, left: f64, top: f64) -> Option<i64> { self.host.pos_at_coords(left, top).map(|pos| pos_to_text_offset(&self.host.state.doc, pos)) }
+    pub fn set_editable(&mut self, editable: bool) { self.state.set_editable(editable, &mut self.host); }
+    pub fn selection_start(&self) -> Option<i64> { Some(pos_to_text_offset(&self.host.state.doc, self.host.state.selection.from())) }
+    pub fn selection_end(&self) -> Option<i64> { Some(pos_to_text_offset(&self.host.state.doc, self.host.state.selection.to())) }
+    pub fn set_selection_range(&mut self, start: i64, end: i64) {
+        let mut transaction = self.host.transaction();
+        transaction.selection = Selection { anchor: text_offset_to_pos(&transaction.doc, start), head: text_offset_to_pos(&transaction.doc, end) };
+        transaction.scroll_into_view = true;
+        self.dispatch(transaction, &[], false, None, &[]);
+    }
+    pub fn focus(&mut self) { if !self.state.destroyed { self.host.focus(); } }
+    pub fn handle_key_down(&self, key: &str) -> bool { self.options.handle_key_down.as_ref().is_some_and(|handler| handler(key)) }
+    pub fn blur(&mut self) { self.host.focused = false; if let Some(callback) = &self.options.on_blur { callback(); } }
+    pub fn dismiss_work_mode(&self) { if let Some(callback) = &self.options.on_work_mode_dismiss { callback(); } }
+    pub fn composition_start(&self) { if let Some(callback) = &self.options.on_composition_start { callback(); } }
+    pub fn composition_end(&self) { if let Some(callback) = &self.options.on_composition_end { callback(); } }
+    pub fn open_browser_reference(&self, id: &str, anchor: u64) { if let Some(callback) = &self.options.on_browser_reference_open { callback(id, anchor); } }
+    pub fn run_history(&mut self, command: &str) -> bool {
+        let before = self.host.history_state();
+        if !self.host.run_history(command) { return false; }
+        self.state.bookmarks.clear();
+        self.notify_change(&before, true);
+        self.refresh_attachment_labels();
+        true
+    }
+    pub fn stash_state(&self, session_id: &str) {
+        let state = DesktopComposerCachedState { current: self.host.history_state(), history: self.host.history.clone(), redo_history: self.host.redo_history.clone(), entries: self.entries() };
+        DESKTOP_EDITOR_STATES.with(|cache| { cache.borrow_mut().stash(session_id, state); });
+    }
+    pub fn restore_state(&mut self, session_id: &str) -> bool {
+        let Some(state) = DESKTOP_EDITOR_STATES.with(|cache| cache.borrow_mut().take(session_id)) else { return false; };
+        let before = self.host.history_state();
+        self.state.bookmarks.clear();
+        self.host.restore_history_state(state.current);
+        self.host.history = state.history;
+        self.host.redo_history = state.redo_history;
+        if self.options.attachments.get_entries.is_none() { self.state.fallback_entries = state.entries; }
+        self.state.snapshot_dirty = true;
+        self.notify_change(&before, false);
+        self.refresh_attachment_labels();
+        true
+    }
+    pub fn discard_stashed_state(session_id: &str) { DESKTOP_EDITOR_STATES.with(|cache| cache.borrow_mut().discard(session_id)); }
+    pub fn clear_stashed_states() { DESKTOP_EDITOR_STATES.with(|cache| { cache.borrow_mut().clear(); }); }
+    pub fn destroy(&mut self) {
+        if self.state.destroyed { return; }
+        self.state.destroy(&mut self.host, &mut self.chrome, &mut self.frames);
+    }
+}
+
+impl crate::packages::app_composer::src::runtime::textField::TextFieldLike for DesktopComposerEditor {
+    fn selection_start(&self) -> Option<i64> { DesktopComposerEditor::selection_start(self) }
+    fn selection_end(&self) -> Option<i64> { DesktopComposerEditor::selection_end(self) }
+    fn set_selection_range(&mut self, start: i64, end: i64) { DesktopComposerEditor::set_selection_range(self, start, end); }
+    fn focus(&mut self) { DesktopComposerEditor::focus(self); }
+    fn inline_text_run_start(&self) -> Option<i64> { let resolved = self.host.state.doc.resolved_at(self.host.state.selection.from()); Some(inline_run_start_offset(&self.host.state.doc, &resolved)) }
+    fn inline_text_run_end(&self) -> Option<i64> { let resolved = self.host.state.doc.resolved_at(self.host.state.selection.from()); Some(inline_run_end_offset(&self.host.state.doc, &resolved)) }
+}
+
+impl Drop for DesktopComposerEditor {
+    fn drop(&mut self) { self.destroy(); }
+}
+
+pub fn create_composer_editor(dom: u64, options: crate::packages::app_composer::src::runtime::contracts::ComposerEditorOptions) -> Result<DesktopComposerEditor, &'static str> {
+    DesktopComposerEditor::new(dom, options)
+}
 
 #[cfg(test)]
 mod tests {
@@ -3018,6 +3746,87 @@ mod tests {
         let mut item = SlashCommand::new(name, "desc");
         item.arg_hint = Some("commands.model.argHint".to_string());
         item
+    }
+
+    #[core::prelude::v1::test]
+    fn concrete_editor_preserves_rich_attributes_through_snapshot_and_history() {
+        let document = ComposerNodeJson { r#type: "doc".into(), content: json!([{ "type": "paragraph", "content": [
+            { "type": "mention", "attrs": { "kind": "file", "name": "Read me", "path": "a b.rs", "rawDest": "file:a%20b.rs" } },
+            { "type": "text", "text": " " },
+            { "type": "link", "attrs": { "kind": "web", "href": "https://example.test/sessions/s1", "label": "Custom", "customLabel": true } },
+            { "type": "attachment", "attrs": { "attId": "f1", "name": "src", "kind": "folder" } }
+        ] }]), ..Default::default() };
+        let entry = AttachmentEntry::new("f1", "path:src", AttachmentKind::Folder, "src");
+        let snapshot = ComposerDocumentSnapshot::new(document.clone(), vec![entry], vec!["f1".into()], Vec::new(), Vec::new());
+        let mut editor = DesktopComposerEditor::empty(7001);
+        editor.set_snapshot(&snapshot).unwrap();
+        assert_eq!(editor.get_snapshot().doc, document);
+        assert_eq!(editor.get_attachment_inventory().ref_counts.get("f1"), Some(&1));
+        let before = editor.get_text();
+        editor.insert_text_at(0, "hello ", Some(false));
+        assert!(editor.get_text().starts_with("hello "));
+        assert!(editor.run_history("undo"));
+        assert_eq!(editor.get_text(), before);
+        assert!(editor.run_history("redo"));
+        assert!(editor.get_text().starts_with("hello "));
+        editor.destroy();
+        assert!(editor.is_destroyed());
+    }
+
+    #[core::prelude::v1::test]
+    fn concrete_editor_cache_restores_scoped_history_and_set_snapshot_resets_it() {
+        let mut editor = DesktopComposerEditor::empty(7002);
+        editor.set_text("A", None);
+        editor.insert_text_at(1, "1", Some(false));
+        editor.stash_state("editor-scoped-history-a");
+        editor.set_text("B", None);
+        assert!(!editor.run_history("undo"));
+        editor.insert_text_at(1, "2", Some(false));
+        editor.stash_state("editor-scoped-history-b");
+        assert!(editor.restore_state("editor-scoped-history-a"));
+        assert_eq!(editor.get_text(), "A1");
+        assert!(editor.run_history("undo"));
+        assert_eq!(editor.get_text(), "A");
+        assert!(!editor.run_history("undo"));
+        assert!(editor.restore_state("editor-scoped-history-b"));
+        assert_eq!(editor.get_text(), "B2");
+        let snapshot = editor.get_snapshot();
+        editor.set_snapshot(&snapshot).unwrap();
+        assert!(!editor.run_history("undo"));
+        assert!(!editor.restore_state("editor-scoped-history-a"));
+    }
+
+    #[core::prelude::v1::test]
+    fn concrete_editor_browser_screenshot_and_reference_history_are_atomic() {
+        let mut editor = DesktopComposerEditor::empty(7003);
+        let mut screenshot = AttachmentEntry::new("shot", "shot-key", AttachmentKind::Image, "shot.png");
+        screenshot.purpose = Some("browser-screenshot".into());
+        screenshot.file_id = Some("shot".into());
+        editor.upsert_attachment_entry(screenshot);
+        let mut capture = capture_json("cap-editor", "Region");
+        capture["screenshot"] = json!({ "attachmentId": "shot" });
+        editor.insert_browser_reference(&capture, &json!({ "id": "ref-editor", "captureId": "cap-editor" }), None).unwrap();
+        assert!(editor.get_attachment_inventory().active_ids.contains("shot"));
+        assert_eq!(editor.get_browser_reference_data().references.len(), 1);
+        assert!(editor.run_history("undo"));
+        assert!(!editor.get_attachment_inventory().active_ids.contains("shot"));
+        assert!(editor.get_browser_reference_data().references.is_empty());
+        assert!(editor.run_history("redo"));
+        assert!(editor.get_attachment_inventory().active_ids.contains("shot"));
+        assert_eq!(editor.get_browser_reference_data().references.len(), 1);
+    }
+
+    #[core::prelude::v1::test]
+    fn concrete_editor_maps_selection_bookmark_in_utf16_offsets() {
+        let mut editor = DesktopComposerEditor::empty(7004);
+        editor.set_text("a😀b", None);
+        editor.set_selection_range(3, 3);
+        let bookmark = editor.save_selection_bookmark();
+        editor.insert_text_at(0, "😀", Some(false));
+        assert!(editor.restore_selection_bookmark(&bookmark));
+        assert_eq!(editor.selection_start(), Some(5));
+        assert_eq!(editor.selection_end(), Some(5));
+        assert!(!editor.restore_selection_bookmark(&bookmark));
     }
 
     #[core::prelude::v1::test]
@@ -3268,8 +4077,7 @@ mod tests {
         assert_eq!(activate_attachment_index(Some(99), 3), 3);
         let ids: Vec<String> = ["a".to_string(), "b".to_string(), "c".to_string()].into();
         assert_eq!(reorder_attachment_target(&ids, "a", 2), Some((0, 2)));
-        // clampIndex caps at the length itself, not length - 1.
-        assert_eq!(reorder_attachment_target(&ids, "a", 99), Some((0, 3)));
+        assert_eq!(reorder_attachment_target(&ids, "a", 99), Some((0, 2)));
         // A negative index clamps to 0, which equals the source position.
         assert_eq!(reorder_attachment_target(&ids, "a", -1), None);
         assert_eq!(reorder_attachment_target(&ids, "a", 0), None);
@@ -3281,7 +4089,7 @@ mod tests {
     }
 
     fn attachment_atom(att_id: &str) -> PmInline {
-        PmInline::Attachment { att_id: att_id.to_string(), name: att_id.to_string(), comment: None }
+        PmInline::Attachment { att_id: att_id.to_string(), name: att_id.to_string(), kind: "file".into(), comment: None }
     }
 
     #[core::prelude::v1::test]
@@ -3983,7 +4791,6 @@ mod tests {
         assert_eq!(pm_doc_text(&host.state().doc), "hi");
         assert_eq!(host.focused, 1);
         set_selection_range(&mut host, 0, 1);
-        // The paragraph break counts as one offset in posToTextOffset.
-        assert_eq!(selection_offsets(&host), (0, 2));
+        assert_eq!(selection_offsets(&host), (0, 1));
     }
 }

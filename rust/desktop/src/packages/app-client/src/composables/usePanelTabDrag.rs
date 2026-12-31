@@ -107,6 +107,153 @@ pub fn style_offset(
     })
 }
 
+/// Stateful drag session mirroring `usePanelTabDrag()`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PanelTabDragSession {
+    pub dragging_id: Option<String>,
+    pub pointer_x: f64,
+    pub pointer_y: f64,
+    pub start_x: f64,
+    pub translate_x: f64,
+    pub ghost_visible: bool,
+    pub frame_scheduled: bool,
+    pub last_frame_time: Option<f64>,
+}
+
+impl PanelTabDragSession {
+    pub fn show_ghost(&mut self) {
+        self.ghost_visible = true;
+    }
+
+    pub fn hide_ghost(&mut self) {
+        self.ghost_visible = false;
+    }
+
+    pub fn schedule_frame(&mut self) -> bool {
+        if self.frame_scheduled {
+            return false;
+        }
+        self.frame_scheduled = true;
+        true
+    }
+
+    pub fn begin(&mut self, id: &str, pointer_x: f64, pointer_y: f64) {
+        self.dragging_id = Some(id.to_string());
+        self.start_x = pointer_x;
+        self.pointer_x = pointer_x;
+        self.pointer_y = pointer_y;
+        self.translate_x = 0.0;
+        self.last_frame_time = None;
+        self.show_ghost();
+    }
+
+    pub fn on_pointer_down(&mut self, id: &str, pointer_x: f64, pointer_y: f64) {
+        self.begin(id, pointer_x, pointer_y);
+    }
+
+    pub fn cleanup(&mut self) {
+        self.dragging_id = None;
+        self.translate_x = 0.0;
+        self.frame_scheduled = false;
+        self.last_frame_time = None;
+        self.hide_ghost();
+    }
+
+    pub fn style_for(
+        &self,
+        id: &str,
+        index: usize,
+        source_index: usize,
+        to: usize,
+        source_size: f64,
+        gap: f64,
+        slots: &[PanelTabSlot],
+    ) -> Option<f64> {
+        style_offset(
+            id,
+            self.dragging_id.as_deref(),
+            self.translate_x,
+            index,
+            source_index,
+            to,
+            source_size,
+            gap,
+            slots,
+        )
+    }
+
+    pub fn update_preview(
+        &mut self,
+        container_rect: &BarRect,
+        scroll_left: f64,
+        grab_offset: f64,
+        grab_y: f64,
+        pointer_x: f64,
+        pointer_y: f64,
+        source: &PanelTabSlot,
+        first: &PanelTabSlot,
+        last: &PanelTabSlot,
+        external_index: Option<usize>,
+    ) -> bool {
+        self.pointer_x = pointer_x;
+        self.pointer_y = pointer_y;
+        if self.dragging_id.is_none() {
+            return false;
+        }
+        let inside = within_bar(container_rect, pointer_y);
+        if !inside || external_index.is_some() {
+            self.translate_x = 0.0;
+            let _ = grab_y;
+            self.show_ghost();
+            return false;
+        }
+        self.hide_ghost();
+        let point_x = pointer_x.max(container_rect.left).min(container_rect.right);
+        let desired = point_x - container_rect.left + scroll_left - grab_offset - source.start;
+        self.translate_x = clamp_translate(desired, source, first, last);
+        true
+    }
+
+    pub fn update_frame(
+        &mut self,
+        time: f64,
+        scroll_left: f64,
+        speed: f64,
+        scroll_width: f64,
+        client_width: f64,
+    ) -> (f64, bool) {
+        self.frame_scheduled = false;
+        if self.dragging_id.is_none() {
+            return (scroll_left, false);
+        }
+        let elapsed = frame_elapsed(self.last_frame_time, time);
+        self.last_frame_time = Some(time);
+        let next = next_scroll_left(scroll_left, speed, elapsed, scroll_width, client_width);
+        let moved = (next - scroll_left).abs() > f64::EPSILON;
+        let cont = keep_scrolling(speed, moved);
+        if cont {
+            self.schedule_frame();
+        } else {
+            self.last_frame_time = None;
+        }
+        (next, cont)
+    }
+
+    pub fn end(&mut self, dropped: bool, external_index: Option<usize>, inside: bool) -> bool {
+        let commit = commits_drop(dropped, external_index, inside);
+        self.cleanup();
+        commit
+    }
+
+    pub fn cancel(&mut self) {
+        self.cleanup();
+    }
+}
+
+pub fn use_panel_tab_drag() -> PanelTabDragSession {
+    PanelTabDragSession::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

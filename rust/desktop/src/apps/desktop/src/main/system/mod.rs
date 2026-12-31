@@ -1,6 +1,7 @@
 //! Desktop system integration modules (apps/desktop/src/main/system/*.ts).
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
+pub mod command;
 #[path = "msys2.rs"]
 pub mod msys2;
 #[path = "open-in.rs"]
@@ -123,14 +124,17 @@ pub mod hk_ffi {
         pub right: i32,
         pub bottom: i32,
     }
-    pub static mut FOUND: Hwnd = std::ptr::null_mut();
-    pub unsafe extern "system" fn enum_cb(hwnd: Hwnd, _lp: isize) -> i32 {
+    pub unsafe extern "system" fn enum_cb(hwnd: Hwnd, result: isize) -> i32 {
+        if result == 0 { return 0; }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != GetCurrentProcessId() { return 1; }
         let mut buf = [0u16; 128];
         let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), 128);
         if n > 0 {
             let s = String::from_utf16_lossy(&buf[..n as usize]);
             if s == "Kimi Code" {
-                FOUND = hwnd;
+                *(result as *mut Hwnd) = hwnd;
                 return 0;
             }
         }

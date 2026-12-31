@@ -46,6 +46,35 @@ pub fn without_file_workers(
     Some(out)
 }
 
+/// The `webRequest` surface of an Electron `Session`.
+pub trait FileReadGuardSession {
+    /// `webRequest.onBeforeRequest({ urls }, (details, callback) => callback({ cancel }))`
+    fn on_before_request(&mut self, urls: &[&str], handler: Box<dyn FnMut(&FileRequestDetails) -> bool>);
+    /// `webRequest.onHeadersReceived({ urls }, (details, callback) => ...)`
+    fn on_headers_received(
+        &mut self,
+        urls: &[&str],
+        handler: Box<dyn FnMut(&str, &[(String, Vec<String>)]) -> Option<Vec<(String, Vec<String>)>>>,
+    );
+}
+
+/// `installFileReadFallbackGuard(browserSession, extraPrivileges)`.
+pub fn install_file_read_fallback_guard(
+    session: &mut dyn FileReadGuardSession,
+    extra_privileges: std::rc::Rc<dyn Fn() -> bool>,
+) {
+    session.on_before_request(
+        &["file://*/*"],
+        Box::new(|details| blocks_file_read(details)),
+    );
+    session.on_headers_received(
+        &["file://*/*"],
+        Box::new(move |resource_type, headers| {
+            without_file_workers(resource_type, headers, extra_privileges())
+        }),
+    );
+}
+
 pub fn file_read_guard_self_checks() -> Result<(), String> {
     if !blocks_file_read(&FileRequestDetails { resource_type: "xhr".into(), has_frame: true }) {
         return Err("xhr".into());

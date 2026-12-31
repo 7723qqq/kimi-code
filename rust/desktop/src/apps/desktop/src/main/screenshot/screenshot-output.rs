@@ -639,3 +639,208 @@ pub fn capture_screenshot_full() -> Result<PathBuf, String> {
     let body = "$ErrorActionPreference = 'Stop'\nAdd-Type -AssemblyName System.Windows.Forms\nAdd-Type -AssemblyName System.Drawing\n$bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen\n$bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)\n$g = [System.Drawing.Graphics]::FromImage($bmp)\n$g.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bmp.Size)\n$g.Dispose()\n$bmp.Save($args[0], [System.Drawing.Imaging.ImageFormat]::Png)\n$bmp.Dispose()\n";
     run_screenshot_capture(body, &dest_path, &[])
 }
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PinnedScreenshotBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PinnedScreenshotRecord {
+    pub token: String,
+    pub png: Vec<u8>,
+    pub width: i32,
+    pub height: i32,
+    pub bounds: PinnedScreenshotBounds,
+    pub opacity: f32,
+    pub ignore_mouse: bool,
+    pub visible: bool,
+}
+
+pub trait ScreenshotOutputHost {
+    fn save_file_dialog(&mut self, _default_name: &str) -> Option<PathBuf> {
+        None
+    }
+    fn write_png_file(&mut self, _path: &std::path::Path, _png: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+    fn write_clipboard_png(&mut self, _png: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+    fn screen_work_area(&self) -> PinnedScreenshotBounds {
+        PinnedScreenshotBounds { x: 0, y: 0, width: 1920, height: 1080 }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DesktopScreenshotOutputHost {
+    pub default_save_dir: PathBuf,
+    pub last_clipboard_png: Option<Vec<u8>>,
+    pub work_area: PinnedScreenshotBounds,
+}
+
+impl Default for DesktopScreenshotOutputHost {
+    fn default() -> Self {
+        Self {
+            default_save_dir: std::env::temp_dir(),
+            last_clipboard_png: None,
+            work_area: PinnedScreenshotBounds { x: 0, y: 0, width: 1920, height: 1080 },
+        }
+    }
+}
+
+impl ScreenshotOutputHost for DesktopScreenshotOutputHost {
+    fn save_file_dialog(&mut self, default_name: &str) -> Option<PathBuf> {
+        let name = if default_name.trim().is_empty() { "screenshot.png" } else { default_name };
+        Some(self.default_save_dir.join(name))
+    }
+    fn write_png_file(&mut self, path: &std::path::Path, png: &[u8]) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(path, png).map_err(|e| e.to_string())
+    }
+    fn write_clipboard_png(&mut self, png: &[u8]) -> Result<(), String> {
+        self.last_clipboard_png = Some(png.to_vec());
+        Ok(())
+    }
+    fn screen_work_area(&self) -> PinnedScreenshotBounds {
+        self.work_area.clone()
+    }
+}
+
+fn pin_registry() -> &'static std::sync::Mutex<std::collections::HashMap<String, PinnedScreenshotRecord>> {
+    static REG: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, PinnedScreenshotRecord>>> =
+        std::sync::OnceLock::new();
+    REG.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn renderer_page_url(page: &str, query: &str, dev_url: Option<&str>, packaged: bool) -> String {
+    if !packaged {
+        if let Some(dev) = dev_url.map(str::trim).filter(|s| !s.is_empty()) {
+            let base = dev.trim_end_matches('/');
+            return format!("{base}/{page}/index.html?{query}");
+        }
+    }
+    format!("app://renderer/{page}/index.html?{query}")
+}
+
+pub fn save_screenshot(host: &mut dyn ScreenshotOutputHost, png: &[u8], default_name: &str) -> Result<&'static str, String> {
+    let Some(path) = host.save_file_dialog(default_name) else {
+        return Ok("cancelled");
+    };
+    host.write_png_file(&path, png)?;
+    Ok("saved")
+}
+
+pub fn copy_screenshot(host: &mut dyn ScreenshotOutputHost, png: &[u8]) -> Result<(), String> {
+    if png.is_empty() {
+        return Err("invalid-png".to_string());
+    }
+    host.write_clipboard_png(png)
+}
+
+pub fn fit_pin_size(width: i32, height: i32) -> (i32, i32) {
+    let w = width.max(1) as f64;
+    let h = height.max(1) as f64;
+    let scale = (1.0_f64.max(120.0 / w).max(80.0 / h)).min(720.0 / w).min(560.0 / h);
+    (
+        (w * scale).round().max(120.0) as i32,
+        (h * scale).round().max(80.0) as i32,
+    )
+}
+
+pub fn pin_coordinate(value: f64) -> i32 {
+    value.round().clamp(-2_147_483_648.0, 2_147_483_647.0) as i32
+}
+
+pub fn current_pin_bounds(token: &str) -> Option<PinnedScreenshotBounds> {
+    pin_registry().lock().ok()?.get(token).map(|p| p.bounds.clone())
+}
+
+pub fn set_pin_bounds(token: &str, mut bounds: PinnedScreenshotBounds) -> Option<PinnedScreenshotBounds> {
+    bounds.x = pin_coordinate(bounds.x as f64);
+    bounds.y = pin_coordinate(bounds.y as f64);
+    let mut reg = pin_registry().lock().ok()?;
+    let pin = reg.get_mut(token)?;
+    pin.bounds = bounds.clone();
+    Some(bounds)
+}
+
+pub fn resize_pin(host: &dyn ScreenshotOutputHost, token: &str, scale_delta: f64) -> Option<PinnedScreenshotBounds> {
+    let display = host.screen_work_area();
+    let mut reg = pin_registry().lock().ok()?;
+    let pin = reg.get_mut(token)?;
+    let pw = pin.width.max(1) as f64;
+    let ph = pin.height.max(1) as f64;
+    let cur_scale = (pin.bounds.width as f64 / pw).min(pin.bounds.height as f64 / ph);
+    let max_scale = (display.width as f64 / pw).min(display.height as f64 / ph);
+    let min_scale = (80.0 / pw).max(60.0 / ph);
+    let target_min = if min_scale <= max_scale { min_scale } else { (80.0 / pw).min(60.0 / ph) };
+    let factor = (1.0 + scale_delta).clamp(0.5, 1.5);
+    let scale = (cur_scale * factor).max(target_min).min(max_scale);
+    pin.bounds.width = (pw * scale).round().max(80.0) as i32;
+    pin.bounds.height = (ph * scale).round().max(60.0) as i32;
+    Some(pin.bounds.clone())
+}
+
+pub fn pin_menu(is_zh: bool) -> Vec<&'static str> {
+    if is_zh {
+        vec!["复制", "另存为…", "透明度", "5 秒内可点击穿透", "关闭"]
+    } else {
+        vec!["Copy", "Save As…", "Opacity", "Click-through for 5 seconds", "Close"]
+    }
+}
+
+pub fn paint_pin(token: &str) -> Result<(), String> {
+    let reg = pin_registry().lock().map_err(|e| e.to_string())?;
+    let pin = reg.get(token).ok_or_else(|| "pin-window-unavailable".to_string())?;
+    if pin.png.is_empty() {
+        return Err("pin-frame-empty".to_string());
+    }
+    Ok(())
+}
+
+pub fn show_pin(token: &str) -> Result<(), String> {
+    paint_pin(token)?;
+    let mut reg = pin_registry().lock().map_err(|e| e.to_string())?;
+    let pin = reg.get_mut(token).ok_or_else(|| "pin-window-unavailable".to_string())?;
+    pin.visible = true;
+    Ok(())
+}
+
+pub fn create_pinned_screenshot(host: &dyn ScreenshotOutputHost, token: &str, png: Vec<u8>, width: i32, height: i32) -> Result<PinnedScreenshotRecord, String> {
+    let (w, h) = fit_pin_size(width, height);
+    let area = host.screen_work_area();
+    let bounds = PinnedScreenshotBounds {
+        x: pin_coordinate(area.x as f64 + (area.width - w) as f64 / 2.0),
+        y: pin_coordinate(area.y as f64 + (area.height - h) as f64 / 2.0),
+        width: w,
+        height: h,
+    };
+    let rec = PinnedScreenshotRecord {
+        token: token.to_string(),
+        png,
+        width,
+        height,
+        bounds,
+        opacity: 1.0,
+        ignore_mouse: false,
+        visible: false,
+    };
+    pin_registry().lock().map_err(|e| e.to_string())?.insert(token.to_string(), rec.clone());
+    let _ = show_pin(token);
+    Ok(rec)
+}
+
+pub fn pinned_screenshot_buffer(token: &str) -> Option<Vec<u8>> {
+    pin_registry().lock().ok()?.get(token).map(|p| p.png.clone())
+}
+
+pub fn init_pinned_screenshot_ipc() -> bool {
+    let _ = pin_registry();
+    true
+}

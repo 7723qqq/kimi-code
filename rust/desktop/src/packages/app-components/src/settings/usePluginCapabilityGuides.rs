@@ -14,7 +14,7 @@ use crate::packages::app_client::src::composables::usePlugins::busy_key;
 use crate::packages::app_core::src::api::types::{AppCapabilityStatus, AppPluginSummary};
 use crate::prelude::*;
 
-pub const TS_SOURCE: &str = "packages/app-components/src/settings/usePluginCapabilityGuides.ts";
+pub const TS_SOURCE: &str = "packages/app-components/src/extensions/plugins/usePluginCapabilityGuides.ts";
 pub const TS_LINES: usize = 286;
 
 pub const TS_FUNCTIONS: &[&str] = &["usePluginCapabilityGuides"];
@@ -120,6 +120,54 @@ pub trait PluginGuidesHost {
     fn translate(&self, key: &str) -> String;
     /// `window.open(url, target, features)`.
     fn open_window(&mut self, url: &str, target: &str, features: &str);
+}
+
+pub struct DesktopPluginGuidesHost<'a> {
+    pub shelf: &'a mut crate::packages::app_client::src::composables::usePlugins::PluginsShelfState,
+    pub visibility: DocumentVisibility,
+    pub focus_listeners: &'a mut dyn FnMut(bool),
+    pub interval: &'a mut dyn FnMut(GuideTimer, Option<u64>),
+    pub show_toast: &'a mut dyn FnMut(PluginGuideToast),
+    pub locale: crate::packages::app_i18n::src::i18n::Locale,
+}
+
+fn guide_capability(status: crate::packages::app_client::src::composables::usePlugins::CapabilityStatus) -> AppCapabilityStatus {
+    use crate::packages::app_core::src::api::types::{AppCapabilityInstallProgress, AppCapabilityStep};
+    AppCapabilityStatus { id: status.id, pluginId: status.pluginId.unwrap_or_default(), displayName: status.displayName,
+        description: status.description, supported: status.supported, state: status.state, version: status.version.unwrap_or_default(),
+        steps: status.steps.into_iter().map(|step| AppCapabilityStep { id: step.id, state: step.state, detail: step.detail.unwrap_or_default(), optional: step.optional.unwrap_or(false) }).collect(),
+        install: AppCapabilityInstallProgress { running: status.install.running, step: status.install.step.unwrap_or_default(), percent: status.install.percent.unwrap_or_default(),
+            error: status.install.error.unwrap_or_default(), note: status.install.note.unwrap_or_default(), confirmationRequired: json!(status.install.confirmationRequired) } }
+}
+
+fn apply_guide_capability(rows: &mut [PluginGuideRow], status: &AppCapabilityStatus) {
+    for row in rows {
+        if row.capability.as_ref().is_some_and(|capability| capability.id == status.id) { row.capability = Some(status.clone()); }
+    }
+}
+
+impl PluginGuidesHost for DesktopPluginGuidesHost<'_> {
+    fn now_ms(&self) -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_secs_f64() * 1000.).unwrap_or_default() }
+    fn window_available(&self) -> bool { self.visibility != DocumentVisibility::Unavailable }
+    fn document_visibility(&self) -> DocumentVisibility { self.visibility }
+    fn set_focus_listeners(&mut self, listening: bool) { (self.focus_listeners)(listening); }
+    fn refresh_capability(&mut self, id: &str, rows: &mut Vec<PluginGuideRow>) -> Option<AppCapabilityStatus> {
+        let status = guide_capability(self.shelf.refresh_capability(&crate::packages::app_client::src::composables::usePlugins::DesktopPluginsApi, id)?);
+        apply_guide_capability(rows, &status); Some(status)
+    }
+    fn request_capability_permissions(&mut self, id: &str, rows: &mut Vec<PluginGuideRow>) -> CapabilityPermissionRequestResult {
+        let (status, failed) = self.shelf.request_capability_permissions(&crate::packages::app_client::src::composables::usePlugins::DesktopPluginsApi, id);
+        let status = status.map(guide_capability); if let Some(status) = &status { apply_guide_capability(rows, status); }
+        CapabilityPermissionRequestResult { status, failed }
+    }
+    fn busy(&self, key: &str) -> bool { self.shelf.busy.get(key) == Some(&true) }
+    fn is_macos_desktop(&self) -> bool { cfg!(target_os = "macos") }
+    fn set_interval(&mut self, timer: GuideTimer, interval_ms: u64) { (self.interval)(timer, Some(interval_ms)); }
+    fn clear_interval(&mut self, timer: GuideTimer) { (self.interval)(timer, None); }
+    fn track(&mut self, event: &str, properties: &Value) { crate::apps::desktop::src::main::diagnostics::track::track_desktop_event(event, properties.clone()); }
+    fn toast(&mut self, options: PluginGuideToast) { (self.show_toast)(options); }
+    fn translate(&self, key: &str) -> String { crate::packages::app_i18n::src::i18n::t(self.locale, key).to_string() }
+    fn open_window(&mut self, url: &str, _target: &str, _features: &str) { open_url(url); }
 }
 
 /// `capabilityStepOk`: a step with this id is present and `ok`.
@@ -768,6 +816,21 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
     use std::rc::Rc;
+
+    #[core::prelude::v1::test]
+    fn projects_capability_install_state_and_updates_only_its_row() {
+        use crate::packages::app_client::src::composables::usePlugins::{CapabilityStatus, CapabilityInstall, CapabilityStep};
+        let status = guide_capability(CapabilityStatus { id: KIMI_CU_PLUGIN_ID.into(), pluginId: Some(KIMI_CU_PLUGIN_ID.into()), supported: true,
+            steps: vec![CapabilityStep { id: "permissions.accessibility".into(), state: "ok".into(), detail: Some("allowed".into()), optional: Some(false) }],
+            install: CapabilityInstall { running: true, percent: Some(50.), confirmationRequired: Some("stop-processes".into()), ..Default::default() }, ..Default::default() });
+        let mut rows = vec![PluginGuideRow { capability: Some(AppCapabilityStatus { id: KIMI_CU_PLUGIN_ID.into(), ..Default::default() }), ..Default::default() },
+            PluginGuideRow { capability: Some(AppCapabilityStatus { id: WEBBRIDGE_PLUGIN_ID.into(), ..Default::default() }), ..Default::default() }];
+        apply_guide_capability(&mut rows, &status);
+        assert_eq!(rows[0].capability, Some(status.clone()));
+        assert_eq!(rows[1].capability.as_ref().unwrap().id, WEBBRIDGE_PLUGIN_ID);
+        assert_eq!(status.install.percent, 50.); assert_eq!(status.install.confirmationRequired, json!("stop-processes"));
+        assert!(read_kimi_cu_permissions(&rows[0]).accessibility);
+    }
 
     #[derive(Default)]
     struct FakeState {

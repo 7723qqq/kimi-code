@@ -6,6 +6,10 @@ use crate::prelude::*;
 impl Desktop {
     pub(crate) fn render_root_mouse_down(this: &mut Self, cx: &mut Context<Self>) {
                     let mut changed = false;
+                    if this.transcript_selection.borrow().menu {
+                        this.transcript_selection.borrow_mut().clear();
+                        changed = true;
+                    }
                     if this.dock_panel.is_some() {
                         this.set_dock_task_open(None); this.dock_panel = None;
                         this.goal_editing = false;
@@ -40,6 +44,10 @@ impl Desktop {
                         this.show_openin_menu = false;
                         changed = true;
                     }
+                    if this.show_session_info {
+                        this.show_session_info = false;
+                        changed = true;
+                    }
                     if this.panel_add_open {
                         this.panel_add_open = false;
                         changed = true;
@@ -54,6 +62,19 @@ impl Desktop {
     }
 
     pub(crate) fn render_mouse_move(this: &mut Self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+                if ev.pressed_button == Some(MouseButton::Left) {
+                    if this.files_tree_resize_move(ev.position, cx) { return; }
+                } else {
+                    this.files_tree_resize_finish(cx);
+                }
+                if !this.screenshot_active && this.transcript_selection.borrow().dragging {
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        this.transcript_selection.borrow_mut().extend_to(ev.position);
+                        this.transcript_drag_scroll(window, cx);
+                        cx.notify();
+                    } else { this.finish_transcript_selection(ev.position, window, cx); }
+                    return;
+                }
                 if this.sheet_drag.is_some() {
                     let (start_y, last_y, last_t, vel) = this.sheet_drag.take().unwrap();
                     let y = f32::from(ev.position.y);
@@ -189,6 +210,10 @@ impl Desktop {
     }
 
     pub(crate) fn render_mouse_up(this: &mut Self, _ev: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Self>) {
+                    if _ev.button == MouseButton::Left {
+                        this.files_tree_resize_finish(cx);
+                        this.finish_transcript_selection(_ev.position, _w, cx);
+                    }
                     if let Some((start_y, _last_y, last_t, vel)) = this.sheet_drag.take() {
                         let y = f32::from(_ev.position.y);
                         let dy = y - start_y;
@@ -262,7 +287,27 @@ impl Desktop {
     }
 
     pub(crate) fn render_key_down(this: &mut Self, ev: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
+                if crate::packages::app_ui::src::components::ui::Dialog::dispatch_native_dialog_keydown(ev, _w, cx) { return; }
+                if !this.screenshot_active && this.transcript_selection_key_down(ev, _w, cx) { return; }
                 let ks = &ev.keystroke;
+                if this.goal_optimize.open
+                    && ks.key.eq_ignore_ascii_case("escape")
+                {
+                    if this.goal_optimize.can_dismiss_on_overlay() {
+                        this.goal_optimize.close();
+                        this.goal_opt_active_other_qid = None;
+                        this.agent_prefill_pending
+                            .push((this.goal_opt_other_in.clone(), String::new()));
+                        cx.notify();
+                    }
+                    return;
+                }
+                if this.browser_annotation_discard_pending.is_some()
+                    && ks.key.eq_ignore_ascii_case("escape")
+                {
+                    this.browser_annotation_resolve_discard(false, cx);
+                    return;
+                }
                 if this.media_viewer.is_some() {
                     if ks.key.eq_ignore_ascii_case("escape") {
                         if this.media_ctx_menu.is_some() {
@@ -492,7 +537,7 @@ impl Desktop {
                         parts.push(key_norm);
                         let binding = parts.join("+");
                         if let Some(edit_id) = this.shortcut_edit_for.clone() {
-                            let reserved = is_reserved_binding(&binding, &edit_id);
+                            let reserved = crate::apps::desktop::src::renderer::lib::shortcutSettings::is_reserved_binding(&binding, &edit_id);
                             if reserved {
                                 this.settings_error = Some("该组合为保留键".into());
                             } else if let Some(kind) =
@@ -721,6 +766,7 @@ impl Desktop {
                         String::new()
                     };
                     let iid_now = info.iid.clone();
+                    let interaction_tx = this.cmd_tx.session(this.selected.as_deref().unwrap_or(""));
                     if info.kind == "question" {
                         let q_other_focused = this
                             .question_other
@@ -890,16 +936,14 @@ impl Desktop {
                                 this.approval_pending = "feedback".to_string();
                                 this.approval_feedback_open = false;
                                 if is_plan {
-                                    let _ = this.cmd_tx.send(UiCmd::ApproveExt(
+                                    let _ = interaction_tx.send(UiCmd::ApproveExt(
                                         iid_now.clone(),
                                         false,
                                         Some(fb),
                                         Some("Revise".to_string()),
                                     ));
                                 } else {
-                                    let _ = this
-                                        .cmd_tx
-                                        .send(UiCmd::ApproveFeedback(iid_now.clone(), fb));
+                                    let _ = interaction_tx.send(UiCmd::ApproveFeedback(iid_now.clone(), fb));
                                 }
                                 if cfg!(debug_assertions) && iid_now.starts_with("fixture-") {
                                     this.pending = None;
@@ -941,7 +985,7 @@ impl Desktop {
                                 if is_escape && plain {
                                     this.approving = true;
                                     this.approval_pending = "rejectAndExit".to_string();
-                                    let _ = this.cmd_tx.send(UiCmd::ApproveExt(
+                                    let _ = interaction_tx.send(UiCmd::ApproveExt(
                                         iid_now.clone(),
                                         false,
                                         None,
@@ -961,9 +1005,7 @@ impl Desktop {
                                     if (is_enter && plain) || digit == "1" {
                                         this.approving = true;
                                         this.approval_pending = "approvePlan".to_string();
-                                        let _ = this
-                                            .cmd_tx
-                                            .send(UiCmd::Approve(iid_now.clone(), true));
+                                        let _ = interaction_tx.send(UiCmd::Approve(iid_now.clone(), true));
                                         if cfg!(debug_assertions)
                                             && iid_now.starts_with("fixture-")
                                         {
@@ -988,7 +1030,7 @@ impl Desktop {
                                     } else if digit == "3" {
                                         this.approving = true;
                                         this.approval_pending = "rejectAndExit".to_string();
-                                        let _ = this.cmd_tx.send(UiCmd::ApproveExt(
+                                        let _ = interaction_tx.send(UiCmd::ApproveExt(
                                             iid_now.clone(),
                                             false,
                                             None,
@@ -1011,7 +1053,7 @@ impl Desktop {
                                         if let Some(label) = plan_labels.get(n - 1).cloned() {
                                             this.approving = true;
                                             this.approval_pending = format!("option:{label}");
-                                            let _ = this.cmd_tx.send(UiCmd::ApproveExt(
+                                            let _ = interaction_tx.send(UiCmd::ApproveExt(
                                                 iid_now.clone(),
                                                 true,
                                                 None,
@@ -1034,9 +1076,7 @@ impl Desktop {
                             } else if mod_enter {
                                 this.approving = true;
                                 this.approval_pending = "approveSession".to_string();
-                                let _ = this
-                                    .cmd_tx
-                                    .send(UiCmd::ApproveSession(iid_now.clone()));
+                                let _ = interaction_tx.send(UiCmd::ApproveSession(iid_now.clone()));
                                 if cfg!(debug_assertions) && iid_now.starts_with("fixture-") {
                                     this.pending = None;
                                     this.approving = false;
@@ -1049,7 +1089,7 @@ impl Desktop {
                             } else if is_enter && plain {
                                 this.approving = true;
                                 this.approval_pending = "approve".to_string();
-                                let _ = this.cmd_tx.send(UiCmd::Approve(iid_now.clone(), true));
+                                let _ = interaction_tx.send(UiCmd::Approve(iid_now.clone(), true));
                                 if cfg!(debug_assertions) && iid_now.starts_with("fixture-") {
                                     this.pending = None;
                                     this.approving = false;
@@ -1062,7 +1102,7 @@ impl Desktop {
                             } else if is_escape && plain {
                                 this.approving = true;
                                 this.approval_pending = "reject".to_string();
-                                let _ = this.cmd_tx.send(UiCmd::Approve(iid_now.clone(), false));
+                                let _ = interaction_tx.send(UiCmd::Approve(iid_now.clone(), false));
                                 if cfg!(debug_assertions) && iid_now.starts_with("fixture-") {
                                     this.pending = None;
                                     this.approving = false;
@@ -1075,7 +1115,7 @@ impl Desktop {
                             } else if digit == "1" {
                                 this.approving = true;
                                 this.approval_pending = "approve".to_string();
-                                let _ = this.cmd_tx.send(UiCmd::Approve(iid_now.clone(), true));
+                                let _ = interaction_tx.send(UiCmd::Approve(iid_now.clone(), true));
                                 if cfg!(debug_assertions) && iid_now.starts_with("fixture-") {
                                     this.pending = None;
                                     this.approving = false;
@@ -1088,9 +1128,7 @@ impl Desktop {
                             } else if digit == "2" {
                                 this.approving = true;
                                 this.approval_pending = "approveSession".to_string();
-                                let _ = this
-                                    .cmd_tx
-                                    .send(UiCmd::ApproveSession(iid_now.clone()));
+                                let _ = interaction_tx.send(UiCmd::ApproveSession(iid_now.clone()));
                                 if cfg!(debug_assertions) && iid_now.starts_with("fixture-") {
                                     this.pending = None;
                                     this.approving = false;
@@ -1103,7 +1141,7 @@ impl Desktop {
                             } else if digit == "3" {
                                 this.approving = true;
                                 this.approval_pending = "reject".to_string();
-                                let _ = this.cmd_tx.send(UiCmd::Approve(iid_now.clone(), false));
+                                let _ = interaction_tx.send(UiCmd::Approve(iid_now.clone(), false));
                                 if cfg!(debug_assertions) && iid_now.starts_with("fixture-") {
                                     this.pending = None;
                                     this.approving = false;
@@ -1167,7 +1205,10 @@ impl Desktop {
                         cx.notify();
                         return;
                     }
-                    if ks.key.eq_ignore_ascii_case("enter") {
+                    if ks.key.eq_ignore_ascii_case("enter")
+                        && !ev.is_held
+                        && !this.undo_query_in.read(cx).focus_handle(cx).is_focused(_w)
+                    {
                         let filtered = this.undo_filtered();
                         let sel = this
                             .undo_cursor
@@ -1406,54 +1447,6 @@ impl Desktop {
                         cx.notify();
                         return;
                     }
-                }
-                if ks.modifiers.control
-                    && ks.key.eq_ignore_ascii_case("s")
-                    && !ks.modifiers.shift
-                    && !ks.modifiers.alt
-                    && !ks.modifiers.platform
-                {
-                    if this.is_running {
-                        if let (Some(sid), Some(first)) = (
-                            this.selected.clone(),
-                            this.queued_prompts.first().cloned(),
-                        ) {
-                            let _ = this.cmd_tx.send(UiCmd::SteerQueued(sid, vec![first.id]));
-                            cx.notify();
-                            return;
-                        }
-                        if !this.input.read(cx).value().trim().is_empty() {
-                            this.send_force_steer = Some(true);
-                            this.do_send(cx);
-                            return;
-                        }
-                    }
-                }
-                if ks.modifiers.control
-                    && ks.key.eq_ignore_ascii_case("g")
-                    && !ks.modifiers.shift
-                    && !ks.modifiers.alt
-                    && !ks.modifiers.platform
-                {
-                    let draft = this.input.read(cx).value().trim().to_string();
-                    if draft.is_empty() {
-                        this.status = "草稿为空，无法优化".into();
-                    } else if let Some(id) = this.selected.clone() {
-                        this.optimize_draft(id, draft, cx);
-                    } else {
-                        this.status = t(this.locale(), "status.select_session").to_string();
-                    }
-                    cx.notify();
-                    return;
-                }
-                if ks.modifiers.control
-                    && ks.key.eq_ignore_ascii_case("enter")
-                    && this.is_running
-                    && !this.input.read(cx).value().trim().is_empty()
-                {
-                    this.send_force_steer = Some(!this.running_send_steer);
-                    this.do_send(cx);
-                    return;
                 }
                 if ks.key.eq_ignore_ascii_case("escape") && !this.terminal_focused {
                     if this.show_attach_menu || this.show_perm_menu || this.show_model_menu {

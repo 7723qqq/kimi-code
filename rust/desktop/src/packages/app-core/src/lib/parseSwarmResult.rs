@@ -131,36 +131,14 @@ fn parse_subagents(text: &str) -> Vec<SwarmResultSubagent> {
     subs
 }
 
+pub const SWARM_MODE_OFF_PREFIX: &str = "Swarm mode is off, so AgentSwarm did not run";
+
 pub fn isSwarmRejection(output: Option<&[String]>) -> bool {
     let text = match output {
         Some(lines) => lines.join("\n"),
         None => String::new(),
     };
-    parseSwarmResult(Some(&text)).is_none() && !contains_status_word(&text)
-}
-
-fn contains_status_word(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    for word in ["aborted", "cancelled", "interrupted"] {
-        let bytes = lower.as_bytes();
-        let wb = word.as_bytes();
-        let mut from = 0usize;
-        while let Some(rel) = lower[from..].find(word) {
-            let idx = from + rel;
-            let before_ok = idx == 0 || !is_word_byte(bytes[idx - 1]);
-            let after_idx = idx + wb.len();
-            let after_ok = after_idx >= bytes.len() || !is_word_byte(bytes[after_idx]);
-            if before_ok && after_ok {
-                return true;
-            }
-            from = idx + wb.len();
-        }
-    }
-    false
-}
-
-fn is_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+    text.trim().starts_with(SWARM_MODE_OFF_PREFIX)
 }
 
 pub fn parseSwarmResultText(text: &str) -> Option<SwarmResult> {
@@ -209,7 +187,10 @@ mod tests {
         assert_eq!(r.subagents[0].body, "did it");
         assert_eq!(r.resume_hint.as_deref(), Some("resume x"));
         assert!(parseSwarmResult(Some("plain output")).is_none());
-        assert!(isSwarmRejection(Some(&["plain output".to_string()])));
+        assert!(!isSwarmRejection(Some(&["plain output".to_string()])));
+        assert!(isSwarmRejection(Some(&[
+            "Swarm mode is off, so AgentSwarm did not run and no subagents were started.".to_string()
+        ])));
         assert!(!isSwarmRejection(Some(&["task was aborted".to_string()])));
     }
 }

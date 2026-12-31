@@ -147,6 +147,242 @@ pub fn proceed_after_workspace_added(added: bool) -> bool {
     added
 }
 
+pub trait AppDialogsHost {
+    fn is_mobile(&self) -> bool;
+    fn active_workspace_id(&self) -> Option<String>;
+    fn active_session_id(&self) -> Option<String>;
+    fn active_workspace_trust(&self) -> Option<bool>;
+    fn has_quick_model_menu(&self) -> bool;
+    fn open_quick_model_menu(&mut self, target_sid: Option<&str>);
+    fn refresh_all_providers(&mut self);
+    fn set_onboarded(&mut self, onboarded: bool);
+    fn request_host_focus(&mut self, host_id: Option<&str>, add_if_empty: bool);
+    fn add_workspace_by_path(&mut self, root: &str) -> bool;
+    fn ensure_workspace_trust(&mut self, ws_id: &str);
+    fn on_workspace_added(&mut self);
+    fn restore_pending_composer(&mut self, prompt: &str, session_id: Option<&str>);
+    fn before_pending_prompt_send(&mut self, prompt: &str);
+    fn start_session_and_send_prompt(&mut self, ws_id: &str, prompt: &str) -> (Option<String>, bool, bool);
+    fn check_auth(&mut self);
+    fn load(&mut self);
+    fn resolve_upgrade_region(&mut self);
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DesktopAppDialogsHost {
+    pub mobile: bool,
+    pub active_workspace: Option<String>,
+    pub active_session: Option<String>,
+    pub trust: Option<bool>,
+    pub onboarded: bool,
+}
+
+impl AppDialogsHost for DesktopAppDialogsHost {
+    fn is_mobile(&self) -> bool { self.mobile }
+    fn active_workspace_id(&self) -> Option<String> { self.active_workspace.clone() }
+    fn active_session_id(&self) -> Option<String> { self.active_session.clone() }
+    fn active_workspace_trust(&self) -> Option<bool> { self.trust }
+    fn has_quick_model_menu(&self) -> bool { false }
+    fn open_quick_model_menu(&mut self, _target_sid: Option<&str>) {}
+    fn refresh_all_providers(&mut self) {}
+    fn set_onboarded(&mut self, onboarded: bool) {
+        self.onboarded = onboarded;
+        if onboarded {
+            let path = crate::apps::desktop::src::main::app::ui_state::default_ui_state_file();
+            crate::apps::desktop::src::main::app::ui_state::mark_onboarded(&path);
+        }
+    }
+    fn request_host_focus(&mut self, _host_id: Option<&str>, _add_if_empty: bool) {}
+    fn add_workspace_by_path(&mut self, _root: &str) -> bool { false }
+    fn ensure_workspace_trust(&mut self, _ws_id: &str) {}
+    fn on_workspace_added(&mut self) {}
+    fn restore_pending_composer(&mut self, _prompt: &str, _session_id: Option<&str>) {}
+    fn before_pending_prompt_send(&mut self, _prompt: &str) {}
+    fn start_session_and_send_prompt(&mut self, _ws_id: &str, _prompt: &str) -> (Option<String>, bool, bool) {
+        (None, false, false)
+    }
+    fn check_auth(&mut self) {}
+    fn load(&mut self) {}
+    fn resolve_upgrade_region(&mut self) {}
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppDialogsState {
+    pub show_onboarding: bool,
+    pub show_mobile_switcher: bool,
+    pub show_mobile_settings: bool,
+    pub show_login: bool,
+    pub show_add_workspace: bool,
+    pub show_status_panel: bool,
+    pub show_settings: bool,
+    pub auth_required: bool,
+    pub settings_initial_tab: Option<String>,
+    pub mobile_settings_initial_tab: Option<String>,
+    pub settings_highlight_key: Option<String>,
+    pub config_saving: bool,
+    pub add_workspace_error: Option<String>,
+    pub pending_workspace_submit: Option<String>,
+    pub open_seq: DialogOpenSequence,
+}
+
+impl AppDialogsState {
+    pub fn open_agent_settings(&mut self, mobile: bool) {
+        let _ = self.open_seq.next();
+        if mobile {
+            self.show_settings = false;
+            self.mobile_settings_initial_tab = None;
+            self.settings_highlight_key = Some("running-send-mode".to_string());
+            self.show_mobile_settings = true;
+        } else {
+            self.show_mobile_settings = false;
+            self.settings_initial_tab = Some("agent".to_string());
+            self.settings_highlight_key = Some("running-send-mode".to_string());
+            self.show_settings = true;
+        }
+    }
+
+    pub fn open_host_settings(&mut self, host: &mut dyn AppDialogsHost, host_id: Option<&str>, add_if_empty: bool) {
+        let _ = self.open_seq.next();
+        self.show_mobile_settings = false;
+        self.settings_highlight_key = None;
+        host.request_host_focus(host_id, add_if_empty);
+        self.settings_initial_tab = Some("hosts".to_string());
+        self.show_settings = true;
+    }
+
+    pub fn complete_onboarding(&mut self, host: &mut dyn AppDialogsHost) {
+        host.set_onboarded(true);
+        self.show_onboarding = false;
+    }
+
+    pub fn handle_wizard_add_provider(&mut self, host: &mut dyn AppDialogsHost) {
+        let _ = self.open_seq.next();
+        self.complete_onboarding(host);
+        self.settings_highlight_key = None;
+        self.settings_initial_tab = Some("providers".to_string());
+        self.show_settings = true;
+    }
+
+    pub fn open_model_picker(&self, host: &mut dyn AppDialogsHost, target_sid: Option<&str>) {
+        if host.has_quick_model_menu() {
+            host.open_quick_model_menu(target_sid);
+        } else {
+            host.refresh_all_providers();
+        }
+    }
+
+    pub fn open_login(&mut self) {
+        self.show_login = true;
+    }
+
+    pub fn open_add_workspace(&mut self) {
+        self.show_add_workspace = true;
+    }
+
+    pub fn open_provider_settings(&mut self, mobile: bool) {
+        let _ = self.open_seq.next();
+        self.settings_highlight_key = None;
+        if mobile {
+            self.show_settings = false;
+            self.mobile_settings_initial_tab = Some("providers".to_string());
+            self.show_mobile_settings = true;
+        } else {
+            self.show_mobile_settings = false;
+            self.settings_initial_tab = Some("providers".to_string());
+            self.show_settings = true;
+        }
+    }
+
+    pub fn open_archived_settings(&mut self) {
+        let _ = self.open_seq.next();
+        self.settings_highlight_key = None;
+        self.settings_initial_tab = Some("archived".to_string());
+        self.show_settings = true;
+    }
+
+    pub fn open_settings_tab(&mut self, tab: &str, mobile: bool) {
+        let _ = self.open_seq.next();
+        self.settings_highlight_key = None;
+        self.settings_initial_tab = Some(tab.to_string());
+        if mobile {
+            self.show_settings = false;
+            self.mobile_settings_initial_tab = mobile_initial_tab(tab).map(str::to_string);
+            self.show_mobile_settings = true;
+        } else {
+            self.show_mobile_settings = false;
+            self.show_settings = true;
+        }
+    }
+
+    pub fn drop_pending_workspace_submit(&mut self, host: &mut dyn AppDialogsHost) {
+        if let Some(pending) = self.pending_workspace_submit.take() {
+            host.restore_pending_composer(&pending, None);
+        }
+    }
+
+    pub fn complete_workspace_creation(&mut self, host: &mut dyn AppDialogsHost) -> bool {
+        host.on_workspace_added();
+        self.show_add_workspace = false;
+        let Some(pending) = self.pending_workspace_submit.take() else {
+            return true;
+        };
+        let Some(ws_id) = host.active_workspace_id() else {
+            return true;
+        };
+        host.ensure_workspace_trust(&ws_id);
+        let active_sid = host.active_session_id();
+        let active_ws = host.active_workspace_id();
+        let trust = host.active_workspace_trust();
+        if active_sid.is_some() || active_ws.as_deref() != Some(ws_id.as_str()) || trust != Some(true) {
+            host.restore_pending_composer(&pending, None);
+            return true;
+        }
+        host.before_pending_prompt_send(&pending);
+        let (started_sid, prompt_rejected, concurrent) = host.start_session_and_send_prompt(&ws_id, &pending);
+        if matches!(
+            workspace_creation_outcome(
+                true,
+                Some(&ws_id),
+                active_sid.as_deref(),
+                active_ws.as_deref(),
+                trust,
+                prompt_rejected,
+                started_sid.as_deref(),
+                concurrent,
+            ),
+            WorkspaceCreationOutcome::Sent { restore: true } | WorkspaceCreationOutcome::RestoreComposer
+        ) {
+            host.restore_pending_composer(&pending, started_sid.as_deref());
+        }
+        true
+    }
+
+    pub fn add_workspace(&mut self, host: &mut dyn AppDialogsHost, root: &str) -> bool {
+        self.add_workspace_error = None;
+        if !proceed_after_workspace_added(host.add_workspace_by_path(root)) {
+            return false;
+        }
+        self.complete_workspace_creation(host)
+    }
+
+    pub fn handle_close_add_workspace(&mut self, host: &mut dyn AppDialogsHost) {
+        self.drop_pending_workspace_submit(host);
+        self.add_workspace_error = None;
+        self.show_add_workspace = false;
+    }
+
+    pub fn handle_login_success(&mut self, host: &mut dyn AppDialogsHost) {
+        self.show_login = false;
+        host.check_auth();
+        host.load();
+        host.resolve_upgrade_region();
+    }
+}
+
+pub fn use_app_dialogs() -> AppDialogsState {
+    AppDialogsState::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

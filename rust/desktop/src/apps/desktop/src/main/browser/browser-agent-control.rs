@@ -12,6 +12,30 @@ pub trait BrowserPreferencesSource {
     fn subagent_control(&self) -> bool;
 }
 
+pub struct DesktopBrowserPreferencesSource {
+    pub state_file: std::path::PathBuf,
+}
+
+impl Default for DesktopBrowserPreferencesSource {
+    fn default() -> Self {
+        Self {
+            state_file: crate::apps::desktop::src::main::app::ui_state::default_ui_state_file(),
+        }
+    }
+}
+
+impl BrowserPreferencesSource for DesktopBrowserPreferencesSource {
+    fn agent_control(&self) -> bool {
+        crate::apps::desktop::src::main::app::ui_state::get_browser_preferences(&self.state_file)
+            .agent_control
+    }
+
+    fn subagent_control(&self) -> bool {
+        crate::apps::desktop::src::main::app::ui_state::get_browser_preferences(&self.state_file)
+            .subagent_control
+    }
+}
+
 type Listener = Box<dyn Fn(bool) + Send>;
 
 struct ControlState {

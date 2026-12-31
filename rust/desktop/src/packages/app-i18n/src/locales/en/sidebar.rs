@@ -1,4 +1,4 @@
-//! Mirror of `packages/app-i18n/src/locales/en/sidebar.ts` (locale data, 140 leaf entries).
+//! Mirror of `packages/app-i18n/src/locales/en/sidebar.ts` (locale data, 141 leaf entries).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
@@ -7,7 +7,7 @@ pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/en/sidebar.ts";
 
 /// Nested locale tree exactly as exported by the TS module.
 pub fn locale_tree() -> Value {
-    serde_json::from_str(r###"{
+    serde_json::from_str(r####"{
   "sessionsHeader": "sessions",
   "workspaces": "Projects",
   "viewSwitcher": "List options",
@@ -21,6 +21,7 @@ pub fn locale_tree() -> Value {
   "collapseAll": "Collapse all projects",
   "expandAll": "Expand all projects",
   "newChat": "New Session",
+  "untitledSession": "New session",
   "newWorkspace": "New Project",
   "newWorkspaceNeedsConnection": "Connect to create a project",
   "dropToAddWorkspace": "Drop to add project",
@@ -132,7 +133,7 @@ pub fn locale_tree() -> Value {
   "forcedUpgradeTitle": "Upgrade required",
   "forcedUpgradeProgressTitle": "Upgrading Kimi Code",
   "forcedUpgradeBody": "Kimi Code v{version} or newer is required to continue.",
-  "forcedUpgradeSkipIn": "Skip for this run ({seconds}s)",
+  "forcedUpgradeSkipIn": "Skip for this run ({duration})",
   "forcedUpgradeChecking": "Checking for the required update…",
   "forcedUpgradeDownloading": "Downloading Kimi Code v{version}…",
   "forcedUpgradeReady": "Kimi Code v{version} is ready to install.",
@@ -148,7 +149,7 @@ pub fn locale_tree() -> Value {
   "rcDevicesLoadFailed": "Failed to load devices",
   "openDirectoryAria": "Open {path} in the file manager",
   "openDirectoryFailed": "Couldn’t open folder"
-}"###).unwrap_or(Value::Null)
+}"####).unwrap_or(Value::Null)
 }
 
 /// Flattened `dotted.key -> text` entries.
@@ -167,6 +168,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("collapseAll", "Collapse all projects"),
         ("expandAll", "Expand all projects"),
         ("newChat", "New Session"),
+        ("untitledSession", "New session"),
         ("newWorkspace", "New Project"),
         ("newWorkspaceNeedsConnection", "Connect to create a project"),
         ("dropToAddWorkspace", "Drop to add project"),
@@ -278,7 +280,7 @@ pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
         ("forcedUpgradeTitle", "Upgrade required"),
         ("forcedUpgradeProgressTitle", "Upgrading Kimi Code"),
         ("forcedUpgradeBody", "Kimi Code v{version} or newer is required to continue."),
-        ("forcedUpgradeSkipIn", "Skip for this run ({seconds}s)"),
+        ("forcedUpgradeSkipIn", "Skip for this run ({duration})"),
         ("forcedUpgradeChecking", "Checking for the required update…"),
         ("forcedUpgradeDownloading", "Downloading Kimi Code v{version}…"),
         ("forcedUpgradeReady", "Kimi Code v{version} is ready to install."),

@@ -108,5 +108,88 @@ pub fn browser_approval_label(action: &str, locale: Locale) -> String {
     .to_string()
 }
 
+const ALREADY_RESOLVED_CODE: i64 = 40902;
+
+fn is_already_resolved_error(code: Option<i64>) -> bool {
+    code == Some(ALREADY_RESOLVED_CODE)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ApprovalActionResult {
+    pub removed: bool,
+    pub clear_answered: bool,
+    pub report_failure: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ApprovalActions;
+
+impl ApprovalActions {
+    pub fn respond_approval(
+        &self,
+        has_active_session: bool,
+        began: bool,
+        succeeded: bool,
+        error_code: Option<i64>,
+        same_generation: bool,
+    ) -> ApprovalActionResult {
+        if !has_active_session || !began {
+            return ApprovalActionResult::default();
+        }
+        if succeeded || is_already_resolved_error(error_code) {
+            ApprovalActionResult {
+                removed: true,
+                clear_answered: false,
+                report_failure: false,
+            }
+        } else {
+            ApprovalActionResult {
+                removed: false,
+                clear_answered: same_generation,
+                report_failure: true,
+            }
+        }
+    }
+
+    pub fn respond_question(
+        &self,
+        has_active_session: bool,
+        began: bool,
+        succeeded: bool,
+        error_code: Option<i64>,
+    ) -> ApprovalActionResult {
+        if !has_active_session || !began {
+            return ApprovalActionResult::default();
+        }
+        if succeeded || is_already_resolved_error(error_code) {
+            ApprovalActionResult {
+                removed: true,
+                clear_answered: false,
+                report_failure: false,
+            }
+        } else {
+            ApprovalActionResult {
+                removed: false,
+                clear_answered: false,
+                report_failure: true,
+            }
+        }
+    }
+
+    pub fn dismiss_question(
+        &self,
+        has_active_session: bool,
+        began: bool,
+        succeeded: bool,
+        error_code: Option<i64>,
+    ) -> ApprovalActionResult {
+        self.respond_question(has_active_session, began, succeeded, error_code)
+    }
+}
+
+pub fn use_approval_actions() -> ApprovalActions {
+    ApprovalActions
+}
+
 
 

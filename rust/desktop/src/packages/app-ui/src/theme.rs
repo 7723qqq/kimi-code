@@ -179,105 +179,168 @@ pub fn theme_for_scheme(scheme: &str) -> Theme {
     theme_palette(dark)
 }
 
+static ACTIVE_THEME_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_active_theme_scheme(scheme: &str) {
+    let val = match scheme {
+        "light" => 1,
+        "dark" => 2,
+        _ => 0,
+    };
+    ACTIVE_THEME_OVERRIDE.store(val, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn theme() -> Theme {
-    let dark = match std::env::var("KIMI_DESKTOP_THEME") {
-        Ok(v) if v.trim().eq_ignore_ascii_case("dark") => true,
-        Ok(v) if v.trim().eq_ignore_ascii_case("light") => false,
-        _ => !system_light_theme(),
+    let dark = match ACTIVE_THEME_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => match std::env::var("KIMI_DESKTOP_THEME") {
+            Ok(v) if v.trim().eq_ignore_ascii_case("dark") => true,
+            Ok(v) if v.trim().eq_ignore_ascii_case("light") => false,
+            _ => !system_light_theme(),
+        },
     };
     theme_palette(dark)
 }
 
+pub fn sheet_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: hsla(0.60, 0.55, 0.18, 0.13),
+            offset: point(px(0.), px(18.)),
+            blur_radius: px(55.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        BoxShadow {
+            color: hsla(0.60, 0.55, 0.18, 0.05),
+            offset: point(px(0.), px(2.)),
+            blur_radius: px(8.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+    ]
+}
+
+pub fn transparent_surface(mut color: Hsla) -> Hsla {
+    color.a = 0.0;
+    color
+}
+
+#[cfg(test)]
+mod surface_fade_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn transparent_surface_preserves_light_and_dark_surface_channels() {
+        for dark in [false, true] {
+            let palette = theme_palette(dark);
+            for color in [palette.bg, palette.user_bubble] {
+                let transparent = transparent_surface(color);
+                assert_eq!((transparent.h, transparent.s, transparent.l), (color.h, color.s, color.l));
+                assert_eq!(transparent.a, 0.0);
+                assert_eq!(color.a, 1.0);
+            }
+        }
+    }
+}
+
 pub fn theme_palette(dark: bool) -> Theme {
+    // Palette aligned to the Kimi Code workbench reference (OKLCH -> sRGB):
+    // Light: paper #fefeff, side #f4f7fb, tint #f0f5fa, edge #dce2e9, ink #192230,
+    //        slate #4e5968, blue #0059cb (primary #1261dc/#074eb5), sea #006344,
+    //        sand #8f3c00, red #b31124.
+    // Dark:  paper #151a21, side #11151c, tint #1f242d, edge #30363f, ink #e6ecf3,
+    //        slate #a8b2c0, blue #6db5ff, sea #60d8a7, sand #edba6f, red #ff908a.
     if dark {
         Theme {
-            bg: Hsla::from(rgb(0x121212)),
-            sidebar_bg: Hsla::from(rgb(0x0d0d0d)),
-            surface: Hsla::from(rgb(0x1f1f1f)),
-            raised: Hsla::from(rgb(0x292929)),
-            text: hsla(0.0, 0.0, 1.0, 0.84),
-            text_strong: Hsla::from(rgb(0xffffff)),
-            muted: hsla(0.0, 0.0, 1.0, 0.56),
-            faint: hsla(0.0, 0.0, 1.0, 0.42),
-            line: hsla(0.0, 0.0, 1.0, 0.18),
-            subtle: hsla(0.0, 0.0, 1.0, 0.05),
-            line_strong: hsla(0.0, 0.0, 1.0, 0.26),
-            sunken: Hsla::from(rgb(0x121212)),
-            well: Hsla::from(rgb(0x1f1f1f)),
-            selected: hsla(0.0, 0.0, 1.0, 0.10),
-            selected_soft: hsla(0.0, 0.0, 1.0, 0.075),
-            hover: hsla(0.0, 0.0, 1.0, 0.05),
-            accent: Hsla::from(rgb(0x1a88ff)),
-            accent_soft: Rgba { r: 26.0 / 255.0, g: 136.0 / 255.0, b: 1.0, a: 0.10 }.into(),
-            success: Hsla::from(rgb(0x3fb950)),
-            success_soft: Rgba { r: 63.0 / 255.0, g: 185.0 / 255.0, b: 80.0 / 255.0, a: 0.14 }.into(),
-            success_bd: Rgba { r: 63.0 / 255.0, g: 185.0 / 255.0, b: 80.0 / 255.0, a: 0.28 }.into(),
-            warning: Hsla::from(rgb(0xd29922)),
-            warning_soft: Rgba { r: 210.0 / 255.0, g: 153.0 / 255.0, b: 34.0 / 255.0, a: 0.14 }.into(),
-            warning_bd: Rgba { r: 210.0 / 255.0, g: 153.0 / 255.0, b: 34.0 / 255.0, a: 0.28 }.into(),
-            danger: Hsla::from(rgb(0xf85149)),
-            danger_soft: Rgba { r: 248.0 / 255.0, g: 81.0 / 255.0, b: 73.0 / 255.0, a: 0.14 }.into(),
-            danger_bd: Rgba { r: 248.0 / 255.0, g: 81.0 / 255.0, b: 73.0 / 255.0, a: 0.28 }.into(),
-            user_bubble: Hsla::from(rgb(0x292929)),
-            composer_bg: Hsla::from(rgb(0x1f1f1f)),
-            composer_line: hsla(0.0, 0.0, 1.0, 0.12),
-            send_bg: hsla(0.0, 0.0, 1.0, 0.84),
-            send_disabled: hsla(0.0, 0.0, 1.0, 0.10),
-            send_icon: Hsla::from(rgb(0x1f1f1f)),
-            send_icon_disabled: hsla(0.0, 0.0, 1.0, 0.28),
-            scrim: hsla(0.0, 0.0, 0.0, 0.6),
-            selected_hover: hsla(0.0, 0.0, 1.0, 0.14),
-            panel_tab_selected: hsla(0.0, 0.0, 1.0, 0.18),
-            link: Hsla::from(rgb(0x3393ff)),
-            chat_scrollbar: hsla(0.0, 0.0, 1.0, 0.10),
-            attention: Hsla::from(rgb(0xff9f0a)),
-            send_bg_hover: hsla(0.0, 0.0, 1.0, 0.848),
-            focus_line: hsla(0.0, 0.0, 1.0, 0.25),
+            bg: Hsla::from(rgb(0x151a21)),
+            sidebar_bg: Hsla::from(rgb(0x11151c)),
+            surface: Hsla::from(rgb(0x1f242d)),
+            raised: Hsla::from(rgb(0x232934)),
+            text: Hsla::from(rgb(0xe6ecf3)),
+            text_strong: Hsla::from(rgb(0xf4f7fb)),
+            muted: Hsla::from(rgb(0xa8b2c0)),
+            faint: Hsla::from(rgb(0x7e8a9c)),
+            line: Hsla::from(rgb(0x30363f)),
+            subtle: Rgba { r: 230.0 / 255.0, g: 236.0 / 255.0, b: 243.0 / 255.0, a: 0.05 }.into(),
+            line_strong: Hsla::from(rgb(0x454f5d)),
+            sunken: Hsla::from(rgb(0x1c212a)),
+            well: Hsla::from(rgb(0x1f242d)),
+            selected: Rgba { r: 109.0 / 255.0, g: 181.0 / 255.0, b: 1.0, a: 0.18 }.into(),
+            selected_soft: Rgba { r: 109.0 / 255.0, g: 181.0 / 255.0, b: 1.0, a: 0.14 }.into(),
+            hover: Rgba { r: 230.0 / 255.0, g: 236.0 / 255.0, b: 243.0 / 255.0, a: 0.07 }.into(),
+            accent: Hsla::from(rgb(0x6db5ff)),
+            accent_soft: Hsla::from(rgb(0x253549)),
+            success: Hsla::from(rgb(0x60d8a7)),
+            success_soft: Rgba { r: 96.0 / 255.0, g: 216.0 / 255.0, b: 167.0 / 255.0, a: 0.14 }.into(),
+            success_bd: Rgba { r: 96.0 / 255.0, g: 216.0 / 255.0, b: 167.0 / 255.0, a: 0.32 }.into(),
+            warning: Hsla::from(rgb(0xedba6f)),
+            warning_soft: Rgba { r: 237.0 / 255.0, g: 186.0 / 255.0, b: 111.0 / 255.0, a: 0.14 }.into(),
+            warning_bd: Rgba { r: 237.0 / 255.0, g: 186.0 / 255.0, b: 111.0 / 255.0, a: 0.34 }.into(),
+            danger: Hsla::from(rgb(0xff908a)),
+            danger_soft: Rgba { r: 255.0 / 255.0, g: 144.0 / 255.0, b: 138.0 / 255.0, a: 0.14 }.into(),
+            danger_bd: Rgba { r: 255.0 / 255.0, g: 144.0 / 255.0, b: 138.0 / 255.0, a: 0.34 }.into(),
+            user_bubble: Hsla::from(rgb(0x1f242d)),
+            composer_bg: Hsla::from(rgb(0x1a2029)),
+            composer_line: Hsla::from(rgb(0x414b59)),
+            send_bg: Hsla::from(rgb(0x1261dc)),
+            send_disabled: Rgba { r: 168.0 / 255.0, g: 178.0 / 255.0, b: 192.0 / 255.0, a: 0.22 }.into(),
+            send_icon: Hsla::from(rgb(0xf8fbff)),
+            send_icon_disabled: Rgba { r: 230.0 / 255.0, g: 236.0 / 255.0, b: 243.0 / 255.0, a: 0.42 }.into(),
+            scrim: Rgba { r: 6.0 / 255.0, g: 9.0 / 255.0, b: 23.0 / 255.0, a: 0.56 }.into(),
+            selected_hover: Rgba { r: 109.0 / 255.0, g: 181.0 / 255.0, b: 1.0, a: 0.22 }.into(),
+            panel_tab_selected: Hsla::from(rgb(0x253549)),
+            link: Hsla::from(rgb(0x6db5ff)),
+            chat_scrollbar: Rgba { r: 230.0 / 255.0, g: 236.0 / 255.0, b: 243.0 / 255.0, a: 0.16 }.into(),
+            attention: Hsla::from(rgb(0xedba6f)),
+            send_bg_hover: Hsla::from(rgb(0x2370ea)),
+            focus_line: Hsla::from(rgb(0x6db5ff)),
         }
     } else {
         Theme {
-            bg: Hsla::from(rgb(0xffffff)),
-            sidebar_bg: Hsla::from(rgb(0xf9fbfc)),
-            surface: Hsla::from(rgb(0xf5f5f5)),
-            raised: Hsla::from(rgb(0xffffff)),
-            text: hsla(0.0, 0.0, 0.0, 0.9),
-            text_strong: Hsla::from(rgb(0x000000)),
-            muted: hsla(0.0, 0.0, 0.0, 0.6),
-            faint: hsla(0.0, 0.0, 0.0, 0.45),
-            line: hsla(0.0, 0.0, 0.0, 0.20),
-            subtle: hsla(0.0, 0.0, 0.0, 0.05),
-            line_strong: hsla(0.0, 0.0, 0.0, 0.24),
-            sunken: Hsla::from(rgb(0xf5f5f5)),
-            well: Hsla::from(rgb(0xf5f5f5)),
-            selected: hsla(0.0, 0.0, 0.0, 0.05),
-            selected_soft: hsla(0.0, 0.0, 0.0, 0.0375),
-            hover: hsla(0.0, 0.0, 0.0, 0.03),
-            accent: Hsla::from(rgb(0x1783ff)),
-            accent_soft: Hsla::from(rgb(0xe8f3ff)),
-            success: Hsla::from(rgb(0x0e7a38)),
-            success_soft: Hsla::from(rgb(0xe7f6ee)),
-            success_bd: Hsla::from(rgb(0xbfe3cc)),
-            warning: Hsla::from(rgb(0xa9610a)),
-            warning_soft: Hsla::from(rgb(0xfbf1e0)),
-            warning_bd: Hsla::from(rgb(0xf0d9b8)),
-            danger: Hsla::from(rgb(0xc0392b)),
-            danger_soft: Hsla::from(rgb(0xfbeaea)),
-            danger_bd: Hsla::from(rgb(0xf0cccc)),
-            user_bubble: Hsla::from(rgb(0xf5f5f5)),
-            composer_bg: Hsla::from(rgb(0xffffff)),
-            composer_line: hsla(0.0, 0.0, 0.0, 0.13),
-            send_bg: hsla(0.0, 0.0, 0.0, 0.9),
-            send_disabled: hsla(0.0, 0.0, 0.0, 0.05),
-            send_icon: Hsla::from(rgb(0xffffff)),
-            send_icon_disabled: hsla(0.0, 0.0, 0.0, 0.27),
-            scrim: hsla(0.0, 0.0, 0.0, 0.4),
-            selected_hover: hsla(0.0, 0.0, 0.0, 0.08),
-            panel_tab_selected: hsla(0.0, 0.0, 0.0, 0.12),
-            link: Hsla::from(rgb(0x0a5ad0)),
-            chat_scrollbar: hsla(0.0, 0.0, 0.0, 0.108),
-            attention: Hsla::from(rgb(0xff9f0a)),
-            send_bg_hover: Hsla::from(rgb(0x252525)),
-            focus_line: hsla(0.0, 0.0, 0.0, 0.25),
+            bg: Hsla::from(rgb(0xfefeff)),
+            sidebar_bg: Hsla::from(rgb(0xf4f7fb)),
+            surface: Hsla::from(rgb(0xf0f5fa)),
+            raised: Hsla::from(rgb(0xfefeff)),
+            text: Hsla::from(rgb(0x192230)),
+            text_strong: Hsla::from(rgb(0x101824)),
+            muted: Hsla::from(rgb(0x4e5968)),
+            faint: Hsla::from(rgb(0x6d7888)),
+            line: Hsla::from(rgb(0xdce2e9)),
+            subtle: Rgba { r: 25.0 / 255.0, g: 34.0 / 255.0, b: 48.0 / 255.0, a: 0.04 }.into(),
+            line_strong: Hsla::from(rgb(0xbcc6d3)),
+            sunken: Hsla::from(rgb(0xf0f5fa)),
+            well: Hsla::from(rgb(0xf0f5fa)),
+            selected: Rgba { r: 0.0, g: 89.0 / 255.0, b: 203.0 / 255.0, a: 0.10 }.into(),
+            selected_soft: Hsla::from(rgb(0xe5eef9)),
+            hover: Rgba { r: 25.0 / 255.0, g: 34.0 / 255.0, b: 48.0 / 255.0, a: 0.07 }.into(),
+            accent: Hsla::from(rgb(0x0059cb)),
+            accent_soft: Hsla::from(rgb(0xe5eef9)),
+            success: Hsla::from(rgb(0x006344)),
+            success_soft: Hsla::from(rgb(0xe6f3ee)),
+            success_bd: Hsla::from(rgb(0xb8dfd0)),
+            warning: Hsla::from(rgb(0x8f3c00)),
+            warning_soft: Hsla::from(rgb(0xfbf0e6)),
+            warning_bd: Hsla::from(rgb(0xedd0b5)),
+            danger: Hsla::from(rgb(0xb31124)),
+            danger_soft: Hsla::from(rgb(0xfbe8ea)),
+            danger_bd: Hsla::from(rgb(0xefc2c8)),
+            user_bubble: Hsla::from(rgb(0xf0f5fa)),
+            composer_bg: Hsla::from(rgb(0xfefeff)),
+            composer_line: Hsla::from(rgb(0xb2becb)),
+            send_bg: Hsla::from(rgb(0x1261dc)),
+            send_disabled: Rgba { r: 78.0 / 255.0, g: 89.0 / 255.0, b: 104.0 / 255.0, a: 0.40 }.into(),
+            send_icon: Hsla::from(rgb(0xf8fbff)),
+            send_icon_disabled: Hsla::from(rgb(0xfefeff)),
+            scrim: Rgba { r: 10.0 / 255.0, g: 22.0 / 255.0, b: 41.0 / 255.0, a: 0.36 }.into(),
+            selected_hover: Rgba { r: 0.0, g: 89.0 / 255.0, b: 203.0 / 255.0, a: 0.14 }.into(),
+            panel_tab_selected: Hsla::from(rgb(0xe5eef9)),
+            link: Hsla::from(rgb(0x0059cb)),
+            chat_scrollbar: Rgba { r: 25.0 / 255.0, g: 34.0 / 255.0, b: 48.0 / 255.0, a: 0.18 }.into(),
+            attention: Hsla::from(rgb(0x8f3c00)),
+            send_bg_hover: Hsla::from(rgb(0x074eb5)),
+            focus_line: Hsla::from(rgb(0x0059cb)),
         }
     }
 }

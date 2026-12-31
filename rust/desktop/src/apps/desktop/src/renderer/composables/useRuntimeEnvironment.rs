@@ -30,6 +30,18 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("useRuntimeEnvironment", "function"),
 ];
 
+fn has_bridge(available: bool) -> bool {
+    available
+}
+
+pub fn create_runtime_environment_controller() -> RuntimeEnvironmentController {
+    RuntimeEnvironmentController::new()
+}
+
+pub fn use_runtime_environment() -> RuntimeEnvironmentController {
+    create_runtime_environment_controller()
+}
+
 fn is_plain_object(value: &Value) -> bool {
     value.is_object()
 }
@@ -90,6 +102,74 @@ pub trait RuntimeEnvironmentBridge {
     fn save_runtime_environment(&mut self, input: &RuntimeEnvironmentSaveInput) -> Result<RuntimeEnvironmentSaveResult, String>;
 }
 
+#[derive(Clone, Debug)]
+pub struct DesktopRuntimeEnvironmentBridge {
+    pub state_path: std::path::PathBuf,
+    pub applied_enabled: bool,
+    pub applied_overrides: RuntimeEnvironmentOverrides,
+}
+
+impl Default for DesktopRuntimeEnvironmentBridge {
+    fn default() -> Self {
+        Self {
+            state_path: crate::apps::desktop::src::main::app::runtime_environment::runtime_environment_path(),
+            applied_enabled: false,
+            applied_overrides: RuntimeEnvironmentOverrides::new(),
+        }
+    }
+}
+
+pub struct RuntimeEnvironmentSavePreparation {
+    pub parsed: crate::apps::desktop::src::main::app::runtime_environment::PersistedRuntimeEnvironment,
+    pub needs_relaunch: bool,
+}
+
+impl DesktopRuntimeEnvironmentBridge {
+    fn user_data_dir(&self) -> Result<&std::path::Path, String> {
+        if self.state_path.file_name().and_then(|name| name.to_str()) != Some("runtime-environment.json") {
+            return Err("Invalid desktop runtime environment configuration path".to_string());
+        }
+        self.state_path.parent().ok_or_else(|| "Runtime environment configuration has no parent directory".to_string())
+    }
+
+    pub fn prepare_save(&mut self, input: &RuntimeEnvironmentSaveInput) -> Result<RuntimeEnvironmentSavePreparation, RuntimeEnvironmentSaveResult> {
+        use crate::apps::desktop::src::main::app::runtime_environment::{are_runtime_environment_overrides_equal, parse_runtime_environment_input, resolve_runtime_environment_overrides, runtime_environment_customization_enabled};
+        let (version, packaged) = crate::release::pr_preview_launcher::host_identity();
+        if !runtime_environment_customization_enabled(&version, packaged) { return Err(RuntimeEnvironmentSaveResult::Unavailable); }
+        let parsed = parse_runtime_environment_input(input.enabled, &input.raw_json)
+            .map_err(|error| RuntimeEnvironmentSaveResult::Invalid { code: error.code, message: error.message, field: error.field })?;
+        let current = self.get_runtime_environment_state().map_err(|error| RuntimeEnvironmentSaveResult::Error { error })?;
+        let home = std::env::var("USERPROFILE").ok().filter(|home| !home.is_empty()).or_else(|| std::env::var("HOME").ok())
+            .ok_or_else(|| RuntimeEnvironmentSaveResult::Error { error: "Desktop home directory is unavailable".to_string() })?;
+        let resolved = if parsed.enabled { resolve_runtime_environment_overrides(&parsed.overrides, &home) } else { RuntimeEnvironmentOverrides::new() };
+        let needs_relaunch = parsed.enabled != current.applied_enabled || !are_runtime_environment_overrides_equal(&resolved, &current.applied_overrides);
+        Ok(RuntimeEnvironmentSavePreparation { parsed, needs_relaunch })
+    }
+
+    pub fn commit_save(&mut self, prepared: RuntimeEnvironmentSavePreparation) -> Result<RuntimeEnvironmentSaveResult, String> {
+        crate::apps::desktop::src::main::app::runtime_environment::write_runtime_environment(&prepared.parsed, self.user_data_dir()?)?;
+        let state = self.get_runtime_environment_state()?;
+        if prepared.needs_relaunch {
+            crate::release::pr_preview_launcher::request_environment_restart(&std::env::args().skip(1).collect::<Vec<_>>())?;
+            Ok(RuntimeEnvironmentSaveResult::Relaunching { state })
+        } else { Ok(RuntimeEnvironmentSaveResult::Saved { state }) }
+    }
+}
+
+impl RuntimeEnvironmentBridge for DesktopRuntimeEnvironmentBridge {
+    fn get_runtime_environment_state(&mut self) -> Result<RuntimeEnvironmentState, String> {
+        let (version, packaged) = crate::release::pr_preview_launcher::host_identity();
+        Ok(crate::apps::desktop::src::main::app::runtime_environment::get_runtime_environment_state(&version, packaged, self.user_data_dir()?))
+    }
+
+    fn save_runtime_environment(&mut self, input: &RuntimeEnvironmentSaveInput) -> Result<RuntimeEnvironmentSaveResult, String> {
+        match self.prepare_save(input) {
+            Ok(prepared) => self.commit_save(prepared),
+            Err(result) => Ok(result),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuntimeEnvironmentController {
     pub available: bool,
@@ -121,8 +201,9 @@ impl RuntimeEnvironmentController {
         let Some(bridge) = bridge else {
             return;
         };
-        if let Ok(state) = bridge.get_runtime_environment_state() {
-            self.apply_state(&state);
+        match bridge.get_runtime_environment_state() {
+            Ok(state) => self.apply_state(&state),
+            Err(error) => self.load_error = Some(error),
         }
     }
 

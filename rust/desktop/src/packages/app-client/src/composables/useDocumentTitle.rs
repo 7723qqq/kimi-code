@@ -64,6 +64,16 @@ pub fn format_document_title(
     }
 }
 
+pub fn use_document_title(
+    web_title: &str,
+    active_workspace_root: Option<&str>,
+    active_session_title: &str,
+    segments: Option<&[BrowserTabTitleSegment]>,
+    active_workspace_name: Option<&str>,
+) -> String {
+    format_document_title(web_title, active_workspace_root, active_session_title, segments, active_workspace_name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

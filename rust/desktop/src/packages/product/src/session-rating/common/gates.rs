@@ -216,7 +216,6 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn long_context_threshold_mode_and_roll_scope() {
-        let mut called = 0usize;
         let mut input = base_input(Box::new(|| 0.9));
         input.config.long_context_trigger_mode = "cumulative".into();
         input.long_context.cumulative_tokens = Some(10.0);
@@ -234,7 +233,9 @@ mod tests {
         assert_eq!(verdict.reason, Some(SurveyGateSkipReason::SampledOut));
         assert_eq!(verdict.long_context_roll_consumed, Some(true));
 
-        let mut input = base_input(Box::new(move || { called += 1; 0.1 }));
+        let called = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let called_ref = called.clone();
+        let mut input = base_input(Box::new(move || { called_ref.set(called_ref.get() + 1); 0.1 }));
         input.config.long_context_survey_threshold = 0.0;
         assert_eq!(evaluate_long_context_arm(&mut input).reason, Some(SurveyGateSkipReason::ThresholdInvalid));
         let verdict = evaluate_long_context_arm(&mut input);
@@ -245,7 +246,7 @@ mod tests {
         input.long_context.mount_survey_shown = false;
         input.long_context.mount_roll_consumed = true;
         assert_eq!(evaluate_long_context_arm(&mut input).reason, Some(SurveyGateSkipReason::MountRollConsumed));
-        let _ = called;
+        assert_eq!(called.get(), 0);
         let mut input = base_input(Box::new(|| 0.1));
         let verdict = evaluate_survey_gate(&mut input);
         assert!(verdict.show);
