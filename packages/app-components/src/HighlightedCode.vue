@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue';
 import { useIsDark } from '@moonshot-ai/app-core';
-import { codeLanguageFromPath, logWarn } from '@moonshot-ai/app-core/lib';
+import { codeLanguageFromPath, isEditableTarget, logWarn } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, splitLines } from '@moonshot-ai/app-core/client';
 import type { DiffFullTexts } from '@moonshot-ai/app-core/client';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
@@ -20,6 +20,8 @@ import {
   buildVirtualWindow,
   computeHysteresisViewport,
   hasDisplayNoneAncestor,
+  measureFontMetrics,
+  syncBaseRowHeight,
   useFontScale,
   useSelectionPinning,
   type HysteresisViewport,
@@ -231,6 +233,7 @@ watch(
       activeJob.cancel();
       activeJob = null;
     }
+    highlightComplete = false;
     clearTokens();
     scheduleHighlight();
   },
@@ -243,9 +246,11 @@ watch([() => props.path, language, isDark, () => props.fullTexts, () => props.bo
 
 onMounted(highlight);
 onDeactivated(() => {
+  unbindCopyContainer();
   if (!highlightComplete) cancelHighlight();
 });
 onActivated(() => {
+  syncCopyContainer();
   if (!highlightComplete && activeJob === null && throttleTimer === null) highlight();
 });
 onBeforeUnmount(() => {
@@ -336,18 +341,68 @@ const fontScale = useFontScale();
 let lastWrapWidth = 0;
 let fixedRowHeightMeasured = false;
 let scroller: HTMLElement | null = null;
+let copyContainer: HTMLElement | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let unregisterSelectionExtractor: (() => void) | null = null;
 
 function findScrollContainer(root: HTMLElement): HTMLElement | null {
   if (props.framed) return root;
+  let fallback: HTMLElement | null = null;
   let el = root.parentElement;
-  while (el) {
-    const overflowY = getComputedStyle(el).overflowY;
-    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') return el;
+  while (el && el !== document.body && el !== document.documentElement) {
+    const style = getComputedStyle(el);
+    const overflowY = style.overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+      if (fallback === null) fallback = el;
+      const flexConstrained = style.minHeight === '0px' && style.flexGrow !== '' && style.flexGrow !== '0';
+      const maxConstrained = style.maxHeight !== '' && style.maxHeight !== 'none';
+      if (
+        overflowY === 'scroll' ||
+        el.scrollHeight > el.clientHeight + 1 ||
+        maxConstrained ||
+        flexConstrained ||
+        el.hasAttribute('data-panel-content')
+      ) {
+        return el;
+      }
+    }
     el = el.parentElement;
   }
-  return root.parentElement;
+  return fallback ?? root.parentElement;
+}
+
+function findCopyContainer(root: HTMLElement): HTMLElement | null {
+  const panelContent = root.closest<HTMLElement>('[data-panel-content]');
+  if (panelContent && panelContent !== root) return panelContent;
+  if (scroller && scroller !== root) return scroller;
+  return null;
+}
+
+function onContainerCopy(event: ClipboardEvent): void {
+  if (event.defaultPrevented || !virtualEnabled.value || isEditableTarget(event.target)) return;
+  const root = rootRef.value;
+  if (!root) return;
+  if (event.target instanceof Node && root.contains(event.target)) return;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  if (!sel.getRangeAt(0).intersectsNode(root)) return;
+  onCopy(event);
+}
+
+function unbindCopyContainer(): void {
+  copyContainer?.removeEventListener('copy', onContainerCopy);
+  copyContainer = null;
+}
+
+function syncCopyContainer(): void {
+  const root = rootRef.value;
+  const next = root && virtualEnabled.value ? findCopyContainer(root) : null;
+  if (next === copyContainer) return;
+  unbindCopyContainer();
+  if (next) {
+    next.addEventListener('copy', onContainerCopy);
+    copyContainer = next;
+  }
 }
 
 function estimatedTotalHeight(): number {
@@ -409,6 +464,7 @@ function onScrollerScroll(): void {
 }
 
 function unbindScroller(): void {
+  unbindCopyContainer();
   scroller?.removeEventListener('scroll', onScrollerScroll);
   resizeObserver?.disconnect();
   resizeObserver = null;
@@ -431,6 +487,7 @@ function bindScroller(): void {
     if (scroller !== root) resizeObserver.observe(root);
   }
   measureViewport(true);
+  syncCopyContainer();
 }
 
 onMounted(() => {
@@ -443,6 +500,9 @@ onMounted(() => {
   }
   void document.fonts?.ready.then(() => {
     fixedRowHeightMeasured = false;
+    lastWrapWidth = 0;
+    measuredWrapHeights.clear();
+    wrapVersion.value++;
     measureMountedRows();
   });
 });
@@ -456,6 +516,8 @@ onBeforeUnmount(() => {
 const virtualEnabled = computed(
   () => props.virtualize && totalRows.value > HL_VIRTUALIZE_MIN_ROWS && ((viewport.value?.height ?? 0) > 0 || hiddenVirtualized.value),
 );
+
+watch(virtualEnabled, syncCopyContainer);
 
 const selectionSpan = useSelectionPinning(rootRef, virtualEnabled);
 
@@ -539,29 +601,36 @@ function measureMountedRows(): void {
     }
     return;
   }
+  const { lineHeight, charWidth } = measureFontMetrics(root);
   const width = root.clientWidth;
   if (width > 0 && Math.abs(width - lastWrapWidth) > 4) {
     lastWrapWidth = width;
     measuredWrapHeights.clear();
-    charsPerLine.value = Math.max(16, Math.floor(Math.max(120, width - 80) / 7.5));
+    charsPerLine.value = Math.max(16, Math.floor(Math.max(120, width - 80) / charWidth));
     wrapVersion.value++;
   }
   let changed = false;
+  let minRowHeight = Number.POSITIVE_INFINITY;
   for (const row of root.querySelectorAll<HTMLElement>('.hl-row[data-row-index]')) {
     const idx = Number(row.dataset.rowIndex);
     const h = row.getBoundingClientRect().height;
     if (!Number.isFinite(idx) || h <= 0) continue;
+    if (h < minRowHeight) minRowHeight = h;
     const prev = measuredWrapHeights.get(idx);
     if (prev === undefined || Math.abs(prev - h) > 0.5) {
       measuredWrapHeights.set(idx, h);
       changed = true;
     }
   }
+  if (!fixedRowHeightMeasured) {
+    fixedRowHeightMeasured = syncBaseRowHeight(rowHeight, lineHeight, minRowHeight);
+  }
   if (changed) wrapVersion.value++;
 }
 
 watch(fontScale, () => {
   fixedRowHeightMeasured = false;
+  lastWrapWidth = 0;
   measuredWrapHeights.clear();
   wrapVersion.value++;
   void nextTick(() => {
@@ -573,7 +642,10 @@ watch(fontScale, () => {
 watch(
   () => [props.code, props.lines, props.wrap] as const,
   (_next, prev) => {
-    if (prev === undefined || prev[2] !== props.wrap) fixedRowHeightMeasured = false;
+    if (prev === undefined || prev[2] !== props.wrap) {
+      fixedRowHeightMeasured = false;
+      lastWrapWidth = 0;
+    }
     measuredWrapHeights.clear();
     wrapVersion.value++;
     void nextTick(() => {

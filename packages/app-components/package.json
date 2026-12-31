@@ -92,7 +92,8 @@
       "test/changesDiff.test.ts",
       "test/changesPanel.test.ts",
       "test/changesVirtualization.test.ts",
-      "test/shikiHighlighter.test.ts"
+      "test/shikiHighlighter.test.ts",
+      "test/shikiHighlightWorker.test.ts"
     ]
   }
 }
