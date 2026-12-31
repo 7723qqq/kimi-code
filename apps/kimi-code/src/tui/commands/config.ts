@@ -18,21 +18,26 @@ import type { ThemeName } from '#/tui/theme';
 import { currentTheme, isBuiltInTheme, loadCustomThemeMerged } from '#/tui/theme';
 import {
   matchModelSwitchRule,
+  MODEL_SWITCH_CONFIRM_CONFIG_NAME,
   needsModelSwitchConfirmConfigRefresh,
   peekModelSwitchConfirmConfig,
-  refreshModelSwitchConfirmConfig,
   resolveModelSwitchHint,
   resolveModelSwitchWarning,
   type ModelSwitchAction,
   type ModelSwitchRule,
 } from '#/utils/model-switch-confirm-config';
 import {
+  EFFORT_SWITCH_CONFIG_NAME,
   matchEffortSwitchRule,
   needsEffortSwitchConfigRefresh,
   peekEffortSwitchConfig,
   refreshEffortSwitchConfig,
   type EffortSwitchRule,
 } from '#/utils/effort-switch-config';
+import {
+  refreshClientConfigs,
+  type SwitchConfirmConfigName,
+} from '#/utils/switch-confirm-configs';
 
 import { formatTokenCount } from '../../utils/usage/usage-format';
 import { ApiKeyInputDialogComponent } from '../components/dialogs/api-key-input-dialog';
@@ -797,15 +802,13 @@ export async function showModelPicker(
   host: SlashCommandHost,
   selectedValue: string = host.state.appState.model,
 ): Promise<void> {
-  if (needsModelSwitchConfirmConfigRefresh() || needsEffortSwitchConfigRefresh()) {
+  const missing: SwitchConfirmConfigName[] = [];
+  if (needsModelSwitchConfirmConfigRefresh()) missing.push(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+  if (needsEffortSwitchConfigRefresh()) missing.push(EFFORT_SWITCH_CONFIG_NAME);
+  if (missing.length > 0) {
     try {
       const accessToken = await host.harness.auth.getCachedAccessToken();
-      const readiness: Promise<unknown>[] = [];
-      if (needsModelSwitchConfirmConfigRefresh()) {
-        readiness.push(refreshModelSwitchConfirmConfig({ accessToken }));
-      }
-      if (needsEffortSwitchConfigRefresh()) readiness.push(refreshEffortSwitchConfig({ accessToken }));
-      await Promise.all(readiness);
+      await refreshClientConfigs(missing, { accessToken });
     } catch (error) {
       host.track?.('model_switch_config_refresh_failed', {
         message: error instanceof Error ? error.message : String(error),

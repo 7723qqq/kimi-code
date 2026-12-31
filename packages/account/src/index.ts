@@ -392,8 +392,13 @@ export {
   CLIENT_CONFIGS_PATH,
   RESOURCE_CONFIGS_PATH,
   ClientConfigClient,
+  requestClientConfigs,
+  resolveClientConfigsBaseUrl,
 } from './client-configs';
 export type {
   ClientConfigEnvironment,
   ClientConfigFetchOptions,
+  ClientConfigLookup,
+  ClientConfigRequestFailure,
+  ClientConfigRequestResult,
 } from './client-configs';

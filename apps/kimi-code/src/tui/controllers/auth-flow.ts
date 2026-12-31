@@ -12,8 +12,11 @@ import type {
 import { formatBusinessWorkspaceName } from '@moonshot-ai/kimi-code-account';
 
 import { t } from '#/i18n';
-import { refreshEffortSwitchConfig } from '#/utils/effort-switch-config';
-import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
+import {
+  refreshClientConfigs,
+  resetSwitchConfirmConfigs,
+  SWITCH_CONFIRM_CONFIG_NAMES,
+} from '#/utils/switch-confirm-configs';
 import { refreshKimiRegion } from '#/utils/region';
 import { confirmThenPerformModelSwitch, matchedModelSwitchRule } from '../commands/config';
 import type { SlashCommandHost } from '../commands/dispatch';
@@ -202,6 +205,7 @@ export class AuthFlowController {
         });
       }
     }
+    resetSwitchConfirmConfigs();
     try {
       refreshKimiRegion();
     } catch (error) {
@@ -304,10 +308,7 @@ export class AuthFlowController {
       if (retainedModel !== undefined) {
         try {
           const accessToken = await this.host.harness.auth.getCachedAccessToken();
-          await Promise.all([
-            refreshModelSwitchConfirmConfig({ accessToken }),
-            refreshEffortSwitchConfig({ accessToken }),
-          ]);
+          await refreshClientConfigs(SWITCH_CONFIRM_CONFIG_NAMES, { accessToken });
         } catch (error) {
           this.host.track?.('switch_confirm_config_refresh_failed', {
             message: error instanceof Error ? error.message : String(error),

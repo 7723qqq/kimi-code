@@ -17,6 +17,7 @@ import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk/lite
 
 import { t } from '#/i18n';
 import { KIMI_CODE_GLOBAL_PLATFORM_VALUE, refreshKimiRegion } from '#/utils/region';
+import { resetSwitchConfirmConfigs } from '#/utils/switch-confirm-configs';
 
 import type { ChoiceOption } from '../components/dialogs/choice-picker';
 import { DEFAULT_OAUTH_PROVIDER_NAME, PRODUCT_NAME } from '../constant/kimi-tui';
@@ -338,6 +339,7 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
 
   if (target === DEFAULT_OAUTH_PROVIDER_NAME) {
     await host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
+    resetSwitchConfirmConfigs();
   } else {
     host.track('logout', { provider: target, trigger: 'user' });
     await host.harness.removeProvider(target);

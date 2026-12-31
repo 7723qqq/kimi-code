@@ -7,8 +7,7 @@ import { traceKeyEvent } from '../lib/trace';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
-import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
-import { effortSwitchStore } from '../stores/effortSwitch';
+import { refreshSwitchConfigs } from '../composables/switchConfigs';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionViewsStore } from '../stores/sessionViews';
@@ -236,8 +235,7 @@ function createBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
       bootStage.value = 'server';
       void modelsStore().loadCatalogProviders();
       void deps.modelProvider.loadProviders();
-      void modelSwitchConfirmStore().refresh({ signal: run.signal });
-      void effortSwitchStore().refresh({ signal: run.signal });
+      void refreshSwitchConfigs({ signal: run.signal });
       await Promise.all([
         trace('server', 'health', () => api.getHealth()).catch(() => null),
         trace('server', 'server-meta', (reportError) => configStore().refreshServerMeta(reportError)),

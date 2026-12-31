@@ -103,6 +103,7 @@ import { textStyle } from '../helpers/terminal-cells';
 // endpoint selection, so leaving it live would make these cases depend on
 // whoever runs them. Mirrors upstream #4363.
 void mock.module('#/utils/client-configs', () => ({
+  clientConfigsBaseUrl: () => 'https://api.example.test',
   clientConfigs: {
     region: mock(() => 'mainland-cn'),
     get: mock(async () => {}),

@@ -1,20 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
+import { IOAuthService } from '@moonshot-ai/agent-core-v2';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { KIMI_CODE_PROVIDER_NAME, resolveKimiCodeOAuthRef } from '@moonshot-ai/kimi-code-account';
+import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 
+import { FEEDBACK_FORM_CONFIG_NAME, feedbackFormSchema } from '../src/protocol/feedback-reasons';
 import {
-  clientConfigsBaseUrl,
   EFFORT_SWITCH_CONFIG_NAME,
-  fetchClientConfig,
   isRegisteredClientConfig,
   MODEL_SWITCH_CONFIRM_CONFIG_NAME,
 } from '../src/services/clientConfigs';
-import { FEEDBACK_FORM_CONFIG_NAME, feedbackFormSchema } from '../src/protocol/feedback-reasons';
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
@@ -26,300 +25,15 @@ interface Envelope<T> {
   request_id: string;
 }
 
-function jsonResponse(body: unknown, ok = true): Response {
-  return {
-    ok,
-    json: async () => body,
-  } as unknown as Response;
-}
-
-describe('clientConfigsBaseUrl', () => {
-  it('prefers the env override and strips trailing slashes', () => {
-    expect(clientConfigsBaseUrl('https://example.com/coding/v1//', 'mainland-cn')).toBe(
-      'https://example.com/coding/v1',
-    );
-  });
-
-  it('falls back to the region profile when the override is missing or blank', () => {
-    expect(clientConfigsBaseUrl(undefined, 'mainland-cn')).toBe(
-      KIMI_REGION_PROFILES['mainland-cn'].baseUrl,
-    );
-    expect(clientConfigsBaseUrl('   ', 'global')).toBe(KIMI_REGION_PROFILES.global.baseUrl);
-  });
-});
-
-describe('fetchClientConfig', () => {
-  it('posts the config name and parses the envelope payload', async () => {
-    const fetchImpl = jest.fn(async () =>
-      jsonResponse({
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: {
-          enable: true,
-          rules: [{ session_type: 'new', from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
-        },
-      }),
-    );
-    const config = await fetchClientConfig(
-      MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-      'https://example.com/coding/v1',
-      fetchImpl as unknown as typeof fetch,
-    );
-    expect(config).toEqual({
-      enable: true,
-      rules: [{ session_type: 'new', from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
-    });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://example.com/coding/v1/client_configs');
-    expect(init.method).toBe('POST');
-    expect(init.body).toBe(JSON.stringify({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME }));
-    expect((init.headers as Record<string, string>)['content-type']).toBe('application/json');
-    expect(init.signal).toBeInstanceOf(AbortSignal);
-  });
-
-  it('returns undefined for an unregistered name without hitting the network', async () => {
-    const fetchImpl = jest.fn(async () => jsonResponse({}));
-    expect(
-      await fetchClientConfig('nope', 'https://example.com', fetchImpl as unknown as typeof fetch),
-    ).toBeUndefined();
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it('returns undefined when the response is not ok or the envelope mismatches', async () => {
-    const notOk = jest.fn(async () => jsonResponse({}, false));
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        notOk as unknown as typeof fetch,
-      ),
-    ).toBeUndefined();
-
-    const wrongName = jest.fn(async () =>
-      jsonResponse({ name: 'other', config: { enable: true, rules: [] } }),
-    );
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        wrongName as unknown as typeof fetch,
-      ),
-    ).toBeUndefined();
-
-    const garbageBody = jest.fn(async () => jsonResponse('garbage'));
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        garbageBody as unknown as typeof fetch,
-      ),
-    ).toBeUndefined();
-  });
-
-  it('tolerates malformed payloads: invalid rules dropped, invalid enable falls back to false', async () => {
-    const fetchImpl = jest.fn(async () =>
-      jsonResponse({
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: {
-          enable: 'yes',
-          rules: [
-            { from: 'a' },
-            { session_type: 'old', from: 'a' },
-            { session_type: 'old', from: 'a', to: 'b' },
-            'junk',
-          ],
-        },
-      }),
-    );
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).toEqual({ enable: false, rules: [{ session_type: 'old', from: 'a', to: 'b' }] });
-
-    const nonObject = jest.fn(async () =>
-      jsonResponse({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: 42 }),
-    );
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        nonObject as unknown as typeof fetch,
-      ),
-    ).toEqual({ enable: false, rules: [] });
-  });
-
-  it('passes id lists through and drops rules with empty or mixed lists', async () => {
-    const fetchImpl = jest.fn(async () =>
-      jsonResponse({
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: {
-          enable: true,
-          rules: [
-            { session_type: 'old', from: ['a', 'b'], to: 'c' },
-            { session_type: 'new', from: 'd', to: ['e', 'f'] },
-            { session_type: 'all', from: [], to: 'g' },
-            { session_type: 'old', from: ['a', 1], to: 'c' },
-            { session_type: 'old', from: 'h', to: [1] },
-          ],
-        },
-      }),
-    );
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).toEqual({
-      enable: true,
-      rules: [
-        { session_type: 'old', from: ['a', 'b'], to: 'c' },
-        { session_type: 'new', from: 'd', to: ['e', 'f'] },
-      ],
-    });
-  });
-
-  it('preserves warning text on model-switch rules', async () => {
-    const fetchImpl = jest.fn(() =>
-      Promise.resolve(jsonResponse({
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: {
-          enable: true,
-          rules: [
-            {
-              session_type: 'old',
-              from: 'a',
-              to: 'b',
-              warning: { en: 'Cache may be lost.', zh: '缓存可能失效。' },
-            },
-          ],
-        },
-      })),
-    );
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).toEqual({
-      enable: true,
-      rules: [
-        {
-          session_type: 'old',
-          from: 'a',
-          to: 'b',
-          warning: { en: 'Cache may be lost.', zh: '缓存可能失效。' },
-        },
-      ],
-    });
-  });
-
-  it('registers and parses effort_switch_confirm descriptions and confirm rules', async () => {
-    const payload = {
-      descriptions: {
-        enable: true,
-        items: { low: { en: 'Light reasoning.', zh: '轻量思考。' } },
-      },
-      confirm: {
-        enable: true,
-        rules: [
-          {
-            from: 'low',
-            to: 'high',
-            session_type: 'old',
-            model_id: 'k2',
-            hint: { en: 'Switch effort?', zh: '切换思考强度？' },
-            warning: { en: 'Cache may be lost.', zh: '缓存可能失效。' },
-          },
-        ],
-      },
-    };
-    const fetchImpl = jest.fn(() =>
-      Promise.resolve(jsonResponse({ name: EFFORT_SWITCH_CONFIG_NAME, config: payload })),
-    );
-    expect(isRegisteredClientConfig(EFFORT_SWITCH_CONFIG_NAME)).toBe(true);
-    await expect(
-      fetchClientConfig(
-        EFFORT_SWITCH_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).resolves.toEqual(payload);
-  });
-
-  it('registers feedback_form and validates reply reasons and HTTPS guide URLs', async () => {
-    const reason = { id: 'other', label: { en: 'Other', zh: '其他' } };
-    const form = {
-      version: 1,
-      reply_reasons: { negative: [reason], positive: [] },
-      learn_more_url: { en: 'https://example.com/en/feedback', zh: '/relative' },
-    };
-    const fetchImpl = jest.fn(() =>
-      Promise.resolve(jsonResponse({ name: FEEDBACK_FORM_CONFIG_NAME, config: form })),
-    );
-    expect(isRegisteredClientConfig(FEEDBACK_FORM_CONFIG_NAME)).toBe(true);
-    await expect(
-      fetchClientConfig(
-        FEEDBACK_FORM_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).resolves.toEqual({
-      version: 1,
-      reply_reasons: { negative: [reason], positive: [] },
-      learn_more_url: { en: 'https://example.com/en/feedback', zh: undefined },
-    });
-    expect(feedbackFormSchema.safeParse(form).success).toBe(true);
-  });
-
-  it('rejects invalid feedback_form payloads', async () => {
-    const missingZh = {
-      version: 1,
-      reply_reasons: {
-        negative: [{ id: 'broken', label: { en: 'Broken' } }],
-        positive: [],
-      },
-    };
-    const fetchImpl = jest.fn(() =>
-      Promise.resolve(jsonResponse({ name: FEEDBACK_FORM_CONFIG_NAME, config: missingZh })),
-    );
-    await expect(
-      fetchClientConfig(
-        FEEDBACK_FORM_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).resolves.toBeUndefined();
-  });
-
-  it('returns undefined when the fetch throws', async () => {
-    const fetchImpl = jest.fn(async () => {
-      throw new Error('network down');
-    });
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).toBeUndefined();
-  });
-});
-
-describe('server-v2 GET /api/v1/client-configs/{name}', () => {
+describe('server-v2 GET /api/v1/client-configs/{name} and POST /batch', () => {
   let server: RunningServer | undefined;
-  let cloud: Server | undefined;
+  let cloud: KimiServices;
   let home: string | undefined;
   let base: string;
-  let cloudBehavior: { status: number; body: unknown };
 
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-client-configs-'));
-    cloudBehavior = { status: 200, body: {} };
+    cloud = await startKimiServices();
   });
 
   afterEach(async () => {
@@ -327,45 +41,21 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
       await server.close();
       server = undefined;
     }
-    if (cloud !== undefined) {
-      await new Promise<void>((resolve) => {
-        cloud?.close(() => {
-          resolve();
-        });
-      });
-      cloud = undefined;
-    }
+    await cloud.close();
     if (home !== undefined) {
       await rm(home, { recursive: true, force: true });
       home = undefined;
     }
   });
 
-  async function boot(): Promise<void> {
-    cloud = createServer((req, res) => {
-      let raw = '';
-      req.on('data', (chunk: Buffer) => {
-        raw += chunk.toString('utf-8');
-      });
-      req.on('end', () => {
-        res.writeHead(cloudBehavior.status, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(cloudBehavior.body));
-        void raw;
-      });
-    });
-    await new Promise<void>((resolve) => {
-      cloud?.listen(0, '127.0.0.1', () => {
-        resolve();
-      });
-    });
-    const cloudPort = (cloud.address() as AddressInfo).port;
+  async function boot(env: NodeJS.ProcessEnv = { KIMI_CODE_BASE_URL: cloud.baseUrl }): Promise<void> {
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      env: { ...process.env, KIMI_CODE_BASE_URL: `http://127.0.0.1:${cloudPort}` },
+      env: { ...process.env, ...env },
     });
     base = `http://127.0.0.1:${server.port}`;
   }
@@ -380,26 +70,30 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
     return (await res.json()) as Envelope<{ name: string; config: unknown }>;
   }
 
-  it('returns the parsed config inside the ok envelope', async () => {
-    cloudBehavior = {
-      status: 200,
-      body: {
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: {
-          enable: true,
-          rules: [
-            {
-              session_type: 'new',
-              from: 'a',
-              to: 'b',
-              model_id: 'k2',
-              hint: { en: 'hi' },
-              warning: { en: 'warning', zh: '警告' },
-            },
-          ],
+  async function postBatch(names: string[]): Promise<Envelope<{ configs: Record<string, unknown> }>> {
+    const res = await fetch(`${base}/api/v1/client-configs/batch`, {
+      method: 'POST',
+      headers: { ...authHeaders(server as RunningServer), 'content-type': 'application/json' },
+      body: JSON.stringify({ names }),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as Envelope<{ configs: Record<string, unknown> }>;
+  }
+
+  it('returns the parsed config inside the ok envelope and preserves warning text', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, {
+      enable: true,
+      rules: [
+        {
+          session_type: 'new',
+          from: 'a',
+          to: 'b',
+          model_id: 'k2',
+          hint: { en: 'hi' },
+          warning: { en: 'warning', zh: '警告' },
         },
-      },
-    };
+      ],
+    });
     await boot();
     const body = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
     expect(body.code).toBe(0);
@@ -421,29 +115,25 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
         ],
       },
     });
+    cloud.verify();
   });
 
   it('fetches the cloud on every request, so config changes are picked up immediately', async () => {
-    cloudBehavior = {
-      status: 200,
-      body: {
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: { enable: true, rules: [{ session_type: 'old', from: 'a', to: 'b' }] },
-      },
-    };
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, {
+      enable: true,
+      rules: [{ session_type: 'old', from: 'a', to: 'b' }],
+    });
     await boot();
     const first = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
     expect(first.data.config).toEqual({ enable: true, rules: [{ session_type: 'old', from: 'a', to: 'b' }] });
 
-    cloudBehavior = {
-      status: 200,
-      body: {
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: { enable: true, rules: [{ session_type: 'old', from: ['a', 'c'], to: 'b' }] },
-      },
-    };
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, {
+      enable: true,
+      rules: [{ session_type: 'old', from: ['a', 'c'], to: 'b' }],
+    });
     const second = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
     expect(second.data.config).toEqual({ enable: true, rules: [{ session_type: 'old', from: ['a', 'c'], to: 'b' }] });
+    cloud.verify();
   });
 
   it('returns null config for an unregistered name', async () => {
@@ -451,37 +141,191 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
     const body = await getClientConfig('no_such_config');
     expect(body.code).toBe(0);
     expect(body.data).toEqual({ name: 'no_such_config', config: null });
+    expect(cloud.requests()).toHaveLength(0);
+    cloud.verify();
   });
 
   it('returns null config when the cloud fetch keeps failing', async () => {
-    cloudBehavior = { status: 500, body: {} };
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, serviceError(500, 'down'));
     await boot();
     const body = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
     expect(body.code).toBe(0);
     expect(body.data).toEqual({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: null });
+    cloud.verify();
   });
-});
 
-describe('client_upgrade_policy', () => {
-  it('is registered and normalizes the cloud payload', async () => {
-    expect(isRegisteredClientConfig('client_upgrade_policy')).toBe(true);
-    const fetchImpl = jest.fn(async () =>
-      jsonResponse({
-        name: 'client_upgrade_policy',
-        config: { cli_min_version: '0.6.0', desktop_min_version: '1.2.0' },
-      }),
-    );
+  it('registers feedback_form and validates reply reasons and HTTPS guide URLs', async () => {
+    const reason = { id: 'other', label: { en: 'Other', zh: '其他' } };
+    const form = {
+      version: 1,
+      reply_reasons: { negative: [reason], positive: [] },
+      learn_more_url: { en: 'https://example.com/en/feedback', zh: '/relative' },
+    };
+    expect(isRegisteredClientConfig(FEEDBACK_FORM_CONFIG_NAME)).toBe(true);
+    expect(feedbackFormSchema.safeParse(form).success).toBe(true);
+    cloud.clientConfig(FEEDBACK_FORM_CONFIG_NAME, form);
+    await boot();
 
-    await expect(
-      fetchClientConfig(
-        'client_upgrade_policy',
-        'https://example.com/coding/v1',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).resolves.toEqual({
-      cliMinVersion: '0.6.0',
-      desktopMinVersion: '1.2.0',
-      channels: {},
+    const body = await getClientConfig(FEEDBACK_FORM_CONFIG_NAME);
+    expect(body.data).toEqual({
+      name: FEEDBACK_FORM_CONFIG_NAME,
+      config: {
+        version: 1,
+        reply_reasons: { negative: [reason], positive: [] },
+        learn_more_url: { en: 'https://example.com/en/feedback', zh: undefined },
+      },
     });
+    cloud.verify();
+  });
+
+  it('rejects invalid feedback_form payloads', async () => {
+    const missingZh = {
+      version: 1,
+      reply_reasons: {
+        negative: [{ id: 'broken', label: { en: 'Broken' } }],
+        positive: [],
+      },
+    };
+    cloud.clientConfig(FEEDBACK_FORM_CONFIG_NAME, missingZh);
+    await boot();
+
+    const body = await getClientConfig(FEEDBACK_FORM_CONFIG_NAME);
+    expect(body.data).toEqual({ name: FEEDBACK_FORM_CONFIG_NAME, config: null });
+    cloud.verify();
+  });
+
+  it('registers client_upgrade_policy and normalizes the cloud payload', async () => {
+    expect(isRegisteredClientConfig('client_upgrade_policy')).toBe(true);
+    cloud.clientConfig('client_upgrade_policy', {
+      cli_min_version: '0.6.0',
+      desktop_min_version: '1.2.0',
+    });
+    await boot();
+
+    const body = await getClientConfig('client_upgrade_policy');
+    expect(body.data).toEqual({
+      name: 'client_upgrade_policy',
+      config: {
+        cliMinVersion: '0.6.0',
+        desktopMinVersion: '1.2.0',
+        channels: {},
+      },
+    });
+    cloud.verify();
+  });
+
+  it('strips trailing slashes from KIMI_CODE_BASE_URL', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, { enable: true, rules: [] });
+    await boot({ KIMI_CODE_BASE_URL: `${cloud.baseUrl}//` });
+
+    const body = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    expect(body.data).toEqual({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: { enable: true, rules: [] } });
+    cloud.verify();
+  });
+
+  it('POST /client-configs/batch fetches several registered configs in one cloud request', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, {
+      enable: true,
+      rules: [{ session_type: 'old', from: 'a', to: 'b' }],
+    });
+    cloud.clientConfig(EFFORT_SWITCH_CONFIG_NAME, {
+      descriptions: { enable: true, items: { high: { en: 'Deep' } } },
+      confirm: { enable: false, rules: [] },
+    });
+    await boot();
+
+    const body = await postBatch([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME, 'nope']);
+
+    expect(body.code).toBe(0);
+    expect(body.data).toEqual({
+      configs: {
+        [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: {
+          enable: true,
+          rules: [{ session_type: 'old', from: 'a', to: 'b' }],
+        },
+        [EFFORT_SWITCH_CONFIG_NAME]: {
+          descriptions: { enable: true, items: { high: { en: 'Deep' } } },
+          confirm: { enable: false, rules: [] },
+        },
+        nope: null,
+      },
+    });
+    expect(cloud.requests('client-configs').map((request) => request.json)).toEqual([
+      { names: [MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME] },
+    ]);
+    cloud.verify();
+  });
+
+  it('POST /client-configs/batch skips the cloud when no name is registered', async () => {
+    await boot();
+    const body = await postBatch(['nope']);
+    expect(body.data).toEqual({ configs: { nope: null } });
+    expect(cloud.requests()).toHaveLength(0);
+    cloud.verify();
+  });
+
+  it('POST /client-configs/batch returns null for unconfigured registered names, matching GET /client-configs/{name}', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, { enable: true, rules: [] });
+    await boot();
+
+    const single = await getClientConfig(EFFORT_SWITCH_CONFIG_NAME);
+    const batch = await postBatch([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME]);
+
+    expect(single.data).toEqual({ name: EFFORT_SWITCH_CONFIG_NAME, config: null });
+    expect(batch.data).toEqual({
+      configs: {
+        [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: { enable: true, rules: [] },
+        [EFFORT_SWITCH_CONFIG_NAME]: null,
+      },
+    });
+    cloud.verify();
+  });
+
+  it('uses the saved provider URL and its OAuth token without an environment override', async () => {
+    const oauth = resolveKimiCodeOAuthRef({ baseUrl: cloud.baseUrl });
+    await writeFile(join(home!, 'config.toml'), `
+[providers."${KIMI_CODE_PROVIDER_NAME}"]
+type = "kimi"
+base_url = "${cloud.baseUrl}"
+oauth = { storage = "file", key = "${oauth.key}" }
+`);
+    await boot({});
+    const auth = server!.core.accessor.get(IOAuthService);
+    const spy = jest.spyOn(auth, 'resolveTokenProvider').mockReturnValue({
+      getAccessToken: async () => 'saved-provider-token',
+    });
+    try {
+      await postBatch([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME]);
+      expect(spy).toHaveBeenCalledWith(KIMI_CODE_PROVIDER_NAME, oauth);
+      expect(cloud.requests('client-configs')[0]?.headers['authorization']).toBe('Bearer saved-provider-token');
+      cloud.verify();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('forwards the managed OAuth bearer token when signed in', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, { enable: true, rules: [] });
+    await boot();
+    const providers = server!.core.accessor.get(IProviderCatalogService);
+    const providerSpy = jest.spyOn(providers, 'getProviderConfig').mockImplementation((name) =>
+      name === KIMI_CODE_PROVIDER_NAME
+        ? { type: 'kimi', apiKey: '', oauth: { storage: 'file', key: 'oauth/kimi-code' } }
+        : undefined,
+    );
+    const oauth = server!.core.accessor.get(IOAuthService);
+    const spy = jest.spyOn(oauth, 'resolveTokenProvider').mockReturnValue({
+      getAccessToken: async () => 'desktop-oauth-token',
+    });
+    try {
+      await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+      expect(cloud.requests('client-configs')[0]?.headers['authorization']).toBe(
+        'Bearer desktop-oauth-token',
+      );
+    } finally {
+      spy.mockRestore();
+      providerSpy.mockRestore();
+    }
+    cloud.verify();
   });
 });

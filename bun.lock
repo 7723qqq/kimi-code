@@ -56,6 +56,7 @@
         "@moonshot-ai/app-ui": "workspace:*",
         "@moonshot-ai/kap-server": "workspace:^",
         "@moonshot-ai/kimi-code-account": "workspace:^",
+        "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/testkit": "workspace:^",
         "@moonshot-ai/vite-preset": "workspace:*",

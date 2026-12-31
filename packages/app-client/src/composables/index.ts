@@ -109,3 +109,4 @@ export * from './useWorkspaceBoot';
 export * from './useStoreHooks';
 export * from './useWorkspaceRecency';
 export * from './usePermissionDefaults';
+export * from './switchConfigs';

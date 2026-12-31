@@ -249,6 +249,7 @@ const ROUTES = {
   useQuotaResetCard: 'local',
   getOAuthRegion: 'local',
   getClientConfig: 'local',
+  getClientConfigs: 'local',
   getResourceConfigItem: 'local',
   markResourceConfigItemShown: 'local',
   getUiPreferences: 'local',

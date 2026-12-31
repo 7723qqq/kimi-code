@@ -1,13 +1,32 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it, jest } from 'bun:test';
 
 import {
+  EFFORT_SWITCH_CONFIG_NAME,
+  needsEffortSwitchConfigRefresh,
+  peekEffortSwitchConfig,
+  resetEffortSwitchConfigCache,
+} from '#/utils/effort-switch-config';
+import {
   matchModelSwitchRule,
+  MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+  needsModelSwitchConfirmConfigRefresh,
   peekModelSwitchConfirmConfig,
   refreshModelSwitchConfirmConfig,
   resetModelSwitchConfirmConfigCache,
   resolveModelSwitchHint,
   type ModelSwitchRule,
 } from '#/utils/model-switch-confirm-config';
+import { currentKimiRegion, resetKimiRegionCache } from '#/utils/region';
+import { refreshClientConfigs, resetSwitchConfirmConfigs } from '#/utils/switch-confirm-configs';
+
+const EFFORT_CLOUD_CONFIG = {
+  descriptions: { enable: false, items: {} },
+  confirm: { enable: true, rules: [{ session_type: 'old' as const, from: 'low', to: 'high' }] },
+};
 
 const CLOUD_CONFIG = {
   enable: true,
@@ -28,6 +47,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
   resetModelSwitchConfirmConfigCache();
+  resetEffortSwitchConfigCache();
 });
 
 describe('refreshModelSwitchConfirmConfig', () => {
@@ -177,6 +197,201 @@ describe('refreshModelSwitchConfirmConfig', () => {
     await refreshModelSwitchConfirmConfig({ fetchImpl: fetchImpl as unknown as typeof fetch });
 
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('still needs a refresh after the caller aborts the request', async () => {
+    const controller = new AbortController();
+    const fetchImpl = jest.fn(async () => {
+      controller.abort();
+      return jsonResponse(ENVELOPE);
+    });
+
+    await refreshModelSwitchConfirmConfig({
+      signal: controller.signal,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+  });
+
+  it('keeps a sibling config from the same batch when one config is refreshed with a new token', async () => {
+    const resolvers: ((response: Response) => void)[] = [];
+    const fetchImpl = jest.fn(
+      () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
+    );
+
+    const batch = refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME], {
+      accessToken: 'old-token',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const single = refreshModelSwitchConfirmConfig({
+      accessToken: 'new-token',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    resolvers[1]!(jsonResponse(ENVELOPE));
+    await single;
+    resolvers[0]!(jsonResponse({
+      model_switch_confirm: { enable: false, rules: [] },
+      effort_switch_confirm: EFFORT_CLOUD_CONFIG,
+    }));
+    await batch;
+
+    expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+    expect(peekEffortSwitchConfig()).toEqual(EFFORT_CLOUD_CONFIG);
+    expect(needsEffortSwitchConfigRefresh()).toBe(false);
+  });
+
+  it('completes a concurrent unaborted refresh when an earlier caller sharing the request aborts', async () => {
+    let release!: (response: Response) => void;
+    const fetchImpl = jest.fn(
+      (_input: unknown, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+          release = resolve;
+        }),
+    );
+    const controller = new AbortController();
+
+    const first = refreshModelSwitchConfirmConfig({
+      signal: controller.signal,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const second = refreshModelSwitchConfirmConfig({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    controller.abort();
+    await expect(first).resolves.toBeUndefined();
+
+    release(jsonResponse(ENVELOPE));
+    await expect(second).resolves.toEqual(CLOUD_CONFIG);
+    expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+  });
+
+  it('needs a refresh again after the active region switches', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'model-switch-region-'));
+    const prevHome = process.env['KIMI_CODE_HOME'];
+    const prevOAuth = process.env['KIMI_CODE_OAUTH_HOST'];
+    const prevLegacy = process.env['KIMI_OAUTH_HOST'];
+    const prevMarker = process.env['KIMI_CODE_REGION_MARKER'];
+    try {
+      process.env['KIMI_CODE_HOME'] = home;
+      delete process.env['KIMI_CODE_OAUTH_HOST'];
+      delete process.env['KIMI_OAUTH_HOST'];
+      delete process.env['KIMI_CODE_REGION_MARKER'];
+      writeFileSync(join(home, 'region'), 'mainland-cn\n');
+      resetKimiRegionCache();
+      resetSwitchConfirmConfigs();
+
+      expect(currentKimiRegion()).toBe('mainland-cn');
+      const missing = jest.fn(async () => jsonResponse({ name: 'survey_popup', config: CLOUD_CONFIG }));
+      await refreshModelSwitchConfirmConfig({ fetchImpl: missing as unknown as typeof fetch });
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+
+      writeFileSync(join(home, 'region'), 'global\n');
+      resetKimiRegionCache();
+      expect(currentKimiRegion()).toBe('global');
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+
+      const midSwitch = jest.fn(async () => {
+        writeFileSync(join(home, 'region'), 'mainland-cn\n');
+        resetKimiRegionCache();
+        return jsonResponse({ name: 'survey_popup', config: CLOUD_CONFIG });
+      });
+      writeFileSync(join(home, 'region'), 'global\n');
+      resetKimiRegionCache();
+      await refreshModelSwitchConfirmConfig({ fetchImpl: midSwitch as unknown as typeof fetch });
+      writeFileSync(join(home, 'region'), 'global\n');
+      resetKimiRegionCache();
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    } finally {
+      if (prevHome === undefined) delete process.env['KIMI_CODE_HOME'];
+      else process.env['KIMI_CODE_HOME'] = prevHome;
+      if (prevOAuth === undefined) delete process.env['KIMI_CODE_OAUTH_HOST'];
+      else process.env['KIMI_CODE_OAUTH_HOST'] = prevOAuth;
+      if (prevLegacy === undefined) delete process.env['KIMI_OAUTH_HOST'];
+      else process.env['KIMI_OAUTH_HOST'] = prevLegacy;
+      if (prevMarker === undefined) delete process.env['KIMI_CODE_REGION_MARKER'];
+      else process.env['KIMI_CODE_REGION_MARKER'] = prevMarker;
+      resetKimiRegionCache();
+      resetSwitchConfirmConfigs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('resetSwitchConfirmConfigs clears both model and effort switch confirm states', async () => {
+    const fetchImpl = jest.fn(async () =>
+      jsonResponse({
+        model_switch_confirm: CLOUD_CONFIG,
+        effort_switch_confirm: EFFORT_CLOUD_CONFIG,
+      }),
+    );
+
+    await refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME], {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+    expect(peekEffortSwitchConfig()).toEqual(EFFORT_CLOUD_CONFIG);
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+    expect(needsEffortSwitchConfigRefresh()).toBe(false);
+
+    resetSwitchConfirmConfigs();
+    expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+    expect(peekEffortSwitchConfig()).toBeUndefined();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    expect(needsEffortSwitchConfigRefresh()).toBe(true);
+
+    const failing = jest.fn(async () => jsonResponse('no', 503));
+    await refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME], {
+      fetchImpl: failing as unknown as typeof fetch,
+    });
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+    expect(needsEffortSwitchConfigRefresh()).toBe(false);
+
+    resetSwitchConfirmConfigs();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    expect(needsEffortSwitchConfigRefresh()).toBe(true);
+  });
+
+  it('requests a refresh again once a previously loaded memory cache entry expires after 24 hours', async () => {
+    const prevNow = Date.now;
+    let fakeNow = Date.parse('2026-01-01T00:00:00Z');
+    Date.now = () => fakeNow;
+    try {
+      const fetchImpl = jest.fn(async () => jsonResponse(ENVELOPE));
+
+      await refreshModelSwitchConfirmConfig({ fetchImpl: fetchImpl as unknown as typeof fetch });
+      expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+
+      fakeNow += 25 * 60 * 60 * 1000;
+      expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    } finally {
+      Date.now = prevNow;
+    }
+  });
+
+  it('keeps needing a refresh if resetSwitchConfirmConfigs runs while an earlier refresh is in flight', async () => {
+    let release!: (response: Response) => void;
+    const fetchImpl = jest.fn(
+      () => new Promise<Response>((resolve) => { release = resolve; }),
+    );
+
+    const pending = refreshModelSwitchConfirmConfig({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    resetSwitchConfirmConfigs();
+    release(jsonResponse(ENVELOPE));
+    await pending;
+
+    expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
   });
 });
 

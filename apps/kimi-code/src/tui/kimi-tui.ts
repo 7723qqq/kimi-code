@@ -64,12 +64,15 @@ import {
   loadInputHistory,
   type InputHistoryEntry,
 } from '#/utils/history/input-history';
-import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
 import { openUrl } from '#/utils/open-url';
 import { getInputHistoryFile } from '#/utils/paths';
 import { ensureFdPath } from '#/utils/process/fd-detect';
 import { applyRecommendedEffort } from '#/utils/recommended-effort';
 import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
+import {
+  refreshClientConfigs,
+  SWITCH_CONFIRM_CONFIG_NAMES,
+} from '#/utils/switch-confirm-configs';
 import { isDirectoryAsync, resumeElsewhereHint } from '#/utils/session-directory';
 import { quoteShellArg } from '#/utils/shell-quote';
 import { startupTrace } from '#/utils/startup-trace';
@@ -1297,7 +1300,7 @@ export class KimiTUI {
     setEditorSlot(this.state, this.state.editor);
     this.state.ui.setFocus(this.state.editor);
     this.applyRecommendedEffortInBackground();
-    this.refreshModelSwitchConfirmConfigInBackground();
+    this.prefetchClientConfigsInBackground();
     return shouldReplayHistory;
   }
 
@@ -1370,15 +1373,13 @@ export class KimiTUI {
     });
   }
 
-  private refreshModelSwitchConfirmConfigInBackground(): void {
+  private prefetchClientConfigsInBackground(): void {
     void (async () => {
       try {
-        await refreshModelSwitchConfirmConfig({
+        await refreshClientConfigs(SWITCH_CONFIRM_CONFIG_NAMES, {
           accessToken: await this.harness.auth.getCachedAccessToken(),
         });
       } catch {
-        // Best-effort warm-up: a failed token lookup or fetch just leaves the
-        // dialog gated off.
       }
     })();
   }

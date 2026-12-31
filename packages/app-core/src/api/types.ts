@@ -2325,6 +2325,10 @@ export interface KimiWebApi {
   pollGoogleAIPlanLogin(): Promise<AppGoogleAIPlanLoginState>;
   cancelGoogleAIPlanLogin(): Promise<void>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
+  getClientConfigs(
+    names: readonly string[],
+    options?: ReadRequestOptions,
+  ): Promise<Record<string, unknown>>;
   getResourceConfigItem(
     name: string,
     clientVersion: string,

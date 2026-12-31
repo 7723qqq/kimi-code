@@ -610,7 +610,7 @@ describe('fake Kimi services: unknown requests', () => {
   });
 });
 
-function askConfig(services: KimiServices, path: '/client_configs' | '/resource_configs', body: unknown): Promise<Response> {
+function askConfig(services: KimiServices, path: '/client_configs' | '/client_configs/batch' | '/resource_configs', body: unknown): Promise<Response> {
   return services.fetch(`${services.baseUrl}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
 
@@ -629,6 +629,20 @@ describe('fake Kimi services: client and resource configs', () => {
     expect(wrongEndpoint.status).toBe(404);
     expect(services.requests().map((request) => request.endpoint)).toEqual(['client-configs', 'resource-configs', 'client-configs']);
     expect(() =>{  services.verify(); }).not.toThrow();
+  });
+
+  it('answers /client_configs/batch with a name-keyed map and null for unscripted names', async () => {
+    const services = track(createKimiServices());
+    services.clientConfig('survey_popup', { enable: true });
+
+    const response = await askConfig(services, '/client_configs/batch', {
+      names: ['survey_popup', 'unknown_name'],
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ survey_popup: { enable: true }, unknown_name: null });
+    expect(services.requests().map((request) => request.endpoint)).toEqual(['client-configs']);
+    expect(() => services.verify()).not.toThrow();
   });
 
   it('answers every request with the latest reply for a name, including scripted errors', async () => {
