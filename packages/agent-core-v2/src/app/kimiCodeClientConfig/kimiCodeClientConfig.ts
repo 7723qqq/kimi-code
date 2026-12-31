@@ -7,6 +7,7 @@ export interface KimiCodeClientConfigOptions<T> {
   readonly name: string;
   readonly schema: z.ZodType<T>;
   readonly enabled?: () => boolean;
+  readonly workspace?: 'business';
 }
 
 export interface KimiCodeClientConfig<T> extends IDisposable {

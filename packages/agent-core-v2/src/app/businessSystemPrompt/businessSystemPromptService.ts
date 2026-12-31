@@ -26,6 +26,7 @@ export class BusinessSystemPromptService
       clientConfigs.track({
         name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
         schema: businessSystemPromptConfigSchema,
+        workspace: 'business',
       }),
     );
   }

@@ -15,7 +15,7 @@ import { IConfigService } from '#/app/config/config';
 import { kimiRegionEnv } from '#/app/region/regionService';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService } from '#/features/auth/auth';
+import { IOAuthService, IOAuthToolkit } from '#/features/auth/auth';
 import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
 import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -33,6 +33,7 @@ interface Dependencies {
   readonly bootstrap: IBootstrapService;
   readonly config: IConfigService;
   readonly oauth: IOAuthService;
+  readonly toolkit: IOAuthToolkit;
   readonly providers: IProviderCatalogService;
   readonly telemetry: ITelemetryService;
   readonly log: ILogService;
@@ -57,11 +58,12 @@ export class KimiCodeClientConfigService implements IKimiCodeClientConfigService
     @IBootstrapService bootstrap: IBootstrapService,
     @IConfigService config: IConfigService,
     @IOAuthService oauth: IOAuthService,
+    @IOAuthToolkit toolkit: IOAuthToolkit,
     @IProviderCatalogService providers: IProviderCatalogService,
     @ITelemetryService telemetry: ITelemetryService,
     @ILogService log: ILogService,
   ) {
-    this.deps = { bootstrap, config, oauth, providers, telemetry, log };
+    this.deps = { bootstrap, config, oauth, toolkit, providers, telemetry, log };
   }
 
   track<T>(options: KimiCodeClientConfigOptions<T>): KimiCodeClientConfig<T> {
@@ -158,6 +160,10 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
     }
     if (generation !== this.generation) return;
     if (accessToken.trim().length === 0) throw new Error('empty access token');
+    if (this.options.workspace === 'business') {
+      const isBusiness = await isBusinessWorkspace(this.deps.toolkit, auth);
+      if (generation !== this.generation || !isBusiness) return;
+    }
     const startedAt = Date.now();
     const outcome = await fetchClientConfig(this.options, {
       baseUrl: auth.baseUrl,
@@ -228,6 +234,22 @@ function resolveManagedAuth({
       runtime.oauthRef.oauthHost,
     ]),
   };
+}
+
+async function isBusinessWorkspace(
+  toolkit: IOAuthToolkit,
+  auth: ManagedKimiCodeAuth,
+): Promise<boolean> {
+  const cached = await toolkit
+    .getCachedIdentity(KIMI_CODE_PROVIDER_NAME, auth.oauthRef)
+    .catch(() => null);
+  if (cached === null) return false;
+  if (cached.businessId !== undefined) return cached.businessId.length > 0;
+  if (cached.userId === undefined) return false;
+  const resolved = await toolkit
+    .ensureIdentity(KIMI_CODE_PROVIDER_NAME, { oauthRef: auth.oauthRef, baseUrl: auth.baseUrl })
+    .catch(() => null);
+  return resolved?.businessId !== undefined && resolved.businessId.length > 0;
 }
 
 async function fetchClientConfig<T>(

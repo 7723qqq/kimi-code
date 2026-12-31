@@ -1,6 +1,17 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import {
+  KIMI_CODE_PROVIDER_NAME,
+  KimiOAuthToolkit,
+  resolveKimiCodeRuntimeAuth,
+  resolveKimiTokenStorageName,
+  type TokenInfo,
+  type TokenStorage,
+} from '@moonshot-ai/kimi-code-account';
 import { createKimiServices, serviceError, type KimiServices } from '@moonshot-ai/testkit/services';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -18,7 +29,7 @@ import { IConfigService } from '#/app/config/config';
 import { IKimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
 import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
+import { IOAuthService, IOAuthToolkit, type OAuthIdentityChange } from '#/features/auth/auth';
 import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { advanceTimersByTimeAsync, waitForAssertion } from '../../helpers/waitFor';
@@ -62,6 +73,22 @@ describe('business_system_prompt config', () => {
   });
 });
 
+const BUSINESS_WORKSPACES = {
+  workspaces: [
+    {
+      type: 'business',
+      current: true,
+      business: { id: 'biz-1', name: 'Acme', status: 'STATUS_ACTIVE' },
+      roles: [],
+    },
+  ],
+};
+
+function jwt(claims: Record<string, unknown>): string {
+  const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${encode({ alg: 'ES256', typ: 'JWT' })}.${encode(claims)}.signature`;
+}
+
 describe('BusinessSystemPromptService', () => {
   let services: KimiServices;
   let disposables: DisposableStore;
@@ -70,19 +97,52 @@ describe('BusinessSystemPromptService', () => {
   let provider: ProviderConfig | undefined;
   let getAccessToken: ReturnType<typeof mock<() => Promise<string>>>;
   let warn: ReturnType<typeof mock<(message: string, payload?: unknown) => void>>;
+  let homeDir: string;
+  let tokens: Map<string, TokenInfo>;
+
+  function seedToken(userId: string): string {
+    const accessToken = jwt({ user_id: userId });
+    const { oauthRef } = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: services.baseUrl,
+      configuredOAuthRef: { storage: 'file', key: 'business-prompt-test' },
+      env: {},
+    });
+    tokens.set(resolveKimiTokenStorageName({ oauthKey: oauthRef.key }), {
+      accessToken,
+      refreshToken: `refresh-${userId}`,
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      scope: '',
+      tokenType: 'Bearer',
+      expiresIn: 3600,
+    });
+    return accessToken;
+  }
 
   beforeEach(() => {
-    services = createKimiServices({ accessToken: 'access-token' });
+    services = createKimiServices();
     globalThis.fetch = services.fetch;
     disposables = new DisposableStore();
     identityEvents = disposables.add(new Emitter<OAuthIdentityChange>());
-    getAccessToken = mock(async () => 'access-token');
+    homeDir = mkdtempSync(join(tmpdir(), 'kimi-business-prompt-'));
+    tokens = new Map();
+    const defaultToken = seedToken('u_business');
+    getAccessToken = mock(async () => defaultToken);
     provider = {
       type: 'kimi',
       baseUrl: services.baseUrl,
       oauth: { storage: 'file', key: 'business-prompt-test' },
     };
     warn = mock<(message: string, payload?: unknown) => void>();
+    const storage: TokenStorage = {
+      load: async (name) => tokens.get(name),
+      save: async (name, token) => {
+        tokens.set(name, token);
+      },
+      remove: async (name) => {
+        tokens.delete(name);
+      },
+      list: async () => [...tokens.keys()],
+    };
     ix = createServices(disposables, {
       additionalServices: (reg) => {
         reg.define(IKimiCodeClientConfigService, KimiCodeClientConfigService);
@@ -96,6 +156,10 @@ describe('BusinessSystemPromptService', () => {
           resolveTokenProvider: () => ({ getAccessToken }),
           getRegion: () => 'global',
         });
+        reg.defineInstance(
+          IOAuthToolkit,
+          new KimiOAuthToolkit({ homeDir, storage }) as unknown as IOAuthToolkit,
+        );
         reg.defineInstance(IBootstrapService, host('kimi_code_cli'));
         reg.definePartialInstance(ILogService, { warn });
         reg.definePartialInstance(ITelemetryService, {
@@ -109,23 +173,43 @@ describe('BusinessSystemPromptService', () => {
     disposables.dispose();
     globalThis.fetch = originalFetch;
     await services.close();
+    rmSync(homeDir, { recursive: true, force: true });
   });
 
-  function createService(): BusinessSystemPromptService {
+  function createService(userId?: string): BusinessSystemPromptService {
+    if (userId !== undefined) {
+      const token = seedToken(userId);
+      getAccessToken.mockResolvedValue(token);
+    } else {
+      services.accountReply('workspaces', { status: 200, body: BUSINESS_WORKSPACES });
+    }
     return disposables.add(ix.createInstance(BusinessSystemPromptService));
   }
 
-  it('captures the organization prompt from the business_system_prompt client config', async () => {
+  it('captures the organization prompt from the business_system_prompt client config in a business workspace', async () => {
+    services.accountReply('workspaces', { status: 200, body: BUSINESS_WORKSPACES });
     services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
       enabled: true,
       system_prompt: ' organization rule ',
     });
-    const service = createService();
+    const service = createService('u_business');
 
     await expect(service.captureForNewSession()).resolves.toBe('organization rule');
     expect(services.requests('client-configs')[0]?.json).toEqual({
       name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
     });
+  });
+
+  it('skips the business_system_prompt request in a personal workspace', async () => {
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
+      enabled: true,
+      system_prompt: 'organization rule',
+    });
+    const service = createService('u_personal');
+
+    await expect(service.captureForNewSession()).resolves.toBeUndefined();
+    await expect(service.captureForNewSession()).resolves.toBeUndefined();
+    expect(services.requests('client-configs')).toHaveLength(0);
   });
 
   it.each([
