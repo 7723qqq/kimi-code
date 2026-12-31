@@ -108,7 +108,7 @@ export async function runLoginFlow(
     resolveRegion: () => ({ region: telemetryRegion, source: telemetryRegionSource }),
     endpoint: () => KIMI_REGION_PROFILES[telemetryRegion].telemetryEndpoint,
     getAccessToken: async () => (await harness.auth.getCachedAccessToken()) ?? null,
-    getIdentity: () => harness.auth.getTelemetryIdentity(),
+    getIdentity: () => harness.auth.resolveIdentity(),
   });
   const controller = new AbortController();
   process.once('SIGINT', () => {

@@ -1658,7 +1658,7 @@ describe('OAuthService', () => {
     toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
     toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: 'biz_1' });
     const svc = createService();
-    await svc.getTelemetryIdentity?.(OAUTH_PROVIDER);
+    await svc.resolveIdentity?.(OAUTH_PROVIDER);
     setIdentity.mockClear();
 
     const steps: string[] = [];

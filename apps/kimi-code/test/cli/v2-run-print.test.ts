@@ -404,7 +404,7 @@ function makeFakeHarness() {
       },
     ],
     [IOAuthToolkit, { getCachedAccessToken: jest.fn(async () => {}) }],
-    [IOAuthService, { getTelemetryIdentity: jest.fn(async () => null) }],
+    [IOAuthService, { resolveIdentity: jest.fn(async () => null) }],
     [
       IRegionService,
       {

@@ -52,7 +52,7 @@ void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => ({
   KimiAuthFacade: jest.fn(function () {
     return {
       getCachedAccessToken: mocks.getCachedAccessToken,
-      getTelemetryIdentity: jest.fn(async () => null),
+      resolveIdentity: jest.fn(async () => null),
     };
   }),
 }));

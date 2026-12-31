@@ -119,7 +119,7 @@ function createTestOAuthService(accessToken: string): IOAuthService {
     useQuotaResetCard: () => Promise.resolve({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: () => Promise.resolve(accessToken) }),
     getCachedAccessToken: () => Promise.resolve(accessToken),
-    getTelemetryIdentity: () => Promise.resolve(null),
+    resolveIdentity: () => Promise.resolve(null),
     getRegion: () => 'mainland-cn',
     getRegionAsync: () => Promise.resolve('mainland-cn'),
   };
@@ -763,7 +763,7 @@ alternate = ""
         },
       }),
       getCachedAccessToken: async () => signedIn ? token : undefined,
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };

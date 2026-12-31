@@ -86,7 +86,7 @@ describe('server-v2 GET /api/v1/oauth/usage', () => {
       notifyIdentityChanged: () => {},
       resolveTokenProvider: () => {},
       getCachedAccessToken: async () => {},
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -221,7 +221,7 @@ describe('server-v2 GET /api/v1/oauth/userinfo', () => {
       notifyIdentityChanged: () => {},
       resolveTokenProvider: () => {},
       getCachedAccessToken: async () => {},
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -363,7 +363,7 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
       useQuotaResetCard: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => {},
       getCachedAccessToken: () => Promise.resolve(''),
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: () => Promise.resolve('mainland-cn'),
       onDidChangeIdentity: overrides.onDidChangeIdentity ?? (() => ({ dispose: () => {} })),
