@@ -2,6 +2,7 @@ import type { VideoUploadEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import type { IMediaReadContext } from '#/agent/media/mediaReadContext';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
@@ -15,6 +16,7 @@ export interface RegisterMediaToolsDeps {
   readonly workspace: WorkspaceConfig;
   readonly mediaRead: IMediaReadContext;
   readonly telemetry?: ITelemetryService;
+  readonly permissionRules?: Pick<IAgentPermissionRulesService, 'rules'>;
 }
 
 export function registerMediaTools(
@@ -28,6 +30,7 @@ export function registerMediaTools(
       deps.mediaRead,
       deps.attachmentStore,
       deps.telemetry,
+      deps.permissionRules,
     ),
   );
 }

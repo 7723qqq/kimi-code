@@ -7,6 +7,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -40,6 +41,7 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     @IAgentReadMediaModeService private readonly readMediaMode: IAgentReadMediaModeService,
     @IMediaReadContext private readonly mediaRead: IMediaReadContext,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {
     super();
     this.states.contributeState(mediaRegisteredKeyKey);
@@ -103,6 +105,7 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
       },
       mediaRead: this.mediaRead,
       telemetry: this.telemetry,
+      permissionRules: this.permissionRules,
     });
   }
 }

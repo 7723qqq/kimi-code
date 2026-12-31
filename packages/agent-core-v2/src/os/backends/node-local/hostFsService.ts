@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, type Stats } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import {
   appendFile,
@@ -88,6 +88,19 @@ function* splitLinesKeepingTerminator(text: string): Generator<string> {
   if (start < text.length) {
     yield text.slice(start);
   }
+}
+
+function toHostFileStat(stats: Stats): HostFileStat {
+  return {
+    isFile: stats.isFile(),
+    isDirectory: stats.isDirectory(),
+    isSymbolicLink: stats.isSymbolicLink(),
+    size: stats.size,
+    mtimeMs: stats.mtimeMs,
+    dev: stats.dev,
+    ino: stats.ino,
+    mode: stats.mode & 0o7777,
+  };
 }
 
 export class HostFileSystem implements IHostFileSystem {
@@ -274,16 +287,7 @@ export class HostFileSystem implements IHostFileSystem {
 
   async stat(path: string): Promise<HostFileStat> {
     try {
-      const s = await nodeStat(path);
-      return {
-        isFile: s.isFile(),
-        isDirectory: s.isDirectory(),
-        isSymbolicLink: s.isSymbolicLink(),
-        size: s.size,
-        mtimeMs: s.mtimeMs,
-        ino: s.ino,
-        mode: s.mode & 0o7777,
-      };
+      return toHostFileStat(await nodeStat(path));
     } catch (error) {
       throw toHostFsError(error, { path, op: 'stat' });
     }
@@ -291,16 +295,7 @@ export class HostFileSystem implements IHostFileSystem {
 
   async lstat(path: string): Promise<HostFileStat> {
     try {
-      const s = await lstat(path);
-      return {
-        isFile: s.isFile(),
-        isDirectory: s.isDirectory(),
-        isSymbolicLink: s.isSymbolicLink(),
-        size: s.size,
-        mtimeMs: s.mtimeMs,
-        ino: s.ino,
-        mode: s.mode & 0o7777,
-      };
+      return toHostFileStat(await lstat(path));
     } catch (error) {
       throw toHostFsError(error, { path, op: 'lstat' });
     }

@@ -8,6 +8,7 @@ import {
   type AgentToolResultFields,
 } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import {
   FILE_MUTATION_NOTE,
   prepareFileMutation,
@@ -46,6 +47,7 @@ export class WriteTool implements IWriteTool {
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
     @IGitMemoryService private readonly gitMemory?: IGitMemoryService,
     @IAgentPlanService private readonly planService?: IAgentPlanService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
   prepare({ args }: ToolPrepareContext<WriteInput>): Promise<ToolPreparation<WritePrepared>> {
@@ -61,6 +63,7 @@ export class WriteTool implements IWriteTool {
       this.workspaceCtx,
       this.skillCatalog,
       this.planService,
+      this.permissionRules,
     );
   }
 

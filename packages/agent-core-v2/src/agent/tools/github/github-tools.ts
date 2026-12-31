@@ -108,7 +108,7 @@ export abstract class GitHubToolBase implements IGitHubTool {
       prepared: {
         ...base,
         approvalRule: literalRulePattern(this.spec.name, subject),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, subject),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, subject, decision),
       },
     };
   }

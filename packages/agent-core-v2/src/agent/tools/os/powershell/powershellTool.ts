@@ -145,7 +145,7 @@ export class PowerShellTool implements IPowerShellTool {
           summary: summarizePowerShellCommand(args.command),
         },
         approvalRule: literalRulePattern(this.name, args.command),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.command, decision),
         expectedGeneration,
       },
     };

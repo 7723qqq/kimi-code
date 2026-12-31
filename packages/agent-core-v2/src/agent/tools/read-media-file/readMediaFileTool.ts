@@ -1,5 +1,7 @@
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import { acquireOrWhenReady, type IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
+import type { IAgentPermissionRulesService, PermissionRuleDecision } from '#/agent/permissionRules/permissionRules';
+import { resolveRuledPath } from '#/agent/tools/ruledPath';
 import type { IImageLimitsService } from '#/agent/media/imageLimits';
 import type { IMediaReadContext } from '#/agent/media/mediaReadContext';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
@@ -35,8 +37,8 @@ import {
   type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { resolvePathAccessPath, type WorkspaceConfig } from '#/tool/path-access';
-import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } from '#/tool/rule-match';
+import type { WorkspaceConfig } from '#/tool/path-access';
+import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
   RepoMutations,
   ToolAccesses,
@@ -397,7 +399,8 @@ type ToolExecution =
       readonly description?: string;
       readonly display?: ToolInputDisplay;
       readonly approvalRule: string;
-      readonly matchesRule?: (ruleArgs: string) => boolean;
+      readonly matchesRule?: (ruleArgs: string, decision?: PermissionRuleDecision) => boolean;
+      readonly pathUnresolved?: boolean | undefined;
       readonly execute: (ctx: { readonly signal: AbortSignal }) => Promise<AgentToolResultData>;
     };
 
@@ -419,6 +422,7 @@ export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, Re
     private readonly mediaRead: IMediaReadContext,
     private readonly attachmentStore: ISessionMediaStore,
     private readonly telemetry?: ITelemetryService,
+    private readonly permissionRules?: Pick<IAgentPermissionRulesService, 'rules'>,
   ) {}
 
   private workspaceConfig(view: EnvironmentWorkspaceView): WorkspaceConfig {
@@ -436,6 +440,7 @@ export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, Re
           display: execution.display,
           approvalRule: execution.approvalRule,
           matchesRule: execution.matchesRule,
+          pathUnresolved: execution.pathUnresolved,
           run: (signal) =>
             execution.execute({
               signal,
@@ -482,7 +487,7 @@ export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, Re
         description: `Reading media: ${args.path}`,
         display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
         approvalRule: literalRulePattern(this.name, args.path),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.path, decision),
         execute: async ({ signal }) =>
           withAttachmentLocation(
             await this.executeSource(args, source, undefined, signal),
@@ -498,25 +503,12 @@ export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, Re
         workDir: this.workspace.workspaceDir,
         additionalDirs: this.workspace.additionalDirs,
       });
-      const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
-      const workspace = this.workspaceConfig(view);
-      const path = resolvePathAccessPath(args.path, {
-        env,
-        shellPathBridge: view.shellPathBridge,
-        workspace,
-        operation: 'read',
-      });
+      const { path, permission } = await resolveRuledPath(this.name, args.path, 'read', inspected, view, this.permissionRules);
       return {
         accesses: ToolAccesses.readFile(path),
         description: `Reading media: ${args.path}`,
         display: { kind: 'file_io', operation: 'read', path },
-        approvalRule: literalRulePattern(this.name, path),
-        matchesRule: (ruleArgs) =>
-          matchesPathRuleSubject(ruleArgs, path, {
-            cwd: workspace.workspaceDir,
-            pathClass: env.pathClass,
-            homeDir: env.homeDir,
-          }),
+        ...permission,
         execute: async ({ signal }) => {
           const lease = await acquireOrWhenReady(this.environment, ['fs']);
           try {

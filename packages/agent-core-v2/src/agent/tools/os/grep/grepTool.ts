@@ -5,6 +5,7 @@ import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolRetur
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
   failedToolReturn,
+  textToolReturn,
   type AgentToolPrepared,
   type AgentToolResultFields,
 } from '#/agent/toolExecutor/toolPrepared';
@@ -20,7 +21,6 @@ import {
 import {
   DEFAULT_TIMEOUT_MS,
   MAX_OUTPUT_BYTES,
-  runRgOnce,
   shouldRetryRipgrepEagain,
   type RunRgResult,
 } from '#/os/backends/node-local/tools/runRg';
@@ -37,10 +37,13 @@ import {
   isSensitiveFile,
   type WorkspaceConfig,
 } from '#/tool/path-access';
+import { deniedSearchResults } from '#/agent/permissionRules/deniedPaths';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
   anchorPattern,
   createRgProbe,
+  deniedPathsNotice,
   describeSkippedPaths,
   enterNamedDirectories,
   findIgnoredPaths,
@@ -52,6 +55,8 @@ import {
   rgFileFilterArgs,
   type RgFileFilter,
   rgSearchCwd,
+  runRgWithoutDenied,
+  type SearchOutputFilter,
   withPinnedSearchEnvironment,
 } from '../searchShared';
 import GREP_DESCRIPTION from './grep.md?raw';
@@ -87,6 +92,7 @@ export class GrepTool implements IGrepTool {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
     @IOAuthService private readonly auth?: IOAuthService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
   async prepare({ args }: ToolPrepareContext<GrepInput>): Promise<ToolPreparation<GrepPrepared>> {
@@ -104,7 +110,7 @@ export class GrepTool implements IGrepTool {
         description: `Searching for '${args.pattern}' in ${searchPath}`,
         display: { kind: 'file_io', operation: 'grep', path: root },
         approvalRule: literalRulePattern(this.name, args.pattern),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.pattern, decision),
         searchRoot: root,
         expectedGeneration,
         env,
@@ -150,6 +156,9 @@ export class GrepTool implements IGrepTool {
     }
 
     const pathClass = env.pathClass;
+    const deniedUnder = (root: string) => deniedSearchResults(environment, this.permissionRules?.rules, ['Read'], root, {
+      workspaceDir: workspace.workspaceDir, homeDir: env.homeDir, pathClass,
+    });
     let rgPath: string;
     try {
       const resolution = await ensureRgPath(createRgProbe(processService, workspace.workspaceDir), {
@@ -174,7 +183,20 @@ export class GrepTool implements IGrepTool {
     }
 
     const target = await resolveSearchTarget(fs, searchRoot, args.glob, pathClass);
+    if (target === undefined || target.isFile) {
+      if ((await deniedUnder(searchRoot))?.(searchRoot) === true) {
+        return textToolReturn(`No non-sensitive matches found\n${deniedPathsNotice('Read')}`);
+      }
+    }
     if (target === undefined) return failedToolReturn(`${searchRoot} does not exist`);
+    const mode = args.output_mode ?? 'files_with_matches';
+    const denied = await deniedUnder(target.directory);
+    const outputFilter: SearchOutputFilter | undefined = denied && {
+      separator: mode === 'files_with_matches' ? '\0' : '\n',
+      isDenied: denied,
+      pathsOf: (record) => parseRipgrepOutput(record, mode).flatMap((line) => parsedFilePath(line, mode, pathClass) ?? []),
+      isWhole: (record) => record.includes('\0') || parseRipgrepOutput(record, mode).every((line) => line.kind !== 'legacy'),
+    };
     const requested: RgFileFilter = {
       searchRoot: target.directory,
       cwd: target.cwd,
@@ -193,11 +215,12 @@ export class GrepTool implements IGrepTool {
 
     let runResult: RunRgResult;
     try {
-      const firstRun = await runRgOnce(
+      const firstRun = await runRgWithoutDenied(
         processService,
         buildRgArgs(rgPath, args, filter, target.operand),
         signal,
-        { cwd: target.cwd },
+        target.cwd,
+        outputFilter,
       );
       if (firstRun.kind === 'aborted') {
         return failedToolReturn('Grep aborted');
@@ -205,11 +228,12 @@ export class GrepTool implements IGrepTool {
       runResult = firstRun;
 
       if (shouldRetryRipgrepEagain(runResult)) {
-        const retryRun = await runRgOnce(
+        const retryRun = await runRgWithoutDenied(
           processService,
           buildRgArgs(rgPath, args, filter, target.operand, true),
           signal,
-          { cwd: target.cwd },
+          target.cwd,
+          outputFilter,
         );
         if (retryRun.kind === 'aborted') {
           return failedToolReturn('Grep aborted');
@@ -231,7 +255,6 @@ export class GrepTool implements IGrepTool {
       }
     }
 
-    const mode = args.output_mode ?? 'files_with_matches';
     if (bufferTruncated || timedOut) {
       stdoutText = omitIncompleteTrailingRecord(stdoutText, mode);
     }
@@ -285,6 +308,7 @@ export class GrepTool implements IGrepTool {
 
     const headerLines: string[] = [];
     const messages: string[] = [];
+    if (denied !== undefined) messages.push(deniedPathsNotice('Read'));
     if (filteredSensitive.size > 0) {
       const displayedFilteredPaths = [...filteredSensitive].map((path) =>
         relativizeIfUnder(path, workspace.workspaceDir, pathClass),

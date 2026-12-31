@@ -52,6 +52,7 @@ describe('AgentPermissionPolicyService chain', () => {
   let ix: TestInstantiationService;
   let mode: PermissionMode;
   let rules: PermissionRule[];
+  let managedRules: PermissionRule[];
   let sessionApprovalRulePatterns: string[];
   let workspace: ReturnType<typeof workspaceStub>;
   let hostArgs: HostArgs;
@@ -65,6 +66,7 @@ describe('AgentPermissionPolicyService chain', () => {
     executorEvents = stubToolExecutorEvents();
     mode = 'manual';
     rules = [];
+    managedRules = [];
     sessionApprovalRulePatterns = [];
     workspace = workspaceStub('/workspace');
     hostArgs = { requestHeaders: {}, nonInteractive: false };
@@ -154,7 +156,11 @@ describe('AgentPermissionPolicyService chain', () => {
           }),
         });
         reg.define(IBashParserService, BashParserService);
-        reg.definePartialInstance(IManagedPolicyService, {});
+        reg.definePartialInstance(IManagedPolicyService, {
+          get managedRules() {
+            return managedRules;
+          },
+        });
         reg.define(IAgentPermissionPolicyService, AgentPermissionPolicyService);
       },
       strict: true,
@@ -840,6 +846,19 @@ describe('AgentPermissionPolicyService chain', () => {
       policyName: 'fallback-ask',
       result: { kind: 'ask' },
     });
+  });
+
+  it.each([
+    ['cat secrets/.env', 'user-configured-deny'],
+    ['cat secrets/key', 'managed-rule'],
+    ['cat secrets/.cache', 'managed-rule'],
+  ])('does not let a managed ask rule soften what the user denies: %s', async (command, policyName) => {
+    managedRules = [{ decision: 'ask', scope: 'managed', pattern: 'Bash(cat secrets/*)' }];
+    rules.push(
+      { decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/.env)' },
+      { decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/key)' },
+    );
+    await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({ policyName });
   });
 
   it('does not load the dangerous command policy for non-interactive hosts', async () => {
@@ -1834,7 +1853,7 @@ function policyContext(input: PolicyContextInput): ResolvedToolExecutionHookCont
       matchesRule:
         subject === undefined
           ? undefined
-          : (ruleArgs) => matchesRuleSubject(input.toolName, ruleArgs, subject),
+          : (ruleArgs, decision) => matchesRuleSubject(input.toolName, ruleArgs, subject, decision),
       execute: async () => ({ output: '' }),
     },
   };
@@ -1866,15 +1885,15 @@ function ruleSubject(toolName: string, args: Record<string, unknown>): string | 
   }
 }
 
-function matchesRuleSubject(toolName: string, ruleArgs: string, subject: string): boolean {
+function matchesRuleSubject(toolName: string, ruleArgs: string, subject: string, decision?: PermissionRule['decision']): boolean {
   switch (toolName) {
     case 'Read':
     case 'ReadMediaFile':
     case 'Write':
     case 'Edit':
-      return matchesPathRuleSubject(ruleArgs, subject, { cwd: '/workspace', pathClass: 'posix' });
+      return matchesPathRuleSubject(ruleArgs, subject, { cwd: '/workspace', pathClass: 'posix' }, decision);
     default:
-      return matchesGlobRuleSubject(ruleArgs, subject);
+      return matchesGlobRuleSubject(ruleArgs, subject, decision);
   }
 }
 

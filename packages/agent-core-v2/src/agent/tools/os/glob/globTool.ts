@@ -5,7 +5,6 @@ import type { Environment } from '#/environment/environment';
 import {
   DEFAULT_TIMEOUT_MS,
   MAX_OUTPUT_BYTES,
-  runRgOnce,
   shouldRetryRipgrepEagain,
 } from '#/os/backends/node-local/tools/runRg';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -33,10 +32,13 @@ import {
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import { deniedSearchResults } from '#/agent/permissionRules/deniedPaths';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
   anchorPattern,
   createRgProbe,
+  deniedPathsNotice,
   describeSkippedPaths,
   enterNamedDirectories,
   findIgnoredPaths,
@@ -48,6 +50,8 @@ import {
   rgFileFilterArgs,
   type RgFileFilter,
   rgSearchCwd,
+  runRgWithoutDenied,
+  type SearchOutputFilter,
   withPinnedSearchEnvironment,
 } from '../searchShared';
 import globDescription from './glob.md?raw';
@@ -92,6 +96,7 @@ export class GlobTool implements IGlobTool {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
     @IOAuthService private readonly auth?: IOAuthService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
   get description(): string {
@@ -128,7 +133,7 @@ export class GlobTool implements IGlobTool {
           detail: detailParts.join(', '),
         },
         approvalRule: literalRulePattern(this.name, args.pattern),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.pattern, decision),
         searchRoots,
         expectedGeneration,
         env,
@@ -171,13 +176,20 @@ export class GlobTool implements IGlobTool {
     searchRoots: readonly string[],
   ): Promise<AgentToolResultData> {
     const searchRoot = searchRoots[0] ?? workspace.workspaceDir;
+    const deniedUnder = (root: string) => deniedSearchResults(environment, this.permissionRules?.rules, ['Read', 'Glob'], root, {
+      workspaceDir: workspace.workspaceDir, homeDir: env.homeDir, pathClass: env.pathClass,
+    });
+    const rootDenied = (await deniedUnder(searchRoot))?.(searchRoot) === true;
+    const nothingAllowed = { output: `${deniedPathsNotice('Read or Glob')}\nNo matches found` };
 
     try {
       const st = await fs.stat(searchRoot);
       if (!st.isDirectory) {
+        if (rootDenied) return nothingAllowed;
         return { isError: true, output: `${searchRoot} is not a directory` };
       }
     } catch (error) {
+      if (rootDenied) return nothingAllowed;
       if (isHostFsNotFound(error)) {
         return { isError: true, output: `${searchRoot} does not exist` };
       }
@@ -213,6 +225,12 @@ export class GlobTool implements IGlobTool {
 
     const named = await enterNamedDirectories(fs, searchRoot, anchorPattern(args.pattern, searchRoot, env.pathClass));
     const searchCwd = rgSearchCwd(named.directory, env.pathClass);
+    const denied = await deniedUnder(named.directory);
+    const outputFilter: SearchOutputFilter | undefined = denied && {
+      separator: '\0',
+      isDenied: denied,
+      pathsOf: (record) => [record.replace(/\0$/, '')],
+    };
     const requested: RgFileFilter = {
       searchRoot: named.directory,
       cwd: searchCwd,
@@ -228,9 +246,14 @@ export class GlobTool implements IGlobTool {
         requested.includeIgnored ||
         (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, env.pathClass, signal)),
     };
+    const listFiles = async (singleThreaded: boolean) => {
+      const rgArgs = buildRgArgs(rgPath, filter, singleThreaded, outputFilter !== undefined);
+      const listing = await runRgWithoutDenied(processService, rgArgs, signal, searchCwd, outputFilter);
+      return listing.kind === 'aborted' ? listing : { ...listing, stdoutText: listing.stdoutText.replaceAll('\0', '\n') };
+    };
     let run;
     try {
-      run = await runRgOnce(processService, buildRgArgs(rgPath, filter, false), signal, { cwd: searchCwd });
+      run = await listFiles(false);
     } catch (error) {
       return { isError: true, output: formatSpawnError(error, environment) };
     }
@@ -240,9 +263,7 @@ export class GlobTool implements IGlobTool {
 
     if (shouldRetryRipgrepEagain(run)) {
       try {
-        run = await runRgOnce(processService, buildRgArgs(rgPath, filter, true), signal, {
-          cwd: searchCwd,
-        });
+        run = await listFiles(true);
       } catch (error) {
         return { isError: true, output: formatSpawnError(error, environment) };
       }
@@ -325,6 +346,7 @@ export class GlobTool implements IGlobTool {
     );
 
     const warnings: string[] = [];
+    if (denied !== undefined) warnings.push(deniedPathsNotice('Read or Glob'));
     if (timedOut) {
       warnings.push(
         `Glob timed out after ${String(DEFAULT_TIMEOUT_MS / 1000)}s; partial results returned.`,
@@ -427,8 +449,14 @@ function isPlainRelativeEntry(entry: string): boolean {
   if (segment.length === 0 || segment === '.' || segment === '..') return false;
   return !segment.includes('/') && !segment.includes('\\');
 }
-function buildRgArgs(rgPath: string, filter: RgFileFilter, singleThreaded = false): string[] {
+function buildRgArgs(
+  rgPath: string,
+  filter: RgFileFilter,
+  singleThreaded: boolean,
+  nullSeparated: boolean,
+): string[] {
   const cmd: string[] = [rgPath];
+  if (nullSeparated) cmd.push('--null');
   if (singleThreaded) cmd.push('-j', '1');
   else cmd.push('-j', String(RG_MAX_THREADS));
   cmd.push('--files', '--sortr=modified', ...rgFileFilterArgs(filter));

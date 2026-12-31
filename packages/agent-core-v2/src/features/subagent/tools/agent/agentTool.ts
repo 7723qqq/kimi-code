@@ -343,7 +343,7 @@ export class SubagentTool implements ISubagentTool {
           background: args.run_in_background,
         },
         approvalRule: this.name,
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay, decision),
         run: (toolCallId, signal) =>
           this.execution(args, { toolCallId, signal } as { readonly toolCallId: string; readonly signal: AbortSignal }, (next) => {
             stop = next;

@@ -11,6 +11,7 @@ import type {
   ToolStoppingContext,
   ToolView,
 } from '@moonshot-ai/core/tool/types';
+import type { PermissionRuleDecision } from '#/agent/permissionRules/permissionRules';
 import type { ToolAccesses, ToolResultSpill } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
@@ -23,7 +24,8 @@ export interface AgentToolPrepared {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule?: string | undefined;
-  readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
+  readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
+  readonly pathUnresolved?: boolean | undefined;
 }
 
 export type AgentToolPreparation = AgentToolPrepared | undefined;
@@ -44,7 +46,8 @@ export interface AgentToolExecutionMetadata {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule: string;
-  readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
+  readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
+  readonly pathUnresolved?: boolean | undefined;
 }
 
 export interface AgentToolUpdate {

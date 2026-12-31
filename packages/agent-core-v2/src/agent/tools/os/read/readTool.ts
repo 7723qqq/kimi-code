@@ -15,6 +15,11 @@ import {
   IAgentEnvironmentService,
   pinnedGeneration,
 } from '#/agent/environmentBinding/agentEnvironment';
+import {
+  IAgentPermissionRulesService,
+  type PermissionRuleDecision,
+} from '#/agent/permissionRules/permissionRules';
+import { resolveRuledPath } from '#/agent/tools/ruledPath';
 import { MEDIA_SNIFF_BYTES, detectFileType } from '#/agent/media/file-type';
 import { IMediaReadContext } from '#/agent/media/mediaReadContext';
 import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
@@ -67,7 +72,7 @@ import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErr
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { PathSecurityError, resolvePathAccessPath, type WorkspaceConfig } from '#/tool/path-access';
+import { PathSecurityError, type WorkspaceConfig } from '#/tool/path-access';
 import { assertRealPathWithinWorkspace } from '#/tool/realpath-access';
 import {
   literalRulePattern,
@@ -301,7 +306,8 @@ type ToolExecution =
       readonly description?: string;
       readonly display?: ToolInputDisplay;
       readonly approvalRule: string;
-      readonly matchesRule?: (ruleArgs: string) => boolean;
+      readonly matchesRule?: (ruleArgs: string, decision?: PermissionRuleDecision) => boolean;
+      readonly pathUnresolved?: boolean | undefined;
       readonly execute: (ctx: { readonly signal: AbortSignal }) => Promise<AgentToolResultData>;
     };
 
@@ -346,6 +352,7 @@ export class ReadTool implements IReadTool {
     @ISessionContext private readonly session?: ISessionContext,
     @IAgentScopeContext private readonly agent?: IAgentScopeContext,
     @IAgentReadMediaModeService private readonly readMediaMode?: IAgentReadMediaModeService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
   private mediaMerged(): boolean {
@@ -371,6 +378,7 @@ export class ReadTool implements IReadTool {
           display: execution.display,
           approvalRule: execution.approvalRule,
           matchesRule: execution.matchesRule,
+          pathUnresolved: execution.pathUnresolved,
           run: (signal) =>
             execution.execute({
               signal,
@@ -431,23 +439,12 @@ export class ReadTool implements IReadTool {
       });
       const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
       const workspace = this.workspaceConfig(view);
-      const path = resolvePathAccessPath(args.path, {
-        env,
-        shellPathBridge: view.shellPathBridge,
-        workspace,
-        operation: 'read',
-      });
+      const { path, permission } = await resolveRuledPath(this.name, args.path, 'read', inspected, view, this.permissionRules);
       return {
         accesses: ToolAccesses.readFile(path),
         description: `Reading ${args.path}`,
         display: { kind: 'file_io', operation: 'read', path },
-        approvalRule: literalRulePattern(this.name, path),
-        matchesRule: (ruleArgs) =>
-          matchesPathRuleSubject(ruleArgs, path, {
-            cwd: workspace.workspaceDir,
-            pathClass: env.pathClass,
-            homeDir: env.homeDir,
-          }),
+        ...permission,
         execute: async ({ signal }) => {
           const lease = await acquireOrWhenReady(this.environment, ['fs']);
           try {
@@ -542,11 +539,11 @@ export class ReadTool implements IReadTool {
       description: `Reading ${args.path}`,
       display: { kind: 'file_io', operation: 'read', path },
       approvalRule: literalRulePattern(this.name, path),
-      matchesRule: (ruleArgs) =>
+      matchesRule: (ruleArgs, decision) =>
         matchesPathRuleSubject(ruleArgs, path, {
           cwd: target.environmentPath.dirname(path),
           pathClass: target.pathClass,
-        }),
+        }, decision),
       execute: async () => {
         if (planFile && (await this.planService?.resolveFile(path, 'read'))?.path !== path) {
           return {
@@ -575,7 +572,7 @@ export class ReadTool implements IReadTool {
       description: `Reading ${args.path}`,
       display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
       approvalRule: literalRulePattern(this.name, args.path),
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
+      matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.path, decision),
       execute: async ({ signal }) =>
         withFileMemory(
           withAttachmentLocation(
