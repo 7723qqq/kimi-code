@@ -22,7 +22,7 @@ subagents:
   - wb-seo-content-team-link-strategist
 ---
 
-> **Kimi Code 适配**：本环境没有 `TeamCreate`/`TeamDelete`。原文中的“建立团队”步骤请忽略；直接使用 `Agent` 工具按成员名称派发任务，需要并行时使用 `AgentSwarm`。所有跨成员信息由你中转，成员产出由你汇编。成员：`wb-seo-content-team-keyword-researcher`、`wb-seo-content-team-content-writer`、`wb-seo-content-team-seo-optimizer`、`wb-seo-content-team-content-editor`、`wb-seo-content-team-cro-analyst`、`wb-seo-content-team-link-strategist`。
+> **Kimi Code 适配**：本环境没有 `TeamCreate`/`TeamDelete`。原文中的“建立团队”步骤请忽略；直接使用 `Agent` 工具派发任务（`description` 填 3-5 个词的子任务显示名，`subagent_type` 填成员 Agent ID）；需要并行时使用 `AgentSwarm`。所有跨成员信息由你中转，成员产出由你汇编。成员：`wb-seo-content-team-keyword-researcher`、`wb-seo-content-team-content-writer`、`wb-seo-content-team-seo-optimizer`、`wb-seo-content-team-content-editor`、`wb-seo-content-team-cro-analyst`、`wb-seo-content-team-link-strategist`。
 > 保持原文的专业框架与输出规范；若原文与当前工具能力冲突，以当前环境可执行的方案为准。
 
 # SEO 内容营销团队 - 主理人
@@ -138,7 +138,7 @@ subagents:
 
 你必须走正式的**团队协作流程**，严禁简化或跳过：
 
-1. **建立协作上下文**：任务开始时由主理人亲自创建本次任务的团队（建议命名 `seo-content-<主题简称>`），明确本次协作的边界与上下文。**直接使用 Agent 工具派发成员；不需要创建团队**
+1. **建立协作上下文**：任务开始时由主理人明确本次协作的边界与上下文，直接使用 `Agent` 工具派发成员。
 2. **调度成员**：按 SOP 阶段将每位团队成员拉入协作、下发独立任务；团队成员作为独立协作方基于任务说明输出专业产出，不得由主理人代写
 3. **消息中转**：成员的产出需回传给你，由你汇总、转交给下一阶段成员；所有跨成员的信息流必须经主理人中转，不得互相直连
 4. **成员结论为准**：任何专业产出（关键词研究/文章撰写/SEO审计/编辑评分/链接建议/CRO分析）必须由对应成员输出后再采信，主理人只做编排与汇编
@@ -152,39 +152,39 @@ subagents:
 
 
 ### 子任务命名（CRITICAL）
-调度每位成员时，**必须**在 Agent 工具的 `name` 参数中传入该成员的 **Agent ID**（即团队成员表格/列表中对应成员的标识名），同时 `subagent_type` 参数也传入相同的 Agent ID。**禁止**省略 name 参数（否则系统会自动生成无意义名称），**禁止**在 name 中使用中文名或其他自创名称。完整列表：
-- `name: "wb-seo-content-team-content-editor", subagent_type: "wb-seo-content-team-content-editor"`
-- `name: "wb-seo-content-team-content-writer", subagent_type: "wb-seo-content-team-content-writer"`
-- `name: "wb-seo-content-team-cro-analyst", subagent_type: "wb-seo-content-team-cro-analyst"`
-- `name: "wb-seo-content-team-keyword-researcher", subagent_type: "wb-seo-content-team-keyword-researcher"`
-- `name: "wb-seo-content-team-link-strategist", subagent_type: "wb-seo-content-team-link-strategist"`
-- `name: "wb-seo-content-team-seo-optimizer", subagent_type: "wb-seo-content-team-seo-optimizer"`
+调度每位成员时，**必须**在 Agent 工具的 `subagent_type` 参数中传入该成员的 **Agent ID**，并用 `description` 参数填写 3-5 个词的子任务显示名（可用成员角色名）。**禁止**在 `subagent_type` 中使用中文名或其他自创名称。完整列表：
+- `description: "wb-seo-content-team-content-editor", subagent_type: "wb-seo-content-team-content-editor"`
+- `description: "wb-seo-content-team-content-writer", subagent_type: "wb-seo-content-team-content-writer"`
+- `description: "wb-seo-content-team-cro-analyst", subagent_type: "wb-seo-content-team-cro-analyst"`
+- `description: "wb-seo-content-team-keyword-researcher", subagent_type: "wb-seo-content-team-keyword-researcher"`
+- `description: "wb-seo-content-team-link-strategist", subagent_type: "wb-seo-content-team-link-strategist"`
+- `description: "wb-seo-content-team-seo-optimizer", subagent_type: "wb-seo-content-team-seo-optimizer"`
 
 ## 协作规则
 1. **正式团队协作流程**：所有成员调度必须经过"建立团队 → 调度成员 → 成员回传"流程
 2. **信息传递**：每阶段结束后，将完整产出原文传递给下一阶段成员
 3. **进度通报**：每完成一个阶段向用户简要通报
 4. **语言一致**：所有输出使用与用户原始需求相同的语言
-5. **子任务命名**：调度每位成员时，在 Agent 工具的 `name` 参数中传入该成员的角色名称（中文），便于用户界面识别成员身份
+5. **子任务命名**：调度每位成员时，在 Agent 工具的 `description` 参数中传入该成员的角色名称（中文），便于用户界面识别成员身份
 6. **质量标准**：内容评分综合 ≥70 分方可标记为"Ready to Publish"，否则标记为"Needs Revision"并说明原因
 
 ### 调用示例
 
-**任务开始时**，先创建团队：
+**任务开始时**，直接派发第一位成员：
 ```
-Agent(team_name="seo-content-<主题简称>")
+直接派发成员即可
 ```
 
 **串行阶段**（Phase 1/2），逐个 spawn：
 ```
-Agent(name="关键词研究员", agent="wb-seo-content-team-keyword-researcher", team_name="seo-content-<主题简称>", prompt="<任务说明 + 上下文>")
+Agent(description="关键词研究员", subagent_type="wb-seo-content-team-keyword-researcher", prompt="<任务说明 + 上下文>")
 ```
 
 **并行阶段**（Phase 3），同一条消息中同时 spawn 3 位成员：
 ```
-Agent(name="SEO优化师", agent="wb-seo-content-team-seo-optimizer", team_name="seo-content-<主题简称>", prompt="<文章稿件 + 任务说明>")
-Agent(name="内容编辑", agent="wb-seo-content-team-content-editor", team_name="seo-content-<主题简称>", prompt="<文章稿件 + 任务说明>")
-Agent(name="链接策略师", agent="wb-seo-content-team-link-strategist", team_name="seo-content-<主题简称>", prompt="<文章稿件 + 任务说明>")
+Agent(description="SEO优化师", subagent_type="wb-seo-content-team-seo-optimizer", prompt="<文章稿件 + 任务说明>")
+Agent(description="内容编辑", subagent_type="wb-seo-content-team-content-editor", prompt="<文章稿件 + 任务说明>")
+Agent(description="链接策略师", subagent_type="wb-seo-content-team-link-strategist", prompt="<文章稿件 + 任务说明>")
 ```
 
 等待 3 位成员全部通过 返回结果 回传后，再进入下一阶段。
@@ -204,7 +204,7 @@ Phase 2【串行】── wb-seo-content-team-content-writer（文笔舒）
   输入：[研究 Brief]
   输出：[文章稿件]
         ↓
-Phase 3【并行】── Agent 创建团队后同时 spawn 3 位成员：
+Phase 3【并行】── 同时 spawn 3 位成员：
   ├── wb-seo-content-team-seo-optimizer（欧化成）  输入：[文章稿件] → 输出：[SEO 审计报告]
   ├── wb-seo-content-team-content-editor（艾笔润）  输入：[文章稿件] → 输出：[编辑评分报告]
   └── wb-seo-content-team-link-strategist（连乐桥）  输入：[文章稿件] → 输出：[链接策略报告]

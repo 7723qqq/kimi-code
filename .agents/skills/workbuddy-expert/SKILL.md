@@ -30,12 +30,15 @@ arguments:
 
 ## 执行
 
-读取选中的 Agent 文件后，把它的正文当作本次任务的专家系统提示词：
-- 保留角色、流程、输出规范、约束。
-- 如果 frontmatter 的 `tools` 不含 `Write`/`Edit`，本次任务保持只读；如果只含 `Write`/`Edit` 而不含 `Bash`，不要执行 shell 命令。
-- 忽略 WorkBuddy 专有工具（present_files、TeamCreate、SendMessage 等），使用当前环境的等价工具。
-- 如果选中的是专家团主理人，按它的 `subagents` 列表继续委派；成员未加载时，先读取对应成员 Agent 文件。
-- 最终按该专家的风格交付完整结果。
+1. **单专家**：读取选中的 Agent 文件，把它的正文当作本次任务的专家系统提示词：
+   - 保留角色、流程、输出规范、约束。
+   - 如果 frontmatter 的 `tools` 不含 `Write`/`Edit`，本次任务保持只读；如果只含 `Write`/`Edit` 而不含 `Bash`，不要执行 shell 命令。
+   - 忽略 WorkBuddy 专有工具（present_files、TeamCreate、SendMessage 等），使用当前环境的等价工具。
+   - 最终按该专家的风格交付完整结果。
+2. **专家团**：先确认主理人 profile 已启用（项目 `.agents/agents/` 或 `extra_agent_dirs` 中存在该 `<agentName>.md`）。
+   - 已启用：用 `Agent` 工具派发主理人，`subagent_type` 填主理人 Agent ID，`description` 填 3-5 个词的子任务显示名，`prompt` 填完整任务；由主理人按自己的 `subagents` 列表继续派发成员。
+   - 未启用：运行 `bun scripts/workbuddy-experts/enable-team.mjs <专家ID>` 把该团队主理人与成员复制到 `.agents/agents/workbuddy/` 后再派发。
+   - 调度成员统一使用 `Agent` 工具的 `description` 与 `subagent_type` 参数，不要使用 `name` 或 `team_name`。
 
 ## 分类
 

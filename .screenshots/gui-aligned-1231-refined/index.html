@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>工作台设计复核 · Kimi Code Desktop</title>
+<style>
+:root{color-scheme:light;--ink:#12233b;--muted:#52667e;--line:#d4deea;--accent:#074fd3;--paper:#fff;--wash:#f2f6fb;--tint:#e7efff;--mono:Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--wash);color:var(--ink);font:14px/1.6 'Segoe UI','Microsoft YaHei UI',sans-serif}header{background:var(--paper);border-bottom:1px solid var(--line)}main,.head{width:min(100% - 64px,1680px);margin:auto}.head,.controls,.mode,.pager,.meta,nav,figcaption,.caption{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.head,.controls,figcaption,.caption{justify-content:space-between}.head{padding:16px 0}.brand{display:flex;align-items:center;gap:12px;font-weight:650;font-size:16px}.brand small{border-left:1px solid var(--line);padding-left:12px;font-size:14px;font-weight:450;color:var(--muted)}.mark{display:grid;grid-template-columns:6px 14px 8px;gap:2px;height:25px}.mark i{background:var(--accent);border-radius:2px}.mark i:nth-child(2){opacity:.38}.mark i:last-child{opacity:.7}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}nav{gap:18px}main{padding:22px 0 48px}button,select{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:5px 12px;cursor:pointer}button:hover,select:hover{border-color:var(--accent)}:focus-visible{outline:3px solid #619aff;outline-offset:3px}button[aria-pressed=true]{color:var(--accent);background:var(--tint);border-color:#9ebef8}.pager,.mode{gap:6px}select{min-width:216px;font-weight:600}.pager button{font-size:17px;line-height:1}.meta{font:12px var(--mono);color:var(--muted);letter-spacing:.04em}.mode output{min-width:52px;text-align:center;font:13px var(--mono)}#compare{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}figure{margin:0;min-width:0}figcaption{font-size:13px;margin:0 0 8px;color:var(--muted)}figcaption strong{color:var(--ink);font-weight:600}figcaption strong:before{content:'';display:inline-block;width:8px;height:8px;background:#7588a3;border-radius:50%;margin-right:7px}figure:last-child strong:before{background:var(--accent)}.frame{display:block;overflow:hidden;background:var(--paper);border-radius:10px;box-shadow:0 1px 4px #142b4910,0 0 0 1px var(--line);cursor:zoom-in}img{display:block;width:100%;height:auto}.mobile:not(.overlay) .frame{max-width:min(390px,31vh);margin:auto}.mobile:not(.overlay) figure{padding:0 10px}.overlay{position:relative;display:block!important;max-width:min(100%,100vh);margin-inline:auto;--split:50%}.overlay.mobile{max-width:min(100%,390px,32vh)}.overlay figcaption{display:none}.overlay figure:last-child{position:absolute;inset:0;clip-path:inset(0 0 0 var(--split))}.overlay figure:last-child img{object-fit:contain;object-position:top;height:100%}.overlay figure:last-child .frame{height:100%}.overlay:after{content:'';position:absolute;left:var(--split);top:0;bottom:0;width:2px;background:#1463ff;box-shadow:0 0 0 1px #fff;pointer-events:none}#wipe{max-width:min(100%,100vh);margin:12px auto 0;display:flex;align-items:center;gap:14px}#wipe a{white-space:nowrap}input{min-width:0;flex:1;accent-color:var(--accent);cursor:ew-resize}[hidden]{display:none!important}.note{margin-top:20px;border:1px solid var(--line);background:var(--paper);border-radius:12px;display:grid;grid-template-columns:minmax(140px,.55fr) 1.2fr 1.3fr;gap:22px;padding:18px 22px}.note h1{font-size:20px;margin:0;line-height:1.45}.note span{color:var(--muted);font-size:12px}.note b{display:block;font-size:12px;color:var(--accent);margin-bottom:4px}p{margin:0}h2{font-size:16px;margin:0}section{margin:22px 0 0}.caption{margin:0 0 10px}.table{overflow:auto;border:1px solid var(--line);border-radius:10px}table{border-collapse:collapse;background:var(--paper);text-align:left;width:100%;white-space:nowrap}th,td{padding:9px 16px;border-bottom:1px solid var(--line)}th{font-weight:500;color:var(--muted);background:#f9fbfe}tr:last-child td{border:0}td:nth-child(n+2){font-family:var(--mono);font-size:14px}td:nth-child(4){color:var(--accent);font-weight:bold}.extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}.extras a{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}.extras a:hover{border-color:var(--accent);text-decoration:none;color:var(--accent)}.extras a:after{content:'↗';float:right;color:var(--muted)}footer{color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:18px;margin-top:25px}footer nav{margin-top:8px}kbd{font:13px var(--mono);background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:1px 4px}
+@media(max-width:950px){.note{grid-template-columns:1fr 1fr;gap:10px 20px}.note>div:first-child{grid-column:1/-1}.meta{display:none}main,.head{width:calc(100% - 32px)}}
+@media(max-width:700px){main{padding-top:14px}.head{padding:12px 0;gap:8px}.brand{font-size:15px}.brand small{font-size:13px}nav{gap:12px;font-size:13px}.pager{width:100%}select{flex:1;min-width:0}.note,#compare{grid-template-columns:1fr}.note{padding:14px;gap:14px}.caption{font-size:12px}#compare.mobile:not(.overlay){grid-template-columns:1fr 1fr;gap:8px}.mobile:not(.overlay) figure{padding:0}.mobile figcaption{gap:4px}.extras{grid-template-columns:1fr 1fr;font-size:12px}.extras a{padding:8px}.overlay.mobile{max-width:min(100%,29vh)}th,td{padding:7px 12px}}
+#grip{display:none}.overlay #grip{display:block;position:absolute;inset:0 auto 0 var(--split);transform:translateX(-50%);width:24px;z-index:1;cursor:ew-resize;touch-action:none}.note p span{font-size:14px;color:var(--ink)}
+@media(max-width:700px){.mobile figcaption{flex-direction:column;align-items:flex-start;gap:0}}
+
+#snippet .cards{display:grid;grid-template-columns:1fr 1fr;gap:18px}.snip{display:block;position:relative;aspect-ratio:647/141;overflow:hidden;border-radius:10px;box-shadow:0 0 0 1px var(--line)}.snip img{width:222.5657%;max-width:none;transform:translate(-22.916667%,-41.111111%)}.method{color:var(--muted);font-size:13px;margin-top:10px}td:last-child{text-align:right}th:last-child{text-align:right}td{font-variant-numeric:tabular-nums}.mode output{min-width:40px}.note p{overflow-wrap:anywhere}.overlay .frame{border-radius:0}.overlay #grip:after{content:'↔';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);border-radius:50%;background:var(--accent);color:white;text-align:center;font-size:16px;width:30px;line-height:30px;box-shadow:0 1px 6px #0a224840}.overlay figure:last-child img{object-position:top left}#compare.overlay{max-width:min(100%,120vh)}#compare.overlay.mobile{max-width:min(100%,390px,32vh)}
+@media(max-width:700px){#snippet .cards{grid-template-columns:1fr}.mode button{padding:5px 9px}.brand{gap:6px}.brand small{padding-left:6px}#wipe{gap:6px}.meta{display:none}.overlay #grip:after{width:24px;line-height:24px}}
+</style>
+</head>
+<body>
+<header><div class="head"><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Kimi Code Desktop <small>工作台设计复核</small></div><nav><a href="../gui-audit-1229/workbench.html">打开 HTML 原型 ↗</a><a href="#snippet">代码卡</a><a href="#metrics">尺寸实测</a><a href="#more">补充实拍</a></nav></div></header>
+<main>
+<div class="controls">
+  <div class="pager"><button id="prev" aria-label="上一组">←</button><select id="scene" aria-label="选择对照场景"></select><button id="next" aria-label="下一组">→</button></div>
+  <div class="meta">19 组对照　·　42 张实拍　·　Windows / Electron</div>
+  <div class="mode" role="group" aria-label="对照来源"><button id="proto" aria-pressed="true">HTML 原型</button><button id="past" aria-pressed="false">上一版</button></div>
+  <div class="mode"><button id="pair" aria-pressed="true">并排</button><button id="overlay" aria-pressed="false">叠图</button></div>
+</div>
+<div id="wipe" hidden><a id="left" target="_blank" rel="noopener">原型 ↗</a><input id="split" aria-label="左图占比" type="range" min="0" max="100" value="50"><output for="split" id="ratio">50%</output><a id="right" target="_blank" rel="noopener">实拍 ↗</a></div>
+<div id="compare">
+  <figure><figcaption><strong id="baseline">HTML 原型</strong><span></span></figcaption><a class="frame" target="_blank" rel="noopener"><img alt="原型"></a></figure>
+  <figure><figcaption><strong>本次 Electron 实拍</strong><span></span></figcaption><a class="frame" target="_blank" rel="noopener"><img alt="实拍"></a></figure>
+</div>
+<div class="note" aria-live="polite"><div><h1 id="title"></h1><span id="counter"></span></div><p><b>结构与交互</b><span id="behavior"></span></p><p><b>对照观察</b><span id="visual"></span></p></div>
+<section id="snippet"><div class="caption"><h2>同名代码卡 · HighlightedCode.vue</h2><nav><a href="snippet-source.png">打开文件后 · 第 36 行 ↗</a><a href="snippet-narrow.png">窄屏状态 ↗</a></nav></div>
+<div class="cards"><figure><figcaption><strong>HTML 原型 · 浅色局部</strong></figcaption><a class="snip" href="../gui-audit-1229/light.png"><img src="../gui-audit-1229/light.png" alt="原型中的代码片段"></a></figure>
+<figure><figcaption><strong>Electron · 读取同名文件后的实拍</strong></figcaption><a class="frame" href="snippet-card.png"><img src="snippet-card.png" alt="实拍行号 36 至 38 和打开文件按钮"></a></figure></div>
+<p class="method">两边均为同一段代码。实拍来自独立测试回合，使用工作区内的同名测试文件。文件名与当前回合工具记录唯一匹配时，点击「打开文件」定位到对应行。图标和语法着色由实际语言决定。</p></section>
+<section id="metrics"><div class="caption"><h2>浅色工作台 · CSS 像素</h2><nav><a href="previous-layout.json">上一版实测</a><a href="prototype-layout.json">HTML 实测</a><a href="layout.json">本次实测</a><a href="titlebar.json">窗口控件预留</a><a href="navigation.txt">导航无障碍树</a></nav></div>
+<div class="table"><table><thead><tr><th>测量项</th><th>上一版</th><th>HTML 原型</th><th>本次实拍</th><th>本次 − 原型</th></tr></thead><tbody>
+<tr><td>正文左边界 X</td><td>320.68</td><td>330.79</td><td>331.08</td><td>+0.29</td></tr>
+<tr><td>正文宽度</td><td>658.65</td><td>645.94</td><td>645.85</td><td>-0.09</td></tr>
+<tr><td>署名顶部 Y</td><td>178.48</td><td>168.48</td><td>168.48</td><td>+0.00</td></tr>
+<tr><td>二级标题顶部 Y</td><td>226.48</td><td>210.48</td><td>210.48</td><td>+0.00</td></tr>
+<tr><td>二级标题高度</td><td>32.66</td><td>37.38</td><td>37.38</td><td>+0.00</td></tr>
+<tr><td>首段顶部 Y</td><td>267.14</td><td>255.85</td><td>255.85</td><td>+0.00</td></tr>
+<tr><td>代码卡顶部 Y</td><td>373.56</td><td>370.27</td><td>370.27</td><td>+0.00</td></tr>
+<tr><td>三行代码卡高度</td><td>113.60</td><td>139.76</td><td>139.82</td><td>+0.06</td></tr>
+<tr><td>代码卡标题栏高度</td><td>34.00</td><td>41.94</td><td>42.00</td><td>+0.06</td></tr>
+<tr><td>三级标题顶部 Y</td><td>501.16</td><td>528.04</td><td>528.10</td><td>+0.06</td></tr>
+<tr><td>回答操作行顶部 Y</td><td>571.26</td><td>606.76</td><td>606.83</td><td>+0.06</td></tr>
+<tr><td>回答操作行高度</td><td>24.00</td><td>33.14</td><td>33.00</td><td>-0.14</td></tr>
+<tr><td>输入框顶部 Y</td><td>—</td><td>772.20</td><td>772.40</td><td>+0.20</td></tr>
+<tr><td>输入框宽度</td><td>—</td><td>666.74</td><td>666.65</td><td>-0.09</td></tr>
+<tr><td>输入框高度</td><td>—</td><td>110.80</td><td>110.60</td><td>-0.20</td></tr>
+<tr><td>右栏六入口总宽</td><td>226.20</td><td>326.40</td><td>228.20</td><td>-98.20</td></tr>
+</tbody></table></div><p class="method">1440 × 900 视口，系统缩放 125%，坐标相对内容区左上角。差值在四舍五入前计算；— 表示上一版未采集该项。本机标题栏可用宽度为 1,310 像素，Windows 系统按钮预留 130 像素。添加和展开按钮纵向排列，六个入口的总宽度比原型少 98.20 像素。</p></section>
+<section id="more"><div class="caption"><h2>补充实拍 · 23 张</h2><span>点击查看原始尺寸</span></div><div class="extras"></div></section>
+<footer><p>左图可切换原型与上一版实拍，右图为此次重新构建的 Electron。使用本机隔离工作区、测试账户、脚本化模型回复和真实界面操作。桌面视口 1440 × 900，窄屏 390 × 844；终端菜单与 Shell 选择器使用独立窗口合成图。场景内容、可用操作和滚动位置见各图说明。</p><p>按 <kbd>←</kbd> <kbd>→</kbd> 切换场景，叠图时可直接拖动分隔线或滑块。离线查看请保留相邻的 gui-audit-1229、gui-aligned-1231 与本目录。</p><nav><a href="../gui-audit-1229/directions.png">原设计方向 ↗</a><a href="../gui-audit-1229/observations.png">原观察记录 ↗</a><a href="#">回到顶部 ↑</a></nav></footer>
+</main>
+<script>
+const scenes = [
+  [
+    "light",
+    "main-light",
+    "浅色工作台",
+    "正文、代码卡、操作行与输入框共用中轴。右栏、输入区统计及用量环均显示 24%，来自该场景的测试模型用量。",
+    "原型展示多个项目和运行中的任务，实拍为单项目空闲会话。运行态见第 2 组；与原型同名的代码卡及跳转见下方局部对照。"
+  ],
+  [
+    "workspace",
+    "active-workbench",
+    "并行任务",
+    "三个后台任务分别执行自己的待办列表，卡片显示当前步骤和 5/6、3/8、3/10。暂停和恢复跟随可控制实时记录。",
+    "实拍另有一项已完成的目录检查，合计 1/4。主对话保留工具调用，右上角给 Windows 窗口按钮留位。"
+  ],
+  [
+    "dark",
+    "main-dark",
+    "深色工作台",
+    "深色主题覆盖聊天、工作区和代码块，正文可读宽度与浅色一致。",
+    "实际操作区提供追问、复制、分支和时间；原型示例里有「预览分析」和「试读 3 万行」。长日志从文件树进入。"
+  ],
+  [
+    "work-grid",
+    "work-grid",
+    "任务网格",
+    "待办使用独立状态列，区分进行中、待开始和完成。子代理卡分别显示当前步骤和进度。",
+    "空目标占半行，计划、待办和子代理网格各占整行。实拍已向下滚动，展示网格下半部分，任务名称和状态来自测试会话。"
+  ],
+  [
+    "files",
+    "files",
+    "文件树",
+    "文件树与动态面板共用 60 像素导航，支持关页、键盘重排和拖动。打开日志按需渲染，滚到底部可见第 30,000 行。",
+    "搜索独占一行，折叠和刷新操作放在文件树标题栏。实拍项目只有单层文件，目录选择和快捷操作按项目状态显示；日志首尾见补充实拍。"
+  ],
+  [
+    "side-chat",
+    "side-chat",
+    "侧聊",
+    "单侧聊直接使用第一排导航，多线程时出现独立标签排。切换线程保留各自草稿与回复。",
+    "独立对话选择器和底部输入框始终可达。实拍的线程入口、关闭操作和附件按钮按桌面功能排列。"
+  ],
+  [
+    "goal-dialog",
+    "goal-dialog",
+    "设置目标",
+    "打开时自动聚焦，单行起步，输入多行后增高；优化按钮随目标内容启用。",
+    "目标说明的长度上限在桌面版为 4,000，HTML 原型为 120。桌面版支持多行输入。"
+  ],
+  [
+    "follow-up",
+    "follow-up",
+    "继续追问",
+    "取消压缩后主草稿保留。选区追问可在浮卡里继续对话，再移到侧聊，主稿和阅读位置保留。",
+    "原型此图展示空输入框，实拍中有未发送的文字。补充图「选区追问浮卡」展示引用、回复、草稿和操作。"
+  ],
+  [
+    "session-info",
+    "session-info",
+    "会话信息",
+    "浮卡包含项目与改动、上下文摘要、工作区标签和会话属性。展开摘要可查看用量明细。",
+    "打开中的标签从可打开列表移除；关闭走原有确认流程。实拍显示本次目录、模型、权限和标签，长路径收起为省略号。"
+  ],
+  [
+    "compact",
+    "compact",
+    "压缩确认",
+    "点击压缩先收起浮卡；取消保留草稿，确认后才发出压缩请求，重启可查看摘要。",
+    "检查确认框背后是否仍有信息卡遮挡正文。提示语说明压缩范围，按钮沿用桌面端的确认与取消规范。"
+  ],
+  [
+    "settings",
+    "settings-light",
+    "通用设置",
+    "设置窗口实测 940 × 750；外观、字号和语言可在重启后恢复。",
+    "对照导航宽度、标题层级与首屏可读行数。可用分类来自当前版本的设置项。"
+  ],
+  [
+    "account-menu",
+    "account-menu",
+    "账户菜单",
+    "左下角打开账户菜单，展示当前工作区和可切换列表，支持展开其余工作区。",
+    "账户列表使用四个测试工作区，名称、额度和状态以测试响应为准。"
+  ],
+  [
+    "terminal-settings",
+    "terminal-settings",
+    "终端设置",
+    "位置偏好可保存，重载后打开终端会落在所选区域。说明文字字号小于主标签。",
+    "终端选项根据运行环境显示，重点比较分组、标签与提示的层级和间距。"
+  ],
+  [
+    "terminal-menu",
+    "terminal-menu",
+    "终端右键菜单",
+    "终端标签右键可移动面板或关闭标签。只有一个标签时禁用关闭其他和关闭右侧。",
+    "实拍为原生窗口合成，包含 1800 × 1128 的边框区域，叠图有缩放差异。另见补充图「Shell 选择器」。"
+  ],
+  [
+    "terminal-dark",
+    "terminal-dark",
+    "深色终端",
+    "右侧终端跟随深色外观。右侧、底部、再回右侧的三次命令返回相同进程号。",
+    "实拍是运行中的 PowerShell，提示符路径、命令内容、终端标题和原型演示有差异。"
+  ],
+  [
+    "terminal-mobile",
+    "terminal-mobile",
+    "窄屏终端",
+    "宽度缩至 390 像素后，在抽屉内查看已打开的终端。",
+    "对照抽屉宽度、标题和工具可达性。命令按终端列数折行；这是桌面窗口缩窄后的视图。"
+  ],
+  [
+    "context",
+    "context-calls",
+    "上下文 · 工具调用",
+    "从用量区打开检查器，选择 Bash 调用可配对查看请求和响应，并跳到对应消息。",
+    "左侧列表和右侧内容跟随当前会话。示例执行 pwd，实拍记录更短，用量分布另见补充图。"
+  ],
+  [
+    "context-dark",
+    "context-dark",
+    "深色上下文",
+    "深色主题保留调用、消息、用量切换和请求响应的区分。",
+    "比较选中项、左右分栏与代码区域的对比度。令牌数和工具内容取自当前会话。"
+  ],
+  [
+    "context-mobile",
+    "context-mobile-list",
+    "窄屏上下文",
+    "窄屏改为列表与详情逐层切换，点开调用后可返回列表。",
+    "此处为返回后的列表，独立详情见下方「窄屏调用详情」。"
+  ]
+];
+const more = {
+  "snippet-card": "同名代码卡 · 36–38 行",
+  "snippet-source": "打开文件 · 高亮第 36 行",
+  "snippet-file": "编辑后跳转 · sample.ts",
+  "snippet-narrow": "窄屏代码卡",
+  "selection-peek": "选区追问浮卡",
+  "file-preview": "日志首屏",
+  "file-end": "日志第 30,000 行",
+  "side-quote": "选区追问",
+  "workspace-tools": "工作区快捷入口",
+  "context": "会话上下文",
+  "context-messages": "跳转到消息",
+  "context-usage": "用量分布",
+  "context-mobile": "窄屏调用详情",
+  "diff-tinted": "差异行着色",
+  "diff-plain": "仅保留增减符号",
+  "terminal-chooser": "Shell 选择器",
+  "terminal-right": "右侧终端",
+  "terminal-bottom": "底部终端",
+  "lab": "Lab 优化器保存",
+  "reduced-motion": "减少动效",
+  "narrow": "窄屏主界面",
+  "narrow-activity": "窄屏动态",
+  "narrow-settings": "窄屏设置"
+};
+const $=s=>document.querySelector(s), scene=$('#scene'), compare=$('#compare'), split=$('#split');
+scenes.forEach((row,i)=>scene.add(new Option(`${String(i+1).padStart(2,'0')}　${row[2]}`,i)));
+let previous=false;
+function setBase(past){
+  previous=past;
+  $('#proto').setAttribute('aria-pressed',String(!past));
+  $('#past').setAttribute('aria-pressed',String(past));
+  $('#baseline').textContent=past?'上一版 Electron 实拍':'HTML 原型';
+  $('#left').textContent=past?'上一版 ↗':'原型 ↗';
+  show(scene.selectedIndex);
+}
+$('#proto').onclick=()=>setBase(false); $('#past').onclick=()=>setBase(true);
+function show(i){
+  scene.selectedIndex=(i+scenes.length)%scenes.length;
+  const [key,file,title,behavior,visual]=scenes[scene.selectedIndex];
+  compare.classList.toggle('mobile',key.endsWith('-mobile'));
+  $('#title').textContent=title; $('#behavior').textContent=behavior; $('#visual').textContent=visual;
+  $('#counter').textContent=`第 ${scene.selectedIndex+1} 组 / 共 ${scenes.length} 组`;
+  compare.querySelectorAll('figure').forEach((f,k)=>{
+    const url=k ? `${file}.png` : previous ? `../gui-aligned-1231/${file}.png` : `../gui-audit-1229/${key}.png`;
+    const img=f.querySelector('img'), label=f.querySelector('span');
+    label.textContent=''; img.alt=`${title} · ${k?'本次 Electron 实拍':$('#baseline').textContent}`;
+    img.onload=()=>label.textContent=`${img.naturalWidth} × ${img.naturalHeight}　↗`;
+    img.onerror=()=>label.textContent=`读取失败：${url}`;
+    f.querySelector('a').href=$(k?'#right':'#left').href=img.src=url;
+  });
+}
+function setMode(overlay){
+  compare.classList.toggle('overlay',overlay); $('#wipe').hidden=!overlay;
+  $('#pair').setAttribute('aria-pressed',String(!overlay)); $('#overlay').setAttribute('aria-pressed',String(overlay));
+}
+function wipe(){compare.style.setProperty('--split',`${split.value}%`); $('#ratio').value=`${split.value}%`}
+scene.onchange=()=>show(scene.selectedIndex); $('#prev').onclick=()=>show(scene.selectedIndex-1); $('#next').onclick=()=>show(scene.selectedIndex+1);
+$('#pair').onclick=()=>setMode(false); $('#overlay').onclick=()=>setMode(true); split.oninput=wipe;
+document.addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey||e.target.matches('input,select'))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(scene.selectedIndex+(e.key==='ArrowRight'?1:-1))}});
+const grip=document.createElement('div'); grip.id='grip'; compare.prepend(grip);
+function drag(e){if(!grip.hasPointerCapture(e.pointerId))return;const box=compare.getBoundingClientRect();split.value=String(Math.round((e.clientX-box.left)*100/box.width));wipe()}
+grip.onpointerdown=e=>{grip.setPointerCapture(e.pointerId);drag(e)}; grip.onpointermove=drag;
+for(const [key,label] of Object.entries(more)){const a=document.createElement('a');a.href=key+'.png';a.textContent=label;a.target='_blank';a.rel='noopener';$('.extras').append(a)}
+show(0);
+</script>
+</body>
+</html>

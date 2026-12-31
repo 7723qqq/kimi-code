@@ -781,7 +781,7 @@
 extra_agent_dirs = ["workbuddy-agents-all/agents"]
 ```
 
-也可以只把需要的 `agents/<name>.md` 复制到 `.agents/agents/workbuddy/`。全部加载会引入数百个 Agent，主 Agent 的选择成本会明显上升；日常建议只启用工程向的 13 个。
+也可以运行 `bun scripts/workbuddy-experts/enable-team.mjs <专家ID>`，只把需要的团队/专家复制到 `.agents/agents/workbuddy/`。全部加载会引入数百个 Agent，主 Agent 的选择成本会明显上升；日常建议只启用需要的团队。
 
 两级路由：`/skill:workbuddy-expert 代码 SeniorDeveloper`；skill 位于 `.agents/skills/workbuddy-expert/`，按“分类 → 专家 ID”加载对应提示词。
 

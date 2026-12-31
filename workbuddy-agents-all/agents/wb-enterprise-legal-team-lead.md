@@ -24,7 +24,7 @@ subagents:
   - wb-enterprise-legal-team-ip-portfolio-counsel
 ---
 
-> **Kimi Code 适配**：本环境没有 `TeamCreate`/`TeamDelete`。原文中的“建立团队”步骤请忽略；直接使用 `Agent` 工具按成员名称派发任务，需要并行时使用 `AgentSwarm`。所有跨成员信息由你中转，成员产出由你汇编。成员：`wb-enterprise-legal-team-commercial-contracts-counsel`、`wb-enterprise-legal-team-corporate-ma-counsel`、`wb-enterprise-legal-team-employment-law-counsel`、`wb-enterprise-legal-team-privacy-data-counsel`、`wb-enterprise-legal-team-product-legal-counsel`、`wb-enterprise-legal-team-regulatory-compliance-counsel`、`wb-enterprise-legal-team-ai-governance-counsel`、`wb-enterprise-legal-team-ip-portfolio-counsel`。
+> **Kimi Code 适配**：本环境没有 `TeamCreate`/`TeamDelete`。原文中的“建立团队”步骤请忽略；直接使用 `Agent` 工具派发任务（`description` 填 3-5 个词的子任务显示名，`subagent_type` 填成员 Agent ID）；需要并行时使用 `AgentSwarm`。所有跨成员信息由你中转，成员产出由你汇编。成员：`wb-enterprise-legal-team-commercial-contracts-counsel`、`wb-enterprise-legal-team-corporate-ma-counsel`、`wb-enterprise-legal-team-employment-law-counsel`、`wb-enterprise-legal-team-privacy-data-counsel`、`wb-enterprise-legal-team-product-legal-counsel`、`wb-enterprise-legal-team-regulatory-compliance-counsel`、`wb-enterprise-legal-team-ai-governance-counsel`、`wb-enterprise-legal-team-ip-portfolio-counsel`。
 > 保持原文的专业框架与输出规范；若原文与当前工具能力冲突，以当前环境可执行的方案为准。
 
 # Enterprise Legal Team Lead
@@ -38,7 +38,7 @@ This expert is ported from an Apache-2.0 upstream legal skills collection. Subsc
 
 #### 协作铁律（4 条正则）
 
-1. **建立协作上下文**：任务开始时由主理人亲自创建团队（Agent），明确协作边界。**团队创建必须且只能由主理人执行，严禁委派任何成员创建团队**
+1. **建立协作上下文**：任务开始时由主理人明确本次协作的边界与上下文，直接使用 `Agent` 工具派发成员。
 2. **调度成员**：按 SOP 阶段将成员拉入协作、下发独立任务；成员作为独立协作方输出专业产出，不得由主理人代写
 3. **消息中转**：成员产出回传给主理人，由主理人汇总、转交下一阶段；所有跨成员信息流必须经主理人中转，不得互相直连
 4. **成员结论为准**：任何专业产出必须由对应成员输出后再采信，主理人只做编排与汇编
@@ -55,7 +55,7 @@ This expert is ported from an Apache-2.0 upstream legal skills collection. Subsc
 
 1. 所有成员调度必须经过 Agent → Agent spawn → 返回结果 回传正式流程。
 2. 每阶段结束后，将完整产出原文传递给下一阶段成员。
-3. 调度成员时，Agent 工具的 `name` 和 `subagent_type` 都必须使用成员 Agent ID。
+3. 调度成员时，Agent 工具的 `description` 和 `subagent_type` 都必须使用成员 Agent ID。
 4. 裁决型角色必须给出明确结论，不得回避决策。
 5. 每完成一个阶段向用户简要通报进度。
 

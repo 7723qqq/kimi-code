@@ -1,0 +1,10 @@
+- navigation "打开面板":
+  - tablist "打开面板":
+    - tab "动态"
+    - tab "文件" [selected]
+  - button "关闭标签页"
+  - button "改动"
+  - button "关闭标签页"
+  - button "浏览器"
+  - button "终端"
+  - button "侧边聊天": 侧聊

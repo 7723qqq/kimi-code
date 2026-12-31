@@ -26,6 +26,7 @@ disable-model-invocation: true
 
 - 没有 `~/.agents/kc-mode.md`，说明用户还没有运行过 `/setup-kcstack`，所以子代理都使用默认模型。
 - 项目中没有 `verify-*` 技能或其他操作应用的工具，说明代理没有能用脚本操作应用的方法。如果问题和证明改动有效有关，就提到 `/create-verification-skill`。
+- 项目中没有形式化验证技能，说明没有任何性质被检查到测试覆盖不到的情况。如果问题关于竞态、不变量或其他测试很少覆盖的情况，就提到 `/create-formal-verification-skill`。如果已经有这样的技能，而它覆盖的代码在它记录的同步提交之后变过，并且问题涉及那段代码，就提到 `/maintain-formal-verification-skill`。
 
 如果没有这个文件，而且它会影响答案，就问用户要不要现在设置怎么选模型。下面的情况会影响答案：用户是第一次使用，问题和设置或成本有关，或者答案取决于使用哪些模型。每个会话最多问一次。如果用户的需要也不清楚，就把两个问题一起问。提供两个选项：
 
@@ -59,12 +60,14 @@ disable-model-invocation: true
 | 学会用专业词汇描述正在做的东西，包括从相近领域借用的词，每个出处都经过确认，并用这些词重写描述 | [`/reframe`](../reframe/SKILL.md) |
 | 了解代码现在怎样工作，或者新代码应该放在哪里 | [`/how`](../how/SKILL.md) |
 | 了解代码为什么写成这样，或者一个数字是怎么来的 | [`/why`](../why/SKILL.md) |
+| 把一个改动或子系统讲得通俗易懂 | [`/teach`](../teach/SKILL.md) |
 | 用普通的话和小图，了解从自己上一条消息之后，会话里发生了什么变化，并列出每一件等自己决定的事，只看回复就能决定 | [`/ketchup`](../ketchup/SKILL.md) |
 | 了解一个小 diff 可能让哪些其他地方出错 | [`/blast-radius`](../blast-radius/SKILL.md) |
 | 写跨越函数边界的代码之前，先确定类型和模块结构 | [`/architect`](../architect/SKILL.md) |
 | 用同一份任务说明做几个方案，再合并成最好的一个 | [`/arena`](../arena/SKILL.md) |
 | 把很多独立的检查分给几个子代理并行做，或者让它们比赛 | [`/swarm`](../swarm/SKILL.md) |
 | 让不同的模型评审一个 diff，并尝试找出它的问题 | [`/interrogate`](../interrogate/SKILL.md) |
+| 有便宜的本地测试时，先写失败的测试再修 bug | [`/tdd`](../tdd/SKILL.md) |
 | 在 `.ts` 或 `.tsx` 的工作中使用 TypeScript 规则 | [`/typescript-best-practices`](../typescript-best-practices/SKILL.md) |
 | 评审之前，让没有写过这些注释的评审代理删掉注释 | [`/no-comments`](../no-comments/SKILL.md) |
 | 去掉文字中的 AI 痕迹 | [`/unslop`](../unslop/SKILL.md) |
@@ -72,23 +75,27 @@ disable-model-invocation: true
 | 用普通的话重新听一遍上一条回复 | [`/bro`](../bro/SKILL.md) |
 | 让代理能用脚本操作应用，并证明它的行为 | [`/create-verification-skill`](../create-verification-skill/SKILL.md) |
 | 让验证技能和功能地图重新和应用保持一致 | [`/maintain-verification-skill`](../maintain-verification-skill/SKILL.md) |
+| 对竞态、不变量等测试很少覆盖的性质做形式化验证 | [`/create-formal-verification-skill`](../create-formal-verification-skill/SKILL.md) |
+| 在被验证的代码变化后，让形式化验证重新和代码对齐，并判断失败是验证漂移还是代码的 bug | [`/maintain-formal-verification-skill`](../maintain-formal-verification-skill/SKILL.md) |
 | 在报告性能数字或根据它做决定之前，先检查它 | [`/benchmark-checklist`](../benchmark-checklist/SKILL.md) |
 | 做一个大的或涉及很多模块的改动，或者离开后再来检查的工作 | [`/figure-it-out`](../figure-it-out/SKILL.md) |
 | 在运行中记录决策日志，之后再检查 | [`/show-me-your-work`](../show-me-your-work/SKILL.md) |
 | 设置怎么选模型，以及哪些操作要先问自己 | [`/setup-kcstack`](../setup-kcstack/SKILL.md) |
 | 把做完一个任务学到的经验变成对技能的修改 | [`/reflect`](../reflect/SKILL.md) |
 | 让代理不再在这个仓库中重复同样的错误 | [`/correct`](../correct/SKILL.md) |
+| 审计面向代理的说明文字，把能强制执行的规则换成代码和检查，其余按盲测消融修剪 | [`/no-prose`](../no-prose/SKILL.md) |
 | 了解 kcstack 有哪些内容 | `/kc-help` |
 
 如果同一目录下有某个技能不在表中，就读它的 frontmatter，根据描述来判断。`principle-*` 目录在下面的“手册和原则”一节说明。
 
 容易混淆的技能：
 
-- `/how` 说明代码做什么。`/why` 说明原因。
+- `/how` 说明代码做什么。`/why` 说明原因。`/teach` 会运行其中一个或两个，再把结果讲成通俗的解释。
 - `/arena` 给每个子代理同一份任务说明，再合并最好的部分。`/swarm` 把工作分成几份或让子代理比赛，再给出一份报告。
 - 在 Kimi Code 中，`/swarm` 是客户端自带的命令。要使用这里的技能，输入 `/skill:swarm`。
 - `/interrogate` 评审 diff。`/blast-radius` 寻找 diff 之外会出错的地方，并证明让这次改动安全的那一个事实。
 - `/figure-it-out` 设计一次严格的运行。“自主运行”手册让代理把一个任务一直做到满足完成条件。
+- `/correct` 从反复出现的代理错误出发，把修复编码进环境。`/no-prose` 自上而下审计已有的文档、规则和技能，删掉没有通过盲测消融的文字。
 
 ## 手册和原则
 

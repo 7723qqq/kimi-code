@@ -1,0 +1,26 @@
+{
+  "capturedAt": "2026-12-30T13:25:41.340Z",
+  "evidence": "renderer/main rebuilt for this audit; existing local backend sidecar",
+  "files": [
+    {
+      "path": "apps/desktop/out/main.cjs",
+      "bytes": 43010,
+      "sha256": "2279824378ac63bebf189f91ad520ce72fc4680159d49dc96a17b7fdce59b1cc"
+    },
+    {
+      "path": "apps/desktop/desktop-dist/index.html",
+      "bytes": 2215,
+      "sha256": "99b5bf2a5c66bff43c6d782d1a4a4bad85dd540749a5c7ac667c1ee2bc09fee3"
+    },
+    {
+      "path": "apps/desktop/build/backend/kimi-desktop-backend.exe",
+      "bytes": 190171136,
+      "sha256": "b756e9e61311a494b99e1cf0e7bf712425e1f974b7de97f509c133b68fd87647"
+    },
+    {
+      "path": ".screenshots/gui-audit-1229/workbench.html",
+      "bytes": 590133,
+      "sha256": "64e385b8db9a0b06c77842f6461d15edc8216ad285fe795b2846063df9249a65"
+    }
+  ]
+}

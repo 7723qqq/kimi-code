@@ -34,6 +34,16 @@
 
 两份性能手册都会用 [`/benchmark-checklist`](../../../benchmark-checklist/SKILL.md) 检查数字。“性能问题”手册检查基准数据和之后的每个数字，“持续优化”手册在固定测量工具之前检查它。什么时候需要你自己输入它，见[用 `/benchmark-checklist` 检查测出来的数字](./06-verify-and-ship.md#用-benchmark-checklist-检查测出来的数字)。
 
+## 用 `/tdd` 先写失败的测试
+
+bug 有便宜的本地测试路径时，整条提示词可以只有两个字：
+
+```text
+/tdd 实现它
+```
+
+结合上下文，这就够了。[`/tdd`](../../../tdd/SKILL.md) 会先写最小的测试，让它因为预期的原因失败，再修复，然后重新运行测试。如果测试需要大范围搭建测试环境或脆弱的 mock，这个技能会说明，并改用最接近的可执行检查。如果真实命令是更强的证据，就不要硬写测试。
+
 ## 用名字加载 TypeScript 规则
 
 [`typescript-best-practices`](../../../typescript-best-practices/SKILL.md) 把类型方面的原则变成具体的规则：可辨识联合、边界处用 `unknown`、处理所有变体、从 schema 推导类型。它不会自动加载，所以任务涉及 `.ts` 或 `.tsx` 文件时，输入 `/typescript-best-practices`。
