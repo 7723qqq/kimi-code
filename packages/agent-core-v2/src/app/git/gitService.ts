@@ -10,17 +10,16 @@ import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment
 
 import type {
   FsDiffResponse,
-  FsGitRevisionRequest,
   FsGitRevisionResponse,
   FsGitStatus,
   FsGitStatusResponse,
   FsPullRequest,
   FsPullRequestLookup,
-  FsScopedDiffResponse,
   GitCommitSummary,
   GitFileChange,
   GitLineStats,
   GitRepoOperation,
+  GitRevisionChangesOptions,
   GitScopedDiffOptions,
   GitStatusOptions,
 } from './git';
@@ -345,7 +344,7 @@ export class GitService implements IGitService {
     };
   }
 
-  async revisionChanges(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse> {
+  async revisionChanges(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse> {
     await this.ensureInsideWorkTree(cwd);
     const pathPrefix = await this.readPathPrefix(cwd, req.scopeToCwd);
     const paths = req.pathFilter === undefined ? [] : [...req.pathFilter].toSorted();
@@ -403,7 +402,7 @@ export class GitService implements IGitService {
     return { ...collected, merge_base: mergeBase, base: req.base };
   }
 
-  async scopedDiff(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse> {
+  async scopedDiff(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse> {
     await this.ensureInsideWorkTree(cwd);
     const ctx = Math.min(
       MAX_CONTEXT_LINES,

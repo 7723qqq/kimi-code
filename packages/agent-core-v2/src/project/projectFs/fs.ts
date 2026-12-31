@@ -7,6 +7,8 @@ import {
   type FsBatchError,
   type FsDiffRequest,
   type FsDiffResponse,
+  type FsGitRevisionRequest,
+  type FsGitRevisionResponse,
   type FsGitStatusBatchRequest,
   type FsGitStatusBatchResponse,
   type FsGitStatusRequest,
@@ -16,11 +18,14 @@ import {
   type FsPullRequestBatchRequest,
   type FsPullRequestBatchResponse,
   type FsPullRequestRequest,
+  type GitChangeScope,
 } from '#/app/git/git';
 
 export {
   fsDiffRequestSchema,
   fsDiffResponseSchema,
+  fsGitRevisionRequestSchema,
+  fsGitRevisionResponseSchema,
   fsGitStatusBatchRequestSchema,
   fsGitStatusBatchResponseSchema,
   fsGitStatusRequestSchema,
@@ -29,11 +34,14 @@ export {
   fsPullRequestBatchResponseSchema,
   fsPullRequestRequestSchema,
   fsPullRequestSchema,
+  gitChangeScopeSchema,
 } from '#/app/git/git';
 export type {
   FsBatchError,
   FsDiffRequest,
   FsDiffResponse,
+  FsGitRevisionRequest,
+  FsGitRevisionResponse,
   FsGitStatusBatchRequest,
   FsGitStatusBatchResponse,
   FsGitStatusRequest,
@@ -43,6 +51,7 @@ export type {
   FsPullRequestBatchRequest,
   FsPullRequestBatchResponse,
   FsPullRequestRequest,
+  GitChangeScope,
 };
 
 export const fsKindSchema = z.enum(['file', 'directory', 'symlink']);

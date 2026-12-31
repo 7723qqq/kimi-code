@@ -42,11 +42,28 @@ export interface FsPullRequestLookup {
   readonly error?: string;
 }
 
+export const fsGitRevisionRequestSchema = z.object({
+  scope: z.enum(['commit', 'branch']),
+  ref: z.string().min(1).optional(),
+  base: z.string().min(1).optional(),
+});
+export type FsGitRevisionRequest = z.infer<typeof fsGitRevisionRequestSchema>;
+
+export interface GitRevisionChangesOptions extends FsGitRevisionRequest {
+  pathFilter?: ReadonlySet<string>;
+  scopeToCwd?: boolean;
+}
+
 export const fsGitStatusRequestSchema = z.object({
   root: z.string().min(1).optional(),
   paths: z.array(z.string().min(1)).optional(),
   include_pull_request: z.boolean().optional(),
   include_untracked: z.boolean().optional(),
+  include_file_details: z.boolean().optional(),
+  include_repo_operation: z.boolean().optional(),
+  commit_limit: z.number().int().min(1).max(200).optional(),
+  include_refs: z.boolean().optional(),
+  revision: fsGitRevisionRequestSchema.optional(),
 });
 export type FsGitStatusRequest = z.infer<typeof fsGitStatusRequestSchema>;
 
@@ -126,14 +143,6 @@ export const gitRefSummarySchema = z.object({
 });
 export type GitRefSummary = z.infer<typeof gitRefSummarySchema>;
 
-export interface FsGitRevisionRequest {
-  scope: 'commit' | 'branch';
-  ref?: string;
-  base?: string;
-  pathFilter?: ReadonlySet<string>;
-  scopeToCwd?: boolean;
-}
-
 export const fsGitRevisionResponseSchema = z.object({
   files: z.array(gitFileChangeSchema),
   additions: z.number().int().nonnegative(),
@@ -185,6 +194,7 @@ export const fsGitStatusResponseSchema = z.object({
   commits: z.array(gitCommitSummarySchema).optional(),
   refs: z.array(gitRefSummarySchema).optional(),
   default_branch: z.string().optional(),
+  revision: fsGitRevisionResponseSchema.optional(),
 });
 export type FsGitStatusResponse = z.infer<typeof fsGitStatusResponseSchema>;
 
@@ -222,6 +232,11 @@ export type FsPullRequestBatchResponse = z.infer<typeof fsPullRequestBatchRespon
 export const fsDiffRequestSchema = z.object({
   path: z.string().min(1),
   root: z.string().min(1).optional(),
+  scope: gitChangeScopeSchema.optional(),
+  ref: z.string().min(1).optional(),
+  base: z.string().min(1).optional(),
+  context_lines: z.number().int().min(0).max(2000).optional(),
+  original_path: z.string().min(1).optional(),
 });
 export type FsDiffRequest = z.infer<typeof fsDiffRequestSchema>;
 
@@ -229,13 +244,9 @@ export const fsDiffResponseSchema = z.object({
   path: z.string(),
   diff: z.string(),
   truncated: z.boolean(),
-});
-export type FsDiffResponse = z.infer<typeof fsDiffResponseSchema>;
-
-export const fsScopedDiffResponseSchema = fsDiffResponseSchema.extend({
   binary: z.boolean().optional(),
 });
-export type FsScopedDiffResponse = z.infer<typeof fsScopedDiffResponseSchema>;
+export type FsDiffResponse = z.infer<typeof fsDiffResponseSchema>;
 
 export interface IGitService {
   readonly _serviceBrand: undefined;
@@ -245,8 +256,8 @@ export interface IGitService {
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
   pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
-  revisionChanges?(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse>;
-  scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse>;
+  revisionChanges?(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse>;
+  scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse>;
   findWorkTree(cwd: string): Promise<GitWorkTree | null>;
 }
 

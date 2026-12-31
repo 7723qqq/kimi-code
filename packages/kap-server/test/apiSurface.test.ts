@@ -13,7 +13,7 @@ import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
 const HOST_CONTRACT = {
   apiLevel: 1,
-  digest: 'f7ee1db48fc180e648d292114df7b225d841499dab5c02235f07253b6bc37767',
+  digest: 'f772ada514be15d4993c563342330678b1ea9b88df4e0427b08be1ce2d622918',
 };
 
 const DEBUG_PATH_PREFIX = '/api/v1/debug/';

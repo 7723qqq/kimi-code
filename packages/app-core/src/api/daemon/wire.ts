@@ -255,6 +255,70 @@ export interface WirePullRequest {
 
 export type WirePullRequestStatus = 'found' | 'none' | 'unavailable' | 'failed';
 
+export type WireGitFileStatusCode =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'renamed'
+  | 'copied'
+  | 'typechange'
+  | 'untracked'
+  | 'conflicted'
+  | 'unchanged';
+
+export interface WireGitLineStats {
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+}
+
+export interface WireGitFileChange {
+  path: string;
+  index_status: WireGitFileStatusCode;
+  worktree_status: WireGitFileStatusCode;
+  renamed_from?: string;
+  staged_stats?: WireGitLineStats;
+  unstaged_stats?: WireGitLineStats;
+  uncommitted_stats?: WireGitLineStats;
+}
+
+export interface WireGitRepoOperation {
+  kind: 'rebase' | 'merge' | 'cherry-pick' | 'revert' | 'bisect';
+  step?: number;
+  total?: number;
+  onto?: string;
+}
+
+export interface WireGitCommitSummary {
+  sha: string;
+  short_sha: string;
+  parents: string[];
+  author: string;
+  email: string;
+  date: string;
+  subject: string;
+  body: string;
+  local: boolean;
+}
+
+export interface WireGitRefSummary {
+  name: string;
+  full_name: string;
+  kind: 'local' | 'remote';
+  sha: string;
+  upstream?: string;
+  is_head?: boolean;
+}
+
+export interface WireGitRevisionChanges {
+  files: WireGitFileChange[];
+  additions: number;
+  deletions: number;
+  commit?: WireGitCommitSummary;
+  merge_base?: string;
+  base?: string;
+}
+
 export interface WireGitStatusResult {
   branch: string;
   ahead: number;
@@ -269,6 +333,12 @@ export interface WireGitStatusResult {
   stats_error?: string;
   pull_request_status?: WirePullRequestStatus;
   pull_request_error?: string;
+  files?: WireGitFileChange[];
+  operation?: WireGitRepoOperation | null;
+  commits?: WireGitCommitSummary[];
+  refs?: WireGitRefSummary[];
+  default_branch?: string;
+  revision?: WireGitRevisionChanges;
 }
 
 export interface WireGitStatusBatchResult {

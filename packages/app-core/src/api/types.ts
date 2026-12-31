@@ -356,6 +356,81 @@ export type SessionsSort = 'updated_at_desc' | 'updated_at_asc' | 'created_at_de
 
 export type PullRequestStatus = 'found' | 'none' | 'unavailable' | 'failed';
 
+export const GIT_CHANGE_SCOPES = ['uncommitted', 'staged', 'unstaged', 'commit', 'branch'] as const;
+export type GitChangeScope = (typeof GIT_CHANGE_SCOPES)[number];
+
+export const GIT_FILE_STATUS_CODES = [
+  'modified',
+  'added',
+  'deleted',
+  'renamed',
+  'copied',
+  'typechange',
+  'untracked',
+  'conflicted',
+  'unchanged',
+] as const;
+export type GitFileStatusCode = (typeof GIT_FILE_STATUS_CODES)[number];
+
+export interface GitLineStats {
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+}
+
+export interface GitFileChange {
+  path: string;
+  indexStatus: GitFileStatusCode;
+  worktreeStatus: GitFileStatusCode;
+  renamedFrom?: string;
+  stagedStats?: GitLineStats;
+  unstagedStats?: GitLineStats;
+  uncommittedStats?: GitLineStats;
+}
+
+export interface GitRepoOperation {
+  kind: 'rebase' | 'merge' | 'cherry-pick' | 'revert' | 'bisect';
+  step?: number;
+  total?: number;
+  onto?: string;
+}
+
+export interface GitCommitSummary {
+  sha: string;
+  shortSha: string;
+  parents: string[];
+  author: string;
+  email: string;
+  date: string;
+  subject: string;
+  body: string;
+  local: boolean;
+}
+
+export interface GitRefSummary {
+  name: string;
+  fullName: string;
+  kind: 'local' | 'remote';
+  sha: string;
+  upstream?: string;
+  isHead?: boolean;
+}
+
+export interface GitRevisionChanges {
+  files: GitFileChange[];
+  additions: number;
+  deletions: number;
+  commit?: GitCommitSummary;
+  mergeBase?: string;
+  base?: string;
+}
+
+export interface GitRevisionQuery {
+  scope: 'commit' | 'branch';
+  ref?: string;
+  base?: string;
+}
+
 export interface GitStatusEntry {
   branch: string;
   ahead: number;
@@ -370,6 +445,12 @@ export interface GitStatusEntry {
   statsError?: string;
   pullRequestStatus?: PullRequestStatus;
   pullRequestError?: string;
+  files?: GitFileChange[];
+  operation?: GitRepoOperation | null;
+  commits?: GitCommitSummary[];
+  refs?: GitRefSummary[];
+  defaultBranch?: string;
+  revision?: GitRevisionChanges;
 }
 
 export interface PullRequestResult {
@@ -383,6 +464,11 @@ export interface GitStatusQuery {
   paths?: string[];
   includePullRequest?: boolean;
   includeUntracked?: boolean;
+  includeFileDetails?: boolean;
+  includeRepoOperation?: boolean;
+  commitLimit?: number;
+  includeRefs?: boolean;
+  revision?: GitRevisionQuery;
 }
 
 export interface GitBatchError {
@@ -2161,9 +2247,16 @@ export interface KimiWebApi {
   getFileDiff(
     sessionId: string,
     path: string,
-    input?: { root?: string },
+    input?: {
+      root?: string;
+      scope?: GitChangeScope;
+      ref?: string;
+      base?: string;
+      contextLines?: number;
+      originalPath?: string;
+    },
     options?: ReadRequestOptions,
-  ): Promise<{ path: string; diff: string; truncated: boolean }>;
+  ): Promise<{ path: string; diff: string; truncated: boolean; binary?: boolean }>;
   getFileDownloadUrl(
     sessionId: string,
     path: string,
