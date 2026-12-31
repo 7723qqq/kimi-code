@@ -9,6 +9,10 @@ import { ISessionTokenCountingService } from '#/features/tokenCounting/session/s
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import {
+  contextFromHistoryEntry,
+  historyFromContextPreservingToolNotes,
+} from '#/agent/loop/history';
+import {
   buildContextCompactionShape,
   type CompactionRetentionStrategy,
   type TokenEstimate,
@@ -118,18 +122,24 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
   ): ContextCompactionResult {
     const history = this.get();
     const result = buildContextCompactionShape(
-      foldBeforeCompaction(history),
-      input,
+      historyFromContextPreservingToolNotes(foldBeforeCompaction(history)),
+      {
+        ...input,
+        inFlightTurn: input.inFlightTurn === undefined
+          ? undefined
+          : historyFromContextPreservingToolNotes(input.inFlightTurn),
+      },
       this.tokenEstimateFns,
       retentionStrategy,
     );
+    const messages = result.messages.map((message) => contextFromHistoryEntry(message));
+    const inFlightTurn = result.inFlightTurn?.map((message) => contextFromHistoryEntry(message));
     this.dispatchApplied(
       new ContextApplyCompaction({
         agentId: this.scopeContext.agentId,
         summary: result.summary,
         contextSummary: result.contextSummary,
-        inFlightTurn:
-          result.inFlightTurn === undefined ? undefined : [...result.inFlightTurn],
+        inFlightTurn,
         compactedCount: result.compactedCount,
         tokensBefore: result.tokensBefore,
         tokensAfter: result.tokensAfter,
@@ -146,20 +156,24 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
       }),
       () => {
         this.tokenCounting.rebase?.(this.scopeContext.agentContext, {
-          length: result.messages.length,
+          length: messages.length,
           tokens: result.tokensAfter,
           measured: false,
         });
         this.publishSplice({
           start: 0,
           deleteCount: history.length,
-          messages: [...result.messages],
+          messages,
           tokens: result.tokensAfter,
         });
       },
     );
-    const { messages, ...publicResult } = result;
-    return { ...publicResult, messages };
+    const { messages: _messages, inFlightTurn: _inFlightTurn, ...publicResult } = result;
+    return {
+      ...publicResult,
+      ...(inFlightTurn === undefined ? {} : { inFlightTurn }),
+      messages,
+    };
   }
 
   private publishSplice(input: Omit<ContextSplicedPayload, 'agentId'>): void {

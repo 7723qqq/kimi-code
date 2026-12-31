@@ -25,7 +25,6 @@ import {
   type AssistantDeltaPayload,
   type ThinkingDeltaPayload,
   type ToolCallDeltaPayload,
-  type TurnInterruptReason,
   type TurnStartedPayload,
   type TurnStepCompletedPayload,
   type TurnStepInterruptedPayload,
@@ -33,7 +32,7 @@ import {
   type TurnStepStartedPayload,
   type TurnStepStreamResetPayload,
 } from './turnEvents';
-import { turnInterruptReason, type TurnEndedPayload, type TurnPrompt } from './turnOps';
+import { turnInterruptReason, type TurnEndedPayload, type TurnInterruptReason, type TurnPrompt } from './turnOps';
 
 type Stamped<P, T extends string> = P & { readonly type: T; readonly time: number };
 
@@ -61,7 +60,6 @@ export interface LegacyTurnEventProjectorOptions {
 interface StepStreamState {
   readonly number: number;
   readonly uuid?: string;
-  entry?: AssistantMessage;
   usage?: TokenUsage;
   timing?: LlmTiming;
   providerFinishReason?: FinishReason;
@@ -152,9 +150,6 @@ export function subscribeLegacyTurnEvents(
 
   const completeStep = (envelope: CoreLoopEvent, step: StepStreamState, finishReason: FinishReason): void => {
     if (activeTurnId === undefined || options.isTurnEnding?.() === true) return;
-    const normalized = finishReason === 'tool_calls' && step.entry?.toolCalls.length === 0
-      ? 'other'
-      : normalizeStepFinishReason(finishReason);
     options.onEvent({
       type: 'turn.step.completed',
       time: envelope.time,
@@ -165,7 +160,7 @@ export function subscribeLegacyTurnEvents(
       usage: step.usage ?? emptyUsage(),
       cache: step.cache,
       cacheBreak: step.cacheBreak,
-      finishReason: normalized,
+      finishReason,
       llmFirstTokenLatencyMs: step.timing?.firstTokenLatencyMs,
       llmStreamDurationMs: step.timing?.streamDurationMs,
       llmRequestBuildMs: step.timing?.requestBuildMs,
@@ -207,7 +202,6 @@ export function subscribeLegacyTurnEvents(
         if (event.source !== 'llm' || activeTurnId !== event.turnId || current === undefined) return;
         if (current.llmOutcomeType === 'failed') return;
         const entry = event.message as AssistantMessage;
-        current.entry = entry;
         const attributes = entry.attributes;
         current.usage = attributes?.usage ?? current.usage;
         current.providerFinishReason = attributes?.finish?.finishReason ?? current.providerFinishReason;
@@ -513,11 +507,4 @@ function fallbackTurnEnded(
     requestId: event.requestId,
     continuation: event.continuation,
   };
-}
-
-function normalizeStepFinishReason(reason: FinishReason): string {
-  if (reason === 'tool_calls') return 'tool_use';
-  if (reason === 'completed') return 'end_turn';
-  if (reason === 'truncated') return 'max_tokens';
-  return reason;
 }

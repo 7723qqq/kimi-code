@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { createUserMessage } from '@moonshot-ai/core/llm/message';
 import { IConfigService } from '#/app/config/config';
-import { contextFromHistoryEntry, historyFromContext } from '#/agent/loop/history';
+import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
@@ -150,7 +150,7 @@ describe('dynamic active tools', () => {
     expect(loop.getActiveToolNames()).not.toContain('Read');
 
     const instruction = createUserMessage('Compact the conversation.');
-    const messages = historyFromContext([...loop.history(), contextFromHistoryEntry(instruction)]);
+    const messages = [...historyFromContextPreservingToolNotes(loop.history()), instruction];
     const signal = new AbortController().signal;
     const requester = loop.requester;
     await requester.with({ attributes: { kind: 'compaction' } }).generate({ content: { messages }, profile: {} }, { signal });

@@ -1,5 +1,6 @@
 import { assign, fromCallback, setup, type Snapshot } from 'xstate';
 
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import type { Event } from '#/_base/event';
@@ -9,13 +10,13 @@ import {
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { onCoreTurnLifecycle, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { registerEvent2Class } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
-import type { TodoReminderShownEvent } from '#/app/telemetry/events';
+import type { TodoReminderShownEvent, TodoTurnEndedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -88,7 +89,7 @@ const todoReminder = fromCallback(
         if (!(progress.total === 0 && !updatedInTurn)) {
           telemetry.track2('todo_turn_ended', {
             turn_id: event.turnId,
-            reason: turnOutcomeReason(event.outcome),
+            reason: todoTurnReason(event.outcome),
             item_count: progress.total,
             open_count: progress.open,
             updated_in_turn: updatedInTurn,
@@ -104,6 +105,19 @@ const todoReminder = fromCallback(
     };
   },
 );
+
+function todoTurnReason(outcome: TurnOutcome): TodoTurnEndedEvent['reason'] {
+  switch (outcome.type) {
+    case 'done':
+      return 'completed';
+    case 'aborted':
+      return 'cancelled';
+    case 'failed':
+      return 'failed';
+    case 'blocked':
+      return 'blocked';
+  }
+}
 
 const todoActorLogic = setup({
   types: {} as {

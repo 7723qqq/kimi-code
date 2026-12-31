@@ -56,7 +56,8 @@ import type {
   ToolResultEventPayload,
   ToolUpdatedPayload,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import type { TurnEndReason } from '@moonshot-ai/agent-core-v2/contract';
+import type { TurnEndedEvent } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+type TurnEndReason = TurnEndedEvent['reason'];
 import type { CompactionResult } from '@moonshot-ai/agent-core-v2/contract';
 import type {
   AssistantDeltaPayload,

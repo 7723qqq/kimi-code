@@ -533,7 +533,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       await child.accessor
         .get(IAgentLoopService)
         .initializeHistory(
-          historyFromContextPreservingToolNotes(closeTrailingOpenToolExchange(sourceMessages)),
+          closeTrailingOpenToolExchange(historyFromContextPreservingToolNotes(sourceMessages)),
         );
     }
     return childContext;

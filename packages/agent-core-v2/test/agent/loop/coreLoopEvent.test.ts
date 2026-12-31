@@ -4,13 +4,15 @@ import type { UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
 import {
   CoreLoopEvent,
-  isTurnStartingBlocked,
   onCoreLoopEvent,
   onCoreTurnLifecycle,
-  turnOutcomeReason,
   turnOutcomeResult,
-  turnStartingBlockedError,
 } from '#/agent/loop/coreLoopEvent';
+import {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+} from '#/wire/turnOutcome';
 import {
   subscribeLegacyTurnEvents,
   type LegacyTurnEventProjectorOptions,
@@ -507,7 +509,7 @@ describe('subscribeLegacyTurnEvents', () => {
         step: 1,
         stepId: 's5-1',
         usage,
-        finishReason: 'tool_use',
+        finishReason: 'tool_calls',
         llmFirstTokenLatencyMs: 42,
         llmStreamDurationMs: 150,
         llmRequestBuildMs: undefined,

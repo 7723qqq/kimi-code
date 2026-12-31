@@ -20,12 +20,12 @@ import type {
   ToolProgressEvent,
   ToolUpdatedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/contract';
+import type { AgentEvent, ToolResultEvent } from '@moonshot-ai/agent-core-v2/contract';
 import type {
   AssistantDeltaEvent,
   ThinkingDeltaEvent,
-  TurnEndReason,
 } from '@moonshot-ai/agent-core-v2/contract';
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/contract';
 
 import { displayBlockToAcpContent, toolResultToAcpContent } from './convert';
@@ -58,7 +58,10 @@ export type TurnEndAnswer =
   | { readonly stopReason: AcpStopReason }
   | { readonly error: RequestError };
 
-export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError): TurnEndAnswer {
+export function answerForTurnEnd(
+  reason: Extract<AgentEvent, { type: 'turn.ended' }>['reason'],
+  error?: TurnEndError,
+): TurnEndAnswer {
   switch (reason) {
     case 'completed':
       return { stopReason: 'end_turn' };
@@ -76,6 +79,19 @@ export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError): T
           error === undefined ? undefined : { code: error.code },
         ),
       };
+  }
+}
+
+export function answerForCoreTurnOutcome(outcome: TurnOutcome, error?: TurnEndError): TurnEndAnswer {
+  switch (outcome.type) {
+    case 'done':
+      return { stopReason: 'end_turn' };
+    case 'aborted':
+      return { stopReason: 'cancelled' };
+    case 'blocked':
+      return { stopReason: 'refusal' };
+    case 'failed':
+      return answerForTurnEnd('failed', error);
   }
 }
 

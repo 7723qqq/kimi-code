@@ -17,14 +17,17 @@ function compactAttributes<T extends object>(attributes: T): T | undefined {
   return entries.length === 0 ? undefined : (Object.fromEntries(entries) as T);
 }
 
-export function historyEntryFromContext(entry: ContextMessage): Message {
+function historyEntryFromContextPreservingToolNotes(entry: ContextMessage): Message {
   const base: MessageAttributes = {
     origin: entry.origin,
     partial: entry.partial === true ? true : undefined,
     llmTiming: entry.llmTiming,
     note: entry.note,
     durationMs: entry.durationMs,
-  };
+    ...(entry.compactionRetainedAfter === undefined
+      ? {}
+      : { compactionRetainedAfter: entry.compactionRetainedAfter }),
+  } as MessageAttributes;
   switch (entry.role) {
     case 'system': {
       const attributes = compactAttributes(base);
@@ -77,14 +80,10 @@ export function historyEntryFromContext(entry: ContextMessage): Message {
   }
 }
 
-export function historyFromContext(messages: readonly ContextMessage[]): Message[] {
-  return messages.map(historyEntryFromContext);
-}
-
 export function historyFromContextPreservingToolNotes(
   messages: readonly ContextMessage[],
 ): Message[] {
-  return messages.map(historyEntryFromContext);
+  return messages.map(historyEntryFromContextPreservingToolNotes);
 }
 
 export function projectionInputFromContext(messages: readonly ContextMessage[]): Message[] {
@@ -118,6 +117,7 @@ export function contextFromHistoryEntry(
     readonly llmTiming?: ContextMessage['llmTiming'];
     readonly note?: string;
     readonly durationMs?: number;
+    readonly compactionRetainedAfter?: number;
   } | undefined;
   const legacy = entry as ContextMessage;
   const displays = toolCallDisplays !== undefined && Object.keys(toolCallDisplays).length > 0
@@ -140,6 +140,7 @@ export function contextFromHistoryEntry(
       llmTiming: attributes?.llmTiming ?? legacy.llmTiming,
       note,
       durationMs: attributes?.durationMs ?? legacy.durationMs,
+      compactionRetainedAfter: attributes?.compactionRetainedAfter ?? legacy.compactionRetainedAfter,
       toolCallDisplays: displays,
     }).filter(([, value]) => value !== undefined),
   ) as ContextMessage;

@@ -19,6 +19,7 @@ import {
   type TestInstantiationService,
 } from '#/_base/di/test';
 import { AsyncEmitter, Emitter, Event, type IWaitUntil } from '#/_base/event';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { buildContextCompactionShape } from '#/agent/contextMemory/compactionHandoff';
 import {
   IAgentContextMemoryService,
@@ -283,11 +284,21 @@ function stubContextMemory(): IAgentContextMemoryService & {
       messages.splice(0);
     },
     applyCompaction: (input: ContextCompactionInput): ContextCompactionResult => {
-      const shape = buildContextCompactionShape(messages, input);
-      messages.splice(0, messages.length, ...shape.messages);
-      const { messages: _messages, ...result } = shape;
+      const shape = buildContextCompactionShape(historyFromContextPreservingToolNotes(messages), {
+        ...input,
+        inFlightTurn: input.inFlightTurn === undefined
+          ? undefined
+          : historyFromContextPreservingToolNotes(input.inFlightTurn),
+      });
+      const compactedMessages = shape.messages.map((message) => contextFromHistoryEntry(message));
+      const inFlightTurn = shape.inFlightTurn?.map((message) => contextFromHistoryEntry(message));
+      messages.splice(0, messages.length, ...compactedMessages);
+      const { messages: _messages, inFlightTurn: _inFlightTurn, ...result } = shape;
       void _messages;
-      return result;
+      return {
+        ...result,
+        ...(inFlightTurn === undefined ? {} : { inFlightTurn }),
+      };
     },
     messages,
   };

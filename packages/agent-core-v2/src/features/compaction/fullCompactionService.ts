@@ -1277,7 +1277,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     if (this.loopService.snapshot().state !== 'running') return [];
     const start = this.inFlightTurnStart;
     if (start === undefined || start >= history.length) return [];
-    return closeTrailingOpenToolExchange(history.slice(start));
+    return closeTrailingOpenToolExchange(historyFromContextPreservingToolNotes(history.slice(start))).map(
+      (message) => contextFromHistoryEntry(message),
+    );
   }
 
   private attachPinnedLedger(summary: string): string {

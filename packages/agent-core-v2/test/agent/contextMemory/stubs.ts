@@ -13,7 +13,10 @@ import {
   type ContextCompactionResult,
 } from '#/agent/contextMemory/contextMemory';
 import { computeUndoCut, type UndoCut } from '#/agent/contextMemory/contextOps';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import {
+  contextFromHistoryEntry,
+  historyFromContextPreservingToolNotes,
+} from '#/agent/loop/history';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -26,7 +29,7 @@ import { stubAgentWire } from '../../wire/stubs';
 import { stubAgentContext } from '../agentContext/stubs';
 
 export function appendContext(loop: IAgentLoopService, ...messages: readonly ContextMessage[]): void {
-  loop.remind(...messages.map(historyEntryFromContext));
+  loop.remind(...historyFromContextPreservingToolNotes(messages));
   loop.flushReminders();
 }
 
@@ -35,12 +38,19 @@ export function compactContext(
   input: ContextCompactionShapeInput,
   effects?: { readonly dispatcher: IEventDispatcher },
 ): Omit<ContextCompactionShape, 'messages'> {
-  const shape = buildContextCompactionShape(loop.history(), input);
-  const { messages: _messages, ...result } = shape;
+  const shape = buildContextCompactionShape(historyFromContextPreservingToolNotes(loop.history()), input);
+  const { messages: _messages, inFlightTurn, ...result } = shape;
   void _messages;
-  loop.replaceHistory(shape.messages.map(historyEntryFromContext), 'compaction', () => {
+  const contextInFlightTurn = inFlightTurn?.map((message) => contextFromHistoryEntry(message));
+  loop.replaceHistory(shape.messages, 'compaction', () => {
     if (effects === undefined) return;
-    void effects.dispatcher.dispatch(new ContextApplyCompaction({ agentId: 'main', ...result }));
+    void effects.dispatcher.dispatch(
+      new ContextApplyCompaction({
+        agentId: 'main',
+        ...result,
+        ...(contextInFlightTurn === undefined ? {} : { inFlightTurn: contextInFlightTurn }),
+      }),
+    );
   });
   return result;
 }
@@ -111,23 +121,34 @@ export function stubContextMemory(eventBus?: IEventBus): StubContextMemory {
     ): ContextCompactionResult => {
       const strategy = retentionStrategy ?? defaultCompactionRetention;
       const shape = buildContextCompactionShape(
-        messages,
-        { retentionStrategy: strategy.id, ...input },
+        historyFromContextPreservingToolNotes(messages),
+        {
+          retentionStrategy: strategy.id,
+          ...input,
+          inFlightTurn: input.inFlightTurn === undefined
+            ? undefined
+            : historyFromContextPreservingToolNotes(input.inFlightTurn),
+        },
         undefined,
         strategy,
       );
+      const compactedMessages = shape.messages.map((message) => contextFromHistoryEntry(message));
+      const inFlightTurn = shape.inFlightTurn?.map((message) => contextFromHistoryEntry(message));
       const previousLength = messages.length;
-      messages.splice(0, previousLength, ...shape.messages);
+      messages.splice(0, previousLength, ...compactedMessages);
       if (previousLength > 0) revision += 1;
       publishSplice(eventBus, {
         start: 0,
         deleteCount: previousLength,
-        messages: [...shape.messages],
+        messages: compactedMessages,
         tokens: shape.tokensAfter,
       });
-      const { messages: _messages, ...result } = shape;
+      const { messages: _messages, inFlightTurn: _inFlightTurn, ...result } = shape;
       void _messages;
-      return result;
+      return {
+        ...result,
+        ...(inFlightTurn === undefined ? {} : { inFlightTurn }),
+      };
     },
   };
 }

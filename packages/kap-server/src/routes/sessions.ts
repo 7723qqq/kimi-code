@@ -62,6 +62,7 @@ import {
   type IAgentScopeHandle,
   type IDisposable,
   type ISessionScopeHandle,
+  type PromptOrigin,
   type Scope,
   type SessionLockHolder,
   type SessionMeta,
@@ -69,7 +70,7 @@ import {
   wrapSystemReminder,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService, sameDir, sessionWorkDir } from '@moonshot-ai/agent-core-v2';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
@@ -1830,15 +1831,12 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
     }
 
     loop.continueTurn([
-      historyEntryFromContext({
-        role: 'user',
-        content: [{ type: 'text', text: wrapSystemReminder(CONTINUE_INTERRUPTED_REMINDER) }],
-        toolCalls: [],
+      createUserMessage(wrapSystemReminder(CONTINUE_INTERRUPTED_REMINDER), {
         origin: {
           kind: 'injection',
           variant: 'turn_continue',
-          ownerPromptId: finalState.ownerPromptId,
-        },
+          ...(finalState.ownerPromptId === undefined ? {} : { ownerPromptId: finalState.ownerPromptId }),
+        } as PromptOrigin,
       }),
     ]);
     requestLog(req)?.info({ session_id: id, action: 'continue' }, 'session action completed');

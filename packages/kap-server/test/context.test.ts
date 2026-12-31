@@ -17,9 +17,8 @@ import {
   type IAgentScopeHandle,
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { estimateTextTokens as estimateTokens } from '@moonshot-ai/core/llm/context-usage';
-import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type ToolCall } from '@moonshot-ai/core/llm/message';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -249,8 +248,8 @@ describe('context routes on restored sessions and dynamic tools', () => {
       thinkingLevel: 'high',
       systemPrompt: 'You are Kimi Code.\n\n# Skills\n\nAvailable skill: demo-skill',
     });
-    const dynamicSchema: ContextMessage = {
-      role: 'system',
+    const dynamicSchema = {
+      role: 'system' as const,
       content: [],
       tools: [
         {
@@ -263,13 +262,12 @@ describe('context routes on restored sessions and dynamic tools', () => {
           },
         },
       ],
-      toolCalls: [],
-      origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
+      attributes: { origin: { kind: 'injection' as const, variant: DYNAMIC_TOOL_SCHEMA_VARIANT } },
     };
     await loop.initializeHistory(
       [
-        { role: 'user', content: [{ type: 'text', text: 'hello' }] },
-        historyEntryFromContext(dynamicSchema),
+        createUserMessage('hello'),
+        dynamicSchema,
       ],
     );
     await main.accessor.get(IEventDispatcher).flush();
@@ -474,12 +472,8 @@ describe('context routes on restored sessions and dynamic tools', () => {
   it('groups user-role messages by where they came from, in context order', async () => {
     const sid = await createSession();
     const main = await seedMainAgent(sid);
-    const userMessage = (text: string, origin?: ContextMessage['origin']): ContextMessage => ({
-      role: 'user',
-      content: [{ type: 'text', text }],
-      toolCalls: [],
-      origin,
-    });
+    const userMessage = (text: string, origin?: ContextMessage['origin']) =>
+      createUserMessage(text, origin === undefined ? undefined : { origin });
     main.accessor.get(IAgentLoopService).replaceHistory(
       [
         userMessage('hello', { kind: 'user' }),
@@ -505,7 +499,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         }),
         userMessage('Summary of earlier work', { kind: 'compaction_summary' }),
         userMessage('imported transcript'),
-      ].map(historyEntryFromContext),
+      ],
       'fork',
     );
     await main.accessor.get(IEventDispatcher).flush();

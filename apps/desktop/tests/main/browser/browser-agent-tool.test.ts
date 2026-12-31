@@ -24,7 +24,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
 import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { emptyUsage, type PromptOrigin } from '@moonshot-ai/agent-core-v2';
 import {
   DESKTOP_BROWSER_DIRECT_REMINDER,
   DESKTOP_BROWSER_DISABLED_REMINDER,
@@ -236,9 +236,12 @@ function outputText(result: { output: unknown }): string {
 async function seedToolCall(agent: Agent, toolName: string, args: string): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
   await loop.ready();
-  loop.remind(historyEntryFromContext(
-    { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: `call-${toolName}`, name: toolName, arguments: args }] },
-  ));
+  loop.remind({
+    role: 'assistant',
+    content: [],
+    toolCalls: [{ type: 'function', id: `call-${toolName}`, name: toolName, arguments: args }],
+    attributes: { usage: emptyUsage() },
+  });
   loop.flushReminders();
 }
 
@@ -247,8 +250,13 @@ async function seedToolCallAndOutput(agent: Agent, toolName: string, args: strin
   await loop.ready();
   const id = `call-${toolName}`;
   loop.remind(
-    historyEntryFromContext({ role: 'assistant', content: [], toolCalls: [{ type: 'function', id, name: toolName, arguments: args }] }),
-    historyEntryFromContext({ role: 'tool', content: [{ type: 'text', text: output }], toolCallId: id, isError: true, toolCalls: [] }),
+    {
+      role: 'assistant',
+      content: [],
+      toolCalls: [{ type: 'function', id, name: toolName, arguments: args }],
+      attributes: { usage: emptyUsage() },
+    },
+    { role: 'tool', content: [{ type: 'text', text: output }], toolCallId: id, attributes: { isError: true } },
   );
   loop.flushReminders();
 }
@@ -459,13 +467,12 @@ it('keeps the built-in browser for chats that already used it when agent control
     await seedToolCall(past, 'select_tools', JSON.stringify({ names: [NAME] }));
     const schemaLoop = schema.accessor.get(IAgentLoopService);
     await schemaLoop.ready();
-    schemaLoop.remind(historyEntryFromContext({
+    schemaLoop.remind({
       role: 'system',
       content: [],
-      toolCalls: [],
       tools: [{ name: NAME, description: 'Built-in browser', parameters: {} }],
-      origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
-    }));
+      attributes: { origin: { kind: 'injection', variant: 'dynamic_tool_schema' } as PromptOrigin },
+    });
     schemaLoop.flushReminders();
     await harness.sessions.close(pastS.id);
     const queued = await resolveRun(fresh);

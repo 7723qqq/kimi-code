@@ -8,7 +8,7 @@ import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { historyFromContext } from '#/agent/loop/history';
+import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentProfileService } from '#/agent/profile/profile';
@@ -363,7 +363,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
     signal: AbortSignal | undefined,
     onStarted: () => void,
   ): Promise<JudgeVerdict> {
-    const history = historyFromContext(this.context.get());
+    const history = historyFromContextPreservingToolNotes(this.context.get());
     const judgeUser = buildJudgeUserPrompt(goal.objective, goal.completionCriterion);
     const messages: Message[] = [...history, createUserMessage(judgeUser)];
 

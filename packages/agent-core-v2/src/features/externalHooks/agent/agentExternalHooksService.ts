@@ -17,9 +17,9 @@ import {
   lastUserMessage,
   onCoreTurnLifecycle,
   turnOutcomeResult,
-  type CoreTurnEndResult,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
+import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import { PromptQueued, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
@@ -559,7 +559,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     return false;
   }
 
-  private notifyTurnEnded(turnId: number, result: CoreTurnEndResult): void {
+  private notifyTurnEnded(turnId: number, result: Pick<TurnEndedPayload, 'reason' | 'error'>): void {
     const stopHookContinuation = this.stopHookContinuationTurnIds.delete(turnId);
     const facts = this.stepFactsByTurn.get(turnId);
     this.stepFactsByTurn.delete(turnId);

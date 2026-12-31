@@ -35,7 +35,6 @@ import { RequestError } from '@agentclientprotocol/sdk';
 import {
   onCoreLoopEvent,
   toKimiErrorPayload,
-  turnOutcomeReason,
   type ContextMessage,
   type IEventBus,
   type IImageLimitsService,
@@ -80,6 +79,7 @@ import {
 } from './convert';
 import {
   acpToolCallId,
+  answerForCoreTurnOutcome,
   answerForTurnEnd,
   assistantDeltaToSessionUpdate,
   availableCommandsUpdateNotification,
@@ -998,13 +998,12 @@ export class AcpSession {
       this.settleAbandonedSteerDriver(driver);
       return;
     }
-    const reason = turnOutcomeReason(event.outcome);
     const error =
       event.outcome.type === 'failed' && event.outcome.error !== undefined
         ? toKimiErrorPayload(event.outcome.error)
         : undefined;
     const answer: TurnEndAnswer =
-      driver.cancelRequested === true ? { stopReason: 'cancelled' } : answerForTurnEnd(reason, error);
+      driver.cancelRequested === true ? { stopReason: 'cancelled' } : answerForCoreTurnOutcome(event.outcome, error);
     this.finishDriverTurn(driver, answer, error);
   }
 

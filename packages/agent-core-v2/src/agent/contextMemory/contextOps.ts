@@ -1,6 +1,9 @@
+import { current, isDraft } from 'immer';
 import { z } from 'zod';
 
+import type { Message } from '@moonshot-ai/core/llm/message';
 import { ErrorCodes, Error2 } from '#/errors';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { defineState } from '#/state/state';
 
 import {
@@ -49,11 +52,12 @@ export const contextMemoryKey = defineState('contextMemory', (): ContextMessage[
     ]) as ContextMessage[],
   )
   .on(ContextApplyCompaction, (s, e) => {
+    const snapshot = isDraft(s) ? current(s) : s;
     const result = buildContextCompactionShape(
-      foldBeforeCompaction(s),
+      historyFromContextPreservingToolNotes(foldBeforeCompaction(snapshot)),
       readContextCompactionShapeInput(e as unknown as ContextApplyCompactionPayload),
     );
-    return resetFold([...result.messages]) as ContextMessage[];
+    return resetFold(result.messages.map((message) => contextFromHistoryEntry(message))) as ContextMessage[];
   });
 
 export function popSwarmModeReminder(state: ContextMessage[]): ContextMessage[] {
@@ -81,8 +85,9 @@ export function applyContextCompactionRecord(
   record: ContextCompactionRecord,
 ): ContextMessage[] {
   const input = readContextCompactionShapeInput(record);
-  const result = buildContextCompactionShape(foldBeforeCompaction(state), input);
-  return resetFold([...result.messages]) as ContextMessage[];
+  const history = historyFromContextPreservingToolNotes(foldBeforeCompaction(state));
+  const result = buildContextCompactionShape(history, input);
+  return resetFold(result.messages.map((message) => contextFromHistoryEntry(message))) as ContextMessage[];
 }
 
 export function readContextCompactionShapeInput(
@@ -94,7 +99,7 @@ export function readContextCompactionShapeInput(
     summary: readContextCompactionRawSummary(fields),
     legacySummaryMessage: readLegacySummaryMessage(fields),
     contextSummary: readOptionalString(fields, 'contextSummary'),
-    inFlightTurn: readContextMessageArray(fields, 'inFlightTurn'),
+    inFlightTurn: readCoreMessageArray(fields, 'inFlightTurn'),
     compactedCount: readContextCompactedCount(fields),
     tokensBefore: readOptionalNumber(fields, 'tokensBefore') ?? 0,
     tokensAfter: readOptionalNumber(fields, 'tokensAfter'),
@@ -131,9 +136,9 @@ export function readContextCompactedCount(record: ContextCompactionRecord): numb
 export function readContextCompactionSummary(record: ContextCompactionRecord): ContextMessage {
   const fields = record as UnknownRecord;
   const contextSummary = fields['contextSummary'];
-  if (typeof contextSummary === 'string') return createCompactionSummaryMessage(contextSummary);
+  if (typeof contextSummary === 'string') return contextFromHistoryEntry(createCompactionSummaryMessage(contextSummary));
   const summary = fields['summary'];
-  if (typeof summary === 'string') return createCompactionSummaryMessage(summary);
+  if (typeof summary === 'string') return contextFromHistoryEntry(createCompactionSummaryMessage(summary));
   if (isContextMessage(summary)) return summary;
   throw new Error2(
     ErrorCodes.STORAGE_DECODE_FAILED,
@@ -169,9 +174,9 @@ function readContextCompactionRawSummary(record: UnknownRecord): string {
   );
 }
 
-function readLegacySummaryMessage(record: UnknownRecord): ContextMessage | undefined {
+function readLegacySummaryMessage(record: UnknownRecord): Message | undefined {
   const summary = record['summary'];
-  return isContextMessage(summary) ? summary : undefined;
+  return isContextMessage(summary) ? historyFromContextPreservingToolNotes([summary])[0] : undefined;
 }
 
 function readOptionalNumber(record: UnknownRecord, key: string): number | undefined {
@@ -189,14 +194,16 @@ function readOptionalBoolean(record: UnknownRecord, key: string): boolean | unde
   return typeof value === 'boolean' ? value : undefined;
 }
 
-function readContextMessageArray(
+function readCoreMessageArray(
   record: UnknownRecord,
   key: string,
-): readonly ContextMessage[] | undefined {
+): readonly Message[] | undefined {
   const value = record[key];
   if (!Array.isArray(value)) return undefined;
   const messages = value.filter(isContextMessage);
-  return messages.length === value.length ? messages : undefined;
+  return messages.length === value.length
+    ? historyFromContextPreservingToolNotes(messages)
+    : undefined;
 }
 
 function textOf(message: ContextMessage): string {

@@ -7,6 +7,7 @@ import {
   type Message,
 } from '@moonshot-ai/core/llm/message';
 
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { buildContextCompactionShape } from '#/agent/contextMemory/compactionHandoff';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { CompletionGuardConfig } from '#/features/completionGuard/completionGuardConfig';
@@ -125,14 +126,14 @@ describe('completion guard cross-turn ledger injection', () => {
     ];
     service.onStepStarting({ turnId: 4, step: 1, messages: longMessages, profile: {} as never });
 
-    const shape = buildContextCompactionShape(history, {
+    const shape = buildContextCompactionShape(historyFromContextPreservingToolNotes(history), {
       summary: 'Compacted summary.',
       compactedCount: 4,
       tokensBefore: 10_000,
       protectedTailStart: history.length,
       keptUserMessageCount: 2,
     });
-    const compacted = shape.messages as unknown as Message[];
+    const compacted = shape.messages;
     expect(compacted.at(-1)?.role).not.toBe('tool');
 
     const decision = service.onStepStarting({

@@ -41,7 +41,13 @@ import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 
 
-import { CoreLoopEvent, isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './coreLoopEvent';
+import {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+} from '#/wire/turnOutcome';
+import { stepFinishReason } from '#/wire/stepFinishReason';
+import { CoreLoopEvent } from './coreLoopEvent';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
 import type { TurnResult } from './loop';
 import { ToolsSettled, TurnCancel, TurnEnded, TurnPrompt, turnInterruptReason, type TurnReplyModel } from './turnOps';
@@ -49,7 +55,6 @@ import type {
   LoopEmitted,
   LoopInput,
   RemindMessage,
-  StepOutcome,
   TurnOutcome,
 } from '@moonshot-ai/core/loop/index';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
@@ -262,31 +267,6 @@ function standaloneTurnError(outcome: TurnOutcome): KimiErrorPayload | undefined
   if (outcome.type === 'failed') return outcome.error === undefined ? undefined : toKimiErrorPayload(outcome.error);
   if (!isTurnStartingBlocked(outcome)) return undefined;
   return toKimiErrorPayload(turnStartingBlockedError(outcome.cause));
-}
-
-function normalizeFinishReason(reason: string): string {
-  if (reason === 'tool_calls') return 'tool_use';
-  if (reason === 'completed') return 'end_turn';
-  if (reason === 'truncated') return 'max_tokens';
-  return reason;
-}
-
-function stepFinishReason(outcome: StepOutcome, assistant: AssistantMessage | undefined): string {
-  if (outcome.type === 'done' && outcome.cause?.reason === 'steered') return 'interrupted';
-  if (outcome.type === 'continue' && outcome.cause?.reason === 'steered') return 'interrupted';
-  switch (outcome.type) {
-    case 'failed':
-    case 'blocked':
-      return 'error';
-    case 'aborted':
-      return 'interrupted';
-    default: {
-      const finish = assistant?.attributes?.finish?.finishReason;
-      if (finish === 'tool_calls' && assistant?.toolCalls.length === 0) return 'other';
-      if (finish !== undefined && finish !== null) return normalizeFinishReason(finish);
-      return outcome.type === 'continue' ? 'tool_use' : 'end_turn';
-    }
-  }
 }
 
 function toolArguments(

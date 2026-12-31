@@ -1,8 +1,9 @@
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import type { ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable, DisposableStore, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService, type IAgentScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
-import { CoreLoopEvent, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import {
   CompactionCancelled,
   CompactionCompleted,
@@ -11,8 +12,7 @@ import {
 } from '#/features/compaction/compactionOps';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { TurnEndReason } from '#/agent/loop/turnEvents';
-import { turnKey } from '#/agent/loop/turnOps';
+import { turnKey, type TurnEndedEvent } from '#/agent/loop/turnOps';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -190,7 +190,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           ...this.readLoopWork(handle.id, stillRunning),
           lastTurnReason:
             handle.id === MAIN_AGENT_ID && hadActiveStep
-              ? mapTurnReason(turnOutcomeReason(event.outcome))
+              ? sessionOutcomeOf(event.outcome)
               : fold.lastTurnReason,
         }));
       }),
@@ -372,7 +372,19 @@ function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
   };
 }
 
-function mapTurnReason(reason: TurnEndReason | undefined): SessionTurnOutcome | undefined {
+function sessionOutcomeOf(outcome: TurnOutcome): SessionTurnOutcome {
+  switch (outcome.type) {
+    case 'done':
+      return 'completed';
+    case 'aborted':
+      return 'cancelled';
+    case 'failed':
+    case 'blocked':
+      return 'failed';
+  }
+}
+
+function mapTurnReason(reason: TurnEndedEvent['reason'] | undefined): SessionTurnOutcome | undefined {
   if (reason === undefined) return undefined;
   return reason === 'completed' ? 'completed' : reason === 'cancelled' ? 'cancelled' : 'failed';
 }

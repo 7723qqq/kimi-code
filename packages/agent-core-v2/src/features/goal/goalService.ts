@@ -28,8 +28,8 @@ import {
   lastUserMessage,
   onCoreTurnLifecycle,
   turnOutcomeResult,
-  type CoreTurnEndResult,
 } from '#/agent/loop/coreLoopEvent';
+import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import { PromptAborted } from '#/agent/prompt/promptEvents';
 import { LoopErrors } from '#/agent/loop/errors';
 import {
@@ -908,7 +908,7 @@ function enqueueGoalOutcomeContinuation(
 async function handleTurnEnded(
   context: GoalOperationContext,
   turnId: number,
-  result: CoreTurnEndResult,
+  result: Pick<TurnEndedPayload, 'reason' | 'error'>,
 ): Promise<void> {
   const { goalId, lifecycleGoalId, starterTurn } = clearTurnTracking(context, turnId);
   const resumeContinuation = context.effects.resumeContinuation;
@@ -1039,7 +1039,7 @@ function clearTurnTracking(
 
 async function settleAbnormalTurn(
   context: GoalOperationContext,
-  result: CoreTurnEndResult,
+  result: Pick<TurnEndedPayload, 'reason' | 'error'>,
   goalId: string,
 ): Promise<boolean> {
   if (!isActiveGoal(context, goalId)) return false;
@@ -1563,7 +1563,7 @@ function isTerminalUpdateGoalResult(
   return status === 'complete' || status === 'blocked';
 }
 
-function isMaxStepsTurnFailure(result: CoreTurnEndResult): boolean {
+function isMaxStepsTurnFailure(result: Pick<TurnEndedPayload, 'reason' | 'error'>): boolean {
   return (
     result.reason === 'failed' &&
     normalizeGoalErrorPayload(result.error).code === LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED
@@ -1702,7 +1702,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
         context.effects.goalOutcomeToolResultTurns.set(tool.turnId, goalId);
       }
     },
-    turnEnded: (turnId: number, result: CoreTurnEndResult) => {
+    turnEnded: (turnId: number, result: Pick<TurnEndedPayload, 'reason' | 'error'>) => {
       const goalId = goalTurnTarget(context, turnId);
       void handleTurnEnded(context, turnId, result).catch((error) =>
         settleGoalAfterContinuationFailure(context, error, goalId),

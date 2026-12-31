@@ -139,7 +139,6 @@ import { CoreLoopEvent } from './coreLoopEvent';
 import {
   EMPTY_LOOP_PROMPT,
   contextFromHistoryEntry,
-  historyFromContext,
   historyFromContextPreservingToolNotes,
 } from './history';
 import { LoopJournal } from './journal';
@@ -271,7 +270,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     super();
     this.activeGoal = this.isActiveGoal();
     const space = this.scopeContext.agentContext.space;
-    if (space instanceof AgentSpaceImpl) this._register(space._setHistoryProvider(() => historyFromContext(this.history())));
+    if (space instanceof AgentSpaceImpl) this._register(space._setHistoryProvider(() => historyFromContextPreservingToolNotes(this.history())));
     this.observer = instantiation.createInstance(AgentLoopRequestObserver);
     this.observer.bindLoop(() => ({
       historyRevision: this.historyRevision(),
@@ -928,7 +927,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const context = this.instantiation.invokeFunction((accessor) =>
       accessor.get(IAgentContextMemoryService),
     ).get();
-    return context.length === 0 ? [] : historyFromContext(context);
+    return context.length === 0 ? [] : historyFromContextPreservingToolNotes(context);
   }
 
   previewRequestContent(): LoopRequestContent {

@@ -46,7 +46,7 @@ import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import type { TurnEndedCommit } from './journal';
 import { turnInterruptReason, type TurnReplyModel } from './turnOps';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
-import { isTurnStartingBlocked, turnStartingBlockedError } from './coreLoopEvent';
+import { isTurnStartingBlocked, turnStartingBlockedError } from '#/wire/turnOutcome';
 import { ChatProviderError, errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import type {
   AfterStepContext,

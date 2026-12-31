@@ -42,12 +42,14 @@ export type {
   TurnStepRetryingEvent,
   TurnStepInterruptedEvent,
   TurnStepStreamResetEvent,
-  TurnEndReason,
   CacheBreakCause,
   CacheBreakObservation,
   CacheBreakSnapshot,
 } from '@moonshot-ai/agent-core-v2/contract';
-export type { TurnEndedEvent } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import type { TurnEndedEvent } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+
+export type { TurnEndedEvent };
+export type TurnEndReason = TurnEndedEvent['reason'];
 
 export type { AssistantDeltaEvent, ThinkingDeltaEvent } from '@moonshot-ai/agent-core-v2/contract';
 

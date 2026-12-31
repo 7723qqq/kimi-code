@@ -13,16 +13,6 @@ export type {
   CacheBreakSnapshot,
 } from '#/features/usage/agent/cacheBreak';
 
-export type TurnEndReason = 'completed' | 'cancelled' | 'failed' | 'blocked';
-
-export type TurnInterruptReason =
-  | 'user_cancelled'
-  | 'aborted'
-  | 'max_steps'
-  | 'error'
-  | 'filtered'
-  | 'blocked';
-
 export interface TurnPromptAttachmentFile {
   readonly kind: 'file';
   readonly name: string;

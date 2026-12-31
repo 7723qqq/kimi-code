@@ -9,6 +9,7 @@ import {
 import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IWireService } from '#/wire/wire';
 
+import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { appendContext, compactContext } from '../../../agent/contextMemory/stubs';
 import {
   InMemoryWireRecordPersistence,
@@ -130,7 +131,10 @@ describe('Agent token counting (stateless projection)', () => {
       agent.appendTurnExchange('task', 'running step', 315_000);
       const loop = agent.get(IAgentLoopService);
       compactContext(loop, {
-        summary: 'work so far', compactedCount: 2, tokensBefore: 315_000, inFlightTurn: loop.history().slice(1),
+        summary: 'work so far',
+        compactedCount: 2,
+        tokensBefore: 315_000,
+        inFlightTurn: historyFromContextPreservingToolNotes(loop.history().slice(1)),
       }, { dispatcher: agent.dispatcher });
       const size = agent.tokenCounting.statusSize();
       expect(size).toBeGreaterThan(0);
