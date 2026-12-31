@@ -14,8 +14,8 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import {
-  PROMPT_PREDICTION_SECTION,
-  type PromptPredictionConfig,
+  isPromptPredictionEnabled,
+  PROMPT_PREDICTION_DEFAULT_CLIENT_KINDS,
 } from '#/features/promptPrediction/configSection';
 import { legacyProjectIdFromCwd, projectIdFromCwd } from '#/app/memory/memoryPaths';
 import { IMemoryStore } from '#/app/memory/memoryStore';
@@ -302,9 +302,16 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
         flags,
         () => this.now(),
         () => this.ensureCode(),
-        () =>
-          this.config?.current?.get<PromptPredictionConfig>(PROMPT_PREDICTION_SECTION)?.enabled !==
-          false,
+        () => {
+          const cfg = this.config?.current;
+          if (cfg === undefined) {
+            return (
+              this.bootstrap.clientKind === undefined ||
+              PROMPT_PREDICTION_DEFAULT_CLIENT_KINDS.has(this.bootstrap.clientKind)
+            );
+          }
+          return isPromptPredictionEnabled(cfg, this.bootstrap);
+        },
       ),
     );
     this.reminders.register('associative_memory_signal', ({ isNewTurn }) => {

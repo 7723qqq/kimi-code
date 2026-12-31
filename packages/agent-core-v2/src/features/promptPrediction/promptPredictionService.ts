@@ -40,8 +40,8 @@ import {
 } from '#/session/sessionActivity/sessionActivity';
 
 import {
+  isPromptPredictionEnabled,
   PROMPT_PREDICTION_SECTION,
-  type PromptPredictionConfig,
 } from './configSection';
 import {
   PROMPT_PREDICTION_INSTRUCTION,
@@ -152,7 +152,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
   }
 
   private isEnabled(): boolean {
-    return this.config.get<PromptPredictionConfig>(PROMPT_PREDICTION_SECTION)?.enabled === true;
+    return isPromptPredictionEnabled(this.config, this.bootstrap);
   }
 
   predict(input: PromptPredictionInput): Promise<string | null> {
