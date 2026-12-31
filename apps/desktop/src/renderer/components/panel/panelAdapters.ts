@@ -18,6 +18,7 @@ import type {
   TurnDiffTabPayload,
 } from '@moonshot-ai/app-client/panel';
 import type { PromptAttachment, SideChatTurnError } from '@moonshot-ai/app-client/client';
+import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import type { OpenMediaRequest } from '../../types';
 import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
@@ -56,6 +57,7 @@ export interface PanelAdapterCtx {
   previewStale: Ref<boolean>;
   diffStale: Ref<boolean>;
   onOpenMedia: (payload: OpenMediaRequest) => void;
+  onQuoteAction?: (payload: SelectionActionPayload, source?: string) => void;
   openFile: (target: FilePreviewRequest) => void;
 }
 
@@ -156,6 +158,13 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onOpenFileTab: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
         onOpenInEditor: (path: string) => {
           filePreview.openPathInEditor(root === undefined ? path : resolveLocalPath(root, path));
+        },
+        onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string }) => {
+          const absPath = resolveLocalPath(root ?? panelRoot, payload.path);
+          ctx.onQuoteAction?.(
+            { action: 'comment', quote: payload.code, comment: payload.comment },
+            `${absPath}:L${payload.line}`,
+          );
         },
       };
     }

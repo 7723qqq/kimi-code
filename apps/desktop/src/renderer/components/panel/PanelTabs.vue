@@ -49,7 +49,7 @@ const props = defineProps<{
   canOpenTerm: boolean;
   canOpenBrowser: boolean;
   browserOccluded: boolean;
-  onQuoteAction: (payload: SelectionActionPayload) => void;
+  onQuoteAction: (payload: SelectionActionPayload, source?: string) => void;
 }>();
 const emit = defineEmits<{
   openBrowserSettings: [section: BrowserSettingsSection];
@@ -157,6 +157,7 @@ const adapterCtx: PanelAdapterCtx = {
   previewStale: previewTracker.stale,
   diffStale: diffTracker.stale,
   onOpenMedia: props.onOpenMedia,
+  onQuoteAction: (payload, source) => props.onQuoteAction(payload, source),
   openFile: (target) => (props.openFile ?? props.panel.openFilePreview)(target),
 };
 
