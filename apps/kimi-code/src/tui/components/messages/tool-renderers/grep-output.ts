@@ -53,7 +53,7 @@ export interface GlobStats {
 // Glob prepends its own diagnostics (timeout, truncation, read warnings whose
 // ripgrep stderr continues on `rg:` lines) and appends an exact-cap count line.
 const NOTICE =
-  /^(?:No matches found|No non-sensitive matches found|Found \d+ total (?:non-sensitive )?occurrences? across |Found \d+ matches$|Filtered \d+ sensitive file|Results truncated to \d+ lines|\[Output truncated at \d+ bytes|Grep timed out after |Glob timed out after |Glob completed with warnings|\[stdout truncated at |\[Truncated at |Only the first |rg: )/;
+  /^(?:No matches found|No non-sensitive matches found|Found \d+ total (?:non-sensitive )?occurrences? across |Found \d+ matches$|Filtered \d+ sensitive file|Results truncated to \d+ lines|\[Output truncated at \d+ bytes|Grep timed out after |Glob timed out after |Glob completed with warnings|\[stdout truncated at |\[Truncated at |Only the first |\d+ matching files? (?:is|are) excluded by ignore files|Some paths could not be read|\(\+\d+ more\)$|rg: )/;
 
 // Totals the tool reports for the whole result set when it paginates: the
 // count-mode summary covers every file, and the pagination notice's total is
@@ -62,7 +62,7 @@ const COUNT_SUMMARY = /^Found (\d+) total (?:non-sensitive )?occurrences? across
 const PAGINATION_TOTAL = /^Results truncated to \d+ lines \(total: (\d+)/m;
 // Notices that mark the result set itself as incomplete, as opposed to merely paginated.
 const INCOMPLETE =
-  /^(?:\[Output truncated at \d+ bytes|Grep timed out after |Glob timed out after |Glob completed with warnings|\[stdout truncated at |\[Truncated at \d+ matches|Only the first \d+ matches)/m;
+  /^(?:\[Output truncated at \d+ bytes|Grep timed out after |Glob timed out after |Glob completed with warnings|Some paths could not be read|\[stdout truncated at |\[Truncated at \d+ matches|Only the first \d+ matches)/m;
 
 const GLOB_PAGE =
   /^Showing matches (\d+)–(\d+) of (\d+)( collected matches \(partial result set\))?\.$/m;

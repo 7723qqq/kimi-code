@@ -1543,7 +1543,7 @@ export class WorkspaceFsService implements IProjectFsService {
       return { root: best.root, rel: line.slice(best.prefix.length) };
     };
 
-    const args = ['--files', '--no-require-git'];
+    const args = ['--no-config', '--files', '--no-require-git'];
     if (ignored) args.push('--no-ignore');
     if (query.showHidden) args.push('--hidden');
     const filterSegment = query.pathSegments.length > 0 ? query.pathSegments.at(-1)! : query.nameQuery;
@@ -1778,7 +1778,7 @@ export class WorkspaceFsService implements IProjectFsService {
     startedAt: number,
     rgPath: string,
   ): Promise<FsGrepResponse> {
-    const args = ['--json'];
+    const args = ['--no-config', '--json'];
     if (req.context_lines > 0) {
       args.push('--context', String(req.context_lines));
     }

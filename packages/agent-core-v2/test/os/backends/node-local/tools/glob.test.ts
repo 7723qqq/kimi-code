@@ -162,11 +162,22 @@ function createTestEnv(opts: { home?: string; pathClass?: PathClass } = {}): IHo
   };
 }
 
+function listsAllowedFiles(args: readonly string[]): boolean {
+  return args.includes('--files') && (args.includes('--null') || args.includes('--quiet'));
+}
+
 function createTestProcessService(
   spawn: ReturnType<typeof mock>,
   timers?: IHostTimers,
 ): RgHostProcessService {
-  return { _serviceBrand: undefined, spawn, timers } as unknown as RgHostProcessService;
+  return {
+    _serviceBrand: undefined,
+    spawn: async (command: string, args: readonly string[], options?: Parameters<IHostProcessService['spawn']>[2]) =>
+      listsAllowedFiles(args)
+        ? fakeProcess('', '', 2)
+        : (spawn as unknown as IHostProcessService['spawn'])(command, args, options),
+    timers,
+  } as unknown as RgHostProcessService;
 }
 
 function createRuntime(
@@ -311,7 +322,11 @@ function makeTool(
   } = {},
 ): { tool: GlobTool; exec: ReturnType<typeof mock>; withCwd: ReturnType<typeof withCwdOf> } {
   const exec = opts.exec ?? execReturning('');
-  const { fs } = createTestFs({ stat: opts.stat, readdir: opts.readdir });
+  const { fs: testFs } = createTestFs({ stat: opts.stat, readdir: opts.readdir });
+  const fs = {
+    ...testFs,
+    realpath: async (path: string) => path.replaceAll('\\', '/'),
+  } as unknown as IHostFileSystem;
   const processService = createTestProcessService(exec, opts.timers);
   const env = createTestEnv({ home: opts.home, pathClass: opts.pathClass });
   const tool = new GlobTool(
@@ -370,12 +385,18 @@ describe('GlobTool', () => {
     expect(args).toContain('--sortr=modified');
     expect(args).not.toContain('--sort=modified');
     expect(result.output).toBe('src/new.ts\nsrc/old.ts');
-    withCwd.toHaveBeenCalledWith('/workspace');
+    withCwd.toHaveBeenCalledWith('/workspace/src');
   });
 
   it('keeps gitignore rules outside a git repository', async () => {
     const exec = execReturning('/workspace/src/new.ts\n');
-    const { tool } = makeTool(workspace, { exec });
+    const stat = mock(async (target: string): Promise<HostFileStat> => {
+      if (/(?:^|\/)\.(?:git|jj|gitignore)$/.test(target)) {
+        throw Object.assign(new Error(`ENOENT: ${target}`), { code: 'ENOENT' });
+      }
+      return dirStat();
+    });
+    const { tool } = makeTool(workspace, { exec, stat });
 
     await execute(tool, { pattern: 'src/**/*.ts', path: '/workspace' });
     const args = execArgs(exec);
@@ -416,7 +437,29 @@ describe('GlobTool', () => {
     const result = await execute(tool, { pattern: 'src/**/*.ts', path: 'C:\\WORKSPACE' });
 
     expect(result.output).toBe('src/old.ts');
-    withCwd.toHaveBeenCalledWith('C:/WORKSPACE');
+    withCwd.toHaveBeenCalledWith('C:/WORKSPACE/src');
+  });
+
+  it.each([
+    ['C:\\workspace\\src\\*.ts', 'C:/workspace/src', '/*.ts'],
+    ['c:/WORKSPACE/src/**/*.ts', 'C:/workspace/src', '/**/*.ts'],
+    ['/c/workspace/src/*.ts', 'C:/workspace/src', '/*.ts'],
+    ['.\\src\\*.ts', 'C:/workspace/src', '/*.ts'],
+    ['C:\\other\\*.ts', 'C:\\workspace', 'C:\\other\\*.ts'],
+    ['/src/*.ts', 'C:/workspace/src', '/*.ts'],
+    ['src\\**\\*.ts', 'C:/workspace/src', '/**/*.ts'],
+    ['**\\{a,b}\\*.ts', 'C:\\workspace', '**/{a,b}/*.ts'],
+    ['**/\\[id\\]/*.ts', 'C:\\workspace', '**/\\[id\\]/*.ts'],
+    ['/s*/*.ts', 'C:\\workspace', '/s*/*.ts'],
+  ])('resolves the windows pattern %s from the search root', async (pattern, folder, expected) => {
+    const exec = execReturning('');
+    const { tool, withCwd } = makeTool(IProjectContext('C:\\workspace'), { pathClass: 'win32', exec });
+
+    await execute(tool, { pattern });
+
+    const args = execArgs(exec);
+    withCwd.toHaveBeenCalledWith(folder);
+    expect(args.filter((_, index) => args[index - 1] === '--glob')).toContain(expected);
   });
 
   it('walks pure-wildcard patterns and gives a continuation for the default page', async () => {
@@ -482,7 +525,7 @@ describe('GlobTool', () => {
 
     expect(result.output).toBe('/extra/pkg/a.ts');
     expect(exec).toHaveBeenCalledTimes(1);
-    withCwd.toHaveBeenCalledWith('/extra');
+    withCwd.toHaveBeenCalledWith('/extra/pkg');
     expect(execArgs(exec).at(-1)).toBe('.');
   });
 

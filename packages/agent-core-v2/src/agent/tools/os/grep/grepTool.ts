@@ -1,4 +1,4 @@
-import { normalize } from 'pathe';
+import { basename, dirname, normalize, resolve } from 'pathe';
 
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
@@ -35,14 +35,23 @@ import { toInputJsonSchema } from '#/tool/input-schema';
 import {
   type PathClass,
   isSensitiveFile,
-  SENSITIVE_DOT_VARIANT_SUFFIXES,
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
+  anchorPattern,
   createRgProbe,
+  describeSkippedPaths,
+  enterNamedDirectories,
+  findIgnoredPaths,
+  gitignoreAppliesWithoutRepository,
+  ignoredPathsNotice,
+  isIgnoredDirectory,
   prepareSearchToolContext,
   relativizeIfUnder,
+  rgFileFilterArgs,
+  type RgFileFilter,
+  rgSearchCwd,
   withPinnedSearchEnvironment,
 } from '../searchShared';
 import GREP_DESCRIPTION from './grep.md?raw';
@@ -53,26 +62,13 @@ const RG_MAX_THREADS = 4;
 const DEFAULT_HEAD_LIMIT = 250;
 const MTIME_STAT_CONCURRENCY = 32;
 
-const VCS_DIRECTORIES_TO_EXCLUDE = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'] as const;
-const SENSITIVE_KEY_BASENAMES = ['id_rsa', 'id_ed25519', 'id_ecdsa'] as const;
-const SENSITIVE_KEY_GLOBS_TO_EXCLUDE = SENSITIVE_KEY_BASENAMES.flatMap((name) => [
-  `**/${name}`,
-  `**/${name}[-_]*`,
-  ...SENSITIVE_DOT_VARIANT_SUFFIXES.map((suffix) => `**/${name}${suffix}`),
-]);
-const SENSITIVE_GLOBS_TO_EXCLUDE = [
-  '**/.env',
-  ...SENSITIVE_KEY_GLOBS_TO_EXCLUDE,
-  '**/.aws/credentials',
-  '**/.aws/credentials/**',
-  '**/.gcp/credentials',
-  '**/.gcp/credentials/**',
-] as const;
+const CARRIAGE_RETURN_RE = /\r|\\r|\\[xu]\{?0*d/i;
 
 const CONTENT_LINE_RE = /^(.*?)([:-])(\d+)\2/;
+const BINARY_FILE_RE = /^(.+?):( (?:binary file matches|WARNING: stopped searching binary file after match) \(found .+ byte around offset \d+\))$/;
 
 export interface GrepPrepared extends AgentToolPrepared {
-  readonly searchPaths: string[];
+  readonly searchRoot: string;
   readonly expectedGeneration: string | undefined;
   readonly env: IHostEnvironment;
   readonly workspace: WorkspaceConfig;
@@ -100,7 +96,6 @@ export class GrepTool implements IGrepTool {
       this.skillCatalog,
       args.path,
     );
-    const searchPaths = [root];
     const searchPath = args.path ?? workspace.workspaceDir;
     return {
       type: 'execute',
@@ -110,7 +105,7 @@ export class GrepTool implements IGrepTool {
         display: { kind: 'file_io', operation: 'grep', path: root },
         approvalRule: literalRulePattern(this.name, args.pattern),
         matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern),
-        searchPaths,
+        searchRoot: root,
         expectedGeneration,
         env,
         workspace,
@@ -134,7 +129,7 @@ export class GrepTool implements IGrepTool {
         prepared.workspace,
         args,
         signal,
-        prepared.searchPaths,
+        prepared.searchRoot,
       ),
     );
   }
@@ -148,7 +143,7 @@ export class GrepTool implements IGrepTool {
     workspace: WorkspaceConfig,
     args: GrepInput,
     signal: AbortSignal,
-    searchPaths: string[],
+    searchRoot: string,
   ): Promise<ToolReturn> {
     if (signal.aborted) {
       return failedToolReturn('Aborted before search started');
@@ -178,12 +173,31 @@ export class GrepTool implements IGrepTool {
       return failedToolReturn(rgUnavailableMessage(error, environment));
     }
 
+    const target = await resolveSearchTarget(fs, searchRoot, args.glob, pathClass);
+    if (target === undefined) return failedToolReturn(`${searchRoot} does not exist`);
+    const requested: RgFileFilter = {
+      searchRoot: target.directory,
+      cwd: target.cwd,
+      pattern: target.pattern,
+      includeIgnored: args.include_ignored === true,
+      gitignoreWithoutRepository:
+        args.include_ignored !== true &&
+        (await gitignoreAppliesWithoutRepository(fs, target.directory, workspace, pathClass)),
+    };
+    const filter: RgFileFilter = {
+      ...requested,
+      includeIgnored:
+        requested.includeIgnored ||
+        (!target.isFile && (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, pathClass, signal))),
+    };
+
     let runResult: RunRgResult;
     try {
       const firstRun = await runRgOnce(
         processService,
-        buildRgArgs(rgPath, args, searchPaths),
+        buildRgArgs(rgPath, args, filter, target.operand),
         signal,
+        { cwd: target.cwd },
       );
       if (firstRun.kind === 'aborted') {
         return failedToolReturn('Grep aborted');
@@ -193,8 +207,9 @@ export class GrepTool implements IGrepTool {
       if (shouldRetryRipgrepEagain(runResult)) {
         const retryRun = await runRgOnce(
           processService,
-          buildRgArgs(rgPath, args, searchPaths, true),
+          buildRgArgs(rgPath, args, filter, target.operand, true),
           signal,
+          { cwd: target.cwd },
         );
         if (retryRun.kind === 'aborted') {
           return failedToolReturn('Grep aborted');
@@ -208,8 +223,12 @@ export class GrepTool implements IGrepTool {
     const { exitCode, stderrText, bufferTruncated, stderrTruncated, timedOut } = runResult;
     let { stdoutText } = runResult;
 
+    let skippedPaths: string | undefined;
     if (exitCode !== 0 && exitCode !== 1 && !timedOut && !bufferTruncated) {
-      return failedToolReturn(formatRipgrepError(exitCode, stderrText, stderrTruncated));
+      skippedPaths = target.isFile ? undefined : describeSkippedPaths(stderrText);
+      if (skippedPaths === undefined) {
+        return failedToolReturn(formatRipgrepError(exitCode, stderrText, stderrTruncated));
+      }
     }
 
     const mode = args.output_mode ?? 'files_with_matches';
@@ -225,7 +244,22 @@ export class GrepTool implements IGrepTool {
       return failedToolReturn('Grep aborted');
     }
 
-    const rawLines = parseRipgrepOutput(stdoutText, mode);
+    const listed = parseRipgrepOutput(stdoutText, mode);
+    const ignored = target.isFile
+      ? undefined
+      : await findIgnoredPaths(
+          processService,
+          rgPath,
+          filter,
+          listed.flatMap((line) => (line.kind === 'record' ? [line.filePath] : [])),
+          signal,
+        );
+    if (signal.aborted) {
+      return failedToolReturn('Grep aborted');
+    }
+    const rawLines = listed
+      .filter((line) => line.kind !== 'record' || ignored?.has(line.filePath) !== true)
+      .map((line) => (line.kind === 'record' ? { ...line, filePath: resolve(target.cwd, line.filePath) } : line));
 
     const filteredSensitive = new Set<string>();
     const keptLines = filterSensitiveLines(rawLines, mode, filteredSensitive, pathClass);
@@ -275,6 +309,10 @@ export class GrepTool implements IGrepTool {
         messages.push(paginationNotice);
       }
     }
+    if (ignored !== undefined && ignored.size > 0) messages.push(ignoredPathsNotice(ignored.size));
+    if (skippedPaths !== undefined) {
+      messages.push(`Some paths could not be read and were not searched:\n${skippedPaths}`);
+    }
     if (bufferTruncated) {
       messages.push(
         `[Output truncated at ${String(MAX_OUTPUT_BYTES)} bytes of rg output — the result set is incomplete. Narrow the pattern, path, or glob filters and re-run to recover complete results.]`,
@@ -295,11 +333,9 @@ export class GrepTool implements IGrepTool {
       orderedLines.length === 0 && filteredSensitive.size > 0
         ? 'No non-sensitive matches found'
         : contentBody;
-    const emptyResultMessage =
-      SENSITIVE_GLOBS_TO_EXCLUDE.length > 0 ? 'No non-sensitive matches found' : 'No matches found';
     const body =
-      visibleBody === '' && headerLines.length === 0 && messages.length === 0
-        ? emptyResultMessage
+      visibleBody === '' && headerLines.length === 0 && (messages.length === 0 || orderedLines.length === 0)
+        ? 'No non-sensitive matches found'
         : visibleBody;
     const combined = [...headerLines, body, ...messages].filter((part) => part !== '').join('\n');
 
@@ -340,6 +376,36 @@ registerAgentToolService(IGrepTool, GrepTool, {
   domain: 'os/backends',
   requiredEnvironmentCapabilities: ['fs', 'process'],
 });
+
+interface SearchTarget {
+  readonly isFile: boolean;
+  readonly directory: string;
+  readonly pattern: string | undefined;
+  readonly cwd: string;
+  readonly operand: string;
+}
+
+async function resolveSearchTarget(
+  fs: IHostFileSystem,
+  searchRoot: string,
+  glob: string | undefined,
+  pathClass: PathClass,
+): Promise<SearchTarget | undefined> {
+  let isFile = false;
+  try {
+    isFile = (await fs.stat(searchRoot)).isFile;
+  } catch (error) {
+    if (isHostFsNotFound(error)) return undefined;
+  }
+  const folder = isFile ? dirname(searchRoot) : searchRoot;
+  const anchored = glob === undefined ? undefined : anchorPattern(glob, folder, pathClass);
+  const { directory, pattern } = isFile
+    ? { directory: folder, pattern: anchored }
+    : await enterNamedDirectories(fs, folder, anchored);
+  const cwd = rgSearchCwd(directory, pathClass);
+  const operand = cwd === directory ? (isFile ? `./${basename(searchRoot)}` : '.') : isFile ? searchRoot : directory;
+  return { isFile, directory, pattern, cwd, operand };
+}
 
 function formatSpawnError(error: unknown, environment: Environment): string {
   return isHostFsNotFound(error)
@@ -403,22 +469,19 @@ async function mapWithConcurrency<T, U>(
 function buildRgArgs(
   rgPath: string,
   args: GrepInput,
-  searchPaths: readonly string[],
+  filter: RgFileFilter,
+  operand: string,
   singleThreaded = false,
 ): string[] {
   const cmd: string[] = [rgPath];
   if (singleThreaded) cmd.push('-j', '1');
   else cmd.push('-j', String(RG_MAX_THREADS));
-  cmd.push('--hidden');
-  if (args.include_ignored !== true) cmd.push('--no-require-git');
+  if (!CARRIAGE_RETURN_RE.test(args.pattern)) cmd.push('--crlf');
   const mode = args.output_mode ?? 'files_with_matches';
   if (mode !== 'content') {
     cmd.push('--max-columns', String(RG_MAX_COLUMNS));
   }
   cmd.push('--null');
-  for (const dir of VCS_DIRECTORIES_TO_EXCLUDE) {
-    cmd.push('--glob', `!${dir}`);
-  }
 
   if (mode === 'files_with_matches') cmd.push('-l');
   else if (mode === 'count_matches') {
@@ -440,15 +503,9 @@ function buildRgArgs(
       if (args['-B'] !== undefined) cmd.push('-B', String(args['-B']));
     }
   }
-  if (args.glob !== undefined) cmd.push('--glob', args.glob);
-  if (args.type !== undefined) cmd.push('--type', args.type);
+  if (args.type !== undefined && args.type !== '') cmd.push('--type', args.type);
   if (args.multiline) cmd.push('-U', '--multiline-dotall');
-  if (args.include_ignored) cmd.push('--no-ignore');
-  for (const glob of SENSITIVE_GLOBS_TO_EXCLUDE) {
-    cmd.push('--glob', `!${glob}`);
-  }
-
-  cmd.push('--', args.pattern, ...searchPaths);
+  cmd.push(...rgFileFilterArgs(filter), '--', args.pattern, operand);
   return cmd;
 }
 
@@ -464,9 +521,11 @@ function splitRgLines(text: string): string[] {
 function parseRipgrepOutput(text: string, mode: GrepMode): ParsedGrepLine[] {
   if (text === '') return [];
   if (!text.includes('\0')) {
-    return splitRgLines(text).map((line) =>
-      mode === 'content' && line === '--' ? { kind: 'separator' } : { kind: 'legacy', text: line },
-    );
+    return splitRgLines(text).map((line) => {
+      if (mode !== 'content') return { kind: 'legacy', text: line };
+      if (line === '--') return { kind: 'separator' };
+      return parseBinaryFileLine(line) ?? { kind: 'legacy', text: line };
+    });
   }
 
   if (mode === 'files_with_matches') {
@@ -496,6 +555,15 @@ function parseRipgrepOutput(text: string, mode: GrepMode): ParsedGrepLine[] {
     }
 
     const nulIndex = text.indexOf('\0', cursor);
+    const firstLineEnd = text.indexOf('\n', cursor);
+    if (firstLineEnd >= 0 && (nulIndex < 0 || firstLineEnd < nulIndex)) {
+      const binaryFile = parseBinaryFileLine(text.slice(cursor, firstLineEnd));
+      if (binaryFile !== undefined) {
+        records.push(binaryFile);
+        cursor = firstLineEnd + 1;
+        continue;
+      }
+    }
     if (nulIndex < 0) {
       const tail = stripTrailingCarriageReturn(text.slice(cursor));
       if (tail !== '') records.push({ kind: 'legacy', text: tail });
@@ -510,6 +578,12 @@ function parseRipgrepOutput(text: string, mode: GrepMode): ParsedGrepLine[] {
     cursor = lineEnd >= 0 ? lineEnd + 1 : text.length;
   }
   return records;
+}
+
+function parseBinaryFileLine(line: string): ParsedGrepLine | undefined {
+  const match = BINARY_FILE_RE.exec(stripTrailingCarriageReturn(line));
+  if (match?.[1] === undefined || match[2] === undefined) return undefined;
+  return { kind: 'record', filePath: match[1], payload: match[2] };
 }
 
 function formatDisplayLine(

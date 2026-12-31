@@ -1,4 +1,4 @@
-import { dirname, relative, resolve } from 'pathe';
+import { resolve } from 'pathe';
 
 import { ensureRgPath, rgUnavailableMessage } from '#/os/backends/node-local/tools/rgLocator';
 import type { Environment } from '#/environment/environment';
@@ -29,17 +29,25 @@ import {
 } from '#/tool/toolContract';
 import {
   isWithinDirectory,
-  type PathClass,
   isSensitiveFile,
-  SENSITIVE_DOT_VARIANT_SUFFIXES,
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
+  anchorPattern,
   createRgProbe,
+  describeSkippedPaths,
+  enterNamedDirectories,
+  findIgnoredPaths,
+  gitignoreAppliesWithoutRepository,
+  ignoredPathsNotice,
+  isIgnoredDirectory,
   prepareSearchToolContext,
   relativizeIfUnder,
+  rgFileFilterArgs,
+  type RgFileFilter,
+  rgSearchCwd,
   withPinnedSearchEnvironment,
 } from '../searchShared';
 import globDescription from './glob.md?raw';
@@ -52,7 +60,6 @@ import {
 } from './glob';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
-const VCS_DIRECTORIES_TO_EXCLUDE = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'] as const;
 const RG_MAX_THREADS = 4;
 const SCAN_CACHE_MAX_PATHS = 100_000;
 
@@ -60,23 +67,10 @@ interface GlobScan {
   readonly searchRoot: string;
   readonly truncatedOutput: boolean;
   readonly stdoutText: string;
+  readonly ignoredKey: string;
   readonly kept: readonly string[];
   readonly filteredSensitive: number;
 }
-
-const SENSITIVE_KEY_BASENAMES = ['id_rsa', 'id_ed25519', 'id_ecdsa'] as const;
-const SENSITIVE_GLOBS_TO_EXCLUDE: readonly string[] = [
-  '**/.env',
-  ...SENSITIVE_KEY_BASENAMES.flatMap((name) => [
-    `**/${name}`,
-    `**/${name}[-_]*`,
-    ...SENSITIVE_DOT_VARIANT_SUFFIXES.map((suffix) => `**/${name}${suffix}`),
-  ]),
-  '**/.aws/credentials',
-  '**/.aws/credentials/**',
-  '**/.gcp/credentials',
-  '**/.gcp/credentials/**',
-];
 
 export interface GlobPrepared extends AgentToolPrepared {
   readonly searchRoots: readonly string[];
@@ -196,7 +190,7 @@ export class GlobTool implements IGlobTool {
 
     let rgPath: string;
     try {
-      const resolution = await ensureRgPath(createRgProbe(processService, globSearchCwd(workspace.workspaceDir, env.pathClass)), {
+      const resolution = await ensureRgPath(createRgProbe(processService, rgSearchCwd(workspace.workspaceDir, env.pathClass)), {
         signal,
         allowCachedFallback: true,
         environment,
@@ -217,10 +211,26 @@ export class GlobTool implements IGlobTool {
       return { isError: true, output: rgUnavailableMessage(error, environment) };
     }
 
-    const searchCwd = globSearchCwd(searchRoot, env.pathClass);
+    const named = await enterNamedDirectories(fs, searchRoot, anchorPattern(args.pattern, searchRoot, env.pathClass));
+    const searchCwd = rgSearchCwd(named.directory, env.pathClass);
+    const requested: RgFileFilter = {
+      searchRoot: named.directory,
+      cwd: searchCwd,
+      pattern: named.pattern,
+      includeIgnored: args.include_ignored === true,
+      gitignoreWithoutRepository:
+        args.include_ignored !== true &&
+        (await gitignoreAppliesWithoutRepository(fs, named.directory, workspace, env.pathClass)),
+    };
+    const filter: RgFileFilter = {
+      ...requested,
+      includeIgnored:
+        requested.includeIgnored ||
+        (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, env.pathClass, signal)),
+    };
     let run;
     try {
-      run = await runRgOnce(processService, buildRgArgs(rgPath, args, false, searchRoot, searchCwd), signal, { cwd: searchCwd });
+      run = await runRgOnce(processService, buildRgArgs(rgPath, filter, false), signal, { cwd: searchCwd });
     } catch (error) {
       return { isError: true, output: formatSpawnError(error, environment) };
     }
@@ -230,7 +240,7 @@ export class GlobTool implements IGlobTool {
 
     if (shouldRetryRipgrepEagain(run)) {
       try {
-        run = await runRgOnce(processService, buildRgArgs(rgPath, args, true, searchRoot, searchCwd), signal, {
+        run = await runRgOnce(processService, buildRgArgs(rgPath, filter, true), signal, {
           cwd: searchCwd,
         });
       } catch (error) {
@@ -246,31 +256,40 @@ export class GlobTool implements IGlobTool {
     let traversalWarning: string | undefined;
     if (exitCode !== 0 && exitCode !== 1 && !timedOut && !bufferTruncated) {
       const rawPathsBeforeError = splitCompletePaths(stdoutText, true);
-      if (rawPathsBeforeError.length === 0) {
+      const skipped = describeSkippedPaths(stderrText);
+      if (rawPathsBeforeError.length === 0 && skipped === undefined) {
         return { isError: true, output: formatGlobError(searchRoot, stderrText) };
       }
-      traversalWarning = formatGlobWarning(stderrText);
+      traversalWarning = formatGlobWarning(skipped ?? stderrText);
     }
     if (signal.aborted) {
       return { isError: true, output: 'Glob aborted' };
     }
 
     const truncatedOutput = bufferTruncated || timedOut;
+    const listed = splitCompletePaths(stdoutText, truncatedOutput);
+    const ignored = await findIgnoredPaths(processService, rgPath, filter, listed, signal);
+    if (signal.aborted) {
+      return { isError: true, output: 'Glob aborted' };
+    }
+    const ignoredKey = ignored === undefined || ignored.size === 0 ? '' : [...ignored].join('\0');
     const cachedScan =
       this.lastScan !== undefined &&
-      this.lastScan.searchRoot === searchRoot &&
+      this.lastScan.searchRoot === named.directory &&
       this.lastScan.truncatedOutput === truncatedOutput &&
-      this.lastScan.stdoutText === stdoutText
+      this.lastScan.stdoutText === stdoutText &&
+      this.lastScan.ignoredKey === ignoredKey
         ? this.lastScan
         : undefined;
     let kept: readonly string[];
     let filteredSensitive: number;
     if (cachedScan === undefined) {
-      const rootPrefix = rootPrefixOf(searchRoot);
+      const rootPrefix = rootPrefixOf(named.directory);
       const scanned: string[] = [];
       let sensitive = 0;
-      for (const entry of splitCompletePaths(stdoutText, truncatedOutput)) {
-        const p = isPlainRelativeEntry(entry) ? rootPrefix + entry.slice(2) : resolve(searchRoot, entry);
+      for (const entry of listed) {
+        if (ignored?.has(entry) === true) continue;
+        const p = isPlainRelativeEntry(entry) ? rootPrefix + entry.slice(2) : resolve(named.directory, entry);
         if (isSensitiveFile(p)) {
           sensitive++;
         } else {
@@ -281,9 +300,10 @@ export class GlobTool implements IGlobTool {
       filteredSensitive = sensitive;
       if (scanned.length <= SCAN_CACHE_MAX_PATHS) {
         this.lastScan = {
-          searchRoot,
+          searchRoot: named.directory,
           truncatedOutput,
           stdoutText,
+          ignoredKey,
           kept: scanned,
           filteredSensitive: sensitive,
         };
@@ -356,6 +376,7 @@ export class GlobTool implements IGlobTool {
             lines.push('To remove the match-count limit, omit offset and use head_limit=0.');
         }
       }
+      if (ignored !== undefined && ignored.size > 0) footer.push(ignoredPathsNotice(ignored.size));
       if (filteredSensitive > 0 && (kept.length > 0 || partial)) {
         footer.push(`Filtered ${String(filteredSensitive)} sensitive file(s).`);
       }
@@ -406,46 +427,12 @@ function isPlainRelativeEntry(entry: string): boolean {
   if (segment.length === 0 || segment === '.' || segment === '..') return false;
   return !segment.includes('/') && !segment.includes('\\');
 }
-function globSearchCwd(searchRoot: string, pathClass: PathClass): string {
-  let cwd = searchRoot;
-  while (pathClass === 'win32' && cwd.length >= 260) {
-    const parent = dirname(cwd);
-    if (parent === cwd) break;
-    cwd = parent;
-  }
-  return cwd;
-}
-
-function buildRgArgs(
-  rgPath: string,
-  args: GlobInput,
-  singleThreaded = false,
-  searchRoot = '.',
-  cwd = searchRoot,
-): string[] {
-  const prefix = relative(cwd, searchRoot).replace(/[\\*?[\]{}!]/g, '\\$&');
-  const searchGlob = (pattern: string): string => {
-    if (cwd === searchRoot) return pattern;
-    const negative = pattern.startsWith('!');
-    const body = negative ? pattern.slice(1) : pattern;
-    if (body.length === 0) return pattern;
-    const anchored = body.startsWith('/') || body.replace(/\/$/, '').includes('/');
-    return `${negative ? '!' : ''}${prefix}/${anchored ? body.replace(/^\//, '') : `**/${body}`}`;
-  };
+function buildRgArgs(rgPath: string, filter: RgFileFilter, singleThreaded = false): string[] {
   const cmd: string[] = [rgPath];
   if (singleThreaded) cmd.push('-j', '1');
   else cmd.push('-j', String(RG_MAX_THREADS));
-  cmd.push('--files', '--hidden', '--sortr=modified');
-  if (args.include_ignored !== true) cmd.push('--no-require-git');
-  for (const dir of VCS_DIRECTORIES_TO_EXCLUDE) {
-    cmd.push('--glob', searchGlob(`!${dir}`));
-  }
-  cmd.push('--glob', searchGlob(args.pattern));
-  for (const glob of SENSITIVE_GLOBS_TO_EXCLUDE) {
-    cmd.push('--glob', searchGlob(`!${glob}`));
-  }
-  if (args.include_ignored) cmd.push('--no-ignore');
-  cmd.push(cwd === searchRoot ? '.' : searchRoot);
+  cmd.push('--files', '--sortr=modified', ...rgFileFilterArgs(filter));
+  cmd.push(filter.cwd === filter.searchRoot ? '.' : filter.searchRoot);
   return cmd;
 }
 

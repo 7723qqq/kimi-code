@@ -1,4 +1,4 @@
-import { normalize } from 'pathe';
+import { dirname, isAbsolute, join, normalize, relative } from 'pathe';
 
 import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import {
@@ -10,11 +10,38 @@ import { withToolWorkspace } from '#/agent/tools/toolWorkspace';
 import type { Environment } from '#/environment/environment';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { RgProbe } from '#/os/backends/node-local/tools/rgLocator';
+import { runRgOnce, type RunRgOutcome } from '#/os/backends/node-local/tools/runRg';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { resolvePathAccessPath, type PathClass, type WorkspaceConfig } from '#/tool/path-access';
+import {
+  isWithinDirectory,
+  normalizeUserPath,
+  resolvePathAccessPath,
+  SENSITIVE_DOT_VARIANT_SUFFIXES,
+  type PathClass,
+  type WorkspaceConfig,
+} from '#/tool/path-access';
+
+const VCS_DIRECTORIES_TO_EXCLUDE = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'] as const;
+const SENSITIVE_KEY_BASENAMES = ['id_rsa', 'id_ed25519', 'id_ecdsa'] as const;
+const GLOBS_TO_EXCLUDE: readonly string[] = [
+  ...VCS_DIRECTORIES_TO_EXCLUDE,
+  '**/.env',
+  ...SENSITIVE_KEY_BASENAMES.flatMap((name) => [
+    `**/${name}`,
+    `**/${name}[-_]*`,
+    ...SENSITIVE_DOT_VARIANT_SUFFIXES.map((suffix) => `**/${name}${suffix}`),
+  ]),
+  '**/.aws/credentials',
+  '**/.aws/credentials/**',
+  '**/.gcp/credentials',
+  '**/.gcp/credentials/**',
+];
+const MAX_REPORTED_SKIPS = 5;
+const SKIPPED_PATH_RE = /\(os error \d+\)$/;
+const RESOURCE_EXHAUSTED_RE = /resource temporarily unavailable|too many open files|cannot allocate memory|\(os error (?:8|14|1450|1455)\)/i;
 
 export interface SearchToolContext {
   readonly env: IHostEnvironment;
@@ -95,4 +122,279 @@ export function relativizeIfUnder(candidate: string, base: string, pathClass: Pa
     return normCandidate.slice(prefix.length);
   }
   return normCandidate;
+}
+
+export function rgSearchCwd(searchRoot: string, pathClass: PathClass): string {
+  let cwd = searchRoot;
+  while (pathClass === 'win32' && cwd.length >= 260) {
+    const parent = dirname(cwd);
+    if (parent === cwd) break;
+    cwd = parent;
+  }
+  return cwd;
+}
+
+export function anchorPattern(pattern: string, searchRoot: string, pathClass: PathClass): string {
+  if (pattern.startsWith('!')) return `!${anchorPattern(pattern.slice(1), searchRoot, pathClass)}`;
+  const slashed = pathClass === 'win32' ? pattern.replaceAll('\\', '/') : pattern;
+  const dotted = /^(?:\.\/+)+/.exec(slashed);
+  if (dotted !== null) return `/${slashed.slice(dotted[0].length)}`;
+  const absolute = normalizeUserPath(slashed, pathClass);
+  if (!isAbsolute(absolute)) return pathClass === 'win32' ? pattern.replaceAll(/\\(?![[\]!])/g, '/') : pattern;
+  const relativePattern = stripDirectoryPrefix(absolute, normalize(searchRoot), pathClass);
+  return relativePattern === undefined ? pattern : `/${relativePattern}`;
+}
+
+function stripDirectoryPrefix(path: string, directory: string, pathClass: PathClass): string | undefined {
+  const prefix = directory.endsWith('/') ? directory : `${directory}/`;
+  const head = path.slice(0, prefix.length);
+  const matches = pathClass === 'win32' ? head.toLowerCase() === prefix.toLowerCase() : head === prefix;
+  return matches ? path.slice(prefix.length) : undefined;
+}
+
+export interface RgFileFilter {
+  readonly searchRoot: string;
+  readonly cwd: string;
+  readonly pattern: string | undefined;
+  readonly includeIgnored: boolean;
+  readonly gitignoreWithoutRepository: boolean;
+}
+
+export async function gitignoreAppliesWithoutRepository(
+  fs: IHostFileSystem,
+  searchRoot: string,
+  workspace: WorkspaceConfig,
+  pathClass: PathClass,
+): Promise<boolean> {
+  const exists = async (path: string) => {
+    try {
+      await fs.stat(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const resolveLinks = async (path: string) => {
+    try {
+      return await fs.realpath(path);
+    } catch {
+      return path;
+    }
+  };
+  const [start, ...roots] = await Promise.all(
+    [searchRoot, workspace.workspaceDir, ...workspace.additionalDirs].map(resolveLinks),
+  );
+  const owned = [start!, ...roots];
+  for (let directory = start!; ; directory = dirname(directory)) {
+    const [git, jj, gitignore] = await Promise.all(
+      ['.git', '.jj', '.gitignore'].map((name) => exists(join(directory, name))),
+    );
+    if (git || jj) return false;
+    if (gitignore && !owned.some((root) => isWithinDirectory(directory, root, pathClass))) return false;
+    if (dirname(directory) === directory) return true;
+  }
+}
+
+export async function enterNamedDirectories(
+  fs: IHostFileSystem,
+  directory: string,
+  pattern: string | undefined,
+): Promise<{ readonly directory: string; readonly pattern: string | undefined }> {
+  const segments = pattern?.replace(/^\//, '').split('/') ?? [];
+  let named = 0;
+  while (named < segments.length - 1 && isPlainFolderName(segments[named]!)) named += 1;
+  if (segments.at(-1) === '') return { directory, pattern };
+  for (; named > 0; named -= 1) {
+    const candidate = join(directory, ...segments.slice(0, named));
+    try {
+      const [root, target, { isDirectory }] = await Promise.all([
+        fs.realpath(directory),
+        fs.realpath(candidate),
+        fs.stat(candidate),
+      ]);
+      if (isDirectory && normalize(target) === join(root, ...segments.slice(0, named))) {
+        return { directory: candidate, pattern: `/${segments.slice(named).join('/')}` };
+      }
+    } catch {
+      continue;
+    }
+  }
+  return { directory, pattern };
+}
+
+function isPlainFolderName(segment: string): boolean {
+  return !/^\.{0,2}$|[*?[\]{}!\\]/.test(segment) && !VCS_DIRECTORIES_TO_EXCLUDE.some((name) => name === segment.toLowerCase());
+}
+
+export async function isIgnoredDirectory(
+  fs: IHostFileSystem,
+  processService: IHostProcessService,
+  rgPath: string,
+  filter: RgFileFilter,
+  workspace: WorkspaceConfig,
+  pathClass: PathClass,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const { searchRoot, cwd } = filter;
+  if (filter.includeIgnored || isWithinDirectory(workspace.workspaceDir, searchRoot, pathClass)) return false;
+  const listsNothing = async (directory: string, directoryCwd: string, args: readonly string[]) => {
+    try {
+      const run = await runRgOnce(
+        processService,
+        [rgPath, '--files', '--quiet', ...args, directoryCwd === directory ? '.' : directory],
+        signal,
+        { cwd: directoryCwd },
+      );
+      return run.kind === 'result' && run.exitCode === 1 && !run.timedOut;
+    } catch {
+      return false;
+    }
+  };
+  const isExcluded = async () => {
+    const top = await findRulesRoot(fs, searchRoot, workspace, pathClass);
+    if (top === undefined || top === searchRoot) return false;
+    const topCwd = rgSearchCwd(top, pathClass);
+    const [exclusions, only] = [
+      rgFileFilterArgs({ ...filter, searchRoot: top, cwd: topCwd, pattern: undefined }),
+      onlyDirectoryGlobs(relative(top, searchRoot)),
+    ];
+    return listsNothing(top, topCwd, [
+      ...only.flatMap((glob) => ['--glob', rebasePattern(glob, top, topCwd)]),
+      ...exclusions,
+    ]);
+  };
+  const visible = [...rgFileFilterArgs({ ...filter, pattern: undefined }), '--glob', rebasePattern('!.*', searchRoot, cwd)];
+  return (await Promise.all([listsNothing(searchRoot, cwd, visible), isExcluded()])).includes(true);
+}
+
+async function findRulesRoot(
+  fs: IHostFileSystem,
+  directory: string,
+  workspace: WorkspaceConfig,
+  pathClass: PathClass,
+): Promise<string | undefined> {
+  const roots = [workspace.workspaceDir, ...workspace.additionalDirs];
+  for (let current = directory; ; current = dirname(current)) {
+    if (roots.some((root) => isWithinDirectory(root, current, pathClass))) return current;
+    for (const name of ['.git', '.jj']) {
+      try {
+        await fs.stat(join(current, name));
+        return current;
+      } catch {
+        continue;
+      }
+    }
+    if (dirname(current) === current) return undefined;
+  }
+}
+
+function onlyDirectoryGlobs(path: string): string[] {
+  const globs: string[] = [];
+  let parent = '';
+  for (const name of path.split('/')) {
+    let start = `${parent}/`;
+    for (const character of name) {
+      if (!/[\\^\]!-]/.test(character)) globs.push(`!${start}[!${character}]*`);
+      start += escapeGlob(character);
+    }
+    globs.push(`!${start}?*`);
+    parent = start;
+  }
+  return [...globs, `${parent}/**`];
+}
+
+function escapeGlob(text: string): string {
+  return text.replace(/[\\*?[\]{}!]/g, '\\$&');
+}
+
+export function rgFileFilterArgs(filter: RgFileFilter): string[] {
+  const { searchRoot, cwd, pattern, includeIgnored, gitignoreWithoutRepository } = filter;
+  const args = ['--no-config', '--hidden'];
+  if (includeIgnored) args.push('--no-ignore');
+  else if (gitignoreWithoutRepository) args.push('--no-require-git');
+  if (pattern !== undefined && !matchesEveryFile(pattern)) {
+    args.push('--glob', rebasePattern(pattern, searchRoot, cwd));
+  }
+  for (const glob of GLOBS_TO_EXCLUDE) {
+    args.push('--glob', rebasePattern(`!${glob}`, searchRoot, cwd));
+  }
+  return args;
+}
+
+function matchesEveryFile(pattern: string): boolean {
+  return /^(?:\*|\/?\*\*(?:\/\*\*)*(?:\/\*)?)?$/.test(pattern);
+}
+
+function rebasePattern(pattern: string, searchRoot: string, cwd: string): string {
+  if (cwd === searchRoot) return pattern;
+  const negative = pattern.startsWith('!');
+  const body = negative ? pattern.slice(1) : pattern;
+  if (body.length === 0) return pattern;
+  const prefix = escapeGlob(relative(cwd, searchRoot));
+  const anchored = body.startsWith('/') || body.replace(/\/$/, '').includes('/');
+  return `${negative ? '!' : ''}${prefix}/${anchored ? body.replace(/^\//, '') : `**/${body}`}`;
+}
+
+export async function findIgnoredPaths(
+  processService: IHostProcessService,
+  rgPath: string,
+  filter: RgFileFilter,
+  paths: Iterable<string>,
+  signal: AbortSignal,
+): Promise<ReadonlySet<string> | undefined> {
+  const { searchRoot, cwd, pattern, includeIgnored } = filter;
+  const unseen = new Set(paths);
+  if (
+    unseen.size === 0 ||
+    includeIgnored ||
+    pattern === undefined ||
+    pattern.startsWith('!') ||
+    matchesEveryFile(pattern)
+  ) {
+    return new Set();
+  }
+  const decoder = new TextDecoder();
+  let pending = '';
+  let run: RunRgOutcome;
+  try {
+    run = await runRgOnce(
+      processService,
+      [
+        rgPath,
+        '--files',
+        '--null',
+        ...rgFileFilterArgs({ ...filter, pattern: undefined }),
+        cwd === searchRoot ? '.' : searchRoot,
+      ],
+      signal,
+      {
+        cwd,
+        onStdout: (chunk) => {
+          const records = (pending + decoder.decode(chunk, { stream: true })).split('\0');
+          pending = records.pop() ?? '';
+          for (const path of records) unseen.delete(path);
+          return unseen.size > 0;
+        },
+      },
+    );
+  } catch {
+    return undefined;
+  }
+  if (run.kind === 'aborted') return undefined;
+  if (unseen.size === 0) return unseen;
+  const complete = pending === '' && !run.timedOut && (run.exitCode === 0 || run.exitCode === 1 || describeSkippedPaths(run.stderrText) !== undefined);
+  return complete ? unseen : undefined;
+}
+
+export function describeSkippedPaths(stderr: string): string | undefined {
+  const lines = stderr.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '');
+  const skipped = lines.filter((line) => SKIPPED_PATH_RE.test(line));
+  if (skipped.length === 0 || RESOURCE_EXHAUSTED_RE.test(stderr)) return undefined;
+  if (lines.some((line) => !SKIPPED_PATH_RE.test(line) && !/: line \d+: error parsing glob /.test(line))) return undefined;
+  const more = skipped.length - MAX_REPORTED_SKIPS;
+  return skipped.slice(0, MAX_REPORTED_SKIPS).join('\n') + (more > 0 ? `\n(+${String(more)} more)` : '');
+}
+
+export function ignoredPathsNotice(count: number): string {
+  return `${String(count)} matching ${count === 1 ? 'file is' : 'files are'} excluded by ignore files such as .gitignore; set include_ignored to include ${count === 1 ? 'it' : 'them'}.`;
 }
