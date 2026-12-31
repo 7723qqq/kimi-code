@@ -7,6 +7,21 @@ export { useApprovalsStore, approvalsStore, setApprovalsHooks, type ApprovalsHoo
 export { useTasksStore, tasksStore, setTasksHooks, type TasksHooks } from './tasks';
 export { useAgentStatesStore, agentStatesStore } from './agentStates';
 export { useFilesStore, filesStore } from './files';
+export {
+  useChangesStore,
+  changesStore,
+  changesViewKey,
+  changesScopeId,
+  changesScopeToken,
+  fileStageState,
+  isGeneratedChangePath,
+  type ChangesPanelScope,
+  type ChangesDiffLayout,
+  type ChangesViewState,
+  type ChangesFileDiffState,
+  type ChangesDisplayPrefs,
+  type TurnDiffUnavailable,
+} from './changes';
 export { useConfigStore, configStore, setConfigHooks, type ConfigHooks } from './config';
 export { useHostsStore, hostsStore, setHostsHooks, hostDefinition, type HostAccount, type HostDisplayState, type HostProviderCopy, type HostSnapshotDiff, type HostsHooks } from './hosts';
 export { usePermissionsStore, permissionsStore } from './permissions';

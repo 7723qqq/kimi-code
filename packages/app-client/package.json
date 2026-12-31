@@ -76,7 +76,8 @@
       "test/useSessionActions.test.ts",
       "test/useSessionWorktreeSync.test.ts",
       "test/useModelSwitching.test.ts",
-      "test/prompt-pipeline.test.ts"
+      "test/prompt-pipeline.test.ts",
+      "test/changes-store.test.ts"
     ]
   }
 }
