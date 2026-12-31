@@ -1872,24 +1872,14 @@ async function predictPromptAction(
     return;
   }
   const raw = (reply as unknown as DisconnectObservableReply).raw;
-  let disconnected = false;
-  const onClose = (): void => {
-    if (raw?.writableFinished === true) return;
-    disconnected = true;
-    service.cancel(body.prediction_id, 'disconnect');
-  };
-  raw?.once('close', onClose);
-  try {
-    if (disconnected || raw?.destroyed === true) return;
-    const prediction = await service.predict({
-      predictionId: body.prediction_id,
-      expectedTurnId: body.expected_turn_id,
-    });
-    if (!disconnected) {
-      reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
-    }
-  } finally {
-    raw?.off('close', onClose);
+  const disconnected = (): boolean => raw?.destroyed === true || raw?.writableFinished === true;
+  if (disconnected()) return;
+  const prediction = await service.predict({
+    predictionId: body.prediction_id,
+    ...(body.expected_turn_id === undefined ? {} : { expectedTurnId: body.expected_turn_id }),
+  });
+  if (!disconnected()) {
+    reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
   }
 }
 

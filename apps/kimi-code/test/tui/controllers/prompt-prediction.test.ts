@@ -54,7 +54,6 @@ describe('PromptPredictionController', () => {
     await waitForAssertion(() => expect(session.predictNextPrompt).toHaveBeenCalledTimes(1));
     expect(session.predictNextPrompt).toHaveBeenCalledWith({
       predictionId: expect.any(String),
-      expectedTurnId: 7,
     });
     editor.setText('');
     expect(editor.render(80).join('\n')).not.toContain('Tab to predict');
@@ -220,7 +219,6 @@ describe('PromptPredictionController', () => {
     await waitForAssertion(() => expect(session.predictNextPrompt).toHaveBeenCalledTimes(1));
     expect(session.predictNextPrompt).toHaveBeenCalledWith({
       predictionId: expect.any(String),
-      expectedTurnId: 3,
     });
     await waitForAssertion(() => expect(editor.getPromptPrediction()).toBe('add a regression test'));
 

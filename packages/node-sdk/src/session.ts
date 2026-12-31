@@ -546,7 +546,7 @@ export class Session {
 
   async predictNextPrompt(options: {
     readonly predictionId: string;
-    readonly expectedTurnId: number;
+    readonly expectedTurnId?: number;
   }): Promise<string | null> {
     this.ensureOpen();
     return this.rpc.predictNextPrompt({ sessionId: this.id, ...options });

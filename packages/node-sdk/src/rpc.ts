@@ -560,7 +560,7 @@ export abstract class SDKRpcClientBase {
 
   abstract compact(input: SessionIdRpcInput & CompactOptions): Promise<CompactResult>;
   abstract predictNextPrompt(
-    input: SessionIdRpcInput & { predictionId: string; expectedTurnId: number },
+    input: SessionIdRpcInput & { predictionId: string; expectedTurnId?: number },
   ): Promise<string | null>;
   abstract cancelPromptPrediction(
     input: SessionIdRpcInput & {

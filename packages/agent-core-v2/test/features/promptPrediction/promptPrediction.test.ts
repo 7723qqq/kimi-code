@@ -1,18 +1,22 @@
 import { describe, expect, it, jest, mock } from 'bun:test';
 
-import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
-import { IAgentGoalService } from '#/features/goal/goalService';
 import { advanceTimersByTimeAsync } from '#test/helpers/waitFor';
 import { Emitter } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
+import { ContextClear, ContextUndo } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { TurnModelState } from '#/agent/loop/turnOps';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { TurnEndedPayload, TurnModelState } from '#/agent/loop/turnOps';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentStateService } from '#/agent/state/agentState';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IEventBus } from '#/app/event/eventBus';
+import { EventBusService } from '#/app/event/eventBusService';
 import type { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
+import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { SessionPromptPredictionService } from '#/features/promptPrediction/promptPredictionService';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
@@ -25,13 +29,16 @@ import {
   type LlmRequester,
 } from '@moonshot-ai/core/llm/requester';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
-import type { IAgentLifecycleService} from '#/session/agentLifecycle/agentLifecycle';
+import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
+import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import type {
-  ISessionActivityView} from '#/session/sessionActivity/sessionActivity';
-import {
-  type SessionActivityChangedEvent,
+  ISessionActivityView,
+  SessionActivityChangedEvent,
+  SessionActivityState,
 } from '#/session/sessionActivity/sessionActivity';
+
+import { stubAgentContext } from '../../agent/agentContext/stubs';
 
 async function waitFor(assert: () => void, timeoutMs = 2000): Promise<void> {
   const startedAt = Date.now();
@@ -46,13 +53,13 @@ async function waitFor(assert: () => void, timeoutMs = 2000): Promise<void> {
   }
 }
 
-type PredictionOutcome = Extract<LlmOutcome, { type: 'done' }>;
+type PredictionDone = Extract<LlmOutcome, { type: 'done' }>;
 
 function finish(
   text: string,
-  toolCalls: PredictionOutcome['message']['toolCalls'] = [],
-  finishReason: NonNullable<PredictionOutcome['finish']>['finishReason'] = 'completed',
-): PredictionOutcome {
+  toolCalls: PredictionDone['message']['toolCalls'] = [],
+  finishReason: NonNullable<PredictionDone['finish']>['finishReason'] = 'completed',
+): PredictionDone {
   const usage = { inputOther: 3, output: 2, inputCacheRead: 5, inputCacheCreation: 1 };
   return {
     type: 'done',
@@ -81,285 +88,418 @@ function structured(message: string | null): string {
   return JSON.stringify({ show: message === null ? 'no' : 'yes', message: message ?? '' });
 }
 
-function accessorForTest(
-  token: unknown,
-  services: {
-    readonly loop: unknown;
-    readonly lastEnded: unknown;
-    readonly telemetry: unknown;
-    readonly memory?: unknown;
-  },
-): unknown {
-  if (token === IAssociativeMemoryService) return services.memory;
-  if (token === IAgentLoopService) return services.loop;
-  if (token === IAgentStateService) return { get: () => ({ lastEnded: services.lastEnded }) };
-  if (token === IAgentPlanService) return { status: () => Promise.resolve(null) };
-  if (token === IAgentScopeContext) return { agentContext: { agentId: MAIN_AGENT_ID } };
-  if (token === ITelemetryService) return services.telemetry;
-  throw new Error('unexpected service');
+interface HarnessOptions {
+  readonly enabled?: boolean;
+  readonly nonInteractive?: boolean;
+  readonly memory?: { readonly prefetchCue: (text: string, signal: AbortSignal) => Promise<void> };
+  readonly modeMutex?: { readonly activeModes: () => readonly string[] };
+  readonly goal?: { readonly getGoal: () => { readonly goal: { readonly status: string } | null } };
+}
+
+function createHarness(options: HarnessOptions = {}) {
+  let enabled = options.enabled ?? true;
+  let lastEnded: TurnModelState['lastEnded'];
+  let contextSnapshot: readonly ContextMessage[] = [
+    { role: 'user', content: [{ type: 'text', text: 'hello' }], toolCalls: [] },
+  ];
+  let activityState: SessionActivityState = {
+    busy: false,
+    mainTurnActive: false,
+    pendingInteraction: 'none',
+    lastTurnReason: 'completed',
+  };
+  let nextResult: () => Promise<PredictionDone> = () =>
+    Promise.resolve({ ...finish(structured('inspect the failing test')), requestId: undefined });
+
+  const requests: Array<{ input?: LlmRequestPart; maxOutputSize?: number; signal?: AbortSignal }> = [];
+  const wrap = (current: FullLoopLlmRequester): FullLoopLlmRequester => ({
+    [requesterContents]: contentsOf(current),
+    with: ((next: LlmRequestPart | LlmRequester<LlmDimension>) =>
+      wrap(current.with(contentsOf(next)))) as FullLoopLlmRequester['with'],
+    request: (rest) => current.request(rest),
+    generate: (rest, control) => {
+      requests.push({ input: contentsOf(current.with(rest)), signal: control.signal });
+      control.onEvent?.({ type: 'llm.delta.request_id', requestId: 'request-1' });
+      return nextResult();
+    },
+  });
+  const requester = wrap(createRequester() as FullLoopLlmRequester);
+  const loop = {
+    requester,
+    resolveMaxOutputTokens: (maxOutputSize?: number) => {
+      requests.push({ maxOutputSize });
+      return maxOutputSize;
+    },
+    history: () => contextSnapshot,
+    rawHistory: () => contextSnapshot,
+    snapshot: () => ({
+      state: 'idle',
+      queue: [],
+      notificationCount: 0,
+      paused: false,
+      hasPendingRequests: false,
+    }),
+  };
+
+  const bus = new EventBusService();
+  const agent = stubAgentContext(MAIN_AGENT_ID);
+  bus.activateAgent(agent);
+  const telemetry = { track2: mock(() => undefined) } as unknown as ITelemetryService;
+  const handle = {
+    id: MAIN_AGENT_ID,
+    accessor: {
+      get: (token: unknown) => {
+        if (token === IAgentLoopService) return loop;
+        if (token === IAgentStateService) return { get: () => ({ lastEnded }) };
+        if (token === IAgentPlanService) return { status: () => Promise.resolve(null) };
+        if (token === ITelemetryService) return telemetry;
+        if (token === IEventBus) return bus;
+        if (token === IAssociativeMemoryService && options.memory !== undefined) return options.memory;
+        if (token === IAgentModeMutexService && options.modeMutex !== undefined) return options.modeMutex;
+        if (token === IAgentGoalService && options.goal !== undefined) return options.goal;
+        throw new Error('unexpected service');
+      },
+    },
+  };
+
+  const activityEmitter = new Emitter<SessionActivityChangedEvent>();
+  const flagEmitter = new Emitter<void>();
+  const willClose = new Emitter<{ agentId: string }>();
+  const didCreateScope = new Emitter<{ handle: unknown }>();
+  const didClose = new Emitter<{ agentId: string }>();
+  const lifecycle = {
+    handleOf: (id: string) => (id === MAIN_AGENT_ID ? handle : undefined),
+    onWillClose: willClose.event,
+    onDidCreateScope: didCreateScope.event,
+    onDidClose: didClose.event,
+  } as unknown as IAgentLifecycleService;
+  const activity = {
+    state: () => activityState,
+    onDidChange: activityEmitter.event,
+  } as unknown as ISessionActivityView;
+  const flags = {
+    enabled: () => enabled,
+    onDidChangeFlags: flagEmitter.event,
+  } as unknown as IFlagService;
+  const log = { info: mock(() => undefined), debug: mock(() => undefined) } as unknown as ILogService;
+  const bootstrap = {
+    args: { nonInteractive: options.nonInteractive === true },
+    getEnv: () => undefined,
+  } as unknown as IBootstrapService;
+  const service = new SessionPromptPredictionService(lifecycle, activity, flags, log, bootstrap);
+
+  const generatedRequests = () => requests.filter((entry) => entry.input !== undefined);
+
+  function endTurn(
+    turnId: number,
+    overrides: {
+      readonly continuation?: TurnContinuation;
+      readonly reason?: TurnEndedPayload['reason'];
+      readonly promptIds?: readonly string[];
+      readonly committed?: boolean;
+      readonly endedAt?: number;
+    } = {},
+  ): void {
+    const endedAt = overrides.endedAt ?? Date.now();
+    lastEnded = { turnId, reason: overrides.reason ?? 'completed', endedAt };
+    const committed: TurnEndedPayload = {
+      agentId: MAIN_AGENT_ID,
+      turnId,
+      reason: overrides.reason ?? 'completed',
+      continuation: overrides.continuation ?? 'none',
+      ...(overrides.promptIds === undefined ? {} : { promptIds: overrides.promptIds }),
+    };
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'turn.ended', turnId, outcome: { type: 'done', cause: { by: 'loop', reason: 'stop' } }, promptIds: [] },
+      ...(overrides.committed === false ? {} : { committed }),
+    }, endedAt), agent);
+  }
+
+  return {
+    service,
+    log,
+    telemetry,
+    requests,
+    generatedRequests,
+    endTurn,
+    startTurn: (turnId: number, trigger: 'normal' | 'notify' | 'continue' = 'normal') => {
+      bus.publish(new CoreLoopEvent({
+        agentId: MAIN_AGENT_ID,
+        event: { type: 'turn.started', turnId, trigger, promptIds: [] },
+      }), agent);
+    },
+    undo: () => bus.publish(new ContextUndo({ agentId: MAIN_AGENT_ID, count: 1 }), agent),
+    clear: () => bus.publish(new ContextClear({ agentId: MAIN_AGENT_ID }), agent),
+    setActivity: (next: Partial<SessionActivityState>, cause: SessionActivityChangedEvent['cause']) => {
+      activityState = { ...activityState, ...next };
+      activityEmitter.fire({ state: activityState, cause });
+    },
+    setEnabled: (value: boolean) => {
+      enabled = value;
+      flagEmitter.fire();
+    },
+    setNextResult: (fn: () => Promise<PredictionDone>) => {
+      nextResult = fn;
+    },
+    setContext: (next: readonly ContextMessage[]) => {
+      contextSnapshot = next;
+    },
+    getContext: () => contextSnapshot,
+    dispose: () => service.dispose(),
+    disposeBus: () => bus.dispose(),
+  };
 }
 
 describe('SessionPromptPredictionService', () => {
-  it('keeps prediction isolated, strictly once, cancellable, and stale-safe', async () => {
-    let enabled = false;
-    let lastEnded: TurnModelState['lastEnded'] = { turnId: 0, reason: 'completed' };
-    let contextSnapshot: readonly ContextMessage[] = [
-      { role: 'user', content: [{ type: 'text', text: 'hello' }], toolCalls: [] },
-    ];
-    const originalContext = contextSnapshot;
-    let nextResult: () => Promise<PredictionOutcome> = () =>
-      Promise.resolve({ ...finish(structured('inspect the failing test')), requestId: undefined });
-    const requests: Array<{
-      input?: LlmRequestPart;
-      maxOutputSize?: number;
-      signal?: AbortSignal;
-    }> = [];
-    const wrap = (current: FullLoopLlmRequester): FullLoopLlmRequester => ({
-      [requesterContents]: contentsOf(current),
-      with: ((next: LlmRequestPart | LlmRequester<LlmDimension>) =>
-        wrap(current.with(contentsOf(next)))) as FullLoopLlmRequester['with'],
-      request: (rest) => current.request(rest),
-      generate: (rest, control) => {
-        const request: (typeof requests)[number] = {
-          input: contentsOf(current.with(rest)),
-          signal: control.signal,
-        };
-        requests.push(request);
-        control.onEvent?.({ type: 'llm.delta.request_id', requestId: 'request-1' });
-        return nextResult();
-      },
-    });
-    const requester = wrap(createRequester() as FullLoopLlmRequester);
-    const loop = {
-      requester,
-      resolveMaxOutputTokens: (maxOutputSize?: number) => {
-        requests.push({ maxOutputSize });
-        return maxOutputSize;
-      },
-      history: () => contextSnapshot,
-      rawHistory: () => contextSnapshot,
-      snapshot: () => ({
-        state: 'idle',
-        queue: [],
-        notificationCount: 0,
-        paused: false,
-        hasPendingRequests: false,
-      }),
-    };
-    const handle = {
-      id: MAIN_AGENT_ID,
-      accessor: {
-        get: (token: unknown) => accessorForTest(token, { loop, lastEnded, telemetry }),
-      },
-    };
-    const activityEmitter = new Emitter<SessionActivityChangedEvent>();
-    const lifecycle = {
-      handleOf: (id: string) => id === MAIN_AGENT_ID ? handle : undefined,
-      onWillClose: new Emitter<never>().event,
-      onDidCreateScope: new Emitter<never>().event,
-      onDidClose: new Emitter<never>().event,
-    } as unknown as IAgentLifecycleService;
-    const activity = {
-      state: () => ({
-        busy: false,
-        mainTurnActive: false,
-        pendingInteraction: 'none',
-        lastTurnReason: 'completed',
-      }),
-      onDidChange: activityEmitter.event,
-    } as unknown as ISessionActivityView;
-    const flags = { enabled: () => enabled } as unknown as IFlagService;
-    const log = { info: mock() } as unknown as ILogService;
-    const telemetry = { track2: mock() } as unknown as ITelemetryService;
-    const service = new SessionPromptPredictionService(lifecycle, activity, flags, log);
-
-    await expect(service.predict({ predictionId: 'disabled', expectedTurnId: 0 })).resolves.toBeNull();
-    enabled = true;
-    await expect(service.predict({ predictionId: 'first', expectedTurnId: 0 })).resolves.toBe(
-      'inspect the failing test',
-    );
-    await expect(service.predict({ predictionId: 'duplicate', expectedTurnId: 0 })).resolves.toBeNull();
-    expect(log.info).toHaveBeenCalledWith('prompt prediction finished', expect.objectContaining({
-      status: 'generated',
-      input_other: 3,
-      cache_read_pct: 55.56,
-      ttft_ms: 120,
-      stream_duration_ms: 230,
-      request_build_ms: 3,
-      server_first_token_ms: 117,
-      server_decode_ms: 220,
-      client_consume_ms: 4,
-      client_blocked_ms: 200,
-      request_id: 'request-1',
-    }));
-    expect(telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
-      status: 'generated',
-      input_other: 3,
-      output_tokens: 2,
-      input_cache_read: 5,
-      input_cache_creation: 1,
-      request_id: 'request-1',
-    }));
-    expect(requests).toHaveLength(2);
-    const generatedRequests = () => requests.filter((entry) => entry.input !== undefined);
-    expect(requests[0]?.maxOutputSize).toBe(512);
-    expect(generatedRequests()[0]?.input?.attributes).toEqual({ kind: 'prediction', turnId: 0 });
-    expect(generatedRequests()[0]?.input?.model?.maxOutputTokens).toBe(512);
-    expect(generatedRequests()[0]?.input?.model?.responseFormat).toEqual({
-      type: 'json_schema',
-      jsonSchema: {
-        name: 'next_prompt_prediction',
-        strict: true,
-        schema: {
-          type: 'object',
-          properties: {
-            show: { type: 'string', enum: ['yes', 'no'] },
-            message: { type: 'string' },
-          },
-          required: ['show', 'message'],
-          additionalProperties: false,
-        },
-      },
-    });
-    expect(generatedRequests()[0]?.input?.content?.messages).toHaveLength(2);
-    expect(generatedRequests()[0]?.input?.content?.messages?.at(-1)).toEqual({
-      role: 'user',
-      content: [{
-        type: 'text',
-        text: expect.stringMatching(
-          /predict what THEY would type[\s\S]*NEVER SUGGEST[\s\S]*Format: 2-12 words, match the user's style and language\.[\s\S]*Return JSON matching the provided schema\./,
-        ),
-      }],
-    });
-    expect(generatedRequests()[0]?.input?.profile).toBeUndefined();
-    expect(contextSnapshot).toBe(originalContext);
-    expect(contextSnapshot).toHaveLength(1);
-
-    lastEnded = { turnId: 1, reason: 'completed' };
-    nextResult = () => Promise.resolve(finish(structured('ignored'), [{ type: 'function', id: 'call-1', name: 'Read', arguments: '{}' }]));
-    await expect(service.predict({ predictionId: 'tools', expectedTurnId: 1 })).resolves.toBeNull();
-    expect(contextSnapshot).toBe(originalContext);
-    expect(generatedRequests()).toHaveLength(2);
-
-    lastEnded = { turnId: 2, reason: 'completed' };
-    nextResult = () => Promise.resolve(finish(structured('run this\u001B[2J')));
-    await expect(service.predict({ predictionId: 'control', expectedTurnId: 2 })).resolves.toBeNull();
-    expect(generatedRequests()).toHaveLength(3);
-
-    lastEnded = { turnId: 3, reason: 'completed' };
-    nextResult = () => Promise.resolve(finish(structured('partial'), [], 'filtered'));
-    await expect(service.predict({ predictionId: 'filtered', expectedTurnId: 3 })).resolves.toBeNull();
-    expect(generatedRequests()).toHaveLength(4);
-
-    lastEnded = { turnId: 4, reason: 'completed' };
-    nextResult = () => new Promise<PredictionOutcome>(() => {});
-    const cancelled = service.predict({ predictionId: 'cancel-me', expectedTurnId: 4 });
-    await waitFor(() =>{  expect(generatedRequests()).toHaveLength(5); });
-    expect(service.cancel('other')).toBe(false);
-    expect(service.cancel('cancel-me', 'escape')).toBe(true);
-    expect(service.cancel('cancel-me', 'escape')).toBe(false);
-    await expect(cancelled).resolves.toBeNull();
-    expect(generatedRequests()[4]?.signal?.aborted).toBe(true);
-    expect(telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
-      status: 'cancelled',
-      reason: 'escape',
-    }));
-    expect(log.info).toHaveBeenCalledWith('prompt prediction finished', expect.objectContaining({
-      status: 'cancelled',
-      reason: 'escape',
-    }));
-
-    lastEnded = { turnId: 5, reason: 'completed' };
-    let resolveStale!: (result: PredictionOutcome) => void;
-    nextResult = () => new Promise<PredictionOutcome>((resolve) => {
-      resolveStale = resolve;
-    });
-    const stale = service.predict({ predictionId: 'stale', expectedTurnId: 5 });
-    await waitFor(() =>{  expect(generatedRequests()).toHaveLength(6); });
-    contextSnapshot = [];
-    resolveStale(finish(structured('must not leak')));
-    await expect(stale).resolves.toBeNull();
-
-    lastEnded = { turnId: 6, reason: 'completed' };
-    contextSnapshot = originalContext;
-    nextResult = () => new Promise<PredictionOutcome>(() => {});
-    const activityCancelled = service.predict({ predictionId: 'activity-cancelled', expectedTurnId: 6 });
-    await waitFor(() =>{  expect(generatedRequests()).toHaveLength(7); });
-    activityEmitter.fire({
-      state: {
-        busy: true,
-        mainTurnActive: false,
-        pendingInteraction: 'none',
-        lastTurnReason: 'completed',
-      },
-      cause: 'background',
-    });
-    await expect(activityCancelled).resolves.toBeNull();
-    expect(generatedRequests()[6]?.signal?.aborted).toBe(true);
-    expect(telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
-      status: 'cancelled',
-      reason: 'activity_background',
-    }));
-
-    lastEnded = { turnId: 7, reason: 'completed' };
-    jest.useFakeTimers();
-    const timedOut = service.predict({ predictionId: 'timeout', expectedTurnId: 7 });
+  it('starts on committed turn end and shares one promise and result across callers', async () => {
+    const h = createHarness();
+    const originalContext = h.getContext();
     try {
-      await advanceTimersByTimeAsync((ms) => {
-        jest.advanceTimersByTime(ms);
-      }, 0);
-      expect(generatedRequests()).toHaveLength(8);
-      await advanceTimersByTimeAsync((ms) => {
-        jest.advanceTimersByTime(ms);
-      }, 20_000);
-      await expect(timedOut).resolves.toBeNull();
-      expect(generatedRequests()[7]?.signal?.aborted).toBe(true);
-      expect(telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
-        status: 'timeout',
+      await expect(h.service.predict({ predictionId: 'before-turn' })).resolves.toBeNull();
+      expect(h.generatedRequests()).toHaveLength(0);
+
+      h.endTurn(0);
+      const [first, second, mismatch] = await Promise.all([
+        h.service.predict({ predictionId: 'desktop' }),
+        h.service.predict({ predictionId: 'rc-web', expectedTurnId: 0 }),
+        h.service.predict({ predictionId: 'stale-client', expectedTurnId: 9 }),
+      ]);
+      expect(first).toBe('inspect the failing test');
+      expect(second).toBe('inspect the failing test');
+      expect(mismatch).toBeNull();
+      expect(h.generatedRequests()).toHaveLength(1);
+
+      await expect(h.service.predict({ predictionId: 'late-caller' })).resolves.toBe('inspect the failing test');
+      expect(h.generatedRequests()).toHaveLength(1);
+
+      expect(h.log.info).toHaveBeenCalledWith('prompt prediction finished', expect.objectContaining({
+        turn_id: 0,
+        status: 'generated',
+        input_other: 3,
+        cache_read_pct: 55.56,
+        ttft_ms: 120,
+        request_id: 'request-1',
       }));
+      expect(h.telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
+        turn_id: 0,
+        status: 'generated',
+        output_tokens: 2,
+        input_cache_read: 5,
+      }));
+      const input = h.generatedRequests()[0]?.input;
+      expect(input?.attributes).toEqual({ kind: 'prediction', turnId: 0 });
+      expect(input?.model?.maxOutputTokens).toBe(512);
+      expect(input?.content?.messages).toHaveLength(2);
+      expect(input?.profile).toBeUndefined();
+      expect(h.getContext()).toBe(originalContext);
     } finally {
-      jest.useRealTimers();
+      h.dispose();
+      h.disposeBus();
     }
+  });
 
-    lastEnded = { turnId: 8, reason: 'completed' };
-    nextResult = () => Promise.resolve(finish(structured(null)));
-    await expect(service.predict({ predictionId: 'no-prediction', expectedTurnId: 8 })).resolves.toBeNull();
-    expect(generatedRequests()).toHaveLength(9);
-    expect(telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
-      status: 'empty',
-    }));
+  it('skips prediction when the turn is not truly ended or not eligible', async () => {
+    const continued = createHarness();
+    const nonInteractive = createHarness({ nonInteractive: true });
+    const disabled = createHarness({ enabled: false });
+    try {
+      continued.endTurn(0, { continuation: 'turn' });
+      await expect(continued.service.predict({ predictionId: 'a' })).resolves.toBeNull();
+      expect(continued.generatedRequests()).toHaveLength(0);
 
-    lastEnded = { turnId: 9, reason: 'completed' };
-    nextResult = () => Promise.resolve(finish('not json'));
-    await expect(service.predict({ predictionId: 'invalid-json', expectedTurnId: 9 })).resolves.toBeNull();
-    expect(generatedRequests()).toHaveLength(10);
-    expect(telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
-      status: 'invalid',
-    }));
+      continued.endTurn(1, { committed: false });
+      await expect(continued.service.predict({ predictionId: 'b' })).resolves.toBeNull();
+      expect(continued.generatedRequests()).toHaveLength(0);
 
-    lastEnded = { turnId: 11, reason: 'completed', endedAt: Date.now() - 4 * 60 * 60 * 1000 };
-    nextResult = () => Promise.resolve(finish(structured('inspect the failing test')));
-    await expect(service.predict({ predictionId: 'expired-turn', expectedTurnId: 11 })).resolves.toBeNull();
-    expect(generatedRequests()).toHaveLength(10);
+      continued.endTurn(2, { promptIds: ['p-1'], reason: 'failed' });
+      await expect(continued.service.predict({ predictionId: 'c' })).resolves.toBeNull();
+      expect(continued.generatedRequests()).toHaveLength(0);
 
-    lastEnded = { turnId: 12, reason: 'completed', endedAt: Date.now() - 30_000 };
-    await expect(service.predict({ predictionId: 'fresh-turn', expectedTurnId: 12 })).resolves.toBe(
-      'inspect the failing test',
-    );
-    expect(generatedRequests()).toHaveLength(11);
+      continued.endTurn(3, { reason: 'cancelled' });
+      await expect(continued.service.predict({ predictionId: 'd' })).resolves.toBeNull();
+      expect(continued.generatedRequests()).toHaveLength(0);
 
-    lastEnded = { turnId: 10, reason: 'completed' };
-    nextResult = () => new Promise<PredictionOutcome>(() => {});
-    const disposed = service.predict({ predictionId: 'dispose', expectedTurnId: 10 });
-    await waitFor(() =>{  expect(generatedRequests()).toHaveLength(12); });
-    service.dispose();
-    await expect(disposed).resolves.toBeNull();
-    expect(generatedRequests()[11]?.signal?.aborted).toBe(true);
-    expect(telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
-      status: 'cancelled',
-      reason: 'disposed',
-    }));
-    expect(service.cancel('dispose')).toBe(false);
+      nonInteractive.endTurn(0);
+      await expect(nonInteractive.service.predict({ predictionId: 'e' })).resolves.toBeNull();
+      expect(nonInteractive.generatedRequests()).toHaveLength(0);
+
+      disabled.endTurn(0);
+      await expect(disabled.service.predict({ predictionId: 'f' })).resolves.toBeNull();
+      expect(disabled.generatedRequests()).toHaveLength(0);
+    } finally {
+      continued.dispose();
+      continued.disposeBus();
+      nonInteractive.dispose();
+      nonInteractive.disposeBus();
+      disabled.dispose();
+      disabled.disposeBus();
+    }
+  });
+
+  it('predicts on background continuation and ignores background or subagent activity', async () => {
+    const h = createHarness();
+    try {
+      h.setNextResult(() => new Promise<PredictionDone>(() => undefined));
+      h.endTurn(0, { continuation: 'background' });
+      const pending = h.service.predict({ predictionId: 'waiting' });
+      await waitFor(() => { expect(h.generatedRequests()).toHaveLength(1); });
+
+      h.setActivity({ busy: true }, 'background');
+      expect(h.generatedRequests()[0]?.signal?.aborted).toBe(false);
+
+      h.startTurn(1, 'notify');
+      expect(h.generatedRequests()[0]?.signal?.aborted).toBe(true);
+      await expect(pending).resolves.toBeNull();
+      expect(h.telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
+        status: 'cancelled',
+        reason: 'activity_turn_started',
+      }));
+      await expect(h.service.predict({ predictionId: 'after-turn-started' })).resolves.toBeNull();
+    } finally {
+      h.dispose();
+      h.disposeBus();
+    }
+  });
+
+  it('invalidates a settled prediction on turn start, undo, clear, flag off, and TTL', async () => {
+    const h = createHarness();
+    try {
+      h.endTurn(0);
+      await expect(h.service.predict({ predictionId: 't0' })).resolves.toBe('inspect the failing test');
+      h.startTurn(1);
+      await expect(h.service.predict({ predictionId: 't0-after-start' })).resolves.toBeNull();
+
+      h.endTurn(1);
+      await expect(h.service.predict({ predictionId: 't1' })).resolves.toBe('inspect the failing test');
+      h.undo();
+      await expect(h.service.predict({ predictionId: 't1-after-undo' })).resolves.toBeNull();
+
+      h.endTurn(2);
+      await expect(h.service.predict({ predictionId: 't2' })).resolves.toBe('inspect the failing test');
+      h.clear();
+      await expect(h.service.predict({ predictionId: 't2-after-clear' })).resolves.toBeNull();
+
+      h.endTurn(3);
+      await expect(h.service.predict({ predictionId: 't3' })).resolves.toBe('inspect the failing test');
+      h.setEnabled(false);
+      await expect(h.service.predict({ predictionId: 't3-after-flag-off' })).resolves.toBeNull();
+
+      h.setEnabled(true);
+      h.endTurn(4, { endedAt: Date.now() - 16 * 60 * 1000 });
+      await expect(h.service.predict({ predictionId: 't4-expired' })).resolves.toBeNull();
+      await expect(h.service.predict({ predictionId: 't4-expired-again' })).resolves.toBeNull();
+    } finally {
+      h.dispose();
+      h.disposeBus();
+    }
+  });
+
+  it('cancels by caller id and aborts on pending interaction, stale context, timeout, and dispose', async () => {
+    const h = createHarness();
+    try {
+      h.setNextResult(() => new Promise<PredictionDone>(() => undefined));
+      h.endTurn(0);
+      const cancelled = h.service.predict({ predictionId: 'cancel-me' });
+      await waitFor(() => { expect(h.generatedRequests()).toHaveLength(1); });
+      expect(h.service.cancel('unknown')).toBe(false);
+      expect(h.service.cancel('cancel-me', 'escape')).toBe(true);
+      expect(h.service.cancel('cancel-me', 'escape')).toBe(false);
+      await expect(cancelled).resolves.toBeNull();
+      expect(h.generatedRequests()[0]?.signal?.aborted).toBe(true);
+      expect(h.telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
+        status: 'cancelled',
+        reason: 'escape',
+      }));
+
+      h.endTurn(1);
+      const interacted = h.service.predict({ predictionId: 'interaction' });
+      await waitFor(() => { expect(h.generatedRequests()).toHaveLength(2); });
+      h.setActivity({ busy: true, pendingInteraction: 'approval' }, 'interaction');
+      await expect(interacted).resolves.toBeNull();
+      expect(h.generatedRequests()[1]?.signal?.aborted).toBe(true);
+      h.setActivity({ busy: false, pendingInteraction: 'none' }, 'interaction');
+
+      let resolveStale!: (result: PredictionDone) => void;
+      h.setNextResult(() => new Promise<PredictionDone>((resolve) => {
+        resolveStale = resolve;
+      }));
+      h.endTurn(2);
+      const stale = h.service.predict({ predictionId: 'stale' });
+      await waitFor(() => { expect(h.generatedRequests()).toHaveLength(3); });
+      h.setContext([]);
+      resolveStale(finish(structured('must not leak')));
+      await expect(stale).resolves.toBeNull();
+
+      h.setContext([{ role: 'user', content: [{ type: 'text', text: 'hello' }], toolCalls: [] }]);
+      h.setNextResult(() => new Promise<PredictionDone>(() => undefined));
+      jest.useFakeTimers();
+      try {
+        h.endTurn(3);
+        const timedOut = h.service.predict({ predictionId: 'timeout' });
+        await advanceTimersByTimeAsync((ms) => {
+          jest.advanceTimersByTime(ms);
+        }, 0);
+        expect(h.generatedRequests()).toHaveLength(4);
+        await advanceTimersByTimeAsync((ms) => {
+          jest.advanceTimersByTime(ms);
+        }, 20_000);
+        await expect(timedOut).resolves.toBeNull();
+        expect(h.generatedRequests()[3]?.signal?.aborted).toBe(true);
+        expect(h.telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
+          status: 'timeout',
+        }));
+      } finally {
+        jest.useRealTimers();
+      }
+
+      h.endTurn(4);
+      const disposed = h.service.predict({ predictionId: 'dispose' });
+      await waitFor(() => { expect(h.generatedRequests()).toHaveLength(5); });
+      h.dispose();
+      await expect(disposed).resolves.toBeNull();
+      expect(h.generatedRequests()[4]?.signal?.aborted).toBe(true);
+      expect(h.telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
+        status: 'cancelled',
+        reason: 'disposed',
+      }));
+      expect(h.service.cancel('dispose')).toBe(false);
+    } finally {
+      h.disposeBus();
+    }
+  });
+
+  it('rejects tool calls, control characters, filtered output, empty and invalid payloads', async () => {
+    const h = createHarness();
+    try {
+      h.setNextResult(() => Promise.resolve(finish(structured('ignored'), [{ type: 'function', id: 'call-1', name: 'Read', arguments: '{}' }])));
+      h.endTurn(0);
+      await expect(h.service.predict({ predictionId: 'tools' })).resolves.toBeNull();
+      expect(h.telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({ status: 'tool_call' }));
+
+      h.setNextResult(() => Promise.resolve(finish(structured('run this\u001b[2J'))));
+      h.endTurn(1);
+      await expect(h.service.predict({ predictionId: 'control' })).resolves.toBeNull();
+
+      h.setNextResult(() => Promise.resolve(finish(structured('partial'), [], 'filtered')));
+      h.endTurn(2);
+      await expect(h.service.predict({ predictionId: 'filtered' })).resolves.toBeNull();
+
+      h.setNextResult(() => Promise.resolve(finish(structured(null))));
+      h.endTurn(3);
+      await expect(h.service.predict({ predictionId: 'no-prediction' })).resolves.toBeNull();
+      expect(h.telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({ status: 'empty' }));
+
+      h.setNextResult(() => Promise.resolve(finish('not json')));
+      h.endTurn(4);
+      await expect(h.service.predict({ predictionId: 'invalid-json' })).resolves.toBeNull();
+      expect(h.telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({ status: 'invalid' }));
+
+      expect(h.generatedRequests()).toHaveLength(5);
+    } finally {
+      h.dispose();
+      h.disposeBus();
+    }
   });
 
   it('suppresses prediction when another structured mode or active goal is present', async () => {
@@ -367,99 +507,24 @@ describe('SessionPromptPredictionService', () => {
       activeModes: [] as readonly string[],
       goal: null as { status: string } | null,
     };
-    let requestCount = 0;
-    const requester = {
-      [requesterContents]: contentsOf(createRequester() as FullLoopLlmRequester),
-      with: () => requester,
-      request: () => {
-        requestCount += 1;
-        throw new Error('should not request');
-      },
-      generate: () => {
-        requestCount += 1;
-        throw new Error('should not generate');
-      },
-    } as unknown as FullLoopLlmRequester;
-    const serviceMap = new Map<unknown, unknown>([
-      [
-        IAgentLoopService,
-        {
-          requester,
-          resolveMaxOutputTokens: (n?: number) => n,
-          rawHistory: () => [
-            { role: 'user', content: [{ type: 'text', text: 'hello' }], toolCalls: [] },
-          ],
-          snapshot: () => ({
-            state: 'idle',
-            queue: [],
-            notificationCount: 0,
-            paused: false,
-            hasPendingRequests: false,
-          }),
-        },
-      ],
-      [
-        IAgentStateService,
-        { get: () => ({ lastEnded: { turnId: 0, reason: 'completed' } }) },
-      ],
-      [IAgentPlanService, { status: () => Promise.resolve(null) }],
-      [IAgentScopeContext, { agentContext: { agentId: MAIN_AGENT_ID } }],
-      [IAgentModeMutexService, { activeModes: () => modeState.activeModes }],
-      [
-        IAgentGoalService,
-        {
-          getGoal: () => ({
-            goal: modeState.goal,
-          }),
-        },
-      ],
-    ]);
-    const track2 = mock(() => {});
-    serviceMap.set(ITelemetryService, { track2 });
-    const handle = {
-      id: MAIN_AGENT_ID,
-      accessor: {
-        get: (token: unknown) => serviceMap.get(token),
-      },
-    };
-    const lifecycle = {
-      handleOf: () => handle,
-      onWillClose: new Emitter<never>().event,
-      onDidCreateScope: new Emitter<never>().event,
-      onDidClose: new Emitter<never>().event,
-    } as unknown as IAgentLifecycleService;
-    const activity = {
-      state: () => ({
-        busy: false,
-        mainTurnActive: false,
-        pendingInteraction: 'none',
-        lastTurnReason: 'completed',
-      }),
-      onDidChange: new Emitter<SessionActivityChangedEvent>().event,
-    } as unknown as ISessionActivityView;
-    const logInfo = mock(() => {});
-    const service = new SessionPromptPredictionService(
-      lifecycle,
-      activity,
-      { enabled: () => true } as unknown as IFlagService,
-      { info: logInfo } as unknown as ILogService,
-    );
-
-    modeState.activeModes = ['spec'];
-    const specResult = await service.predict({
-      predictionId: 'spec-active',
-      expectedTurnId: 0,
+    const h = createHarness({
+      modeMutex: { activeModes: () => modeState.activeModes },
+      goal: { getGoal: () => ({ goal: modeState.goal }) },
     });
-    expect(specResult).toBeNull();
+    try {
+      modeState.activeModes = ['spec'];
+      h.endTurn(0);
+      await expect(h.service.predict({ predictionId: 'spec-active' })).resolves.toBeNull();
 
-    modeState.activeModes = [];
-    modeState.goal = { status: 'active' };
-    const goalResult = await service.predict({
-      predictionId: 'goal-active',
-      expectedTurnId: 1,
-    });
-    expect(goalResult).toBeNull();
-    expect(requestCount).toBe(0);
+      modeState.activeModes = [];
+      modeState.goal = { status: 'active' };
+      h.endTurn(1);
+      await expect(h.service.predict({ predictionId: 'goal-active' })).resolves.toBeNull();
+      expect(h.generatedRequests()).toHaveLength(0);
+    } finally {
+      h.dispose();
+      h.disposeBus();
+    }
   });
 
   it('uses local native edge runtime for prediction without calling main requester', async () => {
@@ -483,74 +548,25 @@ describe('SessionPromptPredictionService', () => {
       },
       stop: () => Promise.resolve(),
     };
+    const pending = Promise.withResolvers<void>();
+    const prefetchCue = mock((_text: string, _signal: AbortSignal) => pending.promise);
+    const h = createHarness({ memory: { prefetchCue } });
     try {
-      let mainCalls = 0;
-      const contextSnapshot: readonly ContextMessage[] = [
-        { role: 'user', content: [{ type: 'text', text: 'fix the bug and run tests' }], toolCalls: [] },
-      ];
-      const loop = {
-        requester: {
-          with: () => {
-            mainCalls += 1;
-            throw new Error('should not call main requester');
-          },
-        },
-        resolveMaxOutputTokens: () => 512,
-        history: () => contextSnapshot,
-        rawHistory: () => contextSnapshot,
-        snapshot: () => ({
-          state: 'idle',
-          queue: [],
-          notificationCount: 0,
-          paused: false,
-          hasPendingRequests: false,
-        }),
-      };
-      const pending = Promise.withResolvers<void>();
-      const prefetchCue = mock((_text: string, _signal: AbortSignal) => pending.promise);
-      const handle = {
-        id: MAIN_AGENT_ID,
-        accessor: {
-          get: (token: unknown) =>
-            accessorForTest(token, {
-              loop,
-              memory: { prefetchCue },
-              lastEnded: { turnId: 0, reason: 'completed' },
-              telemetry: { track2: mock() },
-            }),
-        },
-      };
-      const svc = new SessionPromptPredictionService(
-        {
-          handleOf: (id: string) => (id === MAIN_AGENT_ID ? handle : undefined),
-          onWillClose: new Emitter<never>().event,
-          onDidCreateScope: new Emitter<never>().event,
-          onDidClose: new Emitter<never>().event,
-        } as unknown as IAgentLifecycleService,
-        {
-          state: () => ({
-            busy: false,
-            mainTurnActive: false,
-            pendingInteraction: 'none',
-            lastTurnReason: 'completed',
-          }),
-          onDidChange: new Emitter<SessionActivityChangedEvent>().event,
-        } as unknown as ISessionActivityView,
-        { enabled: () => true } as unknown as IFlagService,
-        { info: mock() } as unknown as ILogService,
-      );
-      const result = await svc.predict({ predictionId: 'edge-pred', expectedTurnId: 0 });
+      h.setContext([{ role: 'user', content: [{ type: 'text', text: 'fix the bug and run tests' }], toolCalls: [] }]);
+      h.endTurn(0);
+      const result = await h.service.predict({ predictionId: 'edge-pred' });
       expect(result).toBe('run the tests');
       expect(gpuCalls).toBe(1);
-      expect(mainCalls).toBe(0);
+      expect(h.generatedRequests()).toHaveLength(0);
       expect(prefetchCue).toHaveBeenCalledTimes(1);
       expect(prefetchCue.mock.calls[0]?.[0]).toBe('run the tests');
       const signal = prefetchCue.mock.calls[0]?.[1];
       expect(signal?.aborted).toBe(false);
-      svc.dispose();
+      h.dispose();
       expect(signal?.aborted).toBe(true);
       pending.resolve();
     } finally {
+      h.disposeBus();
       if (prev === undefined) delete g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'];
       else g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'] = prev;
     }

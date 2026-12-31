@@ -2842,13 +2842,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * `compaction.unable` on an empty history or an active turn.
    */
   override predictNextPrompt(
-    input: SessionIdRpcInput & { predictionId: string; expectedTurnId: number },
+    input: SessionIdRpcInput & { predictionId: string; expectedTurnId?: number },
   ): Promise<string | null> {
     return asPromise(() => {
       const session = this.requireLiveSession(input.sessionId);
       return session.accessor
         .get(ISessionPromptPredictionService)
-        .predict({ predictionId: input.predictionId, expectedTurnId: input.expectedTurnId });
+        .predict({
+          predictionId: input.predictionId,
+          ...(input.expectedTurnId === undefined ? {} : { expectedTurnId: input.expectedTurnId }),
+        });
     });
   }
 

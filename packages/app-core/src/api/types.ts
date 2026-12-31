@@ -1977,7 +1977,7 @@ export interface KimiWebApi {
   closeAgent(sessionId: string, agentId: string): Promise<{ closed: true }>;
   predictNextPrompt(
     sessionId: string,
-    input: { predictionId: string; expectedTurnId: number },
+    input: { predictionId: string; expectedTurnId?: number },
   ): Promise<string | null>;
   cancelPromptPrediction(
     sessionId: string,

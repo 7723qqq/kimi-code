@@ -539,7 +539,6 @@ describe('conversation events in the client', () => {
     expect(h.client.promptPredictionHasTurn.value).toBe(true);
     expect(predict).toHaveBeenCalledWith('s1', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     const { modeStore } = await import('../src/stores/mode');
     modeStore().setPlanMode(true);
@@ -615,7 +614,6 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(predict).toHaveBeenCalledTimes(4));
     expect(predict).toHaveBeenLastCalledWith('s1', {
       predictionId: expect.any(String),
-      expectedTurnId: 5,
     });
     h.frame('s1', { type: 'turn.started', turn: h.header(5, undefined, 't_fresh_snapshot') });
     h.frame('s1', { type: 'turn.ended', turn: h.header(5, 'completed', 't_fresh_snapshot', { ended_at: freshSnapshotEndedAt }) });
@@ -687,13 +685,11 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() =>{  expect(directPredict).toHaveBeenCalledTimes(3); });
     expect(directPredict).toHaveBeenNthCalledWith(3, 's2', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     directController.handleTurnEnded('s2', 'replacement', 0, true);
     await vi.waitFor(() =>{  expect(directPredict).toHaveBeenCalledTimes(4); });
     expect(directPredict).toHaveBeenNthCalledWith(4, 's2', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     directPredict.mockResolvedValueOnce(null);
     directController.handleTurnEnded('s2', 'empty', 1, true);
