@@ -215,7 +215,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   private restoreTelemetryMode(): void {
     const mode = this.isActive
       ? 'plan'
-      : this.agentState.get(specKey).active
+      : this.agentState.has(specKey) && this.agentState.get(specKey).active
         ? 'spec'
         : 'agent';
     this.telemetry.setContext({ mode });

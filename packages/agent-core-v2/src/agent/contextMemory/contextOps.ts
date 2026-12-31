@@ -176,7 +176,14 @@ function readContextCompactionRawSummary(record: UnknownRecord): string {
 
 function readLegacySummaryMessage(record: UnknownRecord): Message | undefined {
   const summary = record['summary'];
-  return isContextMessage(summary) ? historyFromContextPreservingToolNotes([summary])[0] : undefined;
+  if (!isContextMessage(summary)) return undefined;
+  const entry = historyFromContextPreservingToolNotes([summary])[0]!;
+  if (summary.usage !== undefined || entry.role !== 'assistant' || entry.attributes?.usage === undefined) {
+    return entry;
+  }
+  const { usage: _usage, ...rest } = entry.attributes;
+  const { attributes: _attributes, ...base } = entry;
+  return Object.keys(rest).length === 0 ? base : { ...base, attributes: rest };
 }
 
 function readOptionalNumber(record: UnknownRecord, key: string): number | undefined {

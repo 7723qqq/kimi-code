@@ -12,6 +12,8 @@ import { Event } from '#/_base/event';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { ISessionEventBus } from '#/app/event/eventBus';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentProfileService } from '#/agent/profile/profile';
@@ -652,6 +654,15 @@ describe('subagent task reminders and btw request parity', () => {
         await parentScript.requester.generate(config, content, control);
       },
     });
+    const childWroteFinding = new Promise<void>((resolve) => {
+      let written = '';
+      const subscription = onCoreLoopEvent(ctx.get(ISessionEventBus), 'llm.delta.part', (event) => {
+        if (event.part.type === 'text') written += event.part.text;
+        if (!written.includes(STOPPED_CHILD_FINDING)) return;
+        subscription.dispose();
+        resolve();
+      });
+    });
     const profile = ctx.get(IAgentProfileService);
     await profile.bind({ profile: 'agent', model: 'mock-model' });
     profile.update({ activeToolNames: contributedToolNames() });
@@ -669,6 +680,7 @@ describe('subagent task reminders and btw request parity', () => {
       meta: { origin: { kind: 'user' }, tracked: true },
     }));
     await childStreaming;
+    await childWroteFinding;
     loop.cancel(undefined, userCancellationReason());
     expect((await loop.promptHandle(id)!.completion).state).toBe('cancelled');
 
