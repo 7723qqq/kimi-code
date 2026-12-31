@@ -14,6 +14,7 @@ import { IFeatureAssemblyService } from '#/features/featureAssembly';
 import { FeatureAssemblyService } from '#/features/featureAssemblyService';
 import { _clearFeatureRecipesForTests, registerFeature } from '#/features/featureRegistry';
 import { IAgentSubagentModelsReminderService } from '#/features/subagent/agent/subagentModelsReminder';
+import { ICloudSecondaryModelService } from '#/features/subagent/session/cloudSecondaryModel';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { ISessionSubagentScopeCacheService } from '#/features/subagent/session/subagentScopeCache';
 import { SubagentFeature } from '#/features/subagent/subagentFeature';
@@ -53,6 +54,7 @@ describe('SubagentFeature — assembly (src/features/subagent)', () => {
     expect(
       manager.contributedServices().map((entry) => ({ scope: entry.scope, id: String(entry.id) })),
     ).toEqual([
+      { scope: LifecycleScope.App, id: String(ICloudSecondaryModelService) },
       { scope: LifecycleScope.Session, id: String(ISessionSubagentService) },
       { scope: LifecycleScope.Session, id: String(ISessionSubagentScopeCacheService) },
       { scope: LifecycleScope.Agent, id: String(IAgentSubagentModelsReminderService) },

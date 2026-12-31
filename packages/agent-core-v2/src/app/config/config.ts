@@ -1,4 +1,5 @@
 import { createDecorator, type ServiceIdentifier } from "#/_base/di/instantiation";
+import type { IDisposable } from "#/_base/di/lifecycle";
 import type { Event } from "#/_base/event";
 import { isPlainObject } from "./configPure";
 
@@ -6,7 +7,7 @@ export interface ConfigSchema<T> {
   parse(value: unknown): T;
 }
 
-export type ConfigMerge<T> = (base: T | undefined, patch: unknown) => T | undefined;
+export type ConfigMerge<T> = (base: T | undefined, patch: unknown, fallback?: T) => T | undefined;
 
 export type EnvBinding =
   | string
@@ -146,7 +147,7 @@ export interface IConfigRegistry {
   registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void;
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[];
   validate<T>(domain: string, value: unknown): T;
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined;
+  merge<T>(domain: string, base: T | undefined, patch: unknown, fallback?: T): T | undefined;
   defaultValue<T>(domain: string): T | undefined;
 }
 
@@ -211,6 +212,11 @@ export interface ConfigReplaceSectionsOptions {
   readonly expectedValues?: Readonly<Record<string, unknown>>;
 }
 
+export interface ConfigSectionFallback<T = unknown> {
+  provide(local: T | undefined): T | undefined;
+  onDidPersist?(value: T | undefined): void;
+}
+
 export interface IConfigService {
   readonly _serviceBrand: undefined;
 
@@ -218,6 +224,10 @@ export interface IConfigService {
   readonly onDidChangeConfiguration: Event<ConfigChangedEvent>;
   readonly onDidSectionChange: Event<ConfigSectionChangedEvent>;
   readonly onDidChangeDiagnostics: Event<readonly ConfigDiagnostic[]>;
+  registerSectionFallback<T>(
+    domain: string,
+    fallback: ConfigSectionFallback<T>,
+  ): IDisposable & { refresh(): void };
   get<T = unknown>(domain: string): T;
   assertValid(domain: string): void;
   inspect<T = unknown>(domain: string): ConfigInspectValue<T>;

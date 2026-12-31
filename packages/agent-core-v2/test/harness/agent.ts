@@ -3263,13 +3263,16 @@ function configService(readConfig: () => KimiConfig): IConfigService {
     ready: Promise.resolve(),
     onDidChangeConfiguration: () => ({ dispose: () => {} }),
     onDidSectionChange: sectionEmitter.event,
+    onDidChangeDiagnostics: () => ({ dispose: () => {} }),
+    registerSectionFallback: () => ({ refresh() {}, dispose() {} }),
     get: <T>(domain: string) => valueFor(domain) as T,
     assertValid: () => {},
-    inspect: (domain: string) => {
-      const value = (effectiveConfig() as Record<string, unknown>)[domain];
+    inspect: <T>(domain: string) => {
+      const value = (effectiveConfig() as Record<string, unknown>)[domain] as T | undefined;
       return {
         value,
         defaultValue: undefined,
+        envValue: undefined,
         userValue: undefined,
         memoryValue: value,
       };
