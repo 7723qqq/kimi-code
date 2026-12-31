@@ -31,6 +31,7 @@
 | `test.each([...])` | `for (const c of cases) it(...)` | 同上 |
 | `beforeAll/afterAll/beforeEach/afterEach` | 同名，`bun:test` 直接支持 | 同上 |
 | `expect(x).toMatchSnapshot()` | 支持，但本 fork 优先写显式断言（见 `CONVENTIONS.md`） | 同上 |
+| #7622 的异步 `.resolves` / `.rejects` 断言 | `bun:test` 先 await 结果；预期拒绝先捕获再校验错误类型和原消息，保留原断言。主机复制两例在 Windows 真实本地 RPC 上验证后移除旧平台跳过 | `test/hosts.test.ts` 的 `host model providers` 两例；KAP 整包 |
 | `globalSetup.ts`（vitest project 级） | 包级 `bunfig.toml` preload 或测试内 `beforeAll` | 同上 |
 | `--reporter=verbose` | `bun test` 默认输出已逐条 | — |
 
@@ -81,7 +82,8 @@
 | 本地独自 2276 条提交，远超上游 61 条未合入 | 上游改动落在本地改过的文件上时，不能照搬 | 先读本地实现，判断等价与否，再决定改哪里 |
 | 本地多 `apps/kimi-inspect` | 上游 #4514 删除了它 | 已决定跟着删除（B12） |
 | 本地多 `.github/workflows/codeql.yml`、`release-native.yml`；少 `canary-release.yml` | 上游 CI 改动不能整文件搬 | 只提取"检查什么"，落到本地 workflow 结构里 |
-| 本 fork 有完整 i18n（中英双语），上游没有 | 任何新增用户可见字符串都要走 `t()` | 触发 i18n 三项检查 |
+| 上游 #7248 已正式提供 TUI 英语/简中与 `config.language`；Focal 保留更广的中英双语覆盖、`config.locale`、点路径翻译键和共享 i18n 包 | 上游 `#/tui/i18n` 的 `t({ en, zh })` 不能整文件替换 fork 的 `#/i18n` / `t('点路径key', params)`，新增文案仍须完整双语 | 逐调用点迁入并保留 `harness.setEngineLocale` 接线；验证 locale 键、占位符与覆盖门禁 |
+| 上游 #7031 同时迁入主进程编译缓存与后端启动期间提前加载 renderer；#7539 随后改为退出时写缓存 | Focal 的后端运行在 Bun sidecar，提前加载还依赖请求端口、原始启动错误和恢复链贯通；缓存职责可独立验证 | 先按原路径迁入完整缓存模块、入口和测试，并采用 #7539 的异步清理语义；#7031 保持 `in_progress`，提前加载义务仍开放，不以缓存测试代替整项验收 |
 | `packages/agent-core-v2`、`kap-server`、`transcript` 是零注释区 | 照搬上游代码会带进注释，直接卡 gate | 搬完删注释，`bun run check:no-comments` |
 | #4538 的 loop/requester/media 分层重构仍保留本仓结构；本批已落地 revision 持久化 | 不能把本批宣称为 #4538 全量分层迁移；schema 继续由本仓 pending reminder 落地 | `toolSelectOps` 承载 initial/current/changes，公告携带 disclosure，unsupported history 转为 runtime reminder；剩余分层差异记入 `d37f9ccc` 台账行 |
 | 本 fork 有原生 Operation Log（jj 风格 op log + 隔离 Git plumbing），上游没有 | 不能把上游 stash、checkpoint 或文件快照恢复当成等价能力；恢复覆盖文件树与 `HEAD`/refs，不覆盖会话 wire | 由 `features/operationLog` 与 SDK/Klient operation 协议承载；`/undo` 保持 turn 语义，flag 默认关闭；这是本地新增能力，不在 `ledger.tsv` 伪造上游记录 |
