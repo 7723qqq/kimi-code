@@ -53,6 +53,7 @@ const hasTotals = computed(
 );
 
 const expanded = useHistoryState('files:expanded', false);
+const collapsed = useHistoryState('files:collapsed', false);
 const visibleRows = computed(() => {
   const changes = expanded.value ? props.changes : props.changes.slice(0, PREVIEW_COUNT);
   return changes.map((change) => ({
@@ -113,7 +114,22 @@ function openChange(change: TurnFileChange): void {
       <template #head>
         <span class="tf-ic" aria-hidden="true"><Icon name="pencil" size="sm" /></span>
         <span v-if="loading" class="tf-title tf-skel-line"><Skeleton width="8rem" height="0.75em" /></span>
-        <span v-else class="tf-title">{{ title }}</span>
+        <button
+          v-else
+          type="button"
+          class="tf-title tf-toggle"
+          :aria-expanded="!collapsed"
+          @click="collapsed = !collapsed"
+        >
+          {{ title }}
+          <Icon
+            class="tf-more-car"
+            :class="{ open: !collapsed }"
+            name="chevron-down"
+            size="sm"
+            aria-hidden="true"
+          />
+        </button>
         <template v-if="!loading && hasTotals">
           <span class="tf-stats">
             <span v-if="totals.added > 0" class="tf-add">+{{ totals.added }}</span>
@@ -126,7 +142,7 @@ function openChange(change: TurnFileChange): void {
         </template>
       </template>
 
-      <ul class="tf-list">
+      <ul v-show="!collapsed" class="tf-list">
         <li v-for="n in skeletonRows" :key="`skeleton-${n}`" class="tf-row" aria-hidden="true">
           <component :is="interactive ? 'button' : 'span'" class="tf-file" :type="interactive ? 'button' : undefined" tabindex="-1" :disabled="interactive || undefined">
             <span class="tf-base tf-skel-line"><Skeleton :width="SKELETON_WIDTHS[(n - 1) % SKELETON_WIDTHS.length]" height="0.75em" /></span>
@@ -149,7 +165,7 @@ function openChange(change: TurnFileChange): void {
         </li>
       </ul>
 
-      <template v-if="showMoreRow" #foot>
+      <template v-if="showMoreRow && !collapsed" #foot>
         <button v-if="loading" type="button" class="tf-more" aria-hidden="true" tabindex="-1" disabled>
           <Skeleton width="6rem" height="0.75em" />
         </button>
@@ -193,6 +209,23 @@ function openChange(change: TurnFileChange): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tf-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tf-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
 }
 
 .tf-stats {

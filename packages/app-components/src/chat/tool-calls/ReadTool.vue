@@ -4,14 +4,17 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { basename, parseReadOutput } from '@moonshot-ai/app-core/lib';
+import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { argFilePath, num } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
+import MediaTool from './MediaTool.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
 import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
+const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest] }>();
 const { t } = useI18n();
 const { panelApi, status, args, argText, hasOutput } = useToolCard(props, t);
 
@@ -45,7 +48,8 @@ const lineCount = computed(() => parsed.value?.contents.length ?? props.tool.out
 const panelTitle = computed(() => fileName.value || path.value);
 const copyText = computed(() => (parsed.value ? contentRows.value.join('\n') : (props.tool.output ?? []).join('\n')));
 
-const canExpand = computed(() => parsed.value !== null || hasOutput.value);
+const hasMedia = computed(() => props.tool.status === 'ok' && props.tool.media !== undefined);
+const canExpand = computed(() => hasMedia.value || parsed.value !== null || hasOutput.value);
 const { open } = useToolCardExpansion(props, canExpand);
 
 const everOpened = ref(open.value);
@@ -75,9 +79,12 @@ function openFile(): void {
     </Tooltip>
     <span v-if="range" class="tl-faint">{{ range }}</span>
     <span v-if="!fileName && (path || argText)" class="tl-dim">{{ path || argText }}</span>
-    <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+    <span v-if="!hasMedia && lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
     <template #body>
-      <ToolPanel :title="panelTitle" :copy-text="copyText" scroll>
+      <ToolPanel v-if="hasMedia" scroll>
+        <MediaTool v-if="open" :tool="tool" :mobile="mobile" @open-media="emit('openMedia', $event)" />
+      </ToolPanel>
+      <ToolPanel v-else :title="panelTitle" :copy-text="copyText" scroll>
         <Markdown v-if="parsed && everOpened && isMarkdownPath" :text="contentRows.join('\n')" :state-key="`read:${tool.id}`" :open-file="panelApi?.openFile" />
         <HighlightedCode v-else-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
         <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />

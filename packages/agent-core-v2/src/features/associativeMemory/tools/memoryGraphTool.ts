@@ -208,7 +208,7 @@ export class MemoryGraphTool implements IMemoryGraphTool {
     if (args.text === undefined || args.text.trim().length === 0) {
       return { output: t('toolsV2.memoryGraph.reconsolidateTextRequired'), isError: true };
     }
-    const result = await this.memory.reconsolidate(args.id, args.text);
+    const result = await this.memory.reconsolidate(args.id, args.text, args.scope);
     return {
       output: t('toolsV2.memoryGraph.reconsolidated', {
         count: String(result.atomIds.length),

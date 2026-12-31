@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -58,6 +61,14 @@ import { stubContextMemory, type StubContextMemory } from '../contextMemory/stub
 import { stubLoopWithHooks, type StubLoop } from '../loop/stubs';
 import type { TaskServiceTestManager } from './stubs';
 
+
+function exitCodeForSignal(signal?: string): number {
+  return signal === 'SIGKILL' ? 137 : 143;
+}
+
+function stopReasonText(info: AgentTaskInfo | undefined): string {
+  return info?.stopReason ?? '';
+}
 
 function fakeProcessTask(): AgentTask {
   return {
@@ -1389,6 +1400,61 @@ describe('AgentTaskService', () => {
 
     expect(info?.status).toBe('killed');
     expect(persistedChars()).toBeLessThanOrEqual(17 * MiB);
+  });
+
+  it('stops a detached external-output task when its direct output file exceeds the limit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-task-external-limit-'));
+    const outputFile = join(dir, 'output.log');
+    writeFileSync(outputFile, '');
+    try {
+      ix.stub(IFileSystemStorageService, {
+        read: () => Promise.resolve(undefined),
+        readStream: async function* () {},
+        size: () => Promise.resolve(undefined),
+        write: async () => {},
+        writeStream: async () => {},
+        append: async () => {},
+        list: () => Promise.resolve([]),
+        delete: async () => {},
+        pathFor: () => outputFile,
+        flush: async () => {},
+        close: async () => {},
+      });
+      let resolveWait!: (code: number) => void;
+      const waitP = new Promise<number>((resolve) => {
+        resolveWait = resolve;
+      });
+      const kill = mock((signal?: string) => {
+        resolveWait(exitCodeForSignal(signal));
+        return Promise.resolve();
+      });
+      const proc = {
+        stdin: { write: mock(), end: mock() } as unknown as Writable,
+        stdout: Readable.from([]),
+        stderr: Readable.from([]),
+        pid: 4244,
+        exitCode: null,
+        wait: () => waitP,
+        kill,
+        dispose: mock().mockResolvedValue(undefined),
+      } as unknown as IHostProcess;
+      const svc = ix.get(IAgentTaskService);
+      const taskId = svc.registerTask(new ProcessTask(proc, 'runaway', 'bg'), {
+        externalOutputFile: outputFile,
+        maxExternalOutputBytes: 16,
+        detached: true,
+        timeoutMs: 60_000,
+      });
+
+      writeFileSync(outputFile, 'x'.repeat(32));
+      const info = await waitForTerminal(svc, taskId);
+
+      expect(info?.status).toBe('killed');
+      expect(stopReasonText(info)).toMatch(/output limit/i);
+      expect(kill).toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('does not cap or drop a detached subagent result larger than the limit', async () => {

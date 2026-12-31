@@ -19,6 +19,8 @@ const props = defineProps<{
   focusReturnEl?: HTMLElement | null;
   boundaryEl?: HTMLElement | null;
   keepOnContextClick?: boolean;
+  askSideChat?: (quote: string) => void;
+  askSelection?: () => void;
 }>();
 
 const emit = defineEmits<{
@@ -52,12 +54,12 @@ let previouslyFocused: HTMLElement | null = null;
 function restoreFocus(): void {
   const target = previouslyFocused;
   previouslyFocused = null;
-  if (target && target.isConnected) {
-    target.focus();
+  if (target && target !== document.body && target.isConnected) {
+    target.focus({ preventScroll: true });
     return;
   }
   const fallback = props.focusReturnEl;
-  if (fallback && fallback.isConnected) fallback.focus();
+  if (fallback && fallback.isConnected) fallback.focus({ preventScroll: true });
 }
 
 const KEEP_SELECTION_HIGHLIGHT = 'kimi-selection-comment-keep';
@@ -263,12 +265,14 @@ function onMenuKeydown(e: KeyboardEvent): void {
     focusables[next]?.focus();
     return;
   }
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  if (isImeKeyEvent(e)) return;
+  const tab = e.key === 'Tab' && props.askSelection !== undefined;
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && !tab) return;
   const items = menuItemEls();
   if (items.length === 0) return;
   e.preventDefault();
   const current = items.findIndex((el) => el === document.activeElement);
-  const next = nextMenuIndex(current, e.key === 'ArrowDown' ? 1 : -1, items.length);
+  const next = nextMenuIndex(current, e.key === 'ArrowUp' || (tab && e.shiftKey) ? -1 : 1, items.length);
   items[next]?.focus();
 }
 
@@ -346,6 +350,7 @@ const enterHintKeys = computed<string[] | null>(() => {
       v-if="visible"
       ref="menuRef"
       class="sab"
+      data-testid="hint"
       :class="{
         'sab-mobile-bar': isMobile && mode === 'menu',
         'sab-mobile-comment': isMobile && mode === 'comment',
@@ -356,6 +361,10 @@ const enterHintKeys = computed<string[] | null>(() => {
       @keydown="onMenuKeydown"
     >
       <template v-if="mode === 'menu'">
+        <MenuItem v-if="askSelection" has-popup="dialog" :size="isTouch ? 'lg' : 'md'" @click="askSelection()">
+          <Icon name="message" size="sm" />
+          {{ t('selection.askInPeek') }}
+        </MenuItem>
         <MenuItem :size="isTouch ? 'lg' : 'md'" @click="pickComment">
           <Icon name="message" size="sm" />
           {{ t('selection.comment') }}
@@ -363,6 +372,10 @@ const enterHintKeys = computed<string[] | null>(() => {
         <MenuItem :size="isTouch ? 'lg' : 'md'" @click="emitAction('quote')">
           <Icon name="plus" size="sm" />
           {{ t('selection.addToChat') }}
+        </MenuItem>
+        <MenuItem v-if="askSideChat" :size="isTouch ? 'lg' : 'md'" @click="askSideChat(quote)">
+          <Icon name="side-chat" size="sm" />
+          {{ t('selection.askSideChat') }}
         </MenuItem>
       </template>
       <div v-else ref="commentRowRef" class="sab-comment">
@@ -417,9 +430,10 @@ const enterHintKeys = computed<string[] | null>(() => {
   min-width: 0;
   width: max-content;
   max-width: calc(100vw - 24px);
+  flex-wrap: wrap;
   padding: 4px;
   gap: 4px;
-  border-radius: 999px;
+  border-radius: 22px;
   box-sizing: border-box;
 }
 .sab.sab-mobile-bar :deep(.ui-menu-item) {

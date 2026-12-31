@@ -85,7 +85,88 @@ function writePairHistory(): Message[] {
   ];
 }
 
+const fixture = 'apps/desktop/e2e/fixtures/app.ts';
+
+function answer(text: string): AssistantMessage {
+  return createAssistantMessage([{ type: 'text', text }]);
+}
+
+function fixtureHistory(): Message[] {
+  return [
+    createUserMessage('change the startup fixture'),
+    makeAssistantWithTools([{ id: 'edit', name: 'Edit', args: { path: fixture, new_string: 'setup()' } }]),
+    createToolMessage('edit', 'Replaced 1 occurrence'),
+  ];
+}
+
+function verify(command: string, result: string, id = 'verify'): Message[] {
+  return [
+    makeAssistantWithTools([{ id, name: 'Bash', args: { command } }]),
+    createToolMessage(id, result),
+  ];
+}
+
 describe('verification scope tracking', () => {
+  test.each([
+    'bun run tsc --version', 'tsc -v', 'bun test --help', 'vitest list', 'pytest --collect-only',
+    'npx playwright test --list', 'bun run e2e:headless --help', 'echo "try && bun test now"',
+  ])('does not count a probe as verification: %s', (cmd) => {
+    const state = deriveWorkState([...fixtureHistory(), ...verify(cmd, 'success')], checks);
+    expect(state.editedFiles).toEqual([fixture]);
+    expect(state.lastVerifyCmd).toBeUndefined();
+  });
+
+  test.each([
+    'bun run e2e:headless --no-build --no-deps lifecycle-onboarding.spec.ts',
+    'bun --bun vitest run --configLoader native test/app.test.ts',
+    'bun check --no-script', 'npx playwright test app.spec.ts', 'bun run tsc --version && bun test app.test.ts',
+  ])('recognizes a successful project check: %s', (cmd) => {
+    const messages = [...fixtureHistory(), ...verify(cmd, '2 passed (51.1s)'), answer('Tests passed.')];
+    const state = deriveWorkState(messages, checks);
+    expect(state.lastVerifyExit).toBe(0);
+    expect(state.editedFiles).toEqual([]);
+    expect(evaluateCompletion(state, { blocked: false, reason: undefined }, undefined).type).toBe('allow');
+  });
+
+  test('does not treat a rejected edit as a new change or erase an earlier successful edit', () => {
+    const rejected = [
+      makeAssistantWithTools([{ id: 'miss', name: 'Edit', args: { path: fixture, new_string: 'replace()' } }]),
+      createToolMessage('miss', 'old_string not found', { isError: true }),
+    ];
+    expect(deriveWorkState(rejected, checks).editedFiles).toEqual([]);
+    const state = deriveWorkState([...fixtureHistory(), ...rejected], checks);
+    expect(state.editedFiles).toEqual([fixture]);
+    expect(state.unverifiedLines).toBe(1);
+  });
+
+  test('recognizes only a matching completed background verification after the latest edit', () => {
+    const pending = [
+      ...fixtureHistory(),
+      makeAssistantWithTools([{ id: 'bg', name: 'Bash', args: { command: 'bun run e2e:headless', run_in_background: true } }]),
+      createToolMessage('bg', 'task_id: test-task\nstatus: running', { detached: true }),
+    ];
+    const notify = (status: string, toolCallId = 'bg', output = '2 passed', taskId = 'test-task') => {
+      const origin = { kind: 'task', status, taskId, notificationId: `task:${taskId}:${status}` };
+      return createUserMessage(output, { source: 'async-tool', origin, toolCallId });
+    };
+    expect(deriveWorkState(pending, checks).editedFiles).toEqual([fixture]);
+    const otherTask = notify('completed', 'bg', '1 passed', 'different-task');
+    expect(deriveWorkState([...pending, otherTask], checks).editedFiles).toEqual([fixture]);
+    expect(deriveWorkState([...pending, notify('completed', 'other')], checks).editedFiles).toEqual([fixture]);
+    expect(deriveWorkState([...pending, createUserMessage('2 passed')], checks).editedFiles).toEqual([fixture]);
+    expect(deriveWorkState([...pending, notify('completed')], checks).editedFiles).toEqual([]);
+    expect(deriveWorkState([...pending, notify('failed')], checks).lastVerifyExit).toBe(1);
+    const late = [
+      ...pending,
+      makeAssistantWithTools([{ id: 'new', name: 'Edit', args: { path: fixture, new_string: 'new()' } }]),
+      createToolMessage('new', 'Replaced 1 occurrence'), notify('completed'),
+    ];
+    expect(deriveWorkState(late, checks).editedFiles).toEqual([fixture]);
+    const newer = [...pending, ...verify('bun test', 'exit code 2'), notify('completed')];
+    expect(deriveWorkState(newer, checks).lastVerifyExit).toBe(2);
+    expect(deriveWorkState([...pending, notify('completed', 'bg', 'Ran 0 tests across 1 file.')], checks).editedFiles).toEqual([fixture]);
+  });
+
   test('ignores docs and out-of-workspace edits and clears unverified edits after a passing verification', () => {
     const history = writePairHistory();
     const initial = deriveWorkState(history, checks, { workspaceRoot: ROOT });
@@ -152,6 +233,130 @@ describe('verification scope tracking', () => {
 });
 
 describe('progressive guidance', () => {
+  test('points to a consuming E2E test after zero tests and accepts the actual suite', async () => {
+    const service = createService({ enabled: true, mode: 'msg_only' });
+    const turnId = 19;
+    const signal = new AbortController().signal;
+    const messages = [
+      ...fixtureHistory(),
+      ...verify(`bun test ./${fixture}`, '0 pass\n0 fail\nRan 0 tests across 1 file.'),
+    ];
+    const guidance = service.onStepStarting({ turnId, step: 3, messages, profile: {} as never });
+    const inline = extractText(guidance!.messages!.at(-1)!);
+    expect(inline).toContain('E2E');
+    expect(inline).not.toContain('bun test');
+    const draft = [...messages, answer('All tests passed.')];
+    const stop = await service.onStepStopping({ turnId, step: 3, draft: { type: 'done' }, messages: draft }, signal);
+    expect(stop?.type).toBe('continue');
+    const followUp = service.onStepStarting({ turnId, step: 4, messages: draft, profile: {} as never });
+    const nudge = followUp!.messages!.at(-1)!;
+    expect(nudge.attributes?.source).toBe('completion_guard');
+    expect(extractText(nudge)).toContain('No tests ran');
+    expect(extractText(nudge)).toContain('E2E');
+    expect(extractText(nudge)).not.toContain('bun test');
+    const checked = [
+      ...followUp!.messages!,
+      ...verify('bun run e2e:headless lifecycle-onboarding.spec.ts', '1 passed', 'actual'),
+      answer('All tests passed.'),
+    ];
+    expect(await service.onStepStopping({ turnId, step: 5, draft: { type: 'done' }, messages: checked }, signal)).toBeUndefined();
+    service.dispose();
+  });
+
+  test('uses a different, concise follow-up when the model repeats the same unverified answer', () => {
+    const state = deriveWorkState(fixtureHistory(), checks);
+    const policy = resolveEffectivePolicy({
+      enabled: true, mode: 'msg_only', providers: { mock: { rewriteLanguage: 'zh' } },
+    }, 'mock', 'model');
+    const reminder = (consecutiveNoProgress: number) => buildRewritePlan({
+      turnId: 1, targetStep: 3, state, policy,
+      violations: [{ code: 'unverified_edits', message: 'unverified' }],
+      goalCheck: undefined, progressSig: 'same', consecutiveNoProgress,
+    }).userNudge;
+    expect(reminder(1)).toContain('引用该夹具');
+    expect(reminder(2)).toContain('验证结果');
+    expect(reminder(2)).not.toBe(reminder(1));
+    expect(reminder(2)).not.toContain('bun test');
+  });
+
+  test('requires evidence for a pass claim even in a verification-only request', async () => {
+    const guard = createService({ enabled: true, mode: 'msg_only' });
+    const messages = [
+      createUserMessage('run the tests'),
+      ...verify('bun test', 'Ran 0 tests across 1 file.'),
+      answer('All tests passed.'),
+    ];
+    const result = await guard.onStepStopping(
+      { turnId: 1, step: 2, draft: { type: 'done' }, messages }, new AbortController().signal,
+    );
+    expect(result?.type).toBe('continue');
+    const nudge = guard.onStepStarting({ turnId: 1, step: 3, messages, profile: {} as never });
+    expect(extractText(nudge!.messages!.at(-1)!)).toContain('No tests ran');
+    guard.dispose();
+  });
+
+  test('does not ask to restart verification while the matching background task runs', () => {
+    const service = createService({ enabled: true, mode: 'msg_only' });
+    const messages = [
+      ...fixtureHistory(),
+      makeAssistantWithTools([{ id: 'bg', name: 'Bash', args: { command: 'bun test', run_in_background: true } }]),
+      createToolMessage('bg', 'task_id: test-task\nstatus: running', { detached: true }),
+    ];
+    const decision = service.onStepStarting({ turnId: 4, step: 3, messages, profile: {} as never });
+    const hint = extractText(decision!.messages!.at(-1)!);
+    expect(hint).toContain('already running');
+    expect(hint).not.toContain('run bun test');
+    service.dispose();
+  });
+
+  test('does not re-open an earlier edit when the first turn observed is a restored chat', async () => {
+    const service = createService({ enabled: true, mode: 'msg_only' });
+    const messages = [
+      ...fixtureHistory(), answer('Previous answer.'),
+      createUserMessage('unrelated question', { promptId: 'new-prompt' }),
+    ];
+    service.onStepStarting({ turnId: 5, step: 1, messages, profile: {} as never });
+    const stop = await service.onStepStopping({
+      turnId: 5, step: 1, draft: { type: 'done' },
+      messages: [...messages, answer('Current answer.')],
+    }, new AbortController().signal);
+    expect(stop).toBeUndefined();
+    service.dispose();
+  });
+
+  test('spaces out ordinary edit reminders but immediately surfaces a new failure', () => {
+    const service = createService({
+      enabled: true, mode: 'msg_only', proactiveEditThreshold: 3, proactiveLineThreshold: 100,
+    });
+    const messages: Message[] = [
+      createUserMessage('update a'),
+      makeAssistantWithTools([{ id: 'read', name: 'Read', args: { path: 'a.ts' } }]),
+      createToolMessage('read', 'export const value = 1;'),
+    ];
+    const step = (index: number) => service.onStepStarting({
+      turnId: 1, step: index, messages: [...messages], profile: {} as never,
+    });
+    const edit = (index: number, lines = 1) => {
+      const id = `edit-${index}`;
+      messages.push(
+        makeAssistantWithTools([{ id, name: 'Edit', args: { path: 'a.ts', new_string: 'a\n'.repeat(lines) } }]),
+        createToolMessage(id, 'ok'),
+      );
+      return step(index);
+    };
+    expect(edit(1)).toBeDefined();
+    expect(edit(2)).toBeUndefined();
+    expect(service.exportLedgerSnapshot().unverifiedLines).toBe(4);
+    expect(edit(3)).toBeDefined();
+    expect(edit(4, 100)).toBeDefined();
+    messages.push(...verify('bun test a.test.ts', '0 pass\n2 fail\nCommand failed with exit code: 1.'));
+    expect(extractText(step(5)!.messages!.at(-1)!)).toContain('last verification failed');
+    messages.push(...verify('bun test a.test.ts', '2 pass', 'green'));
+    expect(step(6)).toBeUndefined();
+    expect(edit(7)).toBeDefined();
+    service.dispose();
+  });
+
   test('guides the next step after a single edit and keeps the prefix untouched', () => {
     const service = createService({
       enabled: true,

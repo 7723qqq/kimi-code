@@ -11,6 +11,7 @@ import type {
   LoopNotifyMessage,
   LoopSubmitOptions,
   LoopSubmitResult,
+  LoopSuspensionBarrier,
   PromptHandle,
   PromptSnapshot,
   TerminalPromptState,
@@ -325,7 +326,8 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     active = configured;
     return configured;
   };
-  const hasPending = () => pending.length > 0;
+  const barriers = new Set<LoopSuspensionBarrier>();
+  const hasPending = () => pending.length > 0 || [...barriers].some((barrier) => barrier.hasPendingWork());
   const notifyImpl = (note: LoopNotify | UserMessage = {}): LoopSubmitResult | LoopNotifyHandle => {
     if ('role' in note) {
       const turn = startTurn();
@@ -482,19 +484,45 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     promptHandle: (id: string) => handles.get(id),
     cancel(target: LoopCancelTarget | undefined, reason: unknown) {
       cancels.push({ turnId: target?.turnId, reason });
-      if (target?.promptId !== undefined) return true;
-      if (active === undefined || (target?.turnId !== undefined && active.id !== target.turnId))
-        return false;
+      if (target?.promptId !== undefined) {
+        for (const barrier of barriers) {
+          if (barrier.ownsPrompt(target.promptId)) return barrier.cancel(target.promptId, reason);
+        }
+        return true;
+      }
+      if (target?.turnId !== undefined && active?.id !== target.turnId) return false;
+      if (active === undefined) return [...barriers].some((barrier) => barrier.cancel(undefined, reason));
       active.cancel(reason);
       return true;
     },
-    loop: { tryAcquireHold: () => toDisposable(() => {}), subscribe: () => () => {} } as unknown as StubLoop['loop'],
+    loop: {
+      get state() {
+        return {
+          status: active === undefined ? 'idle' : 'running',
+          turn: active,
+          inbox: {
+            normal: pending.filter((entry) => entry.kind === 'prompt'),
+            notify: pending.filter((entry) => entry.kind !== 'prompt'),
+            remind: [],
+          },
+        };
+      },
+      tryAcquireHold: () => toDisposable(() => {}),
+      subscribe: () => () => {},
+    } as unknown as StubLoop['loop'],
     tryAcquireHold: () => ({ kind: 'quiescence', dispose: () => {} }),
     quiesceAndClose: () => Promise.resolve(),
     rawHistory: () => [],
     resetLoop: async () => {},
     registerLoopErrorHandler: errorHandlers.register,
-    settled: () => Promise.resolve(undefined),
+    registerSuspensionBarrier(barrier: LoopSuspensionBarrier) {
+      barriers.add(barrier);
+      return toDisposable(() => { barriers.delete(barrier); });
+    },
+    async settled() {
+      await Promise.all([...barriers].map((barrier) => barrier.settled()));
+      return undefined;
+    },
     drainNextBatch(context: { append(...messages: ContextMessage[]): void }) {
       const batch = pending.splice(0);
       if (batch.length === 0) return undefined;

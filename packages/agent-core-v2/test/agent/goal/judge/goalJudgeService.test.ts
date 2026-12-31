@@ -251,7 +251,7 @@ describe('AgentGoalJudgeService', () => {
     });
   });
 
-  it('uses local edge verdict when clean and escalates to transcript judge when NPU flags risk', async () => {
+  it('only accepts nonterminal edge checkins and escalates terminal or uncertain decisions', async () => {
     const g = globalThis as typeof globalThis & Record<string, unknown>;
     const prevRt = g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'];
     const prevFetch = globalThis.fetch;
@@ -265,11 +265,15 @@ describe('AgentGoalJudgeService', () => {
       gpuGenerate: () => Promise.resolve({ text: '{}', tokens: 1, elapsedMs: 1 }),
       stop: () => Promise.resolve(),
     };
+    let local: { ok: boolean; reason: string; impossible?: boolean } = {
+      ok: false,
+      reason: 'missing test evidence',
+    };
     globalThis.fetch = Object.assign(
       () =>
         Promise.resolve(
           new Response(
-            JSON.stringify({ content: JSON.stringify({ ok: true, reason: 'edge verified tests ok' }) }),
+            JSON.stringify({ content: JSON.stringify(local) }),
             { status: 200 },
           ),
         ),
@@ -292,10 +296,10 @@ describe('AgentGoalJudgeService', () => {
         return Promise.resolve(doneOutcome('{"ok": false, "reason": "escalated to main"}'));
       },
     } as unknown as FullLoopLlmRequester;
-    const makeSvc = () =>
+    const makeSvc = (text = 'tests passed 14/14', count = 1) =>
       new AgentGoalJudgeService(
         { requester, resolveMaxOutputTokens: () => 512 } as never,
-        { get: () => [{ role: 'assistant', content: [{ type: 'text', text: 'tests passed 14/14' }] }] } as never,
+        { get: () => Array.from({ length: count }, () => ({ role: 'assistant', content: [{ type: 'text', text }] })) } as never,
         { resolveModelContext: () => ({ maxOutputSize: 4096 }) } as never,
         { agentId: 'main' } as never,
         stubLog(),
@@ -310,13 +314,29 @@ describe('AgentGoalJudgeService', () => {
       );
     try {
       const clean = await makeSvc().evaluate(goal, { mode: 'checkin' });
-      expect(clean).toEqual({ ok: true, impossible: undefined, reason: 'edge verified tests ok' });
+      expect(clean).toEqual({ ok: false, impossible: undefined, reason: 'missing test evidence' });
       expect(mainCalls).toBe(0);
+      local = { ok: true, reason: 'done' };
+      expect((await makeSvc().evaluate(goal, { mode: 'checkin' })).reason).toBe('escalated to main');
+      local = { ok: false, impossible: true, reason: 'blocked' };
+      expect((await makeSvc().evaluate(goal, { mode: 'checkin' })).reason).toBe('escalated to main');
+      expect(mainCalls).toBe(2);
+      local = { ok: false, reason: 'continue' };
 
       npuRisk = { risky: true, riskProb: 0.92, supersedeProb: 0.01, loopProb: 0.01, route: 'D' };
       const escalated = await makeSvc().evaluate(goal, { mode: 'checkin' });
       expect(escalated).toEqual({ ok: false, impossible: undefined, reason: 'escalated to main' });
-      expect(mainCalls).toBe(1);
+      expect(mainCalls).toBe(3);
+
+      npuRisk = { ...npuRisk, risky: false, riskProb: 0.01 };
+      expect((await makeSvc().evaluate(goal)).reason).toBe('escalated to main');
+      expect((await makeSvc('partial', 9).evaluate(goal, { mode: 'checkin' })).ok).toBe(false);
+      expect((await makeSvc('x'.repeat(701)).evaluate(goal, { mode: 'checkin' })).ok).toBe(false);
+      npuRisk = { ...npuRisk, riskProb: Number.NaN };
+      expect((await makeSvc().evaluate(goal, { mode: 'checkin' })).ok).toBe(false);
+      delete g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'];
+      expect((await makeSvc().evaluate(goal, { mode: 'checkin' })).ok).toBe(false);
+      expect(mainCalls).toBe(8);
     } finally {
       globalThis.fetch = prevFetch;
       restoreGlobalRuntime(g, '__KIMI_CODE_EDGE_NATIVE_RUNTIME__', prevRt);

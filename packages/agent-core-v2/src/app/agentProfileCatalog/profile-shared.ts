@@ -28,6 +28,7 @@ const SYSTEM_PROMPT_TEMPLATE = RAW_SYSTEM_PROMPT_TEMPLATE.replace(
   '${system_prompt_dynamic_boundary}',
   SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
 );
+const SYSTEM_PROMPT_VARIABLES = promptVariableNames(SYSTEM_PROMPT_TEMPLATE);
 const RUNTIME_CONTEXT_TEMPLATE = RAW_RUNTIME_CONTEXT_TEMPLATE.replace(
   '${system_prompt_dynamic_boundary}',
   SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
@@ -305,54 +306,35 @@ const COMPOSED_VAR_SOURCES: Readonly<Record<string, readonly string[]>> = {
   memory_code_section: ['memory_code'],
 };
 
-function droppedVariables(
-  template: string,
-  vars: Record<string, string>,
-): readonly string[] | undefined {
-  const referenced = promptVariableNames(template);
-  const carried = carriedVariableNames(referenced, vars);
-  const dropped = Object.keys(vars).filter(
-    (name) =>
-      !referenced.has(name) && !carried.has(name) && vars[name] !== undefined && vars[name] !== '',
-  );
-  return dropped.length === 0 ? undefined : dropped;
-}
-
-function carriedVariableNames(
+function analyzePromptVariables(
   referenced: ReadonlySet<string>,
   vars: Record<string, string>,
-): ReadonlySet<string> {
+  shape: 'full' | 'custom',
+) {
   const carried = new Set<string>();
   for (const [block, sources] of Object.entries(COMPOSED_VAR_SOURCES)) {
-    if (!referenced.has(block)) continue;
-    if ((vars[block] ?? '').length === 0) continue;
+    if (!referenced.has(block) || !vars[block]) continue;
     for (const source of sources) carried.add(source);
   }
-  return carried;
-}
-
-function valueDeliveryFor(
-  shape: 'full' | 'minimal',
-  template: string,
-  vars: Record<string, string>,
-): readonly PromptValueDelivery[] {
-  const referenced = promptVariableNames(template);
-  const carried = carriedVariableNames(referenced, vars);
-  const out: PromptValueDelivery[] = [];
-  for (const [name, value] of Object.entries(vars)) {
-    if (value.length === 0) continue;
-    if (referenced.has(name) || carried.has(name)) {
-      out.push({ name, channel: 'system', sourceId: 'system-prompt' });
-      continue;
-    }
-    out.push({
-      name,
-      channel: 'intentionally_omitted',
-      sourceId: 'system-prompt',
-      reason: `not carried by the ${shape} profile`,
-    });
+  const dropped: string[] = [];
+  const valueDelivery: PromptValueDelivery[] = [];
+  for (const name of Object.keys(vars)) {
+    if (!vars[name]) continue;
+    const delivered = referenced.has(name) || carried.has(name);
+    if (!delivered) dropped.push(name);
+    if (shape === 'custom') continue;
+    valueDelivery.push(
+      delivered
+        ? { name, channel: 'system', sourceId: 'system-prompt' }
+        : {
+            name,
+            channel: 'intentionally_omitted',
+            sourceId: 'system-prompt',
+            reason: 'not carried by the full profile',
+          },
+    );
   }
-  return out;
+  return { droppedVars: dropped.length === 0 ? undefined : dropped, valueDelivery };
 }
 
 export function unresolvedPromptVariables(text: string): readonly PromptRenderWarning[] {
@@ -375,7 +357,11 @@ export function renderPromptTemplateResult(
     baseResult = basePrompt(context);
     vars['base_prompt'] = baseResult.text;
   }
-  const dropped = droppedVariables(template, vars);
+  const { droppedVars: dropped } = analyzePromptVariables(
+    promptVariableNames(template),
+    vars,
+    'custom',
+  );
   const rawText = renderPrompt(template, vars);
   const shouldSplit =
     context.excludeDynamicSections === true && rawText.includes(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
@@ -449,7 +435,11 @@ export function renderSystemPromptResult(
     role_additional: roleAdditional,
     behavior_contract: projection.text,
   };
-  const dropped = droppedVariables(template, vars);
+  const { droppedVars: dropped, valueDelivery } = analyzePromptVariables(
+    SYSTEM_PROMPT_VARIABLES,
+    vars,
+    'full',
+  );
   const rawText = renderPrompt(template, vars);
   const split =
     context.excludeDynamicSections === true ? splitSystemPrompt(rawText) : undefined;
@@ -463,7 +453,7 @@ export function renderSystemPromptResult(
     environment: environmentForTemplate(context),
     ...(dropped === undefined ? {} : { droppedVars: dropped }),
     contractDelivery: projection.delivered,
-    valueDelivery: valueDeliveryFor('full', template, vars),
+    valueDelivery,
     ...(warnings.length === 0 ? {} : { warnings }),
   };
 }

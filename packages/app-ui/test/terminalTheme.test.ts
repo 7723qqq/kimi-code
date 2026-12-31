@@ -13,6 +13,11 @@ import {
 
 const OPAQUE_HEX = /^#[\da-f]{6}$/i;
 const styleCss = readFileSync(resolve(import.meta.dirname, '../src/style.css'), 'utf8');
+// Comments may contain braces; strip them (keeping line structure) so the
+// block regexes below cannot truncate a :root block mid-file.
+const styleCssTokens = styleCss.replaceAll(/\/\*[\s\S]*?\*\//g, (comment) =>
+  comment.replaceAll(/[^\n]/g, ' '),
+);
 
 function relativeLuminance(hex: string): number {
   const [r, g, b] = [1, 3, 5]
@@ -37,7 +42,7 @@ function collectCustomProperties(cssBlock: string): Map<string, string> {
 
 function extractThemeBlock(pattern: RegExp): Map<string, string> {
   const merged = new Map<string, string>();
-  for (const match of styleCss.matchAll(pattern)) {
+  for (const match of styleCssTokens.matchAll(pattern)) {
     for (const [key, value] of collectCustomProperties(match[1])) {
       merged.set(key, value);
     }
@@ -45,18 +50,50 @@ function extractThemeBlock(pattern: RegExp): Map<string, string> {
   return merged;
 }
 
-const lightTokens = extractThemeBlock(/:root\s*\{([^}]*)\}/g);
-const darkTokens = extractThemeBlock(/html\[data-color-scheme="dark"\]\s*\{([^}]*)\}/g);
-const systemDarkTokens = extractThemeBlock(
+// Terminal colours live in the single :root source and carry both schemes
+// through light-dark(); the scheme blocks only hold non-colour tokens.
+const rootTokens = extractThemeBlock(/:root\s*\{([^}]*)\}/g);
+const darkBlockTokens = extractThemeBlock(/html\[data-color-scheme="dark"\]\s*\{([^}]*)\}/g);
+const systemDarkBlockTokens = extractThemeBlock(
   /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*html\[data-color-scheme="system"\]\s*\{([^}]*)\}\s*\}/g,
 );
 
-function resolveFromTokens(tokens: Map<string, string>): TerminalTheme {
+// --color-sidebar-tint intentionally differs between explicit dark and system
+// dark (macOS vibrancy wash), so it stays scheme-scoped.
+const SCHEME_SCOPED_COLOUR_TOKENS = new Set(['--color-sidebar-tint']);
+
+function colourTokensOutsideRoot(block: Map<string, string>): string[] {
+  return [...block.keys()].filter(
+    (key) => key.startsWith('--color-') && !SCHEME_SCOPED_COLOUR_TOKENS.has(key),
+  );
+}
+
+function resolveValue(
+  raw: string,
+  tokens: Map<string, string>,
+  scheme: 'light' | 'dark',
+  depth = 0,
+): string {
+  if (depth > 8) throw new Error(`Circular token reference: ${raw}`);
+  const lightDark = raw.match(/^light-dark\(([\s\S]+),\s*([\s\S]+)\)$/);
+  if (lightDark) {
+    return resolveValue((scheme === 'dark' ? lightDark[2] : lightDark[1]).trim(), tokens, scheme, depth + 1);
+  }
+  const alias = raw.match(/^var\((--[a-z0-9-]+)\)$/i);
+  if (alias) {
+    const next = tokens.get(alias[1]);
+    if (next === undefined) throw new Error(`Missing token: ${alias[1]}`);
+    return resolveValue(next, tokens, scheme, depth + 1);
+  }
+  return raw;
+}
+
+function resolveFromTokens(tokens: Map<string, string>, scheme: 'light' | 'dark'): TerminalTheme {
   const out = {} as Record<keyof TerminalTheme, string>;
   for (const [slot, token] of Object.entries(TERMINAL_THEME_TOKENS) as Array<[keyof TerminalTheme, string]>) {
     const value = tokens.get(token);
     expect(value, `missing ${token} for ${slot}`).toBeDefined();
-    out[slot] = value!;
+    out[slot] = resolveValue(value!, tokens, scheme);
   }
   return out;
 }
@@ -66,28 +103,33 @@ describe('terminal theme tokens and contrast', () => {
     expect(TERMINAL_MINIMUM_CONTRAST_RATIO).toBe(4.5);
   });
 
-  it('defines all 16 opaque hex ANSI colors in light, explicit dark, and system dark blocks', () => {
-    const light = resolveFromTokens(lightTokens);
-    const dark = resolveFromTokens(darkTokens);
-    const systemDark = resolveFromTokens(systemDarkTokens);
+  it('defines all 16 opaque hex ANSI colors for both schemes from the single :root source', () => {
+    const light = resolveFromTokens(rootTokens, 'light');
+    const dark = resolveFromTokens(rootTokens, 'dark');
 
     for (const slot of TERMINAL_ANSI_SLOTS) {
       expect(light[slot], `light ${slot}`).toMatch(OPAQUE_HEX);
       expect(dark[slot], `dark ${slot}`).toMatch(OPAQUE_HEX);
-      expect(systemDark[slot], `system dark ${slot}`).toBe(dark[slot]);
       expect(TERMINAL_THEME_FALLBACKS.light[slot], `light fallback ${slot}`).toBe(light[slot]);
       expect(TERMINAL_THEME_FALLBACKS.dark[slot], `dark fallback ${slot}`).toBe(dark[slot]);
     }
   });
 
+  it('keeps the scheme blocks free of colour tokens (light-dark() single source)', () => {
+    expect(colourTokensOutsideRoot(darkBlockTokens), 'dark block still declares colour tokens').toEqual([]);
+    expect(
+      colourTokensOutsideRoot(systemDarkBlockTokens),
+      'system dark block still declares colour tokens',
+    ).toEqual([]);
+  });
+
   it('preserves --color-term-black semantics reused by ScreenshotLoupe', () => {
-    expect(lightTokens.get('--color-term-black')).toBe('#24292f');
-    expect(darkTokens.get('--color-term-black')).toBe('#484f58');
-    expect(systemDarkTokens.get('--color-term-black')).toBe('#484f58');
+    expect(resolveValue(rootTokens.get('--color-term-black')!, rootTokens, 'light')).toBe('#24292f');
+    expect(resolveValue(rootTokens.get('--color-term-black')!, rootTokens, 'dark')).toBe('#484f58');
   });
 
   it('keeps all 16 light ANSI colors at WCAG AA (>= 4.5:1) on #ffffff with clear neutral hierarchy', () => {
-    const light = resolveFromTokens(lightTokens);
+    const light = resolveFromTokens(rootTokens, 'light');
     expect(light.background).toBe('#ffffff');
     for (const slot of TERMINAL_ANSI_SLOTS) {
       expect(contrastRatio(light[slot], light.background), `light ${slot} (${light[slot]})`).toBeGreaterThanOrEqual(4.5);
@@ -98,7 +140,7 @@ describe('terminal theme tokens and contrast', () => {
   });
 
   it('keeps all non-black dark ANSI colors (including brightBlack and all bright slots) at WCAG AA (>= 4.5:1) on #121212', () => {
-    const dark = resolveFromTokens(darkTokens);
+    const dark = resolveFromTokens(rootTokens, 'dark');
     expect(dark.background).toBe('#121212');
     for (const slot of TERMINAL_ANSI_SLOTS) {
       if (slot === 'black') continue;
@@ -107,19 +149,22 @@ describe('terminal theme tokens and contrast', () => {
     expect(contrastRatio(dark.brightBlack, dark.background)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('reads CSS custom properties from the DOM root and falls back to opaque hex defaults', () => {
+  it('reads CSS custom properties from the DOM root, resolves light-dark(), and falls back to opaque hex defaults', () => {
     const fallbackLight = readTerminalTheme(false);
     expect(fallbackLight).toEqual(TERMINAL_THEME_FALLBACKS.light);
 
     const root = document.createElement('div');
-    root.style.setProperty('--color-bg', '#fafafa');
-    root.style.setProperty('--color-term-bright-white', '#333333');
+    root.style.setProperty('--color-term-bg', '#fafafa');
+    root.style.setProperty('--color-term-bright-white', 'light-dark(#333333, #444444)');
     document.body.append(root);
     try {
       const resolved = readTerminalTheme(false, root);
       expect(resolved.background).toBe('#fafafa');
       expect(resolved.brightWhite).toBe('#333333');
       expect(resolved.brightYellow).toBe(TERMINAL_THEME_FALLBACKS.light.brightYellow);
+
+      const resolvedDark = readTerminalTheme(true, root);
+      expect(resolvedDark.brightWhite).toBe('#444444');
     } finally {
       root.remove();
     }

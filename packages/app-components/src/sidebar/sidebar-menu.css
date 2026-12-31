@@ -1,0 +1,31 @@
+.sidebar-menu.ui-menu {
+  --menu-pad: 4px;
+  --menu-item-padding-inline: 9px;
+  --menu-item-padding-block: 5px;
+  --radius-menu-item: 8px;
+  box-sizing: border-box;
+  width: min(198px, calc(100vw - 20px));
+  min-width: 0;
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--sheet);
+}
+.sidebar-menu :deep(.ui-menu-item) {
+  flex: none;
+  min-height: 32px;
+  line-height: 16px;
+  font-weight: 475;
+}
+.sidebar-menu :deep(.ui-menu-sep) { flex: none; }
+.sidebar-menu :deep(.ui-menu-item.is-active) {
+  background: var(--highlight);
+  color: var(--accent);
+}
+.sidebar-menu :deep(.ui-menu-item svg) { color: inherit; }
+@media (max-width: 640px), (pointer: coarse) {
+  .sidebar-menu :deep(.ui-menu-item) { min-height: 44px; }
+}

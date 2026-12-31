@@ -14,7 +14,13 @@ import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, TUI_HOST_UI_CAPABILITIES } from '
 import { setLocale, t } from '#/i18n';
 import { detectPendingMigration, resolveLegacySourceHome, sameLegacyPath } from '#/migration/index';
 import type { TuiConfig } from '#/tui/config';
-import { loadTuiConfig, resolveAnimationFrameRate, resolveTuiMode, TuiConfigParseError } from '#/tui/config';
+import {
+  DEFAULT_DIFF_STYLE,
+  loadTuiConfig,
+  resolveAnimationFrameRate,
+  resolveTuiMode,
+  TuiConfigParseError,
+} from '#/tui/config';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { formatWorktreeExit } from '#/tui/controllers/worktree-exit';
 import { KimiTUI } from '#/tui/index';
@@ -71,6 +77,7 @@ export async function runShell(
   // Initialise the global Theme singleton before pi-tui grabs stdin.
   const themeReady = getColorPalette(tuiConfig.theme).then(({ palette, resolved }) => {
     currentTheme.setPalette(palette, resolved);
+    currentTheme.setDiffStyle(tuiConfig.diffStyle ?? DEFAULT_DIFF_STYLE);
   });
 
   const workDir = process.cwd();

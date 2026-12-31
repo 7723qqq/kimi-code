@@ -7,10 +7,14 @@ vi.mock('@moonshot-ai/app-core', () => ({
   useIsDark: () => ref(false),
 }));
 
-vi.mock('@moonshot-ai/app-core/lib', () => ({
-  codeLanguageFromPath: () => {},
+vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()),
+  codeLanguageFromPath: (path?: string) => path?.endsWith('.ts') ? 'typescript' : undefined,
   logWarn: vi.fn(),
 }));
+
+const codeToTokens = vi.hoisted(() => vi.fn(() => ({ tokens: [] })));
+vi.mock('shiki', () => ({ codeToTokens }));
 
 let app: App | null = null;
 let host: HTMLDivElement;
@@ -78,6 +82,57 @@ describe('HighlightedCode copy serialization with string code prop', () => {
     expect(wrapper.querySelectorAll('.hl-row').length).toBeLessThan(rows.length);
     expect(wrapper.querySelector('.hl-row').dataset.line).toBe('1');
     expect(selectAllAndCopy(wrapper).plain).toBe(rows.join('\n'));
+  });
+
+  it('copies mixed EOLs and unmounted rows across a wrapped window without tokenizing the file', async () => {
+    const source = 'aa\r\nbb\n<text>\n'.repeat(2000);
+    const target = ref(1);
+    host.className = 'fp-body';
+    app = createApp({
+      render: () => h(HighlightedCode, {
+        code: source, path: 'file.ts', lineNumbers: true, framed: false,
+        virtualize: true, wrap: true, targetLine: target.value,
+      }),
+    });
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+    expect(host.querySelectorAll('.hl-row').length).toBeLessThan(100);
+    const first = host.querySelector('[data-line="1"] .hl-text');
+    const start = [...(first?.childNodes ?? [])].find((node) => node.nodeValue === 'aa\r');
+    if (!start) throw new Error('Missing first line');
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.setStart(start, 1);
+    range.setEnd(start, 2);
+    selection?.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    await nextTick();
+    target.value = 6000;
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-line="6000"]')).not.toBeNull();
+    });
+    expect(host.querySelector('[data-line="3000"]')).toBeNull();
+    expect(start.isConnected).toBe(true);
+    const last = host.querySelector('[data-line="6000"] .hl-text');
+    const end = [...(last?.childNodes ?? [])].find((node) => node.nodeValue === '<text>');
+    if (!last || !end) throw new Error('Missing last line');
+    range.setEnd(end, 3);
+    const copy = dispatchCopy(last);
+    expect(copy.plain).toBe(source.slice(1, -4));
+    expect(copy.html).toContain('&lt;text&gt;');
+    expect(selectAllAndCopy(host).plain).toBe(source);
+    expect(codeToTokens).not.toHaveBeenCalled();
+  });
+
+  it('bypasses tokenization for an oversized source line outside the file grid', async () => {
+    const content = 'a'.repeat(300_000);
+    codeToTokens.mockClear();
+    app = createApp({ render: () => h(HighlightedCode, { code: content, path: 'file.ts' }) });
+    app.mount(host);
+    await nextTick();
+    expect(host.querySelector('.hl-text')?.textContent).toBe(content);
+    expect(codeToTokens).not.toHaveBeenCalled();
   });
 
   it('preserves blank lines, HTML escaping, and the trailing newline for LF input', () => {

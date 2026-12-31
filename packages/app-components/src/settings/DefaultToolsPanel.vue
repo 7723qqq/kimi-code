@@ -208,6 +208,15 @@ defineExpose({ confirmDiscard });
       </div>
       <p v-if="saveFailed" class="dt-error" role="alert">
         {{ t('settings.defaultToolsSaveFailed') }}
+        <Button
+          data-pf-retry
+          variant="secondary"
+          size="sm"
+          :disabled="saving"
+          @click="save"
+        >
+          {{ t('settings.defaultToolsRetry') }}
+        </Button>
       </p>
     </template>
 

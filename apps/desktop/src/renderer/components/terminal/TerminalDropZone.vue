@@ -43,7 +43,7 @@ onUnmounted(bottomPanelDropTargets.register({
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  border: 1px dashed var(--color-line-strong);
+  border: 2px dashed var(--color-line-strong);
   border-radius: var(--radius-md);
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-md);
@@ -53,7 +53,6 @@ onUnmounted(bottomPanelDropTargets.register({
   pointer-events: none;
 }
 .terminal-drop-zone.over {
-  border-style: solid;
   border-color: var(--color-accent);
   background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-surface-raised);
   box-shadow: var(--p-focus-ring), var(--shadow-md);

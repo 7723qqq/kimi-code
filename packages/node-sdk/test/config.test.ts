@@ -135,6 +135,28 @@ max_context_size = "large"
     expect(await readFile(file, 'utf-8')).toBe(text);
   });
 
+  it('round-trips exclusive compaction triggers alongside other loop settings', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    const text = '[loop_control]\ncompaction_trigger_mode = "turns"\ncompaction_trigger_turns = 37\ncompaction_trigger_ratio = 0.7\nmax_steps_per_turn = 11\n';
+    await writeFile(file, text);
+    const config = readConfigFileForUpdate(file);
+    expect(config.loopControl).toEqual({
+      compactionTriggerMode: 'turns',
+      compactionTriggerTurns: 37,
+      compactionTriggerRatio: 0.7,
+      maxStepsPerTurn: 11,
+    });
+    await writeConfigFile(file, {
+      ...config,
+      loopControl: { ...config.loopControl, compactionTriggerMode: 'tokens' },
+    });
+    expect(loadRuntimeConfigSafe(file, {}).config.loopControl).toEqual({
+      ...config.loopControl,
+      compactionTriggerMode: 'tokens',
+    });
+  });
+
   it('rejects an invalid [loop_control] max_attempts_per_step the way the engine does', async () => {
     const dir = await makeTempDir();
     const file = join(dir, 'config.toml');
@@ -155,6 +177,27 @@ max_context_size = "large"
     expect(fileWarnings).toEqual([
       `Ignored invalid config in ${file}: loop_control. Run \`kimi doctor\` for details.`,
     ]);
+  });
+
+  it('round-trips provider compression settings and reports an invalid reply limit', async () => {
+    const text = `[providers.example]
+type = "openai_responses"
+max_model_turns = 100
+compact_turn_ratio = 0.75
+compaction_mode = "responses"
+compaction_metadata = true`;
+    const rpc = createKimiConfigRpc();
+    await expect(rpc.validateConfigToml({ text })).resolves.toBeUndefined();
+    const config = parseConfigString(text);
+    expect(config.providers['example']).toMatchObject({
+      maxModelTurns: 100, compactTurnRatio: 0.75, compactionMode: 'responses', compactionMetadata: true,
+    });
+    expect(configToTomlData(config)).toMatchObject({ providers: { example: {
+      max_model_turns: 100, compact_turn_ratio: 0.75, compaction_mode: 'responses', compaction_metadata: true,
+    } } });
+    await expect(rpc.validateConfigToml({ text: text.replace('100', '0') })).rejects.toMatchObject({
+      details: { validationIssues: [{ path: ['providers', 'example', 'maxModelTurns'] }] },
+    });
   });
 
   it('parses a provider api_key_env into camelCase apiKeyEnv', async () => {

@@ -1,4 +1,5 @@
 import type { IFlagService } from '#/app/flag/flag';
+import { CODE_GRAPH_SKILL } from '#/features/codeGraph/skill/codeGraphSkill';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 
 import { CHECK_KIMI_CODE_DOCS_SKILL } from './check-kimi-code-docs';
@@ -20,6 +21,7 @@ export const BUILTIN_SKILLS: readonly SkillDefinition[] = [
   SUB_SKILL_PARENT,
   SUB_SKILL_REVIEW,
   SUB_SKILL_CONSOLIDATE,
+  CODE_GRAPH_SKILL,
 ];
 
 export function visibleBuiltinSkills(

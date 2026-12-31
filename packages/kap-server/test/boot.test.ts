@@ -5,23 +5,45 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
+import * as agentCore from '@moonshot-ai/agent-core-v2';
 import {
   createDecorator,
+  getActiveNativeEdgeRuntime,
+  IAppendLogStore,
+  IEnvironmentService,
+  IFeatureManager,
+  IMcpOAuthService,
+  ISessionIndexMirror,
+  ISessionManager,
+  type Scope,
   IBootstrapService,
   IFileSystemStorageService,
   IHostRequestHeaders,
+  IProviderDiscoveryService,
   InMemoryStorageService,
   IOAuthToolkit,
   ITelemetryService,
   noopTelemetryService,
   SyncDescriptor,
 } from '@moonshot-ai/agent-core-v2';
+import * as remoteControl from '@moonshot-ai/remote-control';
 import { pino } from 'pino';
 import { WebSocket } from 'ws';
 
 import { waitForAssertion } from './helpers/waitFor';
 
+import * as instanceRegistry from '../src/instanceRegistry';
 import { listLiveServerInstances } from '../src/instanceRegistry';
+import * as apiRoutes from '../src/routes/registerApiV1Routes';
+import { ConversationService } from '../src/services/conversation/conversationService';
+import { ManagedIdleExit } from '../src/services/managedIdleExit';
+import { ModelCatalogRefreshScheduler } from '../src/services/modelCatalog/modelCatalogRefreshScheduler';
+import { SessionIdleReaper } from '../src/services/sessionIdleReaper';
+import { SessionWorktreeService } from '../src/services/worktrees/sessionWorktreeService';
+import * as rpcTransport from '../src/transport/stdioRpc';
+import * as superagentTransport from '../src/transport/ws/superagent/registerWsSuperagent';
+import * as sessionTransport from '../src/transport/ws/v1/registerWsV1';
+import { SessionEventBroadcaster } from '../src/transport/ws/v1/sessionEventBroadcaster';
 import {
   listenWithPortRetry,
   type RunningServer,
@@ -30,6 +52,8 @@ import {
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authedFetch } from './helpers/auth';
 import { removeTempHome } from './helpers/tempHome';
+import { restoreEnvs, restoreGlobals, setEnv, setGlobal } from './helpers/stubs';
+import { createServerEdgeRuntimeManager, serverEdgeRuntime } from '../src/services/edgeRuntime';
 
 describe('server-v2 boot', () => {
   let server: RunningServer | undefined;
@@ -37,14 +61,20 @@ describe('server-v2 boot', () => {
   const clients: Socket[] = [];
 
   afterEach(async () => {
-    for (const client of clients.splice(0)) client.destroy();
-    if (server !== undefined) {
-      await server.close();
-      server = undefined;
-    }
-    if (home !== undefined) {
-      await removeTempHome(home);
-      home = undefined;
+    mock.restore();
+    try {
+      for (const client of clients.splice(0)) client.destroy();
+      if (server !== undefined) {
+        await server.close();
+        server = undefined;
+      }
+      if (home !== undefined) {
+        await removeTempHome(home);
+        home = undefined;
+      }
+    } finally {
+      restoreEnvs();
+      restoreGlobals();
     }
   });
 
@@ -162,6 +192,116 @@ describe('server-v2 boot', () => {
     expect(overridden.headers['User-Agent']).toBe('custom-host/9.9');
   });
 
+  it.each([false, true])('keeps the bootstrap environment live after startup (custom=%s)', async (custom) => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-live-env-'));
+    const key = 'KIMI_TEST_BOOT_LIVE_ENV';
+    setEnv(key, 'host-before');
+    const env = custom ? { ...process.env, [key]: 'server-before' } : undefined;
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      env,
+    });
+    const bootstrap = server.core.accessor.get(IBootstrapService);
+    const liveEnv = env ?? process.env;
+    expect(bootstrap.homeDir).toBe(home);
+    expect(bootstrap.getEnv(key)).toBe(custom ? 'server-before' : 'host-before');
+    liveEnv[key] = 'after';
+    expect(bootstrap.getEnv(key)).toBe('after');
+    delete liveEnv[key];
+    expect(bootstrap.getEnv(key)).toBeUndefined();
+    liveEnv[key] = 'readded';
+    expect(bootstrap.getEnv(key)).toBe('readded');
+    if (custom) expect(process.env[key]).toBe('host-before');
+  });
+
+  it.each([false, true])('uses the per-server model refresh environment without mutating it (enabled=%s)', async (enabled) => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-refresh-env-'));
+    const refreshProviderModels = mock(async () => ({ changed: [], unchanged: [], failed: [] }));
+    const discovery: IProviderDiscoveryService = {
+      _serviceBrand: undefined,
+      onDidRetireModel: () => ({ dispose: () => {} }),
+      refreshProviderModels,
+      retiredModelReplacement: () => undefined,
+    };
+    const env: NodeJS.ProcessEnv = {
+      KIMI_CODE_EDGE_LLM_MODE: 'off',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: enabled ? '1' : '0',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
+    };
+    const original = { ...env };
+    const acquire = spyOn(serverEdgeRuntime, 'acquire');
+    try {
+      server = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+        env,
+        seeds: [[IProviderDiscoveryService, discovery]],
+      });
+      expect(server.core.accessor.get(IBootstrapService).homeDir).toBe(home);
+      expect(acquire).toHaveBeenCalledTimes(1);
+      expect(acquire.mock.calls[0]?.[0]).not.toBe(env);
+      expect(acquire.mock.calls[0]?.[0]).toEqual({ ...original, KIMI_CODE_HOME: home });
+      await server.close();
+      server = undefined;
+      expect(refreshProviderModels).toHaveBeenCalledTimes(enabled ? 1 : 0);
+      expect(env).toEqual(original);
+    } finally {
+      acquire.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32')('preserves a host-owned native edge runtime across close and restart', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-borrowed-edge-'));
+    const request = mock(async () => '{}');
+    const runtime = { request };
+    setGlobal('__KIMI_CODE_EDGE_NATIVE_LIFECYCLE__', {
+      activeNativeHandle: runtime,
+      activeIdleTimer: undefined,
+      gpuLoaded: false,
+    });
+    const env = {
+      KIMI_CODE_EDGE_LLM_MODE: 'native',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
+    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      server = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+        env,
+      });
+      await server.close();
+      server = undefined;
+      expect(getActiveNativeEdgeRuntime()).toBe(runtime);
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('releases the server home before close resolves so cleanup needs no retry', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-home-close-'));
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+    });
+    await server.close();
+    server = undefined;
+    await rm(home, { recursive: true });
+    home = undefined;
+  });
+
   it('rejects invalid idle reclaim config before registering an instance', async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-idle-reclaim-'));
     await expect(
@@ -249,11 +389,14 @@ describe('server-v2 boot', () => {
     });
     server.core.accessor.get(ISlowToDispose);
 
-    const closing = server.close().then(() => {
+    const firstClose = server.close();
+    const repeatedClose = server.close();
+    const closing = firstClose.then(() => {
       events.push('close resolved');
     });
     server = undefined;
     try {
+      expect(repeatedClose).toBe(firstClose);
       await waitForAssertion(() =>{  expect(events).toContain('dispose started'); });
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(events).toEqual(['dispose started']);
@@ -448,12 +591,436 @@ describe('server-v2 boot', () => {
     expect(() => core.accessor.get(IBootstrapService)).toThrow();
   });
 
+  it('releases the instance registration when edge acquisition rejects', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-acquire-failure-'));
+    const failure = new Error('edge acquisition failed');
+    const rejectionBefore = process.listeners('unhandledRejection');
+    const exceptionBefore = process.listeners('uncaughtException');
+    spyOn(serverEdgeRuntime, 'acquire').mockRejectedValueOnce(failure);
+
+    const error = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+    }).catch((cause: unknown) => cause);
+
+    expect(error).toBe(failure);
+    expect(await listLiveServerInstances(home)).toEqual([]);
+    expect(process.listeners('unhandledRejection')).toEqual(rejectionBefore);
+    expect(process.listeners('uncaughtException')).toEqual(exceptionBefore);
+  });
+
+  it.skipIf(process.platform !== 'win32')('preserves a borrowed native runtime after startup rollback', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-borrowed-rollback-'));
+    const request = mock(async () => '{}');
+    const runtime = { request };
+    const failure = new Error('route registration failed');
+    setGlobal('__KIMI_CODE_EDGE_NATIVE_LIFECYCLE__', {
+      activeNativeHandle: runtime,
+      activeIdleTimer: undefined,
+      gpuLoaded: false,
+    });
+    spyOn(apiRoutes, 'registerApiV1Routes').mockImplementationOnce(() => { throw failure; });
+
+    const error = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      env: {
+        KIMI_CODE_EDGE_LLM_MODE: 'native',
+        KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+        KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
+      },
+    }).catch((cause: unknown) => cause);
+
+    expect(error).toBe(failure);
+    expect(getActiveNativeEdgeRuntime()).toBe(runtime);
+    expect(request).not.toHaveBeenCalled();
+    expect(await listLiveServerInstances(home)).toEqual([]);
+  });
+
+  it('preserves the bootstrap error and rollback errors while releasing the registration', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-bootstrap-failure-'));
+    const failure = new Error('bootstrap failed');
+    const cleanupFailure = new Error('edge release failed');
+    const edgeClose = mock(async () => { throw cleanupFailure; });
+    spyOn(serverEdgeRuntime, 'acquire').mockResolvedValueOnce({ close: edgeClose });
+    spyOn(agentCore, 'bootstrap').mockImplementationOnce(() => { throw failure; });
+
+    const error = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+    }).catch((cause: unknown) => cause);
+
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).cause).toBe(failure);
+    expect(cleanupFailures(error)).toEqual([failure, cleanupFailure]);
+    expect(edgeClose).toHaveBeenCalledTimes(1);
+    expect(await listLiveServerInstances(home)).toEqual([]);
+  });
+
+  it.each(['features', 'providers', 'routes', 'websockets', 'listen', 'background'] as const)(
+    'rolls back every acquired resource after %s startup failure',
+    async (stage) => {
+      home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-partial-startup-'));
+      const failure = new Error(`${stage} startup failed`);
+      const edgeClose = mock(async () => {});
+      const rejectionBefore = process.listeners('unhandledRejection');
+      const exceptionBefore = process.listeners('uncaughtException');
+      let core: Scope | undefined;
+      let app: RunningServer['app'] | undefined;
+      let providerDisposals = 0;
+      let wsCloses = 0;
+      const reaperClose = spyOn(SessionIdleReaper.prototype, 'close');
+      const managedClose = spyOn(ManagedIdleExit.prototype, 'close');
+      const schedulerDispose = spyOn(ModelCatalogRefreshScheduler.prototype, 'dispose');
+      const conversationDispose = spyOn(ConversationService.prototype, 'dispose');
+      const broadcasterClose = spyOn(SessionEventBroadcaster.prototype, 'close');
+      spyOn(serverEdgeRuntime, 'acquire').mockResolvedValueOnce({ close: edgeClose });
+      interceptBootstrap((scope) => {
+        core = scope;
+        if (stage === 'features') {
+          spyOn(scope.accessor.get(IFeatureManager), 'provideUnit').mockImplementationOnce(() => {
+            throw failure;
+          });
+        }
+        const environments = scope.accessor.get(IEnvironmentService);
+        const addProvider = environments.addProvider.bind(environments);
+        spyOn(environments, 'addProvider').mockImplementation(async (factory) => {
+          if (stage === 'providers') throw failure;
+          const provider = await addProvider(factory);
+          const dispose = provider.dispose.bind(provider);
+          spyOn(provider, 'dispose').mockImplementation(async () => {
+            providerDisposals += 1;
+            await dispose();
+          });
+          return provider;
+        });
+      });
+      const registerRoutes = apiRoutes.registerApiV1Routes;
+      spyOn(apiRoutes, 'registerApiV1Routes').mockImplementation(async (...args) => {
+        app = args[0] as RunningServer['app'];
+        if (stage === 'routes') throw failure;
+        if (stage === 'listen') {
+          spyOn(app, 'listen').mockImplementationOnce(async () => { throw failure; });
+        }
+        await registerRoutes(...args);
+      });
+      const registerWs = sessionTransport.registerWsV1;
+      spyOn(sessionTransport, 'registerWsV1').mockImplementation((...args) => {
+        const wss = registerWs(...args);
+        const close = wss.close.bind(wss);
+        spyOn(wss, 'close').mockImplementation((callback) => {
+          wsCloses += 1;
+          close(callback);
+        });
+        return wss;
+      });
+      if (stage === 'websockets') {
+        spyOn(superagentTransport, 'registerWsSuperagent').mockImplementationOnce(() => {
+          throw failure;
+        });
+      }
+      if (stage === 'background') {
+        spyOn(SessionIdleReaper.prototype, 'start').mockImplementationOnce(() => {
+          throw failure;
+        });
+      }
+      class StartupFailureFeature {
+        readonly id = 'startup-failure';
+      }
+
+      const error = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+        managedBy: 'test',
+        features: [StartupFailureFeature],
+      }).catch((cause: unknown) => cause);
+
+      expect(error).toBe(failure);
+      expect(core).toBeDefined();
+      expect(() => core!.accessor.get(IBootstrapService)).toThrow();
+      expect(app?.server.listening ?? false).toBe(false);
+      expect(edgeClose).toHaveBeenCalledTimes(1);
+      expect(await listLiveServerInstances(home)).toEqual([]);
+      expect(process.listeners('unhandledRejection')).toEqual(rejectionBefore);
+      expect(process.listeners('uncaughtException')).toEqual(exceptionBefore);
+      if (stage !== 'features') {
+        expect(reaperClose).toHaveBeenCalledTimes(1);
+        expect(managedClose).toHaveBeenCalledTimes(1);
+        expect(schedulerDispose).toHaveBeenCalledTimes(1);
+        expect(conversationDispose).toHaveBeenCalledTimes(1);
+        expect(broadcasterClose).toHaveBeenCalledTimes(1);
+      }
+      if (stage !== 'features' && stage !== 'providers') expect(providerDisposals).toBe(1);
+      if (stage === 'websockets' || stage === 'listen' || stage === 'background') {
+        expect(wsCloses).toBe(1);
+      }
+    },
+  );
+
+  it.each(['rpc', 'remote', 'worktrees', 'http', 'broadcaster', 'sessions', 'mirror', 'mcp', 'providers', 'scope', 'retirements', 'edge', 'registration', 'multiple'] as const)(
+    'continues cleanup and preserves a %s shutdown failure',
+    async (stage) => {
+      home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-close-failure-'));
+      const failure = new Error(`${stage} shutdown failed`);
+      const httpFailure = stage === 'multiple' ? new Error('HTTP shutdown failed') : failure;
+      const edgeFailure = stage === 'multiple' ? new Error('edge shutdown failed') : failure;
+      const rejectionBefore = process.listeners('unhandledRejection');
+      const exceptionBefore = process.listeners('uncaughtException');
+      const events: string[] = [];
+      const edgeClose = mock(async () => {
+        events.push('edge');
+        if (stage === 'edge' || stage === 'multiple') throw edgeFailure;
+      });
+      spyOn(serverEdgeRuntime, 'acquire').mockResolvedValueOnce({ close: edgeClose });
+      const createRegistry = instanceRegistry.createInstanceRegistry;
+      spyOn(instanceRegistry, 'createInstanceRegistry').mockImplementation((options) => {
+        const registry = createRegistry(options);
+        const register = registry.register.bind(registry);
+        spyOn(registry, 'register').mockImplementation(async (info) => {
+          const registration = await register(info);
+          const release = registration.release.bind(registration);
+          spyOn(registration, 'release').mockImplementation(async () => {
+            events.push('registration');
+            await release();
+            if (stage === 'registration') throw failure;
+          });
+          return registration;
+        });
+        return registry;
+      });
+      const createRemote = remoteControl.createRemoteControlManager;
+      spyOn(remoteControl, 'createRemoteControlManager').mockImplementation((options) => {
+        const remote = createRemote(options);
+        const close = remote.close.bind(remote);
+        spyOn(remote, 'close').mockImplementation(async () => {
+          events.push('remote');
+          await close();
+          if (stage === 'remote') throw failure;
+        });
+        return remote;
+      });
+      const rpcClose = mock(async () => { throw failure; });
+      if (stage === 'rpc') {
+        spyOn(rpcTransport, 'startUnixRpcServer').mockResolvedValueOnce({ close: rpcClose });
+      }
+      let providerDisposals = 0;
+      interceptBootstrap((core) => {
+        const environments = core.accessor.get(IEnvironmentService);
+        const addProvider = environments.addProvider.bind(environments);
+        spyOn(environments, 'addProvider').mockImplementation(async (factory) => {
+          const provider = await addProvider(factory);
+          const dispose = provider.dispose.bind(provider);
+          spyOn(provider, 'dispose').mockImplementation(async () => {
+            events.push('providers');
+            providerDisposals += 1;
+            await dispose();
+            if (stage === 'providers') throw failure;
+          });
+          return provider;
+        });
+      });
+      const reaperClose = spyOn(SessionIdleReaper.prototype, 'close');
+      const managedClose = spyOn(ManagedIdleExit.prototype, 'close');
+      const schedulerDispose = spyOn(ModelCatalogRefreshScheduler.prototype, 'dispose');
+      const conversationDispose = spyOn(ConversationService.prototype, 'dispose');
+      const worktreeClose = SessionWorktreeService.prototype.close;
+      spyOn(SessionWorktreeService.prototype, 'close').mockImplementation(async function (this: SessionWorktreeService) {
+        events.push('worktrees');
+        await worktreeClose.call(this);
+        if (stage === 'worktrees' || stage === 'multiple') throw failure;
+      });
+      const broadcastClose = SessionEventBroadcaster.prototype.close;
+      const broadcasterClose = spyOn(SessionEventBroadcaster.prototype, 'close').mockImplementation(async function (this: SessionEventBroadcaster) {
+        events.push('broadcaster');
+        await broadcastClose.call(this);
+        if (stage === 'broadcaster') throw failure;
+      });
+      server = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+        managedBy: 'test',
+        socketPath: stage === 'rpc' ? join(home, 'rpc.sock') : undefined,
+      });
+      const running = server;
+      const closedSessions: string[] = [];
+      if (stage === 'sessions') {
+        const sessions = running.core.accessor.get(ISessionManager);
+        const first = await sessions.create({ workDir: home });
+        await sessions.create({ workDir: home });
+        const close = sessions.close.bind(sessions);
+        spyOn(sessions, 'close').mockImplementation(async (sessionId) => {
+          await close(sessionId);
+          closedSessions.push(sessionId);
+          events.push('sessions');
+          if (sessionId === first.id) throw failure;
+        });
+      }
+      const mirror = running.core.accessor.get(ISessionIndexMirror);
+      const mirrorDrain = mirror.drain.bind(mirror);
+      const drainedMirror = spyOn(mirror, 'drain').mockImplementation(async () => {
+        await mirrorDrain();
+        if (stage === 'mirror') throw failure;
+      });
+      const mcp = running.core.accessor.get(IMcpOAuthService);
+      const shutdown = mcp.shutdown.bind(mcp);
+      const mcpShutdown = spyOn(mcp, 'shutdown').mockImplementation(async () => {
+        await shutdown();
+        if (stage === 'mcp') throw failure;
+      });
+      const disposeCore = running.core.dispose.bind(running.core);
+      const scopeDispose = spyOn(running.core, 'dispose').mockImplementation(() => {
+        events.push('scope');
+        disposeCore();
+        if (stage === 'scope') throw failure;
+      });
+      const disposeAsync = spyOn(running.core.instantiation, 'disposeAsync');
+      const logStore = running.core.accessor.get(IAppendLogStore);
+      const retire = logStore.drainRetirements.bind(logStore);
+      const retirements = spyOn(logStore, 'drainRetirements').mockImplementation(async () => {
+        await retire();
+        if (stage === 'retirements') throw failure;
+      });
+      if (stage === 'http' || stage === 'multiple') {
+        spyOn(running.app, 'close').mockImplementationOnce(() => { throw httpFailure; });
+      }
+
+      const closing = running.close();
+      const repeated = running.close();
+      server = undefined;
+      const error = await closing.catch((cause: unknown) => cause);
+
+      expect(repeated).toBe(closing);
+      expect(running.close()).toBe(closing);
+      expect(cleanupFailures(error)).toContain(failure);
+      expect(new Set(cleanupFailures(error))).toEqual(
+        new Set(stage === 'multiple' ? [failure, httpFailure, edgeFailure] : [failure]),
+      );
+      expect(running.app.server.listening).toBe(false);
+      expect(() => running.core.accessor.get(IBootstrapService)).toThrow();
+      expect(scopeDispose).toHaveBeenCalledTimes(1);
+      expect(disposeAsync).toHaveBeenCalled();
+      expect(drainedMirror).toHaveBeenCalled();
+      expect(mcpShutdown).toHaveBeenCalled();
+      expect(retirements).toHaveBeenCalled();
+      expect(reaperClose).toHaveBeenCalledTimes(1);
+      expect(managedClose).toHaveBeenCalledTimes(1);
+      expect(schedulerDispose).toHaveBeenCalledTimes(1);
+      expect(conversationDispose).toHaveBeenCalledTimes(1);
+      expect(broadcasterClose).toHaveBeenCalledTimes(1);
+      expect(providerDisposals).toBe(1);
+      expect(edgeClose).toHaveBeenCalledTimes(1);
+      if (stage === 'sessions') {
+        expect(new Set(closedSessions).size).toBe(2);
+        expect(events.lastIndexOf('sessions')).toBeLessThan(events.indexOf('providers'));
+      }
+      expect(events.indexOf('providers')).toBeLessThan(events.indexOf('scope'));
+      expect(events.indexOf('scope')).toBeLessThan(events.indexOf('edge'));
+      if (stage !== 'rpc') {
+        expect(events.indexOf('edge')).toBeLessThan(events.indexOf('registration'));
+      }
+      expect(await listLiveServerInstances(home)).toEqual([]);
+      expect(process.listeners('unhandledRejection')).toEqual(rejectionBefore);
+      expect(process.listeners('uncaughtException')).toEqual(exceptionBefore);
+      if (stage === 'rpc') expect(rpcClose).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['registration', 'rpc'] as const)(
+    'waits for in-flight %s startup before completing a requested shutdown',
+    async (stage) => {
+      home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-start-close-'));
+      const rejectionBefore = process.listeners('unhandledRejection');
+      const exceptionBefore = process.listeners('uncaughtException');
+      const edgeClose = mock(async () => {});
+      const rpcClose = mock(async () => {});
+      const reaperStart = spyOn(SessionIdleReaper.prototype, 'start');
+      const managedStart = spyOn(ManagedIdleExit.prototype, 'start');
+      const catalogStart = spyOn(ModelCatalogRefreshScheduler.prototype, 'start');
+      let requestClose: (() => void) | undefined;
+      spyOn(serverEdgeRuntime, 'acquire').mockResolvedValueOnce({ close: edgeClose });
+      const registerRoutes = apiRoutes.registerApiV1Routes;
+      spyOn(apiRoutes, 'registerApiV1Routes').mockImplementation(async (...args) => {
+        requestClose = args[2].onShutdown;
+        await registerRoutes(...args);
+      });
+      const closeDuringStartup = async (): Promise<void> => {
+        expect(requestClose).toBeDefined();
+        requestClose!();
+        await new Promise<void>((resolve) => { setImmediate(resolve); });
+      };
+      if (stage === 'rpc') {
+        spyOn(rpcTransport, 'startUnixRpcServer').mockImplementationOnce(async () => {
+          await closeDuringStartup();
+          return { close: rpcClose };
+        });
+      } else {
+        const createRegistry = instanceRegistry.createInstanceRegistry;
+        spyOn(instanceRegistry, 'createInstanceRegistry').mockImplementation((options) => {
+          const registry = createRegistry(options);
+          const register = registry.register.bind(registry);
+          spyOn(registry, 'register').mockImplementation(async (info) => {
+            const registration = await register(info);
+            const update = registration.update.bind(registration);
+            spyOn(registration, 'update').mockImplementation(async (patch) => {
+              await closeDuringStartup();
+              await update(patch);
+            });
+            return registration;
+          });
+          return registry;
+        });
+      }
+
+      server = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+        managedBy: 'test',
+        socketPath: stage === 'rpc' ? join(home, 'rpc.sock') : undefined,
+      });
+      const running = server;
+      const closing = running.close();
+      server = undefined;
+      await closing;
+
+      expect(running.close()).toBe(closing);
+      expect(running.app.server.listening).toBe(false);
+      expect(() => running.core.accessor.get(IBootstrapService)).toThrow();
+      expect(reaperStart).not.toHaveBeenCalled();
+      expect(managedStart).not.toHaveBeenCalled();
+      expect(catalogStart).not.toHaveBeenCalled();
+      expect(edgeClose).toHaveBeenCalledTimes(1);
+      if (stage === 'rpc') expect(rpcClose).toHaveBeenCalledTimes(1);
+      expect(await listLiveServerInstances(home)).toEqual([]);
+      expect(process.listeners('unhandledRejection')).toEqual(rejectionBefore);
+      expect(process.listeners('uncaughtException')).toEqual(exceptionBefore);
+    },
+  );
+
   it('completes server cleanup when owned telemetry shutdown fails', async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-telemetry-failure-'));
     const storage = new InMemoryStorageService();
     const write = storage.write.bind(storage);
+    const failure = new Error('telemetry storage unavailable');
     spyOn(storage, 'write').mockImplementation(async (scope, key, data, options) => {
-      if (scope === 'telemetry') throw new Error('telemetry storage unavailable');
+      if (scope === 'telemetry') throw failure;
       await write(scope, key, data, options);
     });
     const auth = {
@@ -470,6 +1037,7 @@ describe('server-v2 boot', () => {
       homeDir: home,
       logLevel: 'silent',
       telemetry: true,
+      env: { ...process.env, KIMI_DISABLE_TELEMETRY: '0' },
       seeds: [
         [IFileSystemStorageService, storage],
         [IOAuthToolkit, auth],
@@ -478,9 +1046,11 @@ describe('server-v2 boot', () => {
     const core = server.core;
     core.accessor.get(ITelemetryService).track2('session_ended', { reason: 'exit' });
 
-    await server.close();
+    const closing = server.close();
     server = undefined;
+    const error = await closing.catch((cause: unknown) => cause);
 
+    expect(cleanupFailures(error)).toContain(failure);
     expect(() => core.accessor.get(IBootstrapService)).toThrow();
     expect(await listLiveServerInstances(home)).toEqual([]);
   });
@@ -560,6 +1130,111 @@ describe('server-v2 boot', () => {
     }
   });
 });
+
+describe('server edge runtime ownership', () => {
+  it.each(['off', 'none', 'disabled'])('does not probe native or sidecar runtimes when edge mode is %s', async (mode) => {
+    const current = mock(() => undefined);
+    const activate = mock(async () => ({ builtInNativeActive: false, attachedSidecar: false }));
+    const stop = mock(async () => {});
+    const manager = createServerEdgeRuntimeManager({ current, activate, stop });
+    const lease = await manager.acquire({ KIMI_CODE_EDGE_LLM_MODE: mode });
+    await lease.close();
+    expect(current).not.toHaveBeenCalled();
+    expect(activate).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it.each(['0', 'false', 'no'])('does not probe runtimes when edge is explicitly disabled with %s', async (enabled) => {
+    const activate = mock(async () => ({ builtInNativeActive: false, attachedSidecar: false }));
+    const stop = mock(async () => {});
+    const manager = createServerEdgeRuntimeManager({ current: () => undefined, activate, stop });
+    const lease = await manager.acquire({ KIMI_CODE_EDGE_LLM_ENABLED: enabled });
+    await lease.close();
+    expect(activate).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('keeps a borrowed native runtime running after every server lease closes', async () => {
+    const runtime = { request: mock(async () => '{}') };
+    const stop = mock(async () => {});
+    const manager = createServerEdgeRuntimeManager({
+      current: () => runtime,
+      activate: async () => ({ builtInNativeActive: true, attachedSidecar: false }),
+      stop,
+    });
+    const first = await manager.acquire({});
+    const second = await manager.acquire({});
+    await first.close();
+    await second.close();
+    await second.close();
+    expect(stop).not.toHaveBeenCalled();
+    expect(runtime.request).not.toHaveBeenCalled();
+  });
+
+  it('stops an owned runtime once after its last lease and serializes restart with shutdown', async () => {
+    const runtime = { request: mock(async () => '{}') };
+    let active: ReturnType<typeof getActiveNativeEdgeRuntime>;
+    let releaseStop!: () => void;
+    const stopped = new Promise<void>((resolve) => { releaseStop = resolve; });
+    const activate = mock(async () => {
+      active = runtime;
+      return { builtInNativeActive: true, attachedSidecar: false };
+    });
+    const stop = mock(async () => {
+      await stopped;
+      active = undefined;
+    });
+    const manager = createServerEdgeRuntimeManager({ current: () => active, activate, stop });
+    const first = await manager.acquire({});
+    const second = await manager.acquire({});
+    await first.close();
+    expect(stop).not.toHaveBeenCalled();
+    const closing = second.close();
+    expect(second.close()).toBe(closing);
+    const next = manager.acquire({});
+    try {
+      await waitForAssertion(() => { expect(stop).toHaveBeenCalledTimes(1); });
+      expect(activate).toHaveBeenCalledTimes(2);
+    } finally {
+      releaseStop();
+    }
+    await closing;
+    const restarted = await next;
+    expect(activate).toHaveBeenCalledTimes(3);
+    await restarted.close();
+    expect(stop).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows a later activation after the previous activation rejects', async () => {
+    let fail = true;
+    const activate = mock(async () => {
+      if (fail) {
+        fail = false;
+        throw new Error('edge activation failed');
+      }
+      return { builtInNativeActive: false, attachedSidecar: false };
+    });
+    const stop = mock(async () => {});
+    const manager = createServerEdgeRuntimeManager({ current: () => undefined, activate, stop });
+    await expect(manager.acquire({})).rejects.toThrow('edge activation failed');
+    await (await manager.acquire({})).close();
+    expect(activate).toHaveBeenCalledTimes(2);
+    expect(stop).not.toHaveBeenCalled();
+  });
+});
+
+function interceptBootstrap(onBoot: (core: Scope) => void): void {
+  const bootstrap = agentCore.bootstrap;
+  spyOn(agentCore, 'bootstrap').mockImplementation((...args) => {
+    const result = bootstrap(...args);
+    onBoot(result.app);
+    return result;
+  });
+}
+
+function cleanupFailures(error: unknown): unknown[] {
+  return error instanceof AggregateError ? error.errors.flatMap(cleanupFailures) : [error];
+}
 
 function silentLogger() {
   return pino({ level: 'silent' });

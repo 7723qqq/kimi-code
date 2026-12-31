@@ -76,6 +76,22 @@ afterEach(() => {
 });
 
 describe('SessionRow unread menu', () => {
+  it('opens options without right-click and returns focus on Escape', async () => {
+    mountRow();
+    const trigger = host.querySelector<HTMLButtonElement>('.session-more')!;
+    trigger.click();
+    await nextTick();
+    await nextTick();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement?.getAttribute('role')).toBe('menuitem');
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(document.activeElement).toBe(menuItem('Delete'));
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it.each([undefined, 'done' as const])('marks a session unread and read from the context menu (stateTag=%s)', async (stateTag) => {
     mountRow(stateTag);
     await openContextMenu();

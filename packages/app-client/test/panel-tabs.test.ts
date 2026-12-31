@@ -3,7 +3,7 @@ import { effectScope, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 
 import { destroyPanelBtwTab } from '../src/panel/panelPersistence';
-import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs, type PanelTab } from '../src/composables';
+import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs, type PanelTab, type PanelTabsClient } from '../src/composables';
 import { sideChatDrafts } from '../src/client/sideChatDrafts';
 import type {
   BrowserTabPayload,
@@ -54,6 +54,35 @@ function createPanel(client: ReturnType<typeof createClient>) {
 }
 
 describe('usePanelTabs open policies', () => {
+  it('opens the desktop workbench after draft promotion and respects per-session closures', async () => {
+    const scope = effectScope();
+    const client = createClient();
+    client.activeSessionId.value = null;
+    client.activeWorkspaceId.value = 'project';
+    const panel = scope.run(() => usePanelTabs({ client: client as never, sideWidth: ref(270), t, workbench: true }))!;
+    try {
+      expect(panel.panelTabs.value).toHaveLength(0);
+      client.getDraftPromotion.mockReturnValue({ workspaceId: 'project', sessionId: 'workbench-a' });
+      client.activeSessionId.value = 'workbench-a';
+      await nextTick();
+      expect(panel.activeTab.value?.type).toBe('activity');
+      panel.showPanel();
+      panel.hidePanel();
+      client.activeSessionId.value = 'workbench-b';
+      await nextTick();
+      panel.openFilesPanel();
+      client.activeSessionId.value = 'workbench-a';
+      await nextTick();
+      expect(panel.panelTabs.value.map(tab => tab.type)).toEqual(['activity']);
+      expect(panel.panelVisible.value).toBe(false);
+      client.activeSessionId.value = 'workbench-b';
+      await nextTick();
+      expect(panel.activeTab.value?.type).toBe('files');
+    } finally {
+      scope.stop();
+    }
+  });
+
   it('singleton: reopening a diff tab activates the existing one', () => {
     const panel = createPanel(createClient());
     const first = panel.openTab('diff', {});
@@ -624,6 +653,67 @@ describe('usePanelTabs side chat tabs', () => {
     expect(panel.panelVisible.value).toBe(false);
   });
 
+  it('parks a single fork per excerpt without taking over the visible tab, then reuses it after pinning', async () => {
+    const targets: BtwTabPayload[] = [];
+    const openSideChatOn = vi.fn<PanelTabsClient['openSideChatOn']>(async (parentId, _, opts) => {
+      const seq = targets.length + 1;
+      const target = { parentId, agentId: `selection-${seq}`, seq, quote: opts?.quote };
+      targets.push(target);
+      return { target, sent: true };
+    });
+    const client = createClient({
+      openSideChatOn,
+      sideChatTargetsOfSession: (id: string) => targets.filter(t => t.parentId === id),
+    });
+    const panel = createPanel(client);
+    const original = panel.openTab('activity');
+    const version = panel.panelInteractionVersion.value;
+    const [a, b] = await Promise.all([
+      panel.prepareSelectionSideChat('excerpt'), panel.prepareSelectionSideChat('excerpt'),
+    ]);
+    expect(a).toEqual(b);
+    expect(openSideChatOn).toHaveBeenCalledTimes(1);
+    expect(openSideChatOn).toHaveBeenCalledWith('session-1', undefined, { quote: 'excerpt' });
+    expect(panel.activeTabId.value).toBe(original.id);
+    expect(panel.panelInteractionVersion.value).toBe(version);
+    const tab = panel.selectionTab('session-1', 'selection-1');
+    expect(tab?.payload).toEqual(a);
+    panel.activateTab(tab!.id);
+    expect(await panel.prepareSelectionSideChat('excerpt')).toEqual(a);
+    expect(panel.activeTabId.value).toBe(tab?.id);
+    expect(panel.panelTabs.value).toHaveLength(2);
+    panel.hidePanel();
+    expect((await panel.prepareSelectionSideChat('different'))?.agentId).toBe('selection-2');
+    expect(panel.panelVisible.value).toBe(false);
+    client.activeSessionId.value = 'session-2';
+    await nextTick();
+    expect((await panel.prepareSelectionSideChat('excerpt'))?.agentId).toBe('selection-3');
+    client.activeSessionId.value = 'session-1';
+    await nextTick();
+    expect(await panel.prepareSelectionSideChat('excerpt')).toEqual(a);
+    expect(openSideChatOn).toHaveBeenCalledTimes(3);
+    expect(await panel.prepareSelectionSideChat('   ')).toBeNull();
+  });
+
+  it('opens a selected quote as an unsent side draft for the originating session', async () => {
+    const openSideChatOn = vi.fn<PanelTabsClient['openSideChatOn']>().mockResolvedValue({
+      target: { agentId: 'selected', seq: 1 }, sent: true,
+    });
+    const client = createClient({ openSideChatOn });
+    const panel = createPanel(client);
+    const draft = '> selected paragraph\n\n';
+    const result = await panel.openSideChatTab({ draft });
+    expect(openSideChatOn).toHaveBeenCalledWith('session-1', undefined);
+    expect(result.sent).toBe(false);
+    expect(panel.activeTab.value?.type).toBe('btw');
+    expect(sideChatDrafts.get('selected')).toBe(draft);
+    sideChatDrafts.delete('selected');
+    client.activeSessionId.value = null;
+    client.activeWorkspaceId.value = 'other';
+    expect((await panel.openSideChatTab({ draft })).agentId).toBeNull();
+    expect(client.startSessionAndOpenSideChat).not.toHaveBeenCalled();
+  });
+
   it('seeds the fork’s draft when the question provably never left', async () => {
     sideChatDrafts.clear();
     const client = createClient({
@@ -1128,6 +1218,24 @@ describe('usePanelTabs locale titles', () => {
     expect(panel.panelTabs.value.find((candidate) => candidate.id === tab.id)?.title).toBe(
       'zh:panel.tabs.agent',
     );
+  });
+
+  it('reuses the context tab with a fresh selection and localizes its title', async () => {
+    const locale = ref('en');
+    const panel = usePanelTabs({
+      client: createClient() as never,
+      sideWidth: ref(280),
+      t: (key: string) => `${locale.value}:${key}`,
+      locale,
+    });
+    const tab = panel.openTab('context', { role: 'tool' });
+    expect(tab.title).toBe('en:inspector.title');
+    panel.openTab('context', {});
+    locale.value = 'zh';
+    await nextTick();
+    expect(panel.panelTabs.value).toHaveLength(1);
+    expect(panel.activeTab.value).toMatchObject({ id: tab.id, title: 'zh:inspector.title' });
+    expect(panel.activeTab.value?.payload).toEqual({});
   });
 
   it('re-resolves the inspector tab title on locale change', async () => {
@@ -1692,6 +1800,34 @@ describe('panel tab persistence', () => {
       setItem: (key: string, value: string) => { values.set(key, value); },
       removeItem: (key: string) => { values.delete(key); } };
   }
+
+  it('rehydrates the selected quote with its original fork and ignores foreign or main targets', async () => {
+    const storage = memoryStorage();
+    const firstScope = effectScope();
+    const first = firstScope.run(() => usePanelTabs({ client: createClient(), sideWidth: ref(280), t, storage }))!;
+    const original = { parentId: 'session-1', agentId: 'selection', seq: 2, quote: 'saved excerpt' };
+    first.openTab('btw', original);
+    first.openTab('btw', { ...original, parentId: 'session-2', agentId: 'foreign' });
+    first.openTab('btw', { ...original, agentId: 'main' });
+    first.hidePanel();
+    firstScope.stop();
+    const targets: ReturnType<PanelTabsClient['sideChatTargetsOfSession']> = [];
+    const client = createClient({ sideChatTargetsOfSession: () => targets });
+    const scope = effectScope();
+    const restored = scope.run(() => usePanelTabs({
+      client: { ...client, restoreSideChatTarget: (_, target) => { targets.push(target); } },
+      sideWidth: ref(280), t, storage,
+    }))!;
+    try {
+      expect(targets).toEqual([{ agentId: 'selection', seq: 2, quote: 'saved excerpt' }]);
+      expect(await restored.prepareSelectionSideChat('saved excerpt')).toEqual(original);
+      expect(client.openSideChatOn).not.toHaveBeenCalled();
+      expect(restored.panelTabs.value).toHaveLength(1);
+      expect(restored.panelVisible.value).toBe(false);
+    } finally {
+      scope.stop();
+    }
+  });
 
   it('restores mixed browser and terminal ordering alongside native browser persistence', async () => {
     const storage = memoryStorage();

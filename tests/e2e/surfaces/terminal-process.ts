@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   killProcessTree,
@@ -22,6 +23,17 @@ export interface TerminalCommand {
   readonly entry: string;
   readonly imports?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
+}
+
+export function terminalPreloads(command: TerminalCommand): string[] {
+  const usingBun = process.versions['bun'] !== undefined;
+  const config = usingBun ? command.env?.['TSX_TSCONFIG_PATH'] : undefined;
+  const imports = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => [
+    '--import',
+    usingBun && specifier.startsWith('file:') ? fileURLToPath(specifier) : specifier,
+  ]);
+  if (config) imports.unshift('--tsconfig-override', config);
+  return imports;
 }
 
 export interface TerminalProcessOptions {
@@ -88,7 +100,7 @@ export class TerminalProcess {
     if (!existsSync(options.command.entry)) throw new Error(`${options.label} cannot start: ${options.command.entry} does not exist`);
     const { spawn } = await loadNodePty();
     const networkLog = join(options.logDir, `network-${randomUUID()}.log`);
-    const imports = [...(options.command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
+    const imports = terminalPreloads(options.command);
     const pty = spawn(process.execPath, [...imports, options.command.entry, ...options.args], {
       name: 'xterm-256color',
       cols: options.columns,

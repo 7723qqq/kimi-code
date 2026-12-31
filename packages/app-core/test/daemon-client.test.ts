@@ -924,6 +924,18 @@ describe('DaemonKimiWebApi.getAgentTurns', () => {
     vi.unstubAllGlobals();
   });
 
+  it('requests full context search text only when opted in', async () => {
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(envelope({ items: [] })));
+    const api = createApi();
+    await api.getSessionContextItems('sess/1', { offset: 0, limit: 500 });
+    await api.getSessionContextItems('sess/1', { offset: 500, limit: 20, includeSearchText: true });
+    const path = 'http://daemon.test/api/v1/sessions/sess%2F1/context/items';
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      `${path}?offset=0&limit=500`,
+      `${path}?offset=500&limit=20&include_search_text=true`,
+    ]);
+  });
+
   it('pages older turns by before_ordinal and page_size', async () => {
     vi.mocked(fetch).mockResolvedValue(envelope({ turns: [], has_more: true }));
 

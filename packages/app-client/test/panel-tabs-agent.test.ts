@@ -18,6 +18,7 @@ function conversationEntry(agentId: string, turns: ConversationTurn[] = [], extr
     version: ref(0),
     view: { turns, hasMore: false },
     latestPages: 1,
+    replaceOnPage: false,
     loaded: true,
     loadingOlder: false,
     loadOlderError: false,
@@ -72,7 +73,7 @@ function conversations(entry: (sessionId: string, agentId: string) => Conversati
   };
 }
 
-function panelClient(extra: Record<string, unknown>) {
+function panelClient<T extends Record<string, unknown>>(extra: T) {
   return {
     activeSessionId: ref<string | null>('session-1'),
     activeWorkspaceId: ref<string | null>(null),
@@ -420,6 +421,24 @@ describe('usePanelTabs streamed task output', () => {
     panel.hidePanel();
     await nextTick();
     expect(unwatchTaskOutput).toHaveBeenCalledExactlyOnceWith('session-1', 'main', 'bash-1');
+  });
+
+  it('keeps a shell task id as the output target even when an agent id is present', async () => {
+    const { panel, watchTaskOutput } = setup(bashTask({ agentId: 'main' }));
+    panel.openAgentPanel('bash-1');
+    await nextTick();
+    expect(panel.activeTab.value?.payload).toMatchObject({ ...target, shellTask: true });
+    expect(watchTaskOutput).toHaveBeenCalledExactlyOnceWith('session-1', 'main', 'bash-1');
+  });
+
+  it('selects the resumed task for an agent shared by multiple task rows', () => {
+    const previous = bashTask({ id: 'old', kind: 'subagent', agentId: 'worker', status: 'completed' });
+    const { panel, tasks } = setup(previous);
+    tasks.value = [previous, { ...previous, id: 'new', description: 'Resume', status: 'running' }];
+    panel.openAgentPanel('worker');
+    expect(panel.agentPanelMemberOf({ sessionId: 'session-1', subagentId: 'worker' })).toMatchObject({
+      status: 'running', name: 'Resume',
+    });
   });
 
   it('also watches ended bash tasks', async () => {

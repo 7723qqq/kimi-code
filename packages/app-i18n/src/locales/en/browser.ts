@@ -76,6 +76,17 @@ export default {
     showDeviceToolbar: 'Show device toolbar',
     hideDeviceToolbar: 'Hide device toolbar',
     screenshot: 'Take a screenshot',
+    sitePermissions: 'Site permissions',
+    agentDetails: 'Agent control details',
+  },
+  agentDetails: {
+    idle: 'No agent is controlling this tab',
+    controller: 'Controller: {name}',
+    page: 'Current page: {title}',
+    setting: '{label}: {value}',
+    on: 'On',
+    off: 'Off',
+    takeover: 'Choose “Take over” on the page to stop the agent’s browser actions for this turn.',
   },
   find: {
     placeholder: 'Find in page',
@@ -281,6 +292,8 @@ export default {
   invalidAddress: 'Enter a valid web address',
   loadFailed: "Page couldn't load",
   retry: 'Retry',
+  retryFailed: 'Retry failed',
+  notice: { reloaded: 'Reloaded' },
   empty: {
     title: 'New tab',
     lead: 'Type an address above, or ask the agent to:',

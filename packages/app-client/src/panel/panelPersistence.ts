@@ -127,13 +127,17 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
   switch (type) {
     case 'diff': return {};
     case 'files': return {};
+    case 'activity': return {};
+    case 'context':
     case 'inspector': return {};
     case 'browser': return string('browserId') && /^[A-Za-z0-9:_-]{1,128}$/.test(value['browserId'] as string) ? { browserId: value['browserId'], ...(string('title') ? { title: (value['title'] as string).slice(0, 512) } : {}), ...(string('customTitle') ? { customTitle: (value['customTitle'] as string).slice(0, 512) } : {}) } : null;
     case 'file':
       return string('path') && (value['content'] === undefined || string('content')) &&
         (value['line'] === undefined || Number.isSafeInteger(value['line'])) ? value : null;
     case 'agent': return string('sessionId') && string('subagentId') ? value : null;
-    case 'btw': return string('parentId') && string('agentId') && Number.isSafeInteger(value['seq']) && (value['seq'] as number) > 0 ? value : null;
+    case 'btw': return string('parentId') && string('agentId') && value['agentId'] !== 'main' &&
+      (value['quote'] === undefined || string('quote')) &&
+      Number.isSafeInteger(value['seq']) && (value['seq'] as number) > 0 ? value : null;
     case 'compaction': return string('turnId') && (value['text'] === undefined || string('text')) ? value : null;
     case 'term': return { ...(string('title') ? { title: value['title'] } : {}), ...(string('cwd') ? { cwd: value['cwd'] } : {}) };
     case 'turn-diff': {
@@ -173,9 +177,16 @@ export function readPanelSnapshot(storage: PanelStorage | undefined, key: string
   } catch { return undefined; }
 }
 
+function inlineField(type: PanelTabType): string | undefined {
+  if (type === 'btw') return 'quote';
+  if (type === 'file') return 'content';
+  if (type === 'compaction') return 'text';
+  return undefined;
+}
+
 function withoutInlineContent(tab: StoredPanelTab): StoredPanelTab {
   if (!object(tab.payload)) return tab;
-  const field = tab.type === 'file' ? 'content' : tab.type === 'compaction' ? 'text' : undefined;
+  const field = inlineField(tab.type);
   if (field === undefined) return tab;
   const payload = { ...tab.payload };
   delete payload[field];
@@ -191,7 +202,7 @@ export function writePanelSnapshot(storage: PanelStorage | undefined, key: strin
     const tabs = snapshot.tabs.map(tab => {
       const payload = payloadOf(tab.type, tab.payload ?? {});
       const stored = { type: tab.type, payload };
-      const field = tab.type === 'file' ? 'content' : tab.type === 'compaction' ? 'text' : undefined;
+      const field = inlineField(tab.type);
       const content = field === undefined ? undefined : payload?.[field];
       if (typeof content !== 'string') return stored;
       const length = content.length;

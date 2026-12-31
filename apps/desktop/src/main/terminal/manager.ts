@@ -2,7 +2,10 @@ import { readTerminalProcesses, terminalActivityOf, type ProcessEntry } from './
 import {
   normalizeTerminalSshTarget,
   type NativeTerminalCreateOptions,
+  type NativeTerminalInfo,
   type NativeTerminalSshTarget,
+  type TerminalProfile,
+  type TerminalRuntime,
   type TerminalActivity,
 } from '../../shared/terminal-activity';
 
@@ -32,13 +35,13 @@ export type SpawnPty = (
   },
 ) => PtyProcess;
 
-export interface NativeTerminalInfo {
-  id: string;
-  shell: string;
-  cwd: string;
-}
+export type { NativeTerminalInfo };
 
 export interface TerminalManagerDeps {
+  resolveRuntime?: (
+    profile: TerminalProfile | undefined,
+    defaultShell: string,
+  ) => Promise<{ runtime: TerminalRuntime; env: NodeJS.ProcessEnv }>;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
@@ -229,10 +232,16 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
         const gen = currentGeneration;
         const spawn = await loadSpawn();
         const ssh = normalizeTerminalSshTarget(options.ssh);
-        const file =
-          ssh !== undefined
-            ? resolveSshExecutable(platform, env, pathExists)
-            : resolveDefaultShell(platform, env, pathExists);
+        const defaultShell = ssh
+          ? resolveSshExecutable(platform, env, pathExists)
+          : resolveDefaultShell(platform, env, pathExists);
+        const selected = !ssh && deps.resolveRuntime
+          ? await deps.resolveRuntime(options.profile, defaultShell)
+          : undefined;
+        if (gen !== currentGeneration) {
+          throw new Error('terminal-create superseded by a renderer navigation');
+        }
+        const file = selected?.runtime.path ?? defaultShell;
         const args = ssh !== undefined ? buildSshTerminalArgs(ssh, options.cwd) : [];
         const spawnCwd = ssh !== undefined ? homeDir : resolveCwd(options.cwd);
         const reportedCwd = ssh !== undefined ? (options.cwd && options.cwd !== '' ? options.cwd : '~') : spawnCwd;
@@ -241,7 +250,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
         const pty = spawn(file, args, {
           name: 'xterm-256color',
           cwd: spawnCwd,
-          env: defaultShellEnv(platform, readLocale(), env),
+          env: defaultShellEnv(platform, readLocale(), selected?.env ?? env),
           cols,
           rows,
         });
@@ -259,6 +268,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
           id: randomUUID(),
           shell: shellLabel(file),
           cwd: reportedCwd,
+          runtime: selected?.runtime,
         };
         terminals.set(info.id, { pty, info, gen });
         pty.onData((data) => {

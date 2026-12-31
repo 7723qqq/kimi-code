@@ -1,3 +1,9 @@
+import type { ComputedRef, InjectionKey } from 'vue';
+import type { AppSession } from '@moonshot-ai/app-core/api';
+
+export const sidebarSessionSources: InjectionKey<ComputedRef<ReadonlyMap<string, AppSession>>> =
+  Symbol('sidebarSessionSources');
+
 export interface SessionGroupLike {
   readonly workspace: { readonly id: string };
   readonly sessions: readonly { readonly id: string }[];

@@ -11,11 +11,13 @@ import type { SessionContextInfoState } from '@moonshot-ai/app-client/stores';
 
 const props = withDefaults(defineProps<{
   state?: SessionContextInfoState;
+  modelId?: string;
   ctxUsed?: number;
   ctxMax?: number;
   loopControl?: unknown;
   canCompact?: boolean;
   compactPhase?: CompactPhase;
+  floating?: boolean;
 }>(), {
   canCompact: false,
   compactPhase: 'idle',
@@ -23,10 +25,12 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   compact: [];
+  openContext: [];
 }>();
 
 const { t } = useI18n();
-const expanded = ref(true);
+const expanded = ref(!props.floating);
+const showSummary = computed(() => props.floating || expanded.value);
 
 const snapshot = computed(() => props.state?.value ?? null);
 const loading = computed(() => props.state?.status === 'loading');
@@ -44,6 +48,7 @@ const usageParts = computed(() =>
 <template>
   <section class="si-context" :class="{ 'is-collapsed': !expanded }">
     <button class="sic-heading" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+      <Icon name="histogram" size="sm" />
       <span class="sic-title">{{ t('inspector.title') }}</span>
       <span v-if="usageParts" class="sic-usage">
         <span>{{ usageParts.used }}</span>
@@ -53,8 +58,9 @@ const usageParts = computed(() =>
     </button>
 
     <ContextSummaryBody
-      v-if="expanded"
+      v-if="showSummary"
       :snapshot="snapshot"
+      :model-id="modelId"
       :ctx-used="ctxUsed"
       :ctx-max="ctxMax"
       :loop-control="loopControl"
@@ -64,6 +70,9 @@ const usageParts = computed(() =>
       :compact-phase="compactPhase"
       @compact="emit('compact')"
     />
+    <div v-if="showSummary" class="sic-actions">
+      <button type="button" class="sic-action" @click="emit('openContext')">{{ t('inspector.sessionInfo.viewContext') }}</button>
+    </div>
   </section>
 </template>
 
@@ -74,11 +83,29 @@ const usageParts = computed(() =>
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4) var(--space-4);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
 }
 .si-context.is-collapsed {
-  padding-bottom: var(--space-3);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.is-collapsed .sic-heading, .is-collapsed :deep(.ctx-summary-body) { grid-column: 1 / -1; }
+.is-collapsed :deep(.ctx-summary) { display: contents; }
+.is-collapsed :deep(.ctx-role-list), .is-collapsed :deep(.ctx-capacity-list), .is-collapsed :deep(.ctx-details) { display: none; }
+.is-collapsed .sic-actions { grid-area: 3 / 1; }
+.is-collapsed :deep(.ctx-summary-actions) { grid-area: 3 / 2; }
+.is-collapsed .sic-action, .is-collapsed :deep(.ctx-summary-btn) {
+  width: 100%;
+  height: auto;
+  min-height: 30px;
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+.is-collapsed :deep(.ctx-summary-btn:hover:not(:disabled)) { background: var(--color-hover); }
 .sic-heading {
   width: 100%;
   min-width: 0;
@@ -120,4 +147,22 @@ const usageParts = computed(() =>
 .sic-chevron.collapsed {
   transform: rotate(-90deg);
 }
+.sic-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.sic-action {
+  min-height: 26px;
+  padding: 4px var(--space-2);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.sic-action:hover { background: var(--color-hover); }
+.sic-action:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 </style>

@@ -720,6 +720,21 @@ describe('step.starting context rewrites', () => {
 });
 
 describe('loop journal terminal records', () => {
+  it('restores the provider-reported model independently of the request model', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    const message = createAssistantMessage([{ type: 'text', text: 'reply' }], [], {
+      source: 'llm', responseModel: 'served-v2',
+    });
+    journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p0'), promptIds: [] });
+    journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
+    journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message });
+    journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
+    expect(restoreLoopJournal(records).input.messages?.at(-1)).toMatchObject({
+      role: 'assistant', attributes: { responseModel: 'served-v2' },
+    });
+  });
+
   it('keeps filtered step.end finishReason and writes coded turn.ended errors without a dispatcher', () => {
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');

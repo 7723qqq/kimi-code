@@ -505,15 +505,13 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
   }
 
   private turnScopedWatermark(turnId: number, messages: readonly Message[]): number | undefined {
-    if (this.lastObservedTurnId !== undefined && this.lastObservedTurnId !== turnId) {
-      let lastUserIndex = -1;
-      for (let i = messages.length - 1; i >= 0; i -= 1) {
-        const message = messages[i];
-        if (message?.role === 'user' && message.attributes?.source !== 'completion_guard') {
-          lastUserIndex = i;
-          break;
-        }
-      }
+    if (this.lastObservedTurnId !== turnId) {
+      const firstObservation = this.lastObservedTurnId === undefined;
+      const lastUserIndex = messages.findLastIndex((message) => {
+        if (message.role !== 'user' || message.attributes?.source === 'completion_guard') return false;
+        if (message.attributes?.source === 'async-tool' || message.attributes?.origin?.kind === 'task') return false;
+        return !firstObservation || message.attributes?.promptId !== undefined;
+      });
       if (lastUserIndex >= 0) {
         let priorCalls = 0;
         for (let i = 0; i < lastUserIndex; i += 1) {
@@ -1031,6 +1029,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     }
 
     const boot = this.bootstrap?.current;
+    let edgeOnlyBlock = false;
     let edgeAuditFields: {
       readonly edgeGuardMode?: 'shadow' | 'warn' | 'block';
       readonly edgeRisky?: boolean;
@@ -1192,6 +1191,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           if (edgeGuardMode === 'warn' && confidence >= warnConfidence) {
             this.memory.recordNote(`[edge-warn] ${msg}`);
           } else if (edgeGuardMode === 'block' && (maskedVerify || confidence >= blockConfidence)) {
+            edgeOnlyBlock = !maskedVerify && violations.length === 0;
             violations.unshift({
               code: 'test_cheating_in_diff',
               message: msg,
@@ -1710,6 +1710,8 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       model,
       mode: policy.mode,
       kind: 'intercept_continue',
+      ...edgeAuditFields,
+      edgeOnlyBlock,
       violations: violationCodes(violations),
       invariants: plan.invariants,
       progressSig,
@@ -1919,6 +1921,26 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       return undefined;
     }
     const tag = this.ledger.formatInlineTag();
+    const ordinaryEdits =
+      state.editedFiles.length > 0 &&
+      !state.noTestsRan &&
+      !state.verificationPending &&
+      !ledgerSnapshot.remainingCount &&
+      !ledgerSnapshot.activeItemId &&
+      !state.lastVerifyExit &&
+      findings.every((finding) => finding.code === 'unverified_line_budget');
+    const payloadKey = ordinaryEdits
+      ? [
+          'edits',
+          state.lastVerifySeq,
+          Math.floor((state.unverifiedEditCount ?? 0) / policy.proactiveEditThreshold),
+          Math.floor(state.unverifiedLines / policy.proactiveLineThreshold),
+        ].join(':')
+      : `${tag}|${guidanceText}`;
+    if (this.lastProactivePayloadByTurn.get(event.turnId) === payloadKey) {
+      this.observePrefix(event.step, event.messages, cacheReadTokens);
+      return undefined;
+    }
     const notes: string[] = [guidanceText];
     const cueText = `${state.editedFiles.join(' ')} ${state.lastVerifyTail ?? ''}`.trim();
     if (cueText.length > 0) {
@@ -1949,13 +1971,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           });
       }
     }
-    const notesText = notes.join(' ');
-    const payloadKey = `${tag}|${notesText}`;
-    if (this.lastProactivePayloadByTurn.get(event.turnId) === payloadKey) {
-      this.observePrefix(event.step, event.messages, cacheReadTokens);
-      return undefined;
-    }
-    const patched = injectInlineLedgerIntoLastTool(event.messages, tag, notesText, injectionFloor);
+    const patched = injectInlineLedgerIntoLastTool(event.messages, tag, notes.join(' '), injectionFloor);
     if (patched === undefined) {
       this.observePrefix(event.step, event.messages, cacheReadTokens);
       return undefined;

@@ -36,7 +36,7 @@ import {
   type FileReadSource,
 } from '#/agent/tools/fileReadSource';
 import { executeMediaRead } from '#/agent/tools/read-media-file/readMediaFileTool';
-import { MAX_MEDIA_MEGABYTES } from '#/agent/tools/read-media-file/read-media-file';
+import { MAX_MEDIA_MEGABYTES, READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { IConfigService } from '#/app/config/config';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { IGitMemoryService } from '#/features/gitMemory/gitMemoryService';
@@ -90,7 +90,7 @@ import {
 } from './read';
 import { MERGED_READ_PARAMETERS } from './mergedDefinition';
 import readDescriptionTemplate from './read.md?raw';
-import readTextDescriptionTemplate from './read-text.md?raw';
+import readMergedDescriptionTemplate from './read-merged.md?raw';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -137,6 +137,7 @@ interface ForwardScan {
 }
 
 const FORWARD_SCAN_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const FORWARD_SCAN_CACHE_MAX_LINES = 500_000;
 
 function forwardScanKey(name: string, stat: HostFileStat): string | undefined {
   if (stat.size > FORWARD_SCAN_CACHE_MAX_BYTES) return undefined;
@@ -219,18 +220,19 @@ function rangeTooLarge(
 }
 
 function updateLineEndingFlags(flags: LineEndingFlags, text: string): void {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.codePointAt(i);
-    if (code === 13) {
-      if (text.codePointAt(i + 1) === 10) {
-        flags.hasCrLf = true;
-        i += 1;
-      } else {
-        flags.hasLoneCr = true;
-      }
-    } else if (code === 10) {
-      flags.hasLf = true;
+  if (text.endsWith('\r\n')) {
+    flags.hasCrLf = true;
+  } else if (text.endsWith('\n')) {
+    flags.hasLf = true;
+  }
+  if (!text.includes('\r')) return;
+  let index = text.indexOf('\r');
+  while (index !== -1) {
+    if (text.codePointAt(index + 1) !== 10) {
+      flags.hasLoneCr = true;
+      return;
     }
+    index = text.indexOf('\r', index + 1);
   }
 }
 
@@ -316,16 +318,11 @@ export class ReadTool implements IReadTool {
   private forwardScan: ForwardScan | undefined;
   get description(): string {
     const limits = this.limits();
-    if (this.mediaMerged()) {
-      return renderPrompt(readDescriptionTemplate, {
-        DEFAULT_MAX_CHARS: limits.defaultMaxChars,
-        MAX_CHARS: limits.maxChars,
-        MAX_MEDIA_MEGABYTES,
-      });
-    }
-    return renderPrompt(readTextDescriptionTemplate, {
+    const template = this.mediaMerged() ? readMergedDescriptionTemplate : readDescriptionTemplate;
+    return renderPrompt(template, {
       DEFAULT_MAX_CHARS: limits.defaultMaxChars,
       MAX_CHARS: limits.maxChars,
+      MAX_MEDIA_MEGABYTES,
     });
   }
   get parameters(): Record<string, unknown> {
@@ -352,7 +349,7 @@ export class ReadTool implements IReadTool {
   ) {}
 
   private mediaMerged(): boolean {
-    return this.readMediaMode?.merged() ?? true;
+    return this.readMediaMode?.merged() === true;
   }
 
   private limits(): { defaultMaxChars: number; maxChars: number } {
@@ -618,9 +615,14 @@ export class ReadTool implements IReadTool {
       if (fileType.kind === 'image' || fileType.kind === 'video' || fileType.kind === 'document') {
         if (!this.mediaMerged()) {
           const article = fileType.kind === 'image' ? 'an' : 'a';
+          const mediaToolAvailable =
+            this.toolRegistry.resolve(READ_MEDIA_FILE_TOOL_NAME) !== undefined &&
+            this.toolPolicy.isToolActive(READ_MEDIA_FILE_TOOL_NAME);
           return {
             isError: true,
-            output: `"${args.path}" is ${article} ${fileType.kind} file. Only text files can be read.`,
+            output: mediaToolAvailable
+              ? `"${args.path}" is ${article} ${fileType.kind} file. Only text files can be read; use ReadMediaFile for image and video files.`
+              : `"${args.path}" is ${article} ${fileType.kind} file. Only text files can be read.`,
           };
         }
         if (args.line_offset !== undefined || args.n_lines !== undefined) {
@@ -637,12 +639,6 @@ export class ReadTool implements IReadTool {
           };
         }
         return await executeMediaRead(mediaCtx, args, source, env, header, signal, this.attachmentStore);
-      }
-      if (args.region !== undefined || args.full_resolution === true) {
-        return {
-          isError: true,
-          output: 'region and full_resolution apply only to image files.',
-        };
       }
 
       const detection = detectTextEncoding(header);
@@ -692,11 +688,11 @@ export class ReadTool implements IReadTool {
       };
       const lineOffset = args.line_offset ?? 1;
       if (lineOffset >= 0) {
-        return await this.readForward(readLines, request, forwardScanKey(source.name, stat));
+        return await this.readForward(readLines, request, forwardScanKey(source.name, stat), signal);
       }
       const rereadsFile =
         detectedEncoding === undefined && (args.n_lines ?? Infinity) < -lineOffset;
-      const result = await this.readTail(readLines, request);
+      const result = await this.readTail(readLines, request, signal);
       if (!result.isError && rereadsFile) {
         const currentStat = await source.stat();
         if (
@@ -728,6 +724,7 @@ export class ReadTool implements IReadTool {
     readLines: () => AsyncIterable<string>,
     request: ReadRequest,
     scanKey: string | undefined,
+    signal?: AbortSignal,
   ): Promise<AgentToolResultData> {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
@@ -735,6 +732,7 @@ export class ReadTool implements IReadTool {
     const requestedLines = args.n_lines ?? Infinity;
     const cached =
       scanKey !== undefined && this.forwardScan?.key === scanKey ? this.forwardScan : undefined;
+    if (cached === undefined && this.forwardScan !== undefined) this.forwardScan = undefined;
     const flags: LineEndingFlags = cached?.flags ?? {
       hasCrLf: false,
       hasLf: false,
@@ -783,15 +781,19 @@ export class ReadTool implements IReadTool {
         if (collectionClosed) break;
       }
     } else {
-      const collected: string[] | undefined = scanKey !== undefined ? [] : undefined;
+      let collected: string[] | undefined = scanKey !== undefined ? [] : undefined;
       let currentLineNo = 0;
       for await (const rawLine of readLines()) {
+        if ((currentLineNo & 255) === 0) signal?.throwIfAborted();
         if (containsNulByte(rawLine)) {
           return { isError: true, output: notReadableFileOutput(args.path) };
         }
         currentLineNo += 1;
         updateLineEndingFlags(flags, rawLine);
-        collected?.push(rawLine);
+        if (collected !== undefined) {
+          if (collected.length < FORWARD_SCAN_CACHE_MAX_LINES) collected.push(rawLine);
+          else collected = undefined;
+        }
         consider(rawLine, currentLineNo);
       }
       totalLines = currentLineNo;
@@ -1013,6 +1015,7 @@ export class ReadTool implements IReadTool {
   private async readTail(
     readLines: () => AsyncIterable<string>,
     request: ReadRequest,
+    signal?: AbortSignal,
   ): Promise<AgentToolResultData> {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
@@ -1043,6 +1046,7 @@ export class ReadTool implements IReadTool {
     const flags: LineEndingFlags = { hasCrLf: false, hasLf: false, hasLoneCr: false };
     let totalLines = 0;
     for await (const rawLine of readLines()) {
+      if ((totalLines & 255) === 0) signal?.throwIfAborted();
       if (containsNulByte(rawLine)) {
         return { isError: true, output: notReadableFileOutput(args.path) };
       }
@@ -1057,6 +1061,7 @@ export class ReadTool implements IReadTool {
     if (!singlePass) {
       let currentLine = 0;
       for await (const rawLine of readLines()) {
+        if ((currentLine & 255) === 0) signal?.throwIfAborted();
         currentLine += 1;
         if (currentLine > rangeEnd) break;
         if (currentLine < rangeStart) continue;

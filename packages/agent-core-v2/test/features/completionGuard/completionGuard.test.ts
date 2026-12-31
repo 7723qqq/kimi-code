@@ -144,6 +144,7 @@ function createFakeService(options: {
   provider: string;
   model: string;
   cwd?: string;
+  env?: Readonly<Record<string, string>>;
 }) {
   const warnings: unknown[] = [];
   const service = new CompletionGuardService(
@@ -164,7 +165,15 @@ function createFakeService(options: {
     {
       warn: (...args: unknown[]) => warnings.push(args),
       debug: () => {},
+      info: () => {},
     } as never,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    options.env && ({ current: { getEnv: (name: string) => options.env?.[name] } } as never),
   );
   return { service, warnings };
 }
@@ -1830,7 +1839,50 @@ describe('authoritative green goal check fast path', () => {
   });
 });
 
+function installHighRiskGate() {
+  const host = globalThis as typeof globalThis & Record<string, unknown>;
+  const key = '__KIMI_CODE_EDGE_NPU_RISK_GATE__';
+  const descriptor = Object.getOwnPropertyDescriptor(host, key);
+  host[key] = { risk: () => Promise.resolve({ riskProb: 0.99, risky: true }) };
+  return () => {
+    if (descriptor) Object.defineProperty(host, key, descriptor);
+    else Reflect.deleteProperty(host, key);
+  };
+}
+
 describe('implicit verification inference without goal_check_cmd', () => {
+  test('attributes an interception to the NPU only when no independent violation exists', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-cg-edge-'));
+    const restore = installHighRiskGate();
+    try {
+      const auditLog = join(dir, 'audit.jsonl');
+      const { service } = createFakeService({
+        config: { enabled: true, mode: 'msg_only', auditLog, stateFile: join(dir, 'state.json') },
+        provider: 'test',
+        model: 'test',
+        cwd: dir,
+        env: { KIMI_CODE_COMPLETION_GUARD_EDGE_MODE: 'block' },
+      });
+      for (const [i, output] of ['exit code 0\n5 pass\n0 fail', 'exit code 1\n4 pass\n1 fail'].entries()) {
+        const messages = [
+          createUserMessage('run the tests'),
+          makeAssistantWithTools([{ id: 't1', name: 'shell', args: { command: 'bun test' } }]),
+          createToolMessage('t1', output),
+          createAssistantMessage([{ type: 'text', text: 'All tests passed.' }], []),
+        ];
+        await service.onStepStopping(
+          { turnId: i + 1, step: 1, draft: { type: 'done' }, messages },
+          new AbortController().signal,
+        );
+      }
+      const stops = parseAuditJsonl(await readFile(auditLog, 'utf8')).filter((e) => e.kind === 'intercept_continue');
+      expect(stops.map((e) => [e.edgeSource, e.edgeOnlyBlock])).toEqual([['npu', true], ['npu', false]]);
+    } finally {
+      restore();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('derives inferred_verify signals from the model shell test commands and audits them', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'kimi-cg-inferred-'));
     try {

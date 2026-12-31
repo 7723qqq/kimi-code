@@ -33,6 +33,7 @@ import {
   ConversationFeed,
   type ConversationEvent,
 } from '../../src/services/conversation/conversationFeed';
+import { sameJson } from '../../src/services/conversation/conversationFeedHelpers';
 import { ConversationService } from '../../src/services/conversation/conversationService';
 import { startServer, type RunningServer } from '../../src/start';
 import { authHeaders } from '../helpers/auth';
@@ -817,6 +818,18 @@ describe('recorded conversation feed', () => {
     } finally {
       t.feed.dispose();
     }
+  });
+});
+
+describe('conversation feed helpers', () => {
+  it('treats identical references as equal without serializing them', () => {
+    const value = {
+      get expensive(): never {
+        throw new Error('must not be serialized');
+      },
+    };
+    expect(sameJson(value, value)).toBe(true);
+    expect(sameJson({ a: 1, b: 2 }, { b: 2, a: 1 })).toBe(true);
   });
 });
 

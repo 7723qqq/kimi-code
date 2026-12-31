@@ -338,7 +338,7 @@ watch(() => props.thumbnailUrl, () => { thumbFailed.value = false; });
   background: color-mix(in srgb, var(--color-scrim-strong) 80%, var(--color-text-on-scrim) 20%);
 }
 .media-thumb-tool:active {
-  transform: scale(0.96);
+  transform: scale(0.98);
 }
 .media-thumb-tool:focus-visible {
   outline: none;

@@ -50,6 +50,16 @@ async function freshFacade() {
   return { client: useKimiWebClient(), dismissToastByKey, events, off };
 }
 
+function archiveUndoButton(action: ToastEvent) {
+  type Button = { children: string; props: { onClick: () => void } };
+  const body = action.options?.body as unknown as () => Array<string | Button>;
+  const undo = body().find(
+    (node) => typeof node !== 'string' && node.children === 'sidebar.archiveToastUndo',
+  );
+  if (!undo || typeof undo === 'string') throw new Error('Missing undo button');
+  return undo;
+}
+
 describe('action toast dismissal', () => {
   it('does not show batch undo feedback after its toast is dismissed', async () => {
     let finishRestore!: (value: {
@@ -81,8 +91,7 @@ describe('action toast dismissal', () => {
 
     client.showActionToast({ kind: 'archive', id: 's1', reopen: true });
     const action = events.find((event) => event.type === 'show');
-    const body = action!.options!.body as unknown as () => Array<{ props: { onClick: () => void } }>;
-    body()[0]!.props.onClick();
+    archiveUndoButton(action!).props.onClick();
     dismissToastByKey(action!.key!);
     finishArchive();
     await vi.waitFor(() => expect(destroyed).toHaveBeenCalledWith('s1'));

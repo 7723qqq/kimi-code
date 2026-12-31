@@ -84,14 +84,14 @@ describe('SessionRow environment indicator', () => {
   it.each<[string, Partial<Session>, string]>([
     ['the session is running', { environment: 'worktree', busy: true }, 'worktreeSession.rowWorktree'],
     ['the worktree is being created', { environment: 'settingUp' }, 'worktreeSession.rowSettingUp'],
-  ])('shows the worktree icon and then a spinner instead of the time while %s', (_label, overrides, key) => {
+  ])('keeps both the worktree and time visible alongside the leading spinner while %s', (_label, overrides, key) => {
     mountRow(session(overrides));
 
     const icon = environmentIcon(key)!;
     const spinner = view().getByRole('status', { name: msg('common.loading') });
     expect(icon.dataset.icon).toBe('git-fork');
-    expect(follows(icon, spinner)).toBe(true);
-    expect(view().queryByText('1h')).toBeNull();
+    expect(follows(spinner, icon)).toBe(true);
+    expect(follows(icon, view().getByText('1h'))).toBe(true);
   });
 
   it('slashes the icon and dims the title of an invalid worktree session', () => {
@@ -163,6 +163,13 @@ describe('SessionRow pull request tag', () => {
     tag().click();
     expect(open).toHaveBeenCalledExactlyOnceWith(pullRequest.url, '_blank', 'noopener');
     expect(openInApp).not.toHaveBeenCalled();
+  });
+
+  it('allows a grouped row to show a worktree and an actionable PR without inventing a project subtitle', () => {
+    mountRow(session({ pullRequest, environment: 'worktree' }));
+    expect(rowEl().querySelector('.sub .wt')).not.toBeNull();
+    expect(rowEl().querySelector('.sub-text')).toBeNull();
+    expect(rowEl().querySelector('.sub .pr')).toBe(tag());
   });
 
   it('opens the pull request in the system browser without a built-in browser', () => {

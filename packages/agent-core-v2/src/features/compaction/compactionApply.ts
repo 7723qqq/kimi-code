@@ -37,6 +37,7 @@ export interface CompactionApplyDeps {
 
 export interface CompactionApplyInput {
   readonly attemptSummary: string;
+  readonly localHandoff?: boolean;
   readonly attemptSummaryOutputTokens?: number;
   readonly attemptUsage: TokenUsage | null;
   readonly originalHistory: readonly ContextMessage[];
@@ -114,10 +115,12 @@ export async function applyCompactionRound(
     },
     input.retentionStrategy,
   );
-  try {
-    await deps.associativeMemory.writeNote(summary, 'project', 'external');
-  } catch (error) {
-    deps.log.warn('compaction.associativeMemory.writeFailed', { error });
+  if (!input.localHandoff) {
+    try {
+      await deps.associativeMemory.writeNote(summary, 'project', 'external');
+    } catch (error) {
+      deps.log.warn('compaction.associativeMemory.writeFailed', { error });
+    }
   }
   return {
     summary,

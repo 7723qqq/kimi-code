@@ -8,6 +8,7 @@ import {
   BROWSER_DEVICE_DIMENSION_MIN,
   BROWSER_DEVICE_PROFILES,
   BROWSER_DEVICE_SCALE_OPTIONS,
+  DEFAULT_BROWSER_DEVICE_MODE,
   type BrowserDeviceModeRequest,
   type BrowserDeviceProfileId,
   type BrowserDeviceState,
@@ -37,13 +38,10 @@ const scaleButton = ref<HTMLButtonElement | null>(null);
 const dimensionsGroup = ref<HTMLDivElement | null>(null);
 const widthDraft = ref(String(props.device.width));
 const heightDraft = ref(String(props.device.height));
-const lastResponsiveWidth = ref(
-  props.device.profileId === 'responsive' ? props.device.width : 393,
-);
-const lastResponsiveHeight = ref(
-  props.device.profileId === 'responsive' ? props.device.height : 852,
-);
-const lastResponsiveOrientation = ref(props.device.orientation);
+const initialResponsive = props.device.profileId === 'responsive' ? props.device : DEFAULT_BROWSER_DEVICE_MODE;
+const lastResponsiveWidth = ref(initialResponsive.width);
+const lastResponsiveHeight = ref(initialResponsive.height);
+const lastResponsiveOrientation = ref(initialResponsive.orientation);
 
 const profileLabel = computed(() => t(profileLabelKeys[props.device.profileId]));
 const scaleLabel = computed(() => `${Math.round(props.device.displayScale * 100)}%`);
@@ -480,4 +478,17 @@ function rotate(): void {
 }
 .device-toolbar__background { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 .device-toolbar__background input { width: var(--space-6); height: var(--space-6); padding: 0; border: var(--p-hairline) solid var(--color-line); border-radius: var(--radius-sm); cursor: pointer; }
+
+@container (max-width: 355px) {
+  .device-toolbar {
+    gap: var(--space-05);
+    padding-inline: var(--space-1);
+  }
+}
+
+@container (max-width: 290px) {
+  .device-toolbar__controls {
+    gap: 0;
+  }
+}
 </style>

@@ -432,6 +432,9 @@ import '#/features/btw/btwFeature';
 export * from '#/features/promptOptimizer/promptOptimizer';
 export * from '#/features/promptOptimizer/promptOptimizerService';
 import '#/features/promptOptimizer/promptOptimizerFeature';
+export * from '#/features/goalOptimizer/goalOptimizer';
+export * from '#/features/goalOptimizer/goalOptimizerService';
+export { GoalOptimizerFeature } from '#/features/goalOptimizer/goalOptimizerFeature';
 export * from '#/features/advisor/advisor';
 export * from '#/features/advisor/advisorService';
 export * from '#/features/advisor/advisorTranscript';
@@ -610,7 +613,7 @@ export { parseCronExpression } from '#/features/cron/internal/cron-expr';
 
 import '#/features/lsp/lspFeature';
 import '#/features/sessionQuery/sessionQueryFeature';
-import '#/features/codeRuntime/codeRuntimeFeature';
+import '#/features/codeGraph/codeGraphFeature';
 import '#/session/agentLifecycle/profile/profiles';
 export * from '#/session/agentLifecycle/agentLifecycle';
 export * from '#/session/agentLifecycle/agentLifecycleService';
@@ -623,7 +626,11 @@ export * from '#/features/mcp/session/sessionMcpHandle';
 export * from '#/features/mcp/session/mcpSource';
 export * from '#/features/mcp/session/sessionMcpService';
 import '#/features/mcp/app/mcpConfig/configSection';
-export { MCP_SECTION, McpSectionSchema, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
+export {
+  MCP_SECTION,
+  McpSectionSchema,
+  type McpSection,
+} from '#/features/mcp/app/mcpConfig/configSection';
 export * from '#/features/mcp/app/mcpConfig/oauthStore';
 export { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 import '#/features/mcp/app/mcpConfig/configStore';
@@ -937,7 +944,11 @@ export * from '#/features/mcp/agent/mcp';
 export * from '#/features/mcp/agent/mcpService';
 export * from '#/features/mcp/agent/mcpDiscoveryOps';
 export * from '#/features/mcp/agent/mcpFailureOps';
-export { mcpResultToExecutableOutput, mcpResultToToolResultData, mcpResultToToolReturn } from '#/features/mcp/agent/output';
+export {
+  mcpResultToExecutableOutput,
+  mcpResultToToolResultData,
+  mcpResultToToolReturn,
+} from '#/features/mcp/agent/output';
 export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaReadContext';
@@ -1021,7 +1032,8 @@ export {
   ToolProgress,
   ToolResultEvent,
 } from '#/agent/toolExecutor/toolExecutorEvents';
-import '#/agent/toolActivation/toolActivationService';import '#/agent/toolRegistry/toolContribution';
+import '#/agent/toolActivation/toolActivationService';
+import '#/agent/toolRegistry/toolContribution';
 import '#/agent/toolRegistry/toolRegistry';
 import '#/agent/toolRegistry/toolRegistryService';
 export { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';

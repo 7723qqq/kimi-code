@@ -1,7 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   appendFile,
+  chmod,
   lstat,
   open,
   readFile,
@@ -15,6 +17,7 @@ import {
 } from 'node:fs/promises';
 import ignore from 'ignore';
 
+import { replaceFile } from '@moonshot-ai/core/utils/fs';
 import { decodeTextWithErrors, readUtf8Lines, type TextDecodeErrors } from '#/_base/execEnv/decodeText';
 
 import {
@@ -23,7 +26,7 @@ import {
   type HostFileStat,
   type HostWalkOptions,
   type HostWalkVisitor,
-  IHostFileSystem,
+  type IHostFileSystem,
 } from '#/os/interface/hostFileSystem';
 import { HostFsError, OsFsErrors, toHostFsError } from '#/os/interface/hostFsErrors';
 
@@ -108,9 +111,71 @@ export class HostFileSystem implements IHostFileSystem {
 
   async writeText(path: string, data: string): Promise<void> {
     try {
-      await writeFile(path, data, 'utf8');
+      await this.atomicWriteText(path, data);
     } catch (error) {
       throw toHostFsError(error, { path, op: 'write' });
+    }
+  }
+
+  private async atomicWriteText(path: string, data: string): Promise<void> {
+    let mode: number | undefined;
+    try {
+      const info = await lstat(path);
+      if (info.isSymbolicLink() || !info.isFile() || info.nlink > 1) {
+        await writeFile(path, data, 'utf8');
+        return;
+      }
+      mode = info.mode & 0o7777;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        await writeFile(path, data, 'utf8');
+        return;
+      }
+    }
+    const dir = dirname(path);
+    const tempPath = join(dir, `.${basename(path)}.${randomBytes(6).toString('hex')}.tmp`);
+    let renamed = false;
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      try {
+        handle = await open(tempPath, 'wx');
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+          await writeFile(path, data, 'utf8');
+          return;
+        }
+        throw error;
+      }
+      try {
+        await handle.writeFile(data, { encoding: 'utf8' });
+        await handle.sync();
+      } finally {
+        await handle.close();
+        handle = undefined;
+      }
+      if (mode !== undefined) {
+        await chmod(tempPath, mode).catch((error) => {
+          void error;
+        });
+      }
+      try {
+        await replaceFile(tempPath, path);
+        renamed = true;
+      } catch {
+        await writeFile(path, data, 'utf8');
+      }
+    } finally {
+      if (handle !== undefined) {
+        await handle.close().catch((error) => {
+          void error;
+        });
+      }
+      if (!renamed) {
+        await rm(tempPath, { force: true }).catch((error) => {
+          void error;
+        });
+      }
     }
   }
 

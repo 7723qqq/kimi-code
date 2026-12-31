@@ -41,7 +41,7 @@ import {
   WorktreesPanel,
 } from '@moonshot-ai/app-components';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
-import { SecondaryModelSettings, SingleModelEffortPicker } from '@moonshot-ai/app-components';
+import { CompactionSettings, SecondaryModelSettings, SingleModelEffortPicker } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
 import type { FontTarget } from '@moonshot-ai/app-core';
 import { useAppearance, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
@@ -62,6 +62,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import {
   copyTextToClipboard,
+  formatShortcutText,
   hasDesktopBridge,
   isLinuxDesktop,
   isMacosDesktop,
@@ -84,7 +85,7 @@ import {
   Switch,
   Tooltip,
 } from '@moonshot-ai/app-ui';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import type { ShortcutActionId } from '../../../shared/action-ids';
@@ -123,6 +124,8 @@ import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnviron
 import { visibleSettingsTabs, type SettingsTab } from '../../lib/settingsTabs';
 import { track } from '../../lib/track';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
+import BrandLogo from '../onboarding/BrandLogo.vue';
+import TerminalSettings from './TerminalSettings.vue';
 import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import DockIconPicker from './DockIconPicker.vue';
 import LanguageSwitcher from './LanguageSwitcher.vue';
@@ -130,7 +133,11 @@ import PlanUsageCard from './PlanUsageCard.vue';
 import QuotaResetCardsSection from './QuotaResetCardsSection.vue';
 import QuotaResetHistoryPage from './QuotaResetHistoryPage.vue';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
+import { resolvedBinding } from '../../composables/useShortcuts';
+import { SHORTCUT_ACTIONS } from '../../lib/keymap';
+import { SETTINGS_SEARCH_ENTRIES, type SettingsSearchEntry } from './settingsSearchIndex';
 import ShortcutsPanel from './ShortcutsPanel.vue';
+import { useAppearanceDraft } from './useAppearanceDraft';
 import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
 
 const { t, te, locale } = useI18n();
@@ -174,7 +181,17 @@ const contextInspectorToggleEnabled = computed(
 );
 const contextInspectorLockedByEnv = computed(() => contextInspectorFeature.value?.source === 'env');
 const contextInspectorLocked = computed(
-  () => contextInspectorLockedByEnv.value || betaMasterLockedByEnv.value || labProfilePending.value,
+  () => contextInspectorLockedByEnv.value || labProfilePending.value ||
+    (contextInspectorFeature.value?.stage !== 'ga' && betaMasterLockedByEnv.value),
+);
+
+const predictionFeature = computed(() => findExperimentalFeature('prompt_prediction'));
+const predictionEnabled = computed(
+  () => predictionFeature.value?.enabled ?? configStore().experimentalFlags['prompt_prediction'] === true,
+);
+const predictionLocked = computed(
+  () => labProfilePending.value || betaMasterLockedByEnv.value ||
+    predictionFeature.value?.source === 'env' || predictionFeature.value?.source === 'master-env',
 );
 
 const notifyUserFeature = computed(() => findExperimentalFeature('notify_user'));
@@ -194,9 +211,7 @@ const sessionMentionsLocked = computed(
 );
 
 const sidebarTabsFeature = computed(() => findExperimentalFeature('sidebar_multi_tab'));
-const sidebarTabsToggleEnabled = computed(
-  () => sidebarTabsFeature.value?.enabled ?? sidebarTabs.value,
-);
+const sidebarTabsToggleEnabled = sidebarTabs;
 const sidebarTabsLockedByEnv = computed(() => sidebarTabsFeature.value?.source === 'env');
 const sidebarTabsLocked = computed(() => sidebarTabsLockedByEnv.value || labProfilePending.value);
 
@@ -249,6 +264,31 @@ const autoReviewToggleEnabled = computed(
 );
 const autoReviewLockedByEnv = computed(() => autoReviewFeature.value?.source === 'env');
 const autoReviewLocked = computed(() => autoReviewLockedByEnv.value || labProfilePending.value);
+
+const promptOptimizerFeature = computed(() => findExperimentalFeature('prompt_optimizer'));
+const promptOptimizerToggleEnabled = computed(
+  () =>
+    promptOptimizerFeature.value?.enabled ??
+    configStore().experimentalFlags['prompt_optimizer'] === true,
+);
+const promptOptimizerLockedByEnv = computed(() => promptOptimizerFeature.value?.source === 'env');
+const promptOptimizerLocked = computed(
+  () => promptOptimizerLockedByEnv.value || labProfilePending.value,
+);
+const promptOptimizerTitle = computed(() =>
+  promptOptimizerFeature.value
+    ? experimentalFeatureTitle(promptOptimizerFeature.value)
+    : t('settings.lab.features.prompt_optimizer.title'),
+);
+const promptOptimizerDescription = computed(() =>
+  promptOptimizerFeature.value
+    ? experimentalFeatureDescription(promptOptimizerFeature.value)
+    : t('settings.lab.features.prompt_optimizer.description'),
+);
+
+async function onPromptOptimizerChange(on: boolean): Promise<void> {
+  await configStore().setExperimentalFlag('prompt_optimizer', on);
+}
 
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
@@ -332,14 +372,6 @@ async function onAutoReviewChange(on: boolean): Promise<void> {
       });
     }
   }
-}
-
-function onColorScheme(scheme: ColorScheme): void {
-  emit('setColorScheme', scheme);
-}
-
-function onFontScale(scale: FontScale): void {
-  emit('setFontScale', scale);
 }
 
 function onVibrancyChange(on: boolean): void {
@@ -490,6 +522,52 @@ const emit = defineEmits<{
 
 const signedIn = computed(() => props.managedProviderStatus === 'authenticated');
 const effectiveConfig = computed(() => configStore().config ?? props.config ?? null);
+const optimizerOptions = computed(() => [
+  { value: '', label: t('settings.lab.promptOptimizerFollowMain') },
+  { value: 'off', label: t('settings.lab.promptOptimizerEffortOff') },
+  { value: 'on', label: t('settings.lab.promptOptimizerEffortOn') },
+  ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: effortLabel(value) })),
+]);
+const optimizerEffortDraft = ref<string>();
+const optimizerTimeoutDraft = ref<string>();
+const optimizerEffort = computed(() => {
+  const effort = optimizerEffortDraft.value ?? effectiveConfig.value?.promptOptimizer?.effort?.trim().toLowerCase();
+  return optimizerOptions.value.find(option => option.value === effort)?.value ?? '';
+});
+const optimizerSeconds = computed(() => {
+  const timeout = effectiveConfig.value?.promptOptimizer?.timeoutMs;
+  return optimizerTimeoutDraft.value ?? (timeout === undefined ? '' : String(timeout / 1000));
+});
+const optimizerTimeoutInvalid = computed(() => {
+  const seconds = optimizerSeconds.value.trim();
+  if (seconds === '') return false;
+  return !/^\d+(?:\.\d{1,3})?$/.test(seconds) || Number(seconds) < 10 || Number(seconds) > 3600;
+});
+const optimizerSaving = ref(false);
+const optimizerSaved = ref<boolean>();
+watch([optimizerEffortDraft, optimizerTimeoutDraft], () => { optimizerSaved.value = undefined; });
+
+async function saveOptimizer(): Promise<void> {
+  if (optimizerSaving.value || optimizerTimeoutInvalid.value || !effectiveConfig.value) return;
+  optimizerSaving.value = true;
+  optimizerSaved.value = undefined;
+  try {
+    const seconds = optimizerSeconds.value.trim();
+    const saved = await configStore().setPromptOptimizerConfig({
+      effort: optimizerEffort.value || undefined,
+      timeoutMs: seconds === '' ? undefined : Math.round(Number(seconds) * 1000),
+    });
+    if (saved) {
+      optimizerEffortDraft.value = undefined;
+      optimizerTimeoutDraft.value = undefined;
+      await nextTick();
+    }
+    optimizerSaved.value = saved;
+  } finally {
+    optimizerSaving.value = false;
+  }
+}
+
 const hasConfiguredAutoReview = computed(() => {
   const model = effectiveConfig.value?.autoReview?.model;
   return typeof model === 'string' && model.trim().length > 0;
@@ -588,12 +666,9 @@ onMounted(() => {
 });
 const desktopBridge = hasDesktopBridge();
 const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge, pluginsState.unsupported));
-watch(
-  () => pluginsState.unsupported,
-  (unsupported) => {
-    if (unsupported && activeTab.value === 'plugins') activeTab.value = 'general';
-  },
-);
+watch(visibleTabs, (tabs) => {
+  if (!tabs.some((item) => item.id === activeTab.value)) activeTab.value = 'general';
+}, { immediate: true });
 
 const USER_AGREEMENT_URL = 'https://www.kimi.com/user/agreement/modelUse?version=v2';
 const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?version=v2';
@@ -617,13 +692,17 @@ const { isConfirmOpen, confirm } = useConfirmDialog();
 function handleKeydown(e: KeyboardEvent): void {
   if (
     e.key === 'Escape' &&
+    !e.isComposing &&
     !e.defaultPrevented &&
     !isConfirmOpen.value &&
     !remoteControl.conflictDialogOpen.value &&
-    !runtimeEnvironmentOpen.value
+    !runtimeEnvironmentOpen.value &&
+    !dialogRef.value?.closest('[inert]')
   ) {
     e.stopPropagation();
-    void requestClose();
+    e.preventDefault();
+    if (searchQuery.value) clearSearch();
+    else void requestClose();
   }
 }
 onMounted(() => {
@@ -634,6 +713,7 @@ onUnmounted(() => {
   document.removeEventListener('keydown', handleKeydown);
   if (bodyScrollHideTimer) clearTimeout(bodyScrollHideTimer);
   clearHighlightTimer();
+  clearSearchHit();
 });
 
 const openInAppOptions = ref<Array<{ value: string; label: string; icon?: string }> | null>(null);
@@ -978,27 +1058,81 @@ const globalAgentsMdOpen = ref(false);
 const defaultToolsSettingRef = ref<InstanceType<typeof DefaultToolsSetting> | null>(null);
 const defaultToolsOpen = ref(false);
 
-async function setTab(tab: SettingsTab): Promise<void> {
-  if (tab !== activeTab.value) {
-    if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard()))
-      return;
-    if (defaultToolsOpen.value && !(await defaultToolsSettingRef.value?.confirmDiscard())) return;
-    clearHighlightTimer();
-    highlightedSetting.value = null;
-  }
-  activeTab.value = tab;
+const appearanceDraft = useAppearanceDraft(props);
+provide('terminal-font-preview', appearanceDraft.previewFont);
+const { count: pendingCount, baseSize } = appearanceDraft;
+const editorOpen = computed(() => globalAgentsMdOpen.value || defaultToolsOpen.value);
+const activeTitle = computed(() => {
+  const tab = visibleTabs.value.find((item) => item.id === activeTab.value);
+  return t(tab?.labelKey ?? 'settings.tabs.general');
+});
+const tabsRef = ref<HTMLElement | null>(null);
+
+function revealActiveTab(): void {
+  tabsRef.value?.querySelector<HTMLElement>('[aria-current="page"]')
+    ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }
 
-async function confirmDiscard(): Promise<boolean> {
+async function setTab(tab: SettingsTab): Promise<boolean> {
+  if (!visibleTabs.value.some((item) => item.id === tab)) return false;
+  if (editorOpen.value && !(await confirmEditorDiscard())) return false;
+  clearHighlightTimer();
+  highlightedSetting.value = null;
+  clearSearchHit();
+  searchQuery.value = '';
+  if (activeTab.value === tab) resetSubpages();
+  activeTab.value = tab;
+  if (bodyRef.value) bodyRef.value.scrollTop = 0;
+  await nextTick();
+  revealActiveTab();
+  return true;
+}
+
+async function confirmEditorDiscard(): Promise<boolean> {
   if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard()))
     return false;
-  if (defaultToolsOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard()))
+  if (defaultToolsOpen.value && !(await defaultToolsSettingRef.value?.confirmDiscard()))
     return false;
   return true;
 }
 
+async function confirmDiscard(): Promise<boolean> {
+  if (!(await confirmEditorDiscard())) return false;
+  if (pendingCount.value === 0) return true;
+  const discard = await confirm({
+    title: t('settings.appearanceDraft.discardTitle'),
+    message: t('settings.appearanceDraft.discardMessage'),
+    confirmLabel: t('settings.appearanceDraft.discard'),
+    cancelLabel: t('settings.appearanceDraft.keep'),
+    variant: 'danger',
+    initialFocus: 'cancel',
+  });
+  if (discard) appearanceDraft.reset();
+  return discard;
+}
+
 async function requestClose(): Promise<void> {
-  if (!(await confirmDiscard())) return;
+  if (await confirmDiscard()) emit('close');
+}
+
+async function openLogin(): Promise<void> {
+  if (!pendingCount.value || await confirmDiscard()) emit('login');
+}
+
+async function openBrowserUrl(url: string): Promise<void> {
+  if (!pendingCount.value || await confirmDiscard()) emit('openBrowserUrl', url);
+}
+
+async function createProject(hostId: string): Promise<void> {
+  if (!pendingCount.value || await confirmDiscard()) emit('createProject', hostId);
+}
+
+function saveAppearance(): void {
+  if (pendingCount.value === 0 || editorOpen.value) return;
+  appearanceDraft.save(
+    (scheme) => emit('setColorScheme', scheme),
+    (scale) => emit('setFontScale', scale),
+  );
   emit('close');
 }
 
@@ -1008,14 +1142,225 @@ const fontPageTarget = computed<FontTarget | null>(() =>
   settingsSubpage.page.value === 'quotaResetHistory' ? null : settingsSubpage.page.value,
 );
 const quotaResetHistoryOpen = computed(() => settingsSubpage.page.value === 'quotaResetHistory');
-watch(activeTab, () => {
+function resetSubpages(): void {
   settingsSubpage.reset();
   globalAgentsMdSettingRef.value?.reset();
   defaultToolsSettingRef.value?.reset();
+  clearSearchHit();
+}
+watch(activeTab, resetSubpages);
+onMounted(revealActiveTab);
+
+const searchQuery = ref('');
+const searchInputRef = ref<HTMLInputElement | null>(null);
+let searchHitTimer: ReturnType<typeof setTimeout> | null = null;
+let searchHitElement: HTMLElement | null = null;
+
+const compactionRef = ref<{ readonly byTurns: boolean } | null>(null);
+const browserSection = ref(props.initialBrowserSection);
+const browserSearchKey = ref(0);
+const shortcutAction = ref(props.initialShortcutAction);
+const shortcutSearchKey = ref(0);
+let searchObserver: MutationObserver | undefined;
+
+interface SettingsSearchHit {
+  id: string;
+  tab: SettingsTab;
+  icon: (typeof visibleTabs.value)[number]['icon'];
+  key?: string;
+  section?: BrowserSettingsSection;
+  shortcut?: ShortcutActionId;
+  title: string;
+  hint: string;
+  prefix: boolean;
+}
+
+function normalizeSearch(value: string): string {
+  return value.toLowerCase().replaceAll(/[\s+_.-]/g, '');
+}
+
+const searchActive = computed(() => normalizeSearch(searchQuery.value) !== '');
+const searchDisabled = computed(() => settingsSubpage.page.value !== null || editorOpen.value);
+watch(searchQuery, () => {
+  clearSearchHit();
+  if (bodyRef.value) bodyRef.value.scrollTop = 0;
+}, { flush: 'sync' });
+
+function available(entry: SettingsSearchEntry): boolean {
+  if (entry.tab === 'agent' && !props.config && ![
+    'settings.composerSection', 'settings.messageFolding', 'settings.customInstructionsSection',
+  ].includes(entry.groupKey ?? '') && entry.key !== 'tools') return false;
+  switch (entry.key) {
+    case 'compressRatio': return compactionRef.value?.byTurns === false;
+    case 'compressTurns': return compactionRef.value?.byTurns === true;
+    case 'sleepMode':
+    case 'screenReader':
+    case 'terminalFont': return desktopBridge;
+    case 'preventLid': return desktopBridge && lidSettingsVisible.value;
+    case 'browserTabTitle':
+    case 'serverAddress': return !desktopBridge;
+    case 'checkUpdate': return updateTracker.canCheck;
+    case 'autoDownloadUpdate': return updateTracker.canToggleAutoDownload;
+    case 'debugContext': return isDebugModeEnabled();
+    case 'editor': return openInAppOptions.value !== null;
+    case 'nativeTitleBar': return isLinuxDesktop;
+    case 'vibrancy': return isMacosDesktop;
+    case 'appIcon': return showDockIconRow;
+    case 'betaMaster': return betaMasterState.value !== null;
+    case 'telemetry':
+    case 'ratingPrompt': return Boolean(props.config);
+    default: return true;
+  }
+}
+
+const searchHits = computed<SettingsSearchHit[]>(() => {
+  const query = normalizeSearch(searchQuery.value);
+  if (query === '') return [];
+  const hits: SettingsSearchHit[] = [];
+  for (const tab of visibleTabs.value) {
+    const tabTitle = t(tab.labelKey);
+    const add = (
+      id: string, title: string, hint: string, keywords: string,
+      key?: string, section?: BrowserSettingsSection, shortcut?: ShortcutActionId,
+    ): void => {
+      if (!normalizeSearch(`${title}${keywords}${key ?? ''}`).includes(query)) return;
+      hits.push({ id, tab: tab.id, icon: tab.icon, key, title, hint, section, shortcut,
+        prefix: normalizeSearch(title).startsWith(query) });
+    };
+    add(`tab:${tab.id}`, tabTitle, t('settings.search.category'), tab.id);
+    for (const entry of SETTINGS_SEARCH_ENTRIES) {
+      if (entry.tab !== tab.id || !available(entry)) continue;
+      const group = entry.groupKey ? t(entry.groupKey) : '';
+      const hintKey = `${entry.labelKey}Hint`;
+      const hint = te(hintKey) ? t(hintKey) : '';
+      const aliases = entry.key === 'scheme'
+        ? [t('settings.search.theme'), t('theme.light'), t('theme.dark'), t('theme.system')].join(' ')
+        : entry.key === 'compressMode' ? `${t('settings.compactionByTokens')} ${t('settings.compactionByTurns')}` : '';
+      add(`item:${entry.tab}:${entry.key ?? entry.labelKey}`, t(entry.labelKey),
+        group ? `${tabTitle} · ${group}` : tabTitle,
+        `${group} ${entry.labelKey} ${hint} ${aliases}`, entry.key, entry.section);
+    }
+    if (tab.id === 'lab') {
+      for (const feature of otherExperimentalFeatures.value) {
+        add(`lab:${feature.id}`, experimentalFeatureTitle(feature), tabTitle,
+          experimentalFeatureDescription(feature), `feature:${feature.id}`);
+      }
+    }
+    if (tab.id === 'shortcuts') {
+      for (const action of SHORTCUT_ACTIONS) {
+        const binding = resolvedBinding(action.id);
+        const keys = binding ? formatShortcutText(binding).join(' ') : '';
+        add(`shortcut:${action.id}`, t(action.labelKey), keys ? `${tabTitle} · ${keys}` : tabTitle,
+          `${t(action.descKey)} ${keys}`, `shortcut:${action.id}`, undefined, action.id);
+      }
+    }
+  }
+  hits.sort((a, b) => Number(b.prefix) - Number(a.prefix));
+  return hits;
 });
 
+function clearSearchHit(): void {
+  searchObserver?.disconnect();
+  searchObserver = undefined;
+  if (searchHitTimer !== null) {
+    clearTimeout(searchHitTimer);
+    searchHitTimer = null;
+  }
+  if (searchHitElement) {
+    searchHitElement.classList.remove('pf-hit');
+    delete searchHitElement.dataset.hit;
+    searchHitElement = null;
+  }
+}
+
+function findSettingElement(hit: SettingsSearchHit): HTMLElement | undefined {
+  const panel = bodyRef.value?.querySelectorAll<HTMLElement>(':scope > .panel');
+  const active = panel && Array.from(panel).find((el) => el.style.display !== 'none');
+  if (!active) return;
+  if (hit.section) return active.querySelector<HTMLElement>('.bsp-nav [aria-selected="true"]') ?? undefined;
+  if (hit.key) {
+    const controls = active.querySelectorAll<HTMLElement>('[data-pf], [data-pf-num], [data-settings-subpage-origin]');
+    const match = Array.from(controls).find((el) =>
+      [el.dataset['pf'], el.dataset['pfNum'], el.dataset['settingsSubpageOrigin']].includes(hit.key));
+    if (match) return match.closest<HTMLElement>('.row, .sc-row') ?? match;
+  }
+  // Shared panels may have no data-pf key. Compare the label, not its hint,
+  // and scope the lookup to the active panel (v-show keeps other panels mounted).
+  for (const row of active.querySelectorAll<HTMLElement>('.row')) {
+    const label = row.querySelector('.rlabel, .settings-row-label');
+    if (label?.firstChild?.textContent?.trim() === hit.title) return row;
+  }
+}
+
+async function openSearchHit(hit: SettingsSearchHit): Promise<void> {
+  if (hit.tab === 'browser') {
+    browserSection.value = hit.section ?? 'settings';
+    browserSearchKey.value++;
+  }
+  if (hit.tab === 'shortcuts') {
+    shortcutAction.value = hit.shortcut;
+    shortcutSearchKey.value++;
+  }
+  if (!(await setTab(hit.tab)) || !bodyRef.value || searchActive.value || hit.tab !== activeTab.value) return;
+  const body = bodyRef.value;
+  body.focus({ preventScroll: true });
+  if (hit.id.startsWith('tab:')) return;
+  function highlight(): boolean {
+    const el = findSettingElement(hit);
+    if (!el) return false;
+    clearSearchHit();
+    searchHitElement = el;
+    el.classList.add('pf-hit');
+    el.dataset['hit'] = hit.key ?? hit.id;
+    el.scrollIntoView?.({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    const focusable = 'button:enabled, input:enabled, select:enabled, textarea:enabled, [tabindex="0"]';
+    const control = el.matches(focusable) ? el : el.querySelector<HTMLElement>(focusable);
+    if (document.activeElement === body) control?.focus({ preventScroll: true });
+    searchHitTimer = setTimeout(clearSearchHit, 2200);
+    return true;
+  }
+  // Browser preferences load asynchronously over IPC. Stop observing on the
+  // first match, on navigation, or if the host never returns a snapshot.
+  if (!highlight() && hit.tab === 'browser') {
+    searchObserver = new MutationObserver(highlight);
+    searchObserver.observe(body, { childList: true, subtree: true });
+    searchHitTimer = setTimeout(clearSearchHit, 5000);
+  }
+}
+
+function onTabKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !tabsRef.value) return;
+  const tabs = Array.from(tabsRef.value.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const index = tabs.findIndex((tab) => tab === event.target);
+  if (index < 0) return;
+  let next = index;
+  switch (event.key) {
+    case 'Home': next = 0; break;
+    case 'End': next = tabs.length - 1; break;
+    case 'ArrowUp':
+    case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+    case 'ArrowDown':
+    case 'ArrowRight': next = (index + 1) % tabs.length; break;
+    default: return;
+  }
+  event.preventDefault();
+  tabs[next]?.focus();
+  tabs[next]?.click();
+}
+
+function onSearchEnter(event: KeyboardEvent): void {
+  if (event.isComposing) return;
+  const first = searchHits.value[0];
+  if (first) void openSearchHit(first);
+}
+
+function clearSearch(): void {
+  searchQuery.value = '';
+  searchInputRef.value?.focus();
+}
+
 const client = useKimiWebClient();
-const { mermaidEnabled, setMermaidEnabled } = useAppearance();
+const { mermaidEnabled, setMermaidEnabled, diffTint, setDiffTint } = useAppearance();
 const { mode: windowMode, setMode: setWindowMode } = useWindowMode();
 const githubToken = ref('');
 const githubSaving = ref(false);
@@ -1199,23 +1544,73 @@ defineExpose({ confirmDiscard });
         : { height: `${settingsSubpage.fitHeight.value}px` }
     "
     :padded="false"
+    hide-close
     level="grouped"
     @close="requestClose"
   >
-    <div ref="dialogRef" class="sd">
-      <nav class="settings-tabs" role="tablist" :aria-label="t('settings.title')">
-        <header class="settings-tabs-header">
-          <h2 class="settings-dialog-title">{{ t('settings.title') }}</h2>
-        </header>
-        <div class="settings-tab-list">
+    <template #head>
+      <h1 class="settings-dialog-title" data-testid="dialogTitle">{{ t('settings.title') }}</h1>
+      <IconButton
+        size="sm"
+        class="settings-close"
+        :label="t('settings.close')"
+        :tooltip="t('settings.close')"
+        @click="requestClose"
+      >
+        <Icon name="close" size="md" />
+      </IconButton>
+    </template>
+    <div ref="dialogRef" class="sd" data-testid="preferences">
+      <aside class="settings-tabs">
+        <div class="pf-tools">
+          <div class="pf-search" :class="{ 'is-disabled': searchDisabled }">
+            <Icon name="search" size="sm" class="pf-search-icon" data-testid="pfSearchIcon" aria-hidden="true" />
+            <input
+              ref="searchInputRef"
+              v-model="searchQuery"
+              type="text"
+              role="searchbox"
+              inputmode="search"
+              autocomplete="off"
+              data-testid="pfSearch"
+              :placeholder="t('settings.search.placeholder')"
+              :aria-label="t('settings.search.placeholder')"
+              :disabled="searchDisabled"
+              @keydown.enter="onSearchEnter"
+            />
+            <button
+              v-if="searchQuery !== ''"
+              type="button"
+              class="pf-search-clear"
+              data-testid="pfClear"
+              :aria-label="t('settings.search.clear')"
+              @click="clearSearch"
+            >
+              <Icon name="close" size="sm" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <nav
+          ref="tabsRef"
+          class="settings-tab-list"
+          role="tablist"
+          data-testid="pfTabs"
+          :aria-label="t('settings.title')"
+          @keydown="onTabKeydown"
+        >
           <button
             v-for="tb in visibleTabs"
             :key="tb.id"
             type="button"
             class="tab"
             role="tab"
-            :aria-selected="activeTab === tb.id"
-            :class="{ on: activeTab === tb.id }"
+            aria-controls="pfPanel"
+            :data-pf-go="tb.id"
+            :data-testid="tb.id === 'archived' ? 'pfArchive' : undefined"
+            :tabindex="activeTab === tb.id ? 0 : -1"
+            :aria-selected="!searchActive && activeTab === tb.id"
+            :aria-current="!searchActive && activeTab === tb.id ? 'page' : undefined"
+            :class="{ on: !searchActive && activeTab === tb.id }"
             @click="setTab(tb.id)"
           >
             <Icon :name="tb.icon" size="md" />
@@ -1229,36 +1624,58 @@ defineExpose({ confirmDiscard });
               {{ pluginUpdateCount }}
             </Badge>
           </button>
-        </div>
-      </nav>
+        </nav>
+      </aside>
 
       <section class="settings-region">
-        <header class="settings-region-header">
-          <IconButton
-            size="sm"
-            :label="t('settings.close')"
-            :tooltip="t('settings.close')"
-            @click="requestClose"
-          >
-            <Icon name="close" size="md" />
-          </IconButton>
-        </header>
+        <header v-show="!searchActive" class="settings-region-header" />
         <div
+          id="pfPanel"
           ref="bodyRef"
-          class="body"
-          :class="{ scrolling: bodyScrolling }"
+          class="body settings-scroll"
+          :class="{ scrolling: bodyScrolling, searching: searchActive }"
+          role="tabpanel"
+          tabindex="-1"
+          data-testid="pfPanel"
+          :aria-label="searchActive ? t('settings.search.results', { count: searchHits.length }) : activeTitle"
           @scroll="onBodyScroll"
         >
+          <h2 v-if="!searchActive && !searchDisabled" class="settings-category-title">{{ activeTitle }}</h2>
+          <div v-if="searchActive" class="search-results">
+            <h2 class="settings-category-title search-results-title" role="status">
+              {{ t('settings.search.results', { count: searchHits.length }) }}
+            </h2>
+            <button
+              v-for="hit in searchHits"
+              :key="hit.id"
+              type="button"
+              class="pf-match"
+              :data-pf-go="hit.tab"
+              :data-hit="hit.key"
+              @click="void openSearchHit(hit)"
+            >
+              <Icon :name="hit.icon" size="md" aria-hidden="true" />
+              <span class="grow">
+                {{ hit.title }}
+                <small>{{ hit.hint }}</small>
+              </span>
+              <Icon name="arrow-right" size="sm" aria-hidden="true" />
+            </button>
+            <div v-if="searchHits.length === 0" class="search-empty">
+              {{ t('settings.search.empty') }}
+            </div>
+          </div>
           <section v-show="activeTab === 'general'" class="panel">
             <FontSettingsPage
               v-if="fontPageTarget"
               :key="fontPageTarget"
               :target="fontPageTarget"
+              :preview="appearanceDraft.previewFont"
               @back="settingsSubpage.back()"
             />
             <div v-show="!fontPageTarget" class="panel-sections">
               <section class="sec">
-                <h3 class="sec-title">{{ t('settings.appearance') }}</h3>
+                <h3 class="sec-title">{{ t('settings.appearanceAndFonts') }}</h3>
                 <div class="settings-group">
                   <div class="row">
                     <span class="rlabel">
@@ -1266,21 +1683,78 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.colorSchemeHint') }}</span>
                     </span>
                     <SegmentedControl
-                      :model-value="colorScheme"
+                      data-pf="scheme"
+                      :model-value="appearanceDraft.scheme.draft.value"
+                      :aria-label="t('theme.colorSchemeLabel')"
                       :options="[
                         { value: 'light', label: t('theme.light'), icon: 'light-mode' },
                         { value: 'dark', label: t('theme.dark'), icon: 'dark-mode' },
                         { value: 'system', label: t('theme.system') },
                       ]"
-                      @update:model-value="onColorScheme($event as ColorScheme)"
+                      @update:model-value="appearanceDraft.scheme.preview($event as ColorScheme)"
                     />
                   </div>
+                  <div class="row font-size-row">
+                    <span class="rlabel">
+                      {{ t('settings.uiFontSize') }}
+                      <span class="hint">{{ t('settings.uiFontSizeHint') }}</span>
+                    </span>
+                    <SegmentedControl
+                      data-pf="font"
+                      :model-value="appearanceDraft.scale.draft.value"
+                      :options="[
+                        { value: 'small', label: t('settings.uiFontSizeSmall') },
+                        { value: 'medium', label: t('settings.uiFontSizeMedium') },
+                        { value: 'large', label: t('settings.uiFontSizeLarge') },
+                        { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
+                      ]"
+                      :aria-label="t('settings.uiFontSize')"
+                      @update:model-value="appearanceDraft.scale.preview($event as FontScale)"
+                    />
+                  </div>
+                  <div class="row">
+                    <span class="rlabel">
+                      {{ t('settings.motion') }}
+                      <span class="hint">{{ t('settings.motionHint') }}</span>
+                    </span>
+                    <SegmentedControl
+                      data-pf="motion"
+                      :model-value="appearanceDraft.motion.draft.value"
+                      :aria-label="t('settings.motion')"
+                      :options="[
+                        { value: 'full', label: t('settings.motionFull') },
+                        { value: 'light', label: t('settings.motionLight') },
+                        { value: 'off', label: t('settings.motionOff') },
+                      ]"
+                      @update:model-value="appearanceDraft.motion.preview($event as 'full' | 'light' | 'off')"
+                    />
+                  </div>
+                  <FontSettingsRow target="ui" :base-size="baseSize" @open="settingsSubpage.open" />
+                  <FontSettingsRow target="transcript" :base-size="baseSize + 2" @open="settingsSubpage.open" />
+                  <FontSettingsRow target="code" :base-size="baseSize" @open="settingsSubpage.open" />
+                  <FontSettingsRow
+                    v-if="desktopBridge"
+                    target="terminal"
+                    :base-size="baseSize - 1"
+                    @open="settingsSubpage.open"
+                  />
+                  <div class="pf-preview" data-testid="pfSample" :data-mode="appearanceDraft.scheme.draft.value">
+                    <BrandLogo :size="25" variant="theme" aria-hidden="true" />
+                    <span>{{ t('settings.fontPreviewApolloGo') }}</span>
+                    <small>{{ t('settings.fontPreviewCaption') }} · {{ baseSize + 2 }} px</small>
+                  </div>
+                </div>
+              </section>
+              <section class="sec">
+                <h3 class="sec-title">{{ t('settings.windowAndDisplay') }}</h3>
+                <div class="settings-group">
                   <div class="row">
                     <span class="rlabel">
                       {{ t('settings.windowMode') }}
                       <span class="hint">{{ t('settings.windowModeHint') }}</span>
                     </span>
                     <SegmentedControl
+                      data-pf="windowMode"
                       :model-value="windowMode"
                       :options="[
                         { value: 'windowed', label: t('settings.windowModeWindowed') },
@@ -1295,19 +1769,32 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.renderMermaidHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="mermaid"
                       :model-value="mermaidEnabled"
                       :label="t('settings.renderMermaid')"
                       @update:model-value="setMermaidEnabled"
                     />
                   </div>
-                  <div class="row language-row">
+                  <div class="row">
+                    <span class="rlabel">
+                      {{ t('settings.diffTint') }}
+                      <span class="hint">{{ t('settings.diffTintHint') }}</span>
+                    </span>
+                    <Switch
+                      data-pf="diffTint"
+                      :model-value="diffTint"
+                      :label="t('settings.diffTint')"
+                      @update:model-value="setDiffTint"
+                    />
+                  </div>
+                  <div class="row language-row" data-pf="language">
                     <span class="rlabel">
                       {{ t('sidebar.language') }}
                       <span class="hint">{{ t('settings.languageHint') }}</span>
                     </span>
                     <LanguageSwitcher />
                   </div>
-                  <BrowserTabTitleSetting v-if="!desktopBridge" source-panel="settings" />
+                  <BrowserTabTitleSetting v-if="!desktopBridge" data-pf="browserTabTitle" source-panel="settings" />
                   <div v-if="isMacosDesktop" class="row">
                     <span class="rlabel">
                       {{ t('settings.vibrancy') }}
@@ -1343,33 +1830,6 @@ defineExpose({ confirmDiscard });
                 </div>
               </section>
 
-              <section class="sec">
-                <h3 class="sec-title">{{ t('settings.fonts') }}</h3>
-                <div class="settings-group">
-                  <div class="row font-size-row">
-                    <span class="rlabel">
-                      {{ t('settings.uiFontSize') }}
-                      <span class="hint">{{ t('settings.uiFontSizeHint') }}</span>
-                    </span>
-                    <SegmentedControl
-                      :model-value="fontScale"
-                      :options="[
-                        { value: 'small', label: t('settings.uiFontSizeSmall') },
-                        { value: 'medium', label: t('settings.uiFontSizeMedium') },
-                        { value: 'large', label: t('settings.uiFontSizeLarge') },
-                        { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
-                      ]"
-                      :aria-label="t('settings.uiFontSize')"
-                      @update:model-value="onFontScale($event as FontScale)"
-                    />
-                  </div>
-                  <FontSettingsRow target="ui" @open="settingsSubpage.open" />
-                  <FontSettingsRow target="transcript" @open="settingsSubpage.open" />
-                  <FontSettingsRow target="code" @open="settingsSubpage.open" />
-                  <FontSettingsRow v-if="desktopBridge" target="terminal" @open="settingsSubpage.open" />
-                </div>
-              </section>
-
               <section v-if="desktopBridge" class="sec">
                 <h3 class="sec-title">{{ t('settings.sleep') }}</h3>
                 <div class="settings-group">
@@ -1383,6 +1843,7 @@ defineExpose({ confirmDiscard });
                     </span>
                     <div class="select-wrap">
                       <Select
+                        data-pf="sleepMode"
                         :model-value="preventSleepState.system"
                         :aria-label="t('settings.preventSystemSleep')"
                         :disabled="preventSleepBusy"
@@ -1413,6 +1874,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ preventLidSleepHint }}</span>
                     </span>
                     <Switch
+                      data-pf="preventLid"
                       :model-value="preventSleepState.lid"
                       :label="t('settings.preventLidSleep')"
                       :disabled="!preventSleepState.lidSupported || preventSleepBusy"
@@ -1424,6 +1886,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.preventLidSleepNeedsRepair') }}</span>
                     </span>
                     <Button
+                      data-pf-repair
                       variant="secondary"
                       :disabled="preventSleepBusy"
                       @click="onPreventLidSleepRepair"
@@ -1446,6 +1909,7 @@ defineExpose({ confirmDiscard });
                       }}</span>
                     </span>
                     <Switch
+                      data-pf="notify"
                       :model-value="notify"
                       :disabled="notifyPermission === 'denied'"
                       :label="t('settings.notifyEnabled')"
@@ -1458,6 +1922,8 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.notifySoundHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="sound"
+                      :disabled="!notify"
                       :model-value="notifySound"
                       :label="t('settings.notifySound')"
                       @update:model-value="emit('setNotifySound', $event)"
@@ -1476,6 +1942,7 @@ defineExpose({ confirmDiscard });
                     </span>
                     <div class="select-wrap">
                       <Select
+                        data-pf="editor"
                         :model-value="openInSelectValue"
                         :options="openInAppOptions"
                         :aria-label="t('settings.defaultOpenInApp')"
@@ -1495,6 +1962,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.telemetryHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="telemetry"
                       :model-value="config.telemetry !== false"
                       :disabled="configSaving"
                       :label="t('settings.telemetry')"
@@ -1507,6 +1975,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.sessionRatingPromptsHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="ratingPrompt"
                       :model-value="config.disableFeedbackSurvey !== true"
                       :disabled="configSaving"
                       :label="t('settings.sessionRatingPrompts')"
@@ -1528,7 +1997,7 @@ defineExpose({ confirmDiscard });
                       pickNativeFile({ title: t('settings.hosts.identityLabel'), defaultPath })
                   : undefined
               "
-              :create-project="(hostId) => emit('createProject', hostId)"
+              :create-project="createProject"
             />
           </section>
 
@@ -1536,13 +2005,18 @@ defineExpose({ confirmDiscard });
             <RemoteControlPanel
               :controller="remoteControl"
               :signed-in="signedIn"
-              @login="emit('login')"
+              @login="openLogin"
             />
+          </section>
+
+          <section v-if="desktopBridge && activeTab === 'terminal'" class="panel">
+            <TerminalSettings />
           </section>
 
           <section v-if="activeTab === 'browser'" class="panel">
             <BrowserSettingsTab
-              :initial-section="initialBrowserSection"
+              :key="browserSearchKey"
+              :initial-section="browserSection"
               @open-url="emit('openBrowserUrl', $event)"
             />
           </section>
@@ -1557,7 +2031,7 @@ defineExpose({ confirmDiscard });
               <section class="sec">
                 <h3 class="sec-title">{{ t('settings.account') }}</h3>
                 <div class="settings-group">
-                  <div class="account-row">
+                  <div class="account-row" data-pf="account">
                     <Avatar
                       :src="props.managedUserInfo?.avatar"
                       size="lg"
@@ -1587,7 +2061,7 @@ defineExpose({ confirmDiscard });
                     <Button
                       v-else-if="!signedIn"
                       variant="primary"
-                      @click="emit('login')"
+                      @click="openLogin"
                       >{{ t('sidebar.signIn') }}</Button
                     >
                   </div>
@@ -1625,6 +2099,7 @@ defineExpose({ confirmDiscard });
                       </span>
                       <div v-if="modelGroups.length > 0" class="select-wrap">
                         <Select
+                          data-pf="model"
                           :model-value="config.defaultModel ?? ''"
                           :options="defaultModelSelectOptions"
                           :aria-label="t('settings.defaultModel')"
@@ -1642,6 +2117,7 @@ defineExpose({ confirmDiscard });
                         <span class="hint">{{ t('settings.defaultPermissionHint') }}</span>
                       </span>
                       <SegmentedControl
+                        data-pf="permission"
                         :model-value="defaultPermissionMode"
                         :options="
                           permissionModes.map((m) => ({
@@ -1672,6 +2148,7 @@ defineExpose({ confirmDiscard });
                       >
                       <SegmentedControl
                         v-else-if="defaultThinkingSegments.length > 1"
+                        data-pf="think"
                         :model-value="activeDefaultThinkingSegment"
                         :options="defaultThinkingOptions"
                         :aria-label="t('settings.defaultThinking')"
@@ -1688,7 +2165,8 @@ defineExpose({ confirmDiscard });
                         <span class="hint">{{ t('settings.defaultPlanModeHint') }}</span>
                       </span>
                       <Switch
-                        :model-value="configBool(config.defaultPlanMode)"
+                        data-pf="plan"
+                      :model-value="configBool(config.defaultPlanMode)"
                         :label="t('settings.defaultPlanMode')"
                         @update:model-value="toggleConfigBoolean('defaultPlanMode')"
                       />
@@ -1700,6 +2178,12 @@ defineExpose({ confirmDiscard });
                   </div>
                 </div>
               </section>
+              <CompactionSettings
+                v-if="config"
+                ref="compactionRef"
+                :loop-control="config.loopControl"
+                @update="emit('updateConfig', { loopControl: $event })"
+              />
             </div>
 
             <GlobalAgentsMdSetting
@@ -1708,7 +2192,7 @@ defineExpose({ confirmDiscard });
               @open-change="globalAgentsMdOpen = $event"
             />
 
-            <div v-show="!globalAgentsMdOpen" class="panel-sections">
+            <div v-show="!globalAgentsMdOpen && !defaultToolsOpen" class="panel-sections">
               <SecondaryModelSettings
                 v-if="config"
                 :config="config.secondaryModel"
@@ -1729,6 +2213,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.advisorEnabledHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="advisor"
                       :model-value="advisorEnabled"
                       :label="t('settings.advisorEnabled')"
                       @update:model-value="setAdvisorEnabled"
@@ -1770,6 +2255,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.completionGuardEnabledHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="guard"
                       :model-value="completionGuardEnabled"
                       :label="t('settings.completionGuardEnabled')"
                       @update:model-value="updateCompletionGuard({ enabled: $event })"
@@ -1783,6 +2269,7 @@ defineExpose({ confirmDiscard });
                     </span>
                     <div class="select-wrap">
                       <Select
+                        data-pf="guardMode"
                         :model-value="completionGuardMode"
                         :options="completionGuardModeOptions"
                         :aria-label="t('settings.completionGuardMode')"
@@ -1799,6 +2286,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.completionGuardHostVerifyHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="guardHostVerify"
                       :model-value="completionGuardHostVerify"
                       :label="t('settings.completionGuardHostVerify')"
                       @update:model-value="
@@ -1813,6 +2301,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.completionGuardProactiveHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="guardProactive"
                       :model-value="completionGuardProactive"
                       :label="t('settings.completionGuardProactive')"
                       @update:model-value="updateCompletionGuard({ proactiveCheckpoints: $event })"
@@ -1825,6 +2314,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.completionGuardBlindWriteHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="guardBlindWrite"
                       :model-value="completionGuardBlindWrite"
                       :label="t('settings.completionGuardBlindWrite')"
                       @update:model-value="updateCompletionGuard({ detectBlindWrite: $event })"
@@ -1837,6 +2327,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.completionGuardRehydrateHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="guardRehydrate"
                       :model-value="completionGuardRehydrate"
                       :label="t('settings.completionGuardRehydrate')"
                       @update:model-value="
@@ -1851,6 +2342,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.completionGuardMaxAttemptsHint') }}</span>
                     </span>
                     <NumberInput
+                      data-pf-num="guardAttempts"
                       :model-value="completionGuardMaxAttempts"
                       :min="1"
                       :max="10"
@@ -1877,6 +2369,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.runningSendModeHint') }}</span>
                     </span>
                     <SegmentedControl
+                      data-pf="send"
                       :model-value="runningSendMode"
                       :options="[
                         { value: 'steer', label: t('settings.runningSendSteer') },
@@ -1945,6 +2438,7 @@ defineExpose({ confirmDiscard });
                       <span class="hint">{{ t('settings.turnFoldingHint') }}</span>
                     </span>
                     <Switch
+                      data-pf="messageCollapse"
                       :model-value="turnFolding"
                       :label="t('settings.turnFolding')"
                       @update:model-value="setTurnFolding"
@@ -1990,7 +2484,7 @@ defineExpose({ confirmDiscard });
                     {{ appVersionText }}
                   </button>
                 </div>
-                <div v-if="!desktopBridge" class="row">
+                <div class="row" data-pf="serverVersion">
                   <span class="rlabel">
                     {{ t('settings.serverVersion') }}
                     <span class="hint">{{ t('settings.serverVersionHint') }}</span>
@@ -2042,6 +2536,8 @@ defineExpose({ confirmDiscard });
                     <span v-else class="hint">{{ t('settings.checkUpdateHint') }}</span>
                   </span>
                   <Button
+                    data-pf="checkUpdate"
+                    data-testid="pfCheckUpdate"
                     variant="secondary"
                     :disabled="checkingUpdate"
                     @click="onCheckUpdate"
@@ -2057,6 +2553,7 @@ defineExpose({ confirmDiscard });
                     <span class="hint">{{ t('settings.autoDownloadUpdateHint') }}</span>
                   </span>
                   <Switch
+                    data-pf="autoDownloadUpdate"
                     :model-value="updateTracker.autoDownload.value"
                     :label="t('settings.autoDownloadUpdate')"
                     @update:model-value="onAutoDownloadChange"
@@ -2068,7 +2565,7 @@ defineExpose({ confirmDiscard });
             <section class="sec">
               <h3 class="sec-title">{{ t('settings.diagnostics') }}</h3>
               <div class="settings-group">
-                <div class="row">
+                <div class="row" data-pf="githubToken">
                   <span class="rlabel">
                     {{ t('settings.githubToken') }}
                     <span class="hint">{{ t('settings.githubTokenHint') }}</span>
@@ -2076,14 +2573,17 @@ defineExpose({ confirmDiscard });
                   <div class="rvalue-wrap">
                     <Input
                       v-model="githubToken"
+                      class="pf-token"
                       size="sm"
                       type="password"
+                      data-testid="pfToken"
                       :placeholder="t('settings.githubTokenPlaceholder')"
                       autocomplete="off"
                       spellcheck="false"
                     />
                     <Button
                       variant="secondary"
+                      data-testid="pfTokenSave"
                       :disabled="githubSaving || githubToken.trim() === ''"
                       @click="saveGitHubToken"
                     >
@@ -2107,6 +2607,7 @@ defineExpose({ confirmDiscard });
                     </span>
                   </span>
                   <Switch
+                    data-pf="debugMode"
                     :model-value="isDebugModeEnabled()"
                     :disabled="debugModeLockSource() !== null"
                     :label="t('settings.debugMode')"
@@ -2119,6 +2620,7 @@ defineExpose({ confirmDiscard });
                     <span class="hint">{{ t('settings.debugContextHint') }}</span>
                   </span>
                   <Switch
+                    data-pf="debugContext"
                     :model-value="debugContextVisible"
                     :label="t('settings.debugContext')"
                     @update:model-value="setDebugContextVisible"
@@ -2129,7 +2631,7 @@ defineExpose({ confirmDiscard });
                     {{ t('settings.exportLog') }}
                     <span class="hint">{{ t('settings.exportLogHint') }}</span>
                   </span>
-                  <Button variant="secondary" @click="exportLog">{{
+                  <Button variant="secondary" data-testid="pfExportLog" @click="exportLog">{{
                     t('settings.exportLogBtn')
                   }}</Button>
                 </div>
@@ -2145,6 +2647,7 @@ defineExpose({ confirmDiscard });
                     <span class="hint">{{ t('settings.terminalScreenReaderHint') }}</span>
                   </span>
                   <Switch
+                    data-pf="screenReader"
                     :model-value="terminalScreenReader"
                     :label="t('settings.terminalScreenReader')"
                     @update:model-value="setTerminalScreenReader"
@@ -2160,6 +2663,7 @@ defineExpose({ confirmDiscard });
                   <span class="rlabel">{{ t('settings.userAgreement') }}</span>
                   <IconButton
                     size="sm"
+                    data-pf-link
                     :label="t('settings.userAgreement')"
                     :tooltip="t('settings.userAgreement')"
                     @click="openAgreement(USER_AGREEMENT_URL)"
@@ -2171,6 +2675,7 @@ defineExpose({ confirmDiscard });
                   <span class="rlabel">{{ t('settings.privacyPolicy') }}</span>
                   <IconButton
                     size="sm"
+                    data-pf-link
                     :label="t('settings.privacyPolicy')"
                     :tooltip="t('settings.privacyPolicy')"
                     @click="openAgreement(PRIVACY_POLICY_URL)"
@@ -2202,6 +2707,8 @@ defineExpose({ confirmDiscard });
                   <div class="lab-beta-toggle">
                     <span class="lab-beta-toggle-label">{{ t('settings.lab.enableAll') }}</span>
                     <Switch
+                      data-pf="betaMaster"
+                      data-pf-all
                       :model-value="betaMasterEnabled"
                       :disabled="betaMasterLockedByEnv"
                       :label="t('settings.lab.enableAllBeta')"
@@ -2223,10 +2730,27 @@ defineExpose({ confirmDiscard });
                     </span>
                   </span>
                   <Switch
+                    data-pf="context"
                     :model-value="contextInspectorToggleEnabled"
                     :disabled="contextInspectorLocked"
                     :label="t('settings.lab.contextInspector')"
                     @update:model-value="onContextInspectorChange"
+                  />
+                </div>
+                <div class="row">
+                  <span class="rlabel">
+                    {{ t('settings.lab.promptPrediction') }}
+                    <span class="hint">{{ t('settings.lab.promptPredictionHint') }}</span>
+                    <span v-if="predictionFeature?.source === 'env'" class="hint">
+                      {{ t('settings.lab.lockedByEnv', { env: predictionFeature.env }) }}
+                    </span>
+                  </span>
+                  <Switch
+                    data-pf="prediction"
+                    :model-value="predictionEnabled"
+                    :label="t('settings.lab.promptPrediction')"
+                    :disabled="predictionLocked"
+                    @update:model-value="configStore().setPromptPredictionEnabled($event)"
                   />
                 </div>
               </div>
@@ -2249,6 +2773,7 @@ defineExpose({ confirmDiscard });
                     </span>
                   </span>
                   <Switch
+                    data-pf="progress"
                     :model-value="notifyUserEnabled"
                     :disabled="notifyUserLocked"
                     :label="t('settings.lab.notifyUser')"
@@ -2264,6 +2789,7 @@ defineExpose({ confirmDiscard });
                     </span>
                   </span>
                   <Switch
+                    data-pf="mentions"
                     :model-value="sessionMentionsToggleEnabled"
                     :disabled="sessionMentionsLocked"
                     :label="t('settings.lab.sessionMentions')"
@@ -2279,6 +2805,7 @@ defineExpose({ confirmDiscard });
                     </span>
                   </span>
                   <Switch
+                    data-pf="tabs"
                     :model-value="sidebarTabsToggleEnabled"
                     :disabled="sidebarTabsLocked"
                     :label="t('settings.lab.sidebarTabs')"
@@ -2294,6 +2821,7 @@ defineExpose({ confirmDiscard });
                     </span>
                   </span>
                   <Switch
+                    data-pf="towerLab"
                     :model-value="towerToggleEnabled"
                     :disabled="towerLocked"
                     :label="t('settings.lab.tower')"
@@ -2309,11 +2837,84 @@ defineExpose({ confirmDiscard });
                     </span>
                   </span>
                   <Switch
+                    data-pf="autoReview"
                     :model-value="autoReviewToggleEnabled"
                     :disabled="autoReviewLocked"
                     :label="t('settings.lab.autoReview')"
                     @update:model-value="onAutoReviewChange"
                   />
+                </div>
+                <div class="row">
+                  <span class="rlabel">
+                    {{ promptOptimizerTitle }}
+                    <span class="hint">{{ promptOptimizerDescription }}</span>
+                    <span v-if="promptOptimizerLockedByEnv && promptOptimizerFeature" class="hint">
+                      {{ t('settings.lab.lockedByEnv', { env: promptOptimizerFeature.env }) }}
+                    </span>
+                  </span>
+                  <Switch
+                    data-pf="promptOptimizer"
+                    :model-value="promptOptimizerToggleEnabled"
+                    :disabled="promptOptimizerLocked"
+                    :label="promptOptimizerTitle"
+                    @update:model-value="onPromptOptimizerChange"
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section v-if="effectiveConfig" class="sec">
+              <div class="sec-head lab-sec-head">
+                <div class="lab-sec-heading">
+                  <h3 class="sec-title">{{ t('settings.lab.promptOptimizerTitle') }}</h3>
+                  <span class="lab-sec-desc">{{ t('settings.lab.promptOptimizerHint') }}</span>
+                </div>
+              </div>
+              <div class="settings-group">
+                <div class="row">
+                  <span class="rlabel">{{ t('settings.lab.promptOptimizerEffort') }}</span>
+                  <div class="select-wrap">
+                    <Select
+                      data-pf="optimizerEffort"
+                      :model-value="optimizerEffort"
+                      :options="optimizerOptions"
+                      :disabled="optimizerSaving"
+                      :aria-label="t('settings.lab.promptOptimizerEffort')"
+                      @update:model-value="optimizerEffortDraft = $event"
+                    />
+                  </div>
+                </div>
+                <div class="row">
+                  <span class="rlabel">
+                    {{ t('settings.lab.promptOptimizerTimeout') }}
+                    <span v-if="optimizerTimeoutInvalid" role="alert" class="hint">
+                      {{ t('settings.lab.promptOptimizerInvalid') }}
+                    </span>
+                  </span>
+                  <div class="select-wrap">
+                    <Input
+                      data-pf-num="optimizerTimeout"
+                      inputmode="decimal"
+                      placeholder="90"
+                      :aria-label="t('settings.lab.promptOptimizerTimeout')"
+                      :aria-invalid="optimizerTimeoutInvalid"
+                      :error="optimizerTimeoutInvalid"
+                      :model-value="optimizerSeconds"
+                      :disabled="optimizerSaving"
+                      @update:model-value="optimizerTimeoutDraft = $event"
+                      @keydown.enter.prevent="saveOptimizer"
+                    />
+                  </div>
+                </div>
+                <div class="row">
+                  <span class="hint" role="status">
+                    <template v-if="optimizerSaved !== undefined">
+                      {{ t(optimizerSaved ? 'settings.lab.promptOptimizerSaved' : 'settings.lab.promptOptimizerFailed') }}
+                    </template>
+                  </span>
+                  <Button variant="primary" :disabled="optimizerSaving || optimizerTimeoutInvalid" @click="saveOptimizer">
+                    {{ t('settings.lab.promptOptimizerSave') }}
+                  </Button>
                 </div>
               </div>
             </section>
@@ -2326,7 +2927,7 @@ defineExpose({ confirmDiscard });
                 </div>
               </div>
               <div class="settings-group">
-                <div v-for="feature in otherExperimentalFeatures" :key="feature.id" class="row">
+                <div v-for="feature in otherExperimentalFeatures" :key="feature.id" class="row" :data-pf="`feature:${feature.id}`">
                   <span class="rlabel">
                     {{ experimentalFeatureTitle(feature) }}
                     <span class="hint">{{ experimentalFeatureDescription(feature) }}</span>
@@ -2350,12 +2951,11 @@ defineExpose({ confirmDiscard });
           <!-- Archived sessions -->
           <section v-show="activeTab === 'archived'" class="panel">
             <div class="panel-head">
-              <h4 class="panel-title">{{ t('settings.archivedTitle') }}</h4>
               <p class="panel-desc">{{ t('settings.archivedDesc') }}</p>
             </div>
 
             <div class="archive-toolbar">
-              <label class="archive-search">
+              <label class="archive-search" data-pf="archivedSearch">
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -2367,9 +2967,10 @@ defineExpose({ confirmDiscard });
                   <circle cx="11" cy="11" r="7" />
                   <path d="m21 21-4.3-4.3" />
                 </svg>
-                <input v-model="archiveQuery" :placeholder="t('settings.archivedSearch')" />
+                <input v-model="archiveQuery" :placeholder="t('settings.archivedSearch')" :aria-label="t('settings.archivedSearch')" />
               </label>
               <Select
+                data-pf="archivedAllWorkspaces"
                 :model-value="archiveWsFilter"
                 :options="archiveWorkspaceSelectOptions"
                 size="sm"
@@ -2377,6 +2978,7 @@ defineExpose({ confirmDiscard });
                 @update:model-value="archiveWsFilter = $event as string"
               />
               <SegmentedControl
+                data-pf="archivedSort"
                 size="sm"
                 :model-value="archiveSort"
                 :options="[
@@ -2451,7 +3053,7 @@ defineExpose({ confirmDiscard });
              refetches providers/models on mount, so reopening the tab always
              shows fresh data. -->
           <section v-if="activeTab === 'providers'" class="panel">
-            <ProvidersPanel @login="emit('login')" />
+            <ProvidersPanel @login="openLogin" />
           </section>
 
           <section v-if="activeTab === 'plugins'" class="panel">
@@ -2479,9 +3081,25 @@ defineExpose({ confirmDiscard });
              when the tab is hidden — a hidden-but-mounted recorder would
              keep swallowing keys typed in the now-visible tab. -->
           <section v-if="activeTab === 'shortcuts'" class="panel">
-            <ShortcutsPanel :initial-action="props.initialShortcutAction" />
+            <ShortcutsPanel :key="shortcutSearchKey" :initial-action="shortcutAction" />
           </section>
         </div>
+        <footer v-if="!editorOpen" class="pf-footer">
+          <small data-testid="pfState" role="status" :data-dirty="pendingCount > 0">
+            {{ pendingCount ? t('settings.appearanceDraft.dirty', { count: pendingCount }) : t('settings.appearanceDraft.hint') }}
+          </small>
+          <Button variant="secondary" data-testid="pfCancel" @click="requestClose">
+            {{ t('common.cancel') }}
+          </Button>
+          <Button
+            variant="primary"
+            data-testid="pfSave"
+            :disabled="pendingCount === 0"
+            @click="saveAppearance"
+          >
+            {{ t('settings.appearanceDraft.save') }}
+          </Button>
+        </footer>
       </section>
     </div>
     <RuntimeEnvironmentDialog v-model:open="runtimeEnvironmentOpen" />
@@ -2496,11 +3114,15 @@ defineExpose({ confirmDiscard });
 }
 .sd {
   display: grid;
-  grid-template-columns: 184px 1fr;
+  grid-template-columns: 204px minmax(0, 1fr);
   grid-template-areas: 'tabs region';
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
   min-height: 0;
   height: 100%;
+  font-size: var(--text-base);
   user-select: none;
+  --pf-pad: clamp(20px, 3vw, 36px);
 }
 .sd :is(input, textarea, [contenteditable='true']) {
   user-select: text;
@@ -2512,76 +3134,128 @@ defineExpose({ confirmDiscard });
   flex-direction: column;
   grid-area: region;
 }
-.settings-region-header,
-.settings-tabs-header {
+.settings-region-header {
   display: flex;
   align-items: center;
-  height: calc(var(--space-4) + var(--icon-button-sm) + var(--space-2));
-  box-sizing: border-box;
+  flex: none;
 }
-.settings-region-header {
-  justify-content: flex-end;
-  padding-right: var(--space-5);
-}
-.settings-tabs-header {
-  padding-inline: var(--space-3);
-}
+.settings-region-header:has(button) { padding: 12px 0 0; }
 .settings-dialog-title {
+  flex: 1;
   margin: 0;
   font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-  color: var(--color-text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--fg);
 }
-
+.settings-close {
+  width: 32px;
+  height: 32px;
+}
 .settings-tabs {
   display: flex;
   flex-direction: column;
-  width: 184px;
-  padding: 0 var(--space-2) var(--space-2);
-  gap: 2px;
-  overflow-y: auto;
-  border-right: var(--p-hairline) solid var(--color-line);
+  min-width: 0;
+  min-height: 0;
+  background: var(--side);
+  border-right: var(--p-hairline) solid var(--line);
   grid-area: tabs;
 }
+.pf-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 15px 12px 10px;
+}
+.pf-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 9px;
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--muted);
+}
+.pf-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--highlight);
+}
+.pf-search.is-disabled {
+  opacity: 0.6;
+}
+.pf-search input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+}
+.pf-search input:disabled {
+  cursor: default;
+}
+.pf-search-clear {
+  flex: none;
+  width: 28px;
+  min-height: 28px;
+  margin-right: -6px;
+  padding: 3px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.pf-search-clear:hover {
+  background: var(--dim);
+  color: var(--fg);
+}
+.pf-search input::placeholder { color: var(--muted); }
 .settings-tab-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  padding: 0 10px 12px;
 }
 .tab {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--space-2);
+  gap: 11px;
   text-align: left;
-  padding: 8px 10px;
+  min-height: 36px;
+  margin: 1px 0;
+  padding: 6px 11px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-ui-strong);
+  color: var(--fg);
+  font: inherit;
   cursor: pointer;
   transition:
     background var(--duration-fast) var(--ease-out),
     color var(--duration-fast) var(--ease-out);
 }
+.tab:not(.on) :deep(svg) { color: var(--muted); }
 .tab-label {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
-.tab-badge {
-  margin-left: auto;
-}
-.tab:hover {
-  background: var(--color-hover);
-  color: var(--color-text-strong);
-}
-.tab.on {
-  background: var(--color-hover);
-  color: var(--color-text);
+.tab-badge { margin-left: auto; }
+.tab:hover { background: var(--dim); }
+.tab[aria-current='page'] {
+  background: var(--highlight);
+  color: var(--accent);
+  font-weight: 600;
 }
 .tab:focus-visible {
   outline: none;
@@ -2589,13 +3263,41 @@ defineExpose({ confirmDiscard });
 }
 
 .body {
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scroll-padding: 12px;
   scrollbar-gutter: stable;
-  padding: var(--space-2) 32px var(--space-5);
+  padding: 23px var(--pf-pad) 32px;
   flex: 1;
   min-width: 0;
+  min-height: 0;
+}
+.body.searching > .panel {
+  display: none !important;
+}
+.body :deep(.pf-hit) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 5px;
+}
+.search-results {
+  display: flex;
+  flex-direction: column;
+}
+.settings-category-title {
+  margin: 0 0 16px;
+  font-family: var(--font-ui);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-text);
+}
+.search-empty {
+  padding: 18px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
 }
 .body::-webkit-scrollbar {
   width: 4px;
@@ -2618,7 +3320,10 @@ defineExpose({ confirmDiscard });
   display: block;
 }
 .sec {
-  padding: var(--space-4) 0;
+  padding: 0;
+}
+.sec + .sec {
+  margin-top: 23px;
 }
 .panel > .sec:first-child,
 .panel-sections > .sec:first-child {
@@ -2739,11 +3444,52 @@ defineExpose({ confirmDiscard });
 .sd-check {
   color: var(--color-success);
 }
-.hint {
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  color: var(--color-text-faint);
+.pf-preview {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  line-height: 1.65;
+  border: var(--p-hairline) solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--fg);
+}
+.pf-preview span {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-transcript);
+  font-size: var(--reading-size);
+}
+.pf-preview small { white-space: nowrap; font-size: var(--text-xs); }
+.pf-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px var(--pf-pad);
+  border-top: var(--p-hairline) solid var(--line);
+  background: var(--bg);
+}
+.pf-footer small {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pf-footer small[data-dirty='true'] { color: var(--sand); }
+.pf-footer .ui-button {
+  flex: none;
+  min-height: 34px;
+  font-size: 14px;
+}
+.pf-footer .ui-button--secondary:not(:hover) { background: transparent; border-color: transparent; }
+.pf-footer .ui-button--primary { padding-inline: 20px; }
+.pf-footer .ui-button--primary:disabled {
+  background: var(--accent);
+  color: var(--bg);
+  opacity: 0.45;
 }
 
 .body :deep(.ui-seg),
@@ -2760,67 +3506,55 @@ defineExpose({ confirmDiscard });
   padding: var(--space-1) 0;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
   .sd {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+    --pf-pad: 15px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     grid-template-areas:
       'tabs'
       'region';
   }
+  .settings-close { height: 44px; width: 44px; }
   .settings-tabs {
-    width: auto;
-    padding: 0;
-    overflow-x: visible;
     border-right: none;
-    border-bottom: var(--p-hairline) solid var(--color-line);
-  }
-  .settings-tabs-header {
-    padding: var(--space-3);
+    border-bottom: var(--p-hairline) solid var(--line);
   }
   .settings-tab-list {
     flex-direction: row;
-    gap: var(--space-1);
-    overflow-x: auto;
-    padding: 0 var(--space-3) var(--space-2);
+    gap: 4px;
+    padding: 0 12px 8px;
   }
-  .settings-region-header {
-    padding: var(--space-3);
-  }
-  .body {
-    padding-inline: var(--space-3);
-  }
-  .tab {
-    white-space: nowrap;
-    flex: none;
-  }
-  .row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .settings-group {
-    margin-inline: 0;
-  }
-  .select-wrap {
-    width: 100%;
-    max-width: none;
-  }
+  .body { padding-block: 16px 22px; scrollbar-gutter: auto; }
+  .settings-category-title { font-size: 18px; margin-bottom: 12px; }
+  .pf-tools { padding: 8px 12px; }
+  .pf-search { min-height: 44px; gap: 4px; }
+  .pf-search input { font-size: 16px; }
+  .tab { white-space: nowrap; min-height: 44px; margin: 0; }
+  .pf-preview { gap: 7px; padding: 11px; }
+  .pf-footer { padding-block: 8px calc(8px + var(--safe-bottom, 0px)); }
+  .pf-footer .ui-button { min-height: 44px; }
+  .lab-sec-head { flex-wrap: wrap; }
+  .account-row { padding-inline: 0; flex-wrap: wrap; }
+  .account-sub { white-space: normal; }
+}
+@media (max-width: 365px) {
+  .pf-search-icon { display: none; }
+  .pf-tools { padding-inline: 7px; }
+  .pf-footer .ui-button--primary { padding-inline: 12px; }
+}
+@media (max-height: 420px) {
+  .pf-tools { padding-block: 4px; }
+  .pf-footer { padding-block: 1px; }
 }
 .setting-card {
-  border-radius: var(--radius-xl);
+  border: var(--p-hairline) solid var(--line);
+  border-radius: 13px;
   overflow: hidden;
-  background: var(--color-surface);
+  background: var(--bg);
 }
 .panel-head {
   margin-bottom: var(--space-4);
-}
-.panel-title {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0;
-  color: var(--color-text);
 }
 .panel-desc {
   margin: 0;
@@ -2965,18 +3699,52 @@ defineExpose({ confirmDiscard });
     min-width: 0;
   }
 }
-:deep(.ui-dialog--fixed-height) {
-  height: min(780px, calc(var(--app-height, 100vh) - var(--space-8) * 2));
-}
 </style>
 
 <style>
-.ui-dialog.settings-dialog {
-  width: min(980px, 96vw);
-  max-width: min(880px, 96vw);
+/* Dialog teleports its panel; keep these rules scoped to this instance, not other dialogs. */
+.ui-dialog__overlay:has(> .ui-dialog.settings-dialog) {
+  padding: 0;
+  align-items: center;
 }
 .ui-dialog.ui-dialog--fixed-height.settings-dialog {
+  width: min(940px, 96vw);
+  max-width: min(940px, 96vw);
+  height: min(750px, 92dvh);
+  max-height: min(96dvh, var(--app-height, 100dvh));
   transition: height var(--duration-slow) var(--ease-in-out);
+}
+.ui-dialog.settings-dialog > .ui-dialog__head {
+  align-items: center;
+  padding: 9px 14px 9px 22px;
+}
+.ui-dialog.settings-dialog > .ui-dialog__body { overflow: hidden; }
+.ui-dialog.settings-dialog .bsp-head > .sec-title,
+.ui-dialog.settings-dialog .pp-head > .sec-title,
+.ui-dialog.settings-dialog .plugins-panel > .pp-panel-title,
+.ui-dialog.settings-dialog .rcp-title { display: none; }
+.ui-dialog.settings-dialog .pp-head,
+.ui-dialog.settings-dialog .pp-toolbar,
+.ui-dialog.settings-dialog .pp-tools,
+.ui-dialog.settings-dialog .bsp-head { flex-wrap: wrap; }
+.ui-dialog.settings-dialog .pp-head { justify-content: flex-end; }
+@media (max-width: 720px) {
+  .ui-dialog.ui-dialog--fixed-height.settings-dialog {
+    width: 100%;
+    max-width: calc(100vw - 12px);
+    height: min(96dvh, var(--app-height, 100dvh));
+    border: var(--p-hairline) solid var(--line);
+    border-radius: 14px;
+    padding-bottom: 0;
+  }
+  .ui-dialog.settings-dialog > .ui-dialog__head { padding: 3px 6px 3px 16px; }
+}
+@media (max-height: 420px) {
+  .ui-dialog.ui-dialog--fixed-height.settings-dialog {
+    height: var(--app-height, 100dvh);
+    max-height: var(--app-height, 100dvh);
+  }
+  .ui-dialog.settings-dialog > .ui-dialog__head { padding-block: 1px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-dialog.ui-dialog--fixed-height.settings-dialog {

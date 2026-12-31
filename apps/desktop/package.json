@@ -26,6 +26,8 @@
     "e2e:headless": "bun e2e/run.mjs",
     "postinstall": "bun scripts/rebuild-native.mjs",
     "dist": "bun run prepare:windows-bash && bun run build:renderer && bun run build:native:screenshot && bun run build:native:clamshell && tsdown && bun run backend:build && electron-builder --config electron-builder.config.cjs",
+    "dist:native": "bun scripts/package-native-host.mjs",
+    "package:native": "bun scripts/package-native-host.mjs --installers-only",
     "backend:build": "bun scripts/build-backend.mjs"
   },
   "dependencies": {

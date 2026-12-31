@@ -5,10 +5,11 @@ import type { FitAddon as FitAddonType } from '@xterm/addon-fit';
 import type { Terminal as XTerm, ITheme } from '@xterm/xterm';
 import { computed, nextTick, onDeactivated, onMounted, onUnmounted, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useIsDark, useFontPrefs, effectiveFontPrefs, quoteFontFamily } from '@moonshot-ai/app-core';
+import { useIsDark } from '@moonshot-ai/app-core/composables';
+import { loadTerminal, terminalFonts } from '../../composables/terminalStartup';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
-import { readTerminalTheme, TERMINAL_MINIMUM_CONTRAST_RATIO } from '@moonshot-ai/app-ui';
+import { readTerminalTheme } from '@moonshot-ai/app-ui';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import {
@@ -32,25 +33,12 @@ const emit = defineEmits<{
 }>();
 const { t } = useI18n();
 
-const TERMINAL_FONT =
-  'ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Symbols Nerd Font Mono", "MesloLGS NF", "MesloLGS Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "Hack Nerd Font Mono", "FiraCode Nerd Font Mono", monospace';
-
 const hostRef = ref<HTMLElement | null>(null);
+const startupError = ref<string | null>(null);
 const tabId = toRef(props, 'tabId');
 const store = useNativeTerminal();
 const isDark = useIsDark();
-const { fontPrefs } = useFontPrefs();
-const terminalPrefs = computed(() => effectiveFontPrefs(fontPrefs.value, 'terminal'));
-
-function terminalFontFamily(): string {
-  const families = terminalPrefs.value.families;
-  if (families.length === 0) return TERMINAL_FONT;
-  return `${families.map(quoteFontFamily).join(', ')}, ${TERMINAL_FONT}`;
-}
-
-function terminalFontSize(): number {
-  return terminalPrefs.value.size ?? tokenPx('--md-b2', 13);
-}
+const { terminalPrefs, terminalFontFamily, terminalFontSize } = terminalFonts();
 
 function applyTerminalFontPrefs(): void {
   if (!term) return;
@@ -94,17 +82,6 @@ function onFocusOut(): void {
   setTerminalMenuFocus(false);
 }
 
-function tokenPx(name: string, fallback: number): number {
-  if (typeof document === 'undefined') return fallback;
-  const probe = document.createElement('div');
-  probe.style.cssText = 'position:absolute;visibility:hidden;';
-  probe.style.fontSize = `var(${name})`;
-  document.body.appendChild(probe);
-  const px = Number.parseFloat(getComputedStyle(probe).fontSize);
-  probe.remove();
-  return Number.isFinite(px) && px > 0 ? px : fallback;
-}
-
 const theme = computed<ITheme>(() => readTerminalTheme(isDark.value));
 
 function fitAndResize(): void {
@@ -134,47 +111,9 @@ async function initTerminal(): Promise<void> {
     const element = instance.term.element;
     if (element) hostRef.value.appendChild(element);
   } else {
-    const [{ Terminal: XTermCtor }, { FitAddon: FitAddonCtor }, { WebLinksAddon: WebLinksAddonCtor }, { WebglAddon: WebglAddonCtor }] =
-      await Promise.all([
-        import('@xterm/xterm'),
-        import('@xterm/addon-fit'),
-        import('@xterm/addon-web-links'),
-        import('@xterm/addon-webgl'),
-      ]);
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
-      try {
-        await document.fonts.ready;
-      } catch {
-        // fonts API unavailable — proceed with the fallback metric
-      }
-    }
+    const open = await loadTerminal();
     if (unmounted || !hostRef.value || term) return;
-    const nextTerm = new XTermCtor({
-      cursorBlink: true,
-      convertEol: true,
-      fontFamily: terminalFontFamily(),
-      fontSize: terminalFontSize(),
-      lineHeight: 1.1,
-      letterSpacing: 0,
-      scrollback: 4000,
-      screenReaderMode: terminalScreenReader.value,
-      minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
-      theme: theme.value,
-    });
-    const fit = new FitAddonCtor();
-    nextTerm.loadAddon(fit);
-    nextTerm.loadAddon(
-      new WebLinksAddonCtor((_event, uri) => {
-        window.open(uri, '_blank', 'noopener');
-      }),
-    );
-    nextTerm.open(hostRef.value);
-    try {
-      const webgl = new WebglAddonCtor();
-      webgl.onContextLoss(() => webgl.dispose());
-      nextTerm.loadAddon(webgl);
-    } catch {}
-    instance = { term: nextTerm, fit };
+    instance = open(hostRef.value);
   }
   const next = instance.term;
   next.onData((data) => store.write(id, data));
@@ -209,6 +148,11 @@ function bindInstance(instance: TerminalInstance): void {
   if (!host) return;
   term = instance.term;
   fitAddon = instance.fit;
+  instance.term.options.theme = theme.value;
+  applyTerminalFontPrefs();
+  void document.fonts?.ready.then(() =>
+    !unmounted && term === instance.term ? scheduleFit() : undefined,
+  );
   if (instance.term.options.screenReaderMode !== terminalScreenReader.value) {
     instance.term.options.screenReaderMode = terminalScreenReader.value;
   }
@@ -228,7 +172,7 @@ function bindInstance(instance: TerminalInstance): void {
     fontScaleObserver = new MutationObserver(() => {
       if (!term) return;
       if (terminalPrefs.value.size !== null) return;
-      const px = tokenPx('--md-b2', 13);
+      const px = terminalFontSize();
       if (px === term.options.fontSize) return;
       term.options.fontSize = px;
       scheduleFit();
@@ -251,6 +195,10 @@ function printExit(exitCode: number | null): void {
 
 function focusTerm(): void {
   term?.focus();
+}
+
+function clearTerm(): void {
+  term?.clear();
 }
 
 function focusUnlessPanelBusy(): void {
@@ -287,6 +235,8 @@ onMounted(() => {
   void initTerminal().then(() => {
     fitAndResize();
     if (props.active) focusUnlessPanelBusy();
+  }).catch((error: unknown) => {
+    if (!unmounted) startupError.value = error instanceof Error ? error.message : String(error);
   });
 });
 
@@ -348,11 +298,12 @@ onUnmounted(() => {
   fitAddon = null;
 });
 
-defineExpose({ fit: fitAndResize, focus: focusTerm });
+defineExpose({ fit: fitAndResize, focus: focusTerm, clear: clearTerm });
 </script>
 
 <template>
   <div ref="hostRef" class="terminal-host" :style="{ '--term-bg': theme.background }" @pointerdown="quoteBridge.onHostPointerdown" @mouseup="quoteBridge.onHostMouseup">
+    <span v-if="startupError" role="alert">{{ startupError }}</span>
     <SelectionActionBubble
       :visible="quoteBridge.anchor.value !== null"
       :x="quoteBridge.anchor.value?.x ?? 0"
@@ -375,11 +326,11 @@ defineExpose({ fit: fitAndResize, focus: focusTerm });
 }
 .terminal-host :deep(.xterm),
 :global(.terminal-startup > .xterm) {
-  padding: var(--space-2);
+  padding: var(--term-pad-block, var(--space-2)) var(--term-pad-inline, var(--space-2));
   height: 100%;
 }
 .terminal-host :deep(.xterm .xterm-accessibility) {
-  inset: var(--space-2);
+  inset: var(--term-pad-block, var(--space-2)) var(--term-pad-inline, var(--space-2));
 }
 .terminal-host :deep(.xterm),
 .terminal-host :deep(.xterm-viewport) {

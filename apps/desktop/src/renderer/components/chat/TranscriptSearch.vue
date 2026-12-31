@@ -303,7 +303,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="tsearch" :class="{ mobile }" role="search" @keydown="onContainerKeydown">
+  <div class="tsearch" :class="{ mobile }" data-testid="findBar" role="search" @keydown="onContainerKeydown">
     <div class="tsearch-main">
       <Icon class="tsearch-icon" name="search" size="sm" aria-hidden="true" />
       <input
@@ -311,6 +311,7 @@ onUnmounted(() => {
         v-model="query"
         type="text"
         class="tsearch-input"
+        data-testid="findInput"
         :placeholder="t('conversation.search.placeholder')"
         autocapitalize="off"
         autocomplete="off"
@@ -346,7 +347,7 @@ onUnmounted(() => {
         >
           <Icon name="arrow-down" />
         </IconButton>
-        <span class="tsearch-count" role="status">{{ countLabel }}</span>
+        <span class="tsearch-count" data-testid="findCount" role="status">{{ countLabel }}</span>
       </div>
     </div>
 
@@ -361,7 +362,7 @@ onUnmounted(() => {
 <style scoped>
 .tsearch {
   position: absolute;
-  top: calc(var(--panel-head-h, 48px) + var(--space-3));
+  top: calc(var(--panel-head-h, 60px) + var(--space-3));
   right: var(--space-3);
   z-index: var(--z-sticky);
   width: min(var(--p-findbar-w), calc(100% - var(--space-3) * 2));

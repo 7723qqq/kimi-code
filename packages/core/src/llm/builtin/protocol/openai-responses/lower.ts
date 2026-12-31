@@ -51,6 +51,7 @@ export type OpenAIResponsesParams = {
 } & Readonly<Record<string, unknown>>;
 
 export interface Request {
+  readonly compactBeforeSummary?: 'preferred' | 'required';
   readonly params: Omit<OpenAI.Responses.ResponseCreateParamsNonStreaming, 'stream'>;
 }
 
@@ -435,7 +436,9 @@ function flatten(
   );
   const beta: OpenAIResponsesBetaOptions | undefined = module.options?.beta;
   const params = applyOpenAIResponsesBetaParams(baseParams as Record<string, unknown>, beta);
-  return { params: params as unknown as Request['params'] };
+  const request = { params: params as unknown as Request['params'] };
+  const compactBeforeSummary = module.options?.compactBeforeSummary;
+  return compactBeforeSummary ? { ...request, compactBeforeSummary } : request;
 }
 
 export const openAIResponsesMedia: MediaSupport = {

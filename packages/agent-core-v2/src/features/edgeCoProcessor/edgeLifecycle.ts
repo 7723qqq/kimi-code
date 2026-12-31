@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+
+import { guardTemperature } from './riskGate';
 
 import {
   EDGE_NATIVE_RUNTIME_GLOBAL,
@@ -647,12 +650,20 @@ export async function attachRunningEdgeStackEnvForHost(
   return true;
 }
 
+const guardTemperatures = new WeakMap<NativeEdgeRuntimeHandle, number>();
+
 function requireNativeEdgeRuntime(runtime?: NativeEdgeRuntimeHandle): NativeEdgeRuntimeHandle {
   const active = runtime ?? getNativeLifecycleState().activeNativeHandle;
   if (active === undefined) {
     throw new Error('Edge native runtime is stopped.');
   }
   return active;
+}
+
+function changingSparkModel(runtime?: NativeEdgeRuntimeHandle): NativeEdgeRuntimeHandle {
+  const handle = requireNativeEdgeRuntime(runtime);
+  guardTemperatures.delete(handle);
+  return handle;
 }
 
 function parseNativeResponse(op: string, raw: string): Record<string, unknown> {
@@ -704,7 +715,7 @@ export async function startNativeSparkForHost(
   runtime?: NativeEdgeRuntimeHandle,
 ): Promise<NativeSparkStartResultForHost> {
   const op = 'sparkStart';
-  const active = requireNativeEdgeRuntime(runtime);
+  const active = changingSparkModel(runtime);
   const raw = await active.request(
     JSON.stringify({
       op,
@@ -828,7 +839,7 @@ export async function loadNativeSparkLoraForHost(
   runtime?: NativeEdgeRuntimeHandle,
 ): Promise<readonly string[]> {
   const op = 'sparkLoadLora';
-  const active = requireNativeEdgeRuntime(runtime);
+  const active = changingSparkModel(runtime);
   const payload = parseNativeResponse(
     op,
     await active.request(JSON.stringify({ op, name, path })),
@@ -842,7 +853,7 @@ export async function setNativeSparkLorasForHost(
   runtime?: NativeEdgeRuntimeHandle,
 ): Promise<{ readonly active: number; readonly switchMs: number }> {
   const op = 'sparkSetLoras';
-  const active = requireNativeEdgeRuntime(runtime);
+  const active = changingSparkModel(runtime);
   const payload = parseNativeResponse(
     op,
     await active.request(JSON.stringify({ op, adapters })),
@@ -859,7 +870,7 @@ export async function setNativeSparkLoraRouteForHost(
   runtime?: NativeEdgeRuntimeHandle,
 ): Promise<{ readonly name: string; readonly routeEarlyId: number }> {
   const op = 'sparkSetLoraRoute';
-  const active = requireNativeEdgeRuntime(runtime);
+  const active = changingSparkModel(runtime);
   const payload = parseNativeResponse(
     op,
     await active.request(JSON.stringify({ op, name, route_early_id: routeEarlyId })),
@@ -1156,6 +1167,11 @@ export async function startBuiltInEdgeRuntimeForHost(
       sparkDefaultLora !== undefined &&
       sparkDefaultLora.trim().length > 0 &&
       existsSync(sparkDefaultLora);
+    let temperature = 1;
+    if (hasMergedLora && (await stat(sparkDefaultLora)).size === 13_768_320) {
+      const hash = createHash('sha256').update(await readFile(sparkDefaultLora)).digest('hex');
+      temperature = guardTemperature(basename(targetModelPath), hash);
+    }
     await startNativeSparkForHost(
       {
         model: targetModelPath,
@@ -1173,6 +1189,7 @@ export async function startBuiltInEdgeRuntimeForHost(
       await loadNativeSparkLoraForHost('default_core', sparkDefaultLora.trim(), instance);
       await setNativeSparkLorasForHost([{ name: 'default_core', scale: 1.0 }], instance);
     }
+    guardTemperatures.set(instance, temperature);
     gpuStarted = true;
     lifecycleState.gpuLoaded = true;
     activeSparkModelPath = targetModelPath;
@@ -1312,6 +1329,9 @@ export async function startBuiltInEdgeRuntimeForHost(
       };
     };
     const fullRuntime: InProcessEdgeNativeRuntime = {
+      get guardTemperature() {
+        return gpuStarted ? guardTemperatures.get(instance) ?? 1 : 1;
+      },
       risk,
       async embed(texts) {
         return JSON.parse(

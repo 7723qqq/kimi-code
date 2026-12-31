@@ -21,6 +21,10 @@
           : 'medium';
     }
     document.documentElement.dataset.fontScale = fs;
+    let mo = localStorage.getItem('kimi-web.motion');
+    if (mo !== 'full' && mo !== 'light' && mo !== 'off') mo = 'full';
+    const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.documentElement.dataset.motion = reduced ? 'off' : mo;
     var fp = localStorage.getItem('kimi-web.fonts');
     if (fp) {
       var fpGeneric = { serif: 1, 'sans-serif': 1, monospace: 1, cursive: 1, fantasy: 1, 'ui-serif': 1, 'ui-rounded': 1, emoji: 1, math: 1, fangsong: 1 };

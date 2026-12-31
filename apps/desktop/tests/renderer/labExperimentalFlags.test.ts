@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 
@@ -174,6 +175,30 @@ describe('SettingsDialog Lab tab', () => {
     expect(text).toContain('Prompt Optimizer');
   }, 60_000);
 
+  it('opens all four Edge & Guard pages and returns to the directory', async () => {
+    await mountLab(vi.fn<KimiWebApi['setConfig']>(() => Promise.resolve({ providers: {} })));
+    document.querySelector<HTMLButtonElement>('[data-pf-go="edgeGuard"]')!.click();
+    await flush();
+    const pages = [
+      ['runtime', 'Local 4B Runtime', 'Enable local 4B runtime'],
+      ['guard', 'Completion Guard', 'Enable completion guard'],
+      ['returnShaping', 'Return Shaping', 'FactCard 4B constraint distillation'],
+      ['copilot', 'Copilot Tools', 'Prompt optimizer (Ctrl+G)'],
+    ] as const;
+    for (const [id, title, label] of pages) {
+      const entry = document.querySelector<HTMLButtonElement>(`.eg-dir [data-settings-subpage-origin="${id}"]`);
+      expect(entry?.textContent).toContain(title);
+      entry!.click();
+      await flush();
+      const page = document.querySelector('.eg-root .settings-subpage');
+      expect(page?.getAttribute('aria-label')).toBe(title);
+      expect(page?.querySelector(`[role="switch"][aria-label="${label}"]`)).not.toBeNull();
+      document.querySelector<HTMLButtonElement>('[data-pf-back]')!.click();
+      await flush();
+      expect(document.querySelectorAll('.eg-dir-row')).toHaveLength(pages.length);
+    }
+  }, 60_000);
+
   it('writes a Lab toggle into the active profile bucket', async () => {
     const setConfig = vi.fn<() => Promise<Record<string, unknown>>>(() =>
       Promise.resolve({ providers: {} }),
@@ -186,6 +211,60 @@ describe('SettingsDialog Lab tab', () => {
     expect(setConfig).toHaveBeenCalledWith({
       experimental: { desktop: { notify_user: true } },
     });
+  }, 60_000);
+
+  it('writes prediction to the desktop profile and respects environment overrides', async () => {
+    const setConfig = vi.fn<KimiWebApi['setConfig']>(() => Promise.resolve({ providers: {} }));
+    await mountLab(setConfig);
+    switchByLabel('Prompt prediction').click();
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledWith({
+        experimental: { desktop: { prompt_prediction: true } },
+      });
+    });
+    const { configStore } = await import('@moonshot-ai/app-client/stores');
+    configStore().experimentalFeatures = [serverFeature('prompt_prediction', { source: 'env' })] as never;
+    await flush();
+    expect(switchByLabel('Prompt prediction').hasAttribute('disabled')).toBe(true);
+  }, 60_000);
+
+  it('validates seconds, keeps unsaved input across store changes and clears the timeout explicitly', async () => {
+    const setConfig = vi.fn<KimiWebApi['setConfig']>(() => Promise.resolve({ providers: {} }));
+    await mountLab(setConfig);
+    const field = document.querySelector<HTMLInputElement>('[data-pf-num="optimizerTimeout"]')!;
+    const save = [...document.querySelectorAll('button')].find(button =>
+      button.textContent?.includes('Save optimizer settings'),
+    )!;
+    const enter = async (value: string) => {
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+      await flush();
+    };
+    expect(field.value).toBe('20');
+    for (const invalid of ['9', '3601', 'abc', '10.0001']) {
+      await enter(invalid);
+      expect(save.disabled).toBe(true);
+      save.click();
+    }
+    expect(setConfig).not.toHaveBeenCalled();
+    await enter('10.5');
+    const { configStore } = await import('@moonshot-ai/app-client/stores');
+    configStore().config = { providers: {}, promptOptimizer: { effort: 'high', timeoutMs: 20000 } } as never;
+    await flush();
+    expect(field.value).toBe('10.5');
+    setConfig.mockRejectedValueOnce(new Error('unavailable'));
+    save.click();
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain('Could not save. Please try again.');
+    });
+    expect(setConfig).toHaveBeenCalledWith({ promptOptimizer: { effort: 'high', timeoutMs: 10500 } });
+    expect(field.value).toBe('10.5');
+    await enter('');
+    save.click();
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledTimes(2);
+    });
+    expect(setConfig.mock.calls[1]).toStrictEqual([{ promptOptimizer: { effort: 'high', timeoutMs: undefined } }]);
   }, 60_000);
 
   it('gives a flag with no dedicated row a working toggle', async () => {
@@ -234,20 +313,23 @@ describe('SettingsDialog Lab tab', () => {
   }, 60_000);
 
   it('saves the prompt optimizer settings through the store', async () => {
-    const setConfig = vi.fn<() => Promise<Record<string, unknown>>>(() =>
-      Promise.resolve({ providers: {} }),
+    const setConfig = vi.fn<KimiWebApi['setConfig']>(() =>
+      Promise.resolve({ providers: {}, promptOptimizer: { effort: 'low', timeoutMs: 20000 } }),
     );
     await mountLab(setConfig);
 
-    const save = [...document.querySelectorAll<HTMLElement>('button')].find((el) =>
+    const save = [...document.querySelectorAll('button')].find((el) =>
       el.textContent?.includes('Save optimizer settings'),
     );
     expect(save, 'prompt optimizer save button').toBeDefined();
     save!.click();
-    await flush();
-
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain('Optimizer settings saved');
+    });
+    expect(setConfig).toHaveBeenCalledTimes(1);
     expect(setConfig).toHaveBeenCalledWith({
       promptOptimizer: { effort: 'low', timeoutMs: 20000 },
     });
+    expect(document.querySelector<HTMLInputElement>('[data-pf-num="optimizerTimeout"]')?.value).toBe('20');
   }, 60_000);
 });

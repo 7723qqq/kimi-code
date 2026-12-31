@@ -4,7 +4,6 @@ import {
   type GitStatusEntry,
   type PullRequestBatchResult,
   type ReadRequestOptions,
-  type SessionContextSummary,
 } from '@moonshot-ai/app-core/api';
 import { workspaceFolders, type WorkspaceFolder } from '@moonshot-ai/app-core/client';
 import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
@@ -16,12 +15,6 @@ import {
 } from '../stores/sessionInfo';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
-
-type KimiContextSummaryGetter = (
-  sessionId: string,
-  agentId?: string,
-  options?: ReadRequestOptions,
-) => Promise<SessionContextSummary>;
 
 function folderSignature(folders: readonly WorkspaceFolder[]): string {
   return JSON.stringify(folders.map((folder) => [folder.path, folder.primary]));
@@ -235,79 +228,7 @@ export function useSessionInfo() {
     return Promise.all(tasks).then(() => {});
   }
 
-  function loadContext(sessionId: string, generation: number, options?: ReadRequestOptions): Promise<void> {
-    const promise = (async () => {
-      if (!sessionId) return;
-      let getSummary: KimiContextSummaryGetter | undefined;
-      try {
-        const api = getKimiWebApi() as { getSessionContextSummary?: KimiContextSummaryGetter };
-        if (typeof api.getSessionContextSummary === 'function') {
-          getSummary = api.getSessionContextSummary.bind(api);
-        }
-      } catch {
-        return;
-      }
-      if (!getSummary) return;
-      try {
-        const value = await getSummary(sessionId, undefined, {
-          ...options,
-          background: options?.background ?? true,
-        });
-        if (!store.isContextLoadCurrent(sessionId, generation, options)) return;
-        store.setContextState(sessionId, { status: 'ready', value });
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') return;
-        if (!store.isContextLoadCurrent(sessionId, generation, options)) return;
-        store.setContextState(sessionId, {
-          status: 'error',
-          message: error instanceof Error ? error.message : String(error),
-          value: store.existingContextValue(sessionId),
-        });
-      }
-    })().finally(() => {
-      if (store.contextInFlightBySession.get(sessionId) === promise) store.contextInFlightBySession.delete(sessionId);
-    });
-    store.contextInFlightBySession.set(sessionId, promise);
-    return promise;
-  }
-
-  function observeContext(sessionId: string, options?: ReadRequestOptions): Promise<void> {
-    if (!sessionId) return Promise.resolve();
-    for (const observedId of store.observedContextSessionIds()) {
-      if (observedId !== sessionId) store.unobserveContext(observedId);
-    }
-    if (store.isObservingContext(sessionId)) {
-      return store.contextInFlightBySession.get(sessionId) ?? Promise.resolve();
-    }
-    store.markContextObserved(sessionId);
-    return loadContext(sessionId, store.nextContextGeneration(sessionId), options);
-  }
-
-  function unobserveContext(sessionId: string): void {
-    store.unobserveContext(sessionId);
-  }
-
-  function reloadContext(sessionId: string, options?: ReadRequestOptions): Promise<void> {
-    if (!store.isObservingContext(sessionId)) return Promise.resolve();
-    store.markContextLoading(sessionId);
-    return loadContext(sessionId, store.nextContextGeneration(sessionId), options);
-  }
-
-  function refreshContext(sessionId: string, options?: ReadRequestOptions): Promise<void> {
-    if (!store.isObservingContext(sessionId)) return Promise.resolve();
-    const queued = store.contextQueuedRefreshBySession.get(sessionId);
-    if (queued) return queued;
-    const existing = store.contextInFlightBySession.get(sessionId);
-    if (!existing) return reloadContext(sessionId, options);
-    const reloadQueued = async (): Promise<void> => {
-      if (store.contextQueuedRefreshBySession.get(sessionId) !== pending) return;
-      store.contextQueuedRefreshBySession.delete(sessionId);
-      await reloadContext(sessionId, options);
-    };
-    const pending = existing.then(reloadQueued, reloadQueued);
-    store.contextQueuedRefreshBySession.set(sessionId, pending);
-    return pending;
-  }
+  const { observeContext, unobserveContext, refreshContext } = store;
 
   return {
     foldersForSession,

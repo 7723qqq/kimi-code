@@ -9,6 +9,7 @@ import { track } from '@moonshot-ai/app-client/contracts';
 const props = withDefaults(defineProps<{
   row: SessionFolderInfoRow;
   showPrimaryBadge?: boolean;
+  showPath?: boolean;
   ownWorktree?: boolean;
 }>(), {
   showPrimaryBadge: false,
@@ -18,6 +19,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   openPr: [url: string];
   openDiff: [root: string];
+  retry: [];
 }>();
 
 const { t } = useI18n();
@@ -33,6 +35,7 @@ function toggleExpanded(): void {
 
 const git = computed(() => props.row.state.status === 'ready' ? props.row.state.value : null);
 const pr = computed(() => git.value?.pullRequest ?? null);
+const fileCount = computed(() => (git.value ? Object.keys(git.value.entries).length : 0));
 const branchLine = ref<HTMLElement>();
 const branchTruncated = ref(false);
 function updateBranchTruncated(element: HTMLElement | null): void {
@@ -94,6 +97,10 @@ function openPr(url: string): void {
     </button>
 
     <template v-if="expanded">
+      <div v-if="showPath" class="sif-line sif-path">
+        <span>{{ t('inspector.sessionInfo.path') }}</span>
+        <code :title="row.path">{{ row.path }}</code>
+      </div>
       <div v-if="row.state.status === 'loading'" class="sif-loading" role="status">
         <div class="sif-skeleton">
           <Skeleton height="6px" />
@@ -104,7 +111,8 @@ function openPr(url: string): void {
       </div>
       <div v-else-if="row.state.status === 'error'" class="sif-state sif-error" role="status">
         <Icon name="info" size="md" />
-        <span>{{ t('header.sessionInfoLoadFailed') }}</span>
+        <span class="sif-error-text">{{ t('header.sessionInfoLoadFailed') }}</span>
+        <button type="button" class="sif-retry" @click="emit('retry')">{{ t('inspector.sessionInfo.retry') }}</button>
       </div>
       <div v-else-if="row.state.status === 'non-git'" class="sif-state">
         <Icon name="folder" size="md" />
@@ -130,6 +138,7 @@ function openPr(url: string): void {
             <span class="sif-add">+{{ git.additions }}</span>
             <span class="sif-del">-{{ git.deletions }}</span>
           </span>
+          <span v-if="fileCount > 0" class="sif-files">{{ t('inspector.sessionInfo.filesCount', { n: fileCount }) }}</span>
         </button>
         <Tooltip v-if="pr" :text="t('header.openPr')">
           <button
@@ -148,7 +157,9 @@ function openPr(url: string): void {
 </template>
 
 <style scoped>
-.sif { padding: 0 var(--space-4); }
+.sif { min-width: 0; padding: 0 var(--space-4); }
+.sif-path span { flex: none; }
+.sif-path code { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-accent); font-family: var(--font-mono); }
 .sif + .sif { margin-top: var(--space-3); }
 .sif-heading {
   width: 100%;
@@ -176,6 +187,10 @@ function openPr(url: string): void {
 .sif-state { display: flex; align-items: center; gap: var(--space-2); min-height: 32px; color: var(--color-text-faint); font-size: var(--text-xs); }
 .sif-state > .kw-icon { flex: none; }
 .sif-error { color: var(--color-danger); }
+.sif-error-text { flex: 1; min-width: 0; }
+.sif-retry { flex: none; min-height: 24px; padding: 0 var(--space-2); border: var(--p-hairline) solid var(--color-line); border-radius: var(--radius-sm); background: transparent; color: var(--color-accent); font: inherit; font-size: var(--text-xs); cursor: pointer; }
+.sif-retry:hover { background: var(--color-hover); }
+.sif-retry:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .sif-git { display: grid; gap: 0; }
 .sif-line { min-width: 0; min-height: 32px; display: flex; align-items: center; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-xs); }
 .sif-line > .kw-icon { flex: none; color: var(--color-text-faint); }
@@ -191,6 +206,7 @@ function openPr(url: string): void {
 .sif-behind { color: var(--color-accent-hover); }
 .sif-changes { flex: 1; color: var(--color-text); }
 .sif-diff { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.sif-files { flex: none; color: var(--color-text-faint); font-variant-numeric: tabular-nums; }
 .sif-add { color: var(--color-diff-add-fg); }
 .sif-del { color: var(--color-diff-del-fg); }
 .sif-pr-number { flex: 1; font-family: var(--font-mono); }

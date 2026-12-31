@@ -17,5 +17,5 @@
 
 ## 测试
 
-- **单测按生产默认打开会话索引的读模型**（`[database] base`），和用户走同一条路。testkit 的 `UNIT_TEST_SWITCHES` 为提速把它关掉，kap-server 用 `test/helpers/readModel.ts` 的 `PRODUCT_DEFAULT_READ_MODEL` 去掉这个关闭值：`test/setup.ts`（bun test 预加载）清掉进程里的 `KIMI_CODE_*` 变量，`kapFixtures(...)` 经 `env` 传入（testkit 启动服务端时会重新套一遍 `UNIT_TEST_SWITCHES`）。新增 `kapFixtures` 调用时同样传 `env: { ...PRODUCT_DEFAULT_READ_MODEL }`。
+- **单测按生产默认打开会话索引的读模型**（`[database] base`），和用户走同一条路。testkit 的 `UNIT_TEST_SWITCHES` 为提速把它关掉，kap-server 用 `test/helpers/readModel.ts` 的 `PRODUCT_DEFAULT_READ_MODEL` 去掉这个关闭值：`test/setup.ts`（bun test 预加载）复用 testkit 的 `isolateProcessEnv` 隔离凭据和 Git 配置，保留关闭模型自动刷新的测试默认值，并显式关闭 native/sidecar edge 自动激活，再恢复读模型的产品默认值；`kapFixtures(...)` 经 `env` 传入（testkit 启动服务端时会重新隔离环境并套一遍 `UNIT_TEST_SWITCHES`，预加载中的 edge 开关也会被过滤）。新增 `kapFixtures` 调用时同样传 `env: { ...PRODUCT_DEFAULT_READ_MODEL, KIMI_CODE_EDGE_LLM_MODE: 'off', KIMI_CODE_EDGE_LLM_ENABLED: 'false' }`，需要 edge 的用例再显式覆盖。
 - 读模型是磁盘上会话数据的投影。服务端启动后绕过服务端直接写盘的会话，要等下一次对账（最长约 60 秒）才出现在列表和计数里。模拟旧版本留下的数据时，在服务端启动之前写盘；其他情况经服务端或引擎接口写。确实只能走旧路径的用例，用 `setEnv` 把开关设成 `'false'`（并在 `afterEach` 调用 `restoreEnvs`），并把原因写进 `describe` 或用例名。

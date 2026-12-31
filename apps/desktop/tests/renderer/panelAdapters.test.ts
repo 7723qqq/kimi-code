@@ -77,6 +77,15 @@ function makeCtx() {
   return { tab, panel, ctx };
 }
 
+it('binds the context panel to the active session and the requested role', () => {
+  const { tab, ctx } = makeCtx();
+  const selection = { role: 'tool' };
+  const contextTab = { ...tab, type: 'context' as const, payload: selection };
+  expect(panelTabProps(contextTab, ctx)).toEqual({ sessionId: 's1', selection });
+  openSession('s2');
+  expect(panelTabProps(contextTab, ctx)).toEqual({ sessionId: 's2', selection });
+});
+
 function treeProps(tab: PanelTab, ctx: PanelAdapterCtx): TreeProps {
   return (panelTabProps(tab, ctx) as { tree: TreeProps }).tree;
 }

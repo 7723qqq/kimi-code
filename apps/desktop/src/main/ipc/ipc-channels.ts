@@ -71,6 +71,7 @@ export const IPC = {
   track: 'kimi:track',
   providerModelsFetch: 'kimi:provider-models-fetch',
   terminalInspect: 'kimi:terminal-inspect',
+  terminalRuntimes: 'kimi:terminal-runtimes',
   terminalCreate: 'kimi:terminal-create',
   terminalInput: 'kimi:terminal-input',
   terminalResize: 'kimi:terminal-resize',

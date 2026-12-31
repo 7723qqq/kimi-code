@@ -33,6 +33,7 @@ onBeforeUnmount(() => host?.release());
         ref="backRef"
         type="button"
         class="settings-subpage-back"
+        data-pf-back
         :class="{ 'settings-subpage-back--header': backTarget !== null }"
         :aria-label="t('settings.backTo', { page: parentTitle })"
         @click="emit('back')"
@@ -90,12 +91,12 @@ onBeforeUnmount(() => host?.release());
   box-shadow: var(--p-focus-ring);
 }
 .settings-subpage-head {
-  margin: var(--space-3) 0 var(--space-4);
+  margin: 0 0 16px;
 }
 .settings-subpage-title {
   margin: 0;
   font-family: var(--font-ui);
-  font-size: var(--text-lg);
+  font-size: 18px;
   font-weight: var(--weight-medium);
   color: var(--color-text);
 }

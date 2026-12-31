@@ -1159,6 +1159,63 @@ describe('BashTool', () => {
     expect(exec.mock.calls[0]?.[1]).toEqual(['-c', "cd '/remote-work' && pwd"]);
   });
 
+  it('runs commands longer than the inline limit from a temporary script file', async () => {
+    const proc = processWithOutput({ stdout: 'ok\n' });
+    const { runner, exec } = createTestRunner(proc);
+    const writes: Array<{ readonly path: string; readonly data: string }> = [];
+    const removals: string[] = [];
+    const fs = {
+      mkdir: mock(async () => {}),
+      writeText: mock((path: string, data: string) => {
+        writes.push({ path, data });
+        return Promise.resolve();
+      }),
+      remove: mock((path: string) => {
+        removals.push(path);
+        return Promise.resolve();
+      }),
+    };
+    const processService: IHostProcessService = {
+      _serviceBrand: undefined,
+      spawn: (command, args = [], options) => runner.spawn(command, args, options),
+    };
+    const host = { ...windowsBashEnv, tempDir: 'C:\\Temp' };
+    const backend = Object.assign(
+      new FakeEnvironment(
+        { environmentId: 'local', generation: 'test' },
+        { capabilities: ['process', 'fs'], pathClass: 'win32' },
+      ),
+      {
+        host,
+        process: processService,
+        fs,
+        shellPathBridge: getShellPathBridge(host),
+      },
+    );
+    const ctx = createTestCtx('C:\\Users\\me\\project');
+    const tool = new BashTool(
+      stubAgentEnvironment(backend, { workDir: ctx.cwd }),
+      ctx,
+      IProjectContext(ctx.cwd),
+      createFakeTaskService().service,
+      stubToolPolicy(),
+      stubConfig(),
+    );
+    const command = `echo ${'x'.repeat(25_000)}`;
+
+    const result = await executeTool(tool, context({ command, timeout: 60 }));
+
+    expect(result).toMatchObject({ output: 'ok\n', isError: false });
+    expect(exec).toHaveBeenCalledTimes(1);
+    const [shell, args] = exec.mock.calls[0]!;
+    expect(shell).toBe(windowsBashEnv.shellPath);
+    expect(args).toHaveLength(1);
+    expect(args[0]).toMatch(/^\/c\/Temp\/kimi-code\/bash-scripts\/bash-[0-9a-f]+\.sh$/);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.data).toContain(command);
+    expect(removals).toEqual([writes[0]!.path]);
+  });
+
   it('uses Git Bash semantics on Windows', async () => {
     const proc = processWithOutput({ stdout: 'ok\n' });
     const { runner, exec } = createTestRunner(proc);

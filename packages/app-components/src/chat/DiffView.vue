@@ -40,6 +40,7 @@ const emit = defineEmits<{
   back: [];
   refresh: [];
   openFile: [path: string];
+  openInEditor: [path: string];
   selectRoot: [root: string];
 }>();
 
@@ -104,6 +105,9 @@ function onBack(): void {
 }
 function onOpenFile(): void {
   if (props.selectedDiffPath) emit('openFile', props.selectedDiffPath);
+}
+function onOpenInEditor(path: string): void {
+  emit('openInEditor', path);
 }
 
 const viewMode = ref<DiffViewMode>(loadDiffViewMode());
@@ -310,22 +314,34 @@ function treeRowStyle(depth: number): Record<string, string> {
       <!-- File list (flat) -->
       <ScrollArea v-if="hasChanges && viewMode === 'list'" class="ch-list" data-panel-content>
         <div class="ch-list-content">
-          <Tooltip
+          <div
             v-for="entry in changes"
             :key="entry.path"
-            :text="entry.path"
+            class="ch-row-group"
           >
-            <button
-              type="button"
-              class="ch-row"
-              :data-file-path="entry.path"
-              :data-file-deleted="entry.status === 'deleted' ? '' : undefined"
-              @click="onOpen(entry.path)"
+            <Tooltip :text="entry.path">
+              <button
+                type="button"
+                class="ch-row"
+                :data-file-path="entry.path"
+                :data-file-deleted="entry.status === 'deleted' ? '' : undefined"
+                @click="onOpen(entry.path)"
+              >
+                <span class="badge" :class="badgeKind(entry.status)">{{ badgeGlyph(entry.status) }}</span>
+                <span class="fpath">{{ truncateLeft(entry.path) }}</span>
+              </button>
+            </Tooltip>
+            <IconButton
+              v-if="badgeKind(entry.status) !== 'deleted'"
+              class="ch-row-editor"
+              size="sm"
+              :label="t('header.openInEditor')"
+              :tooltip="t('header.openInEditor')"
+              @click="onOpenInEditor(entry.path)"
             >
-              <span class="badge" :class="badgeKind(entry.status)">{{ badgeGlyph(entry.status) }}</span>
-              <span class="fpath">{{ truncateLeft(entry.path) }}</span>
-            </button>
-          </Tooltip>
+              <Icon name="folder-jump" size="sm" />
+            </IconButton>
+          </div>
         </div>
       </ScrollArea>
 
@@ -347,19 +363,31 @@ function treeRowStyle(depth: number): Record<string, string> {
               <Icon class="tree-icon" name="folder-solid" size="sm" />
               <span class="tree-name">{{ node.name }}</span>
             </button>
-            <Tooltip v-else :text="node.path">
-              <button
-                type="button"
-                class="tree-row tree-file"
-                :style="treeRowStyle(depth)"
-                :data-file-path="node.path"
-                :data-file-deleted="node.status === 'deleted' ? '' : undefined"
-                @click="onOpen(node.path)"
+            <div v-else class="tree-row-group">
+              <Tooltip :text="node.path">
+                <button
+                  type="button"
+                  class="tree-row tree-file"
+                  :style="treeRowStyle(depth)"
+                  :data-file-path="node.path"
+                  :data-file-deleted="node.status === 'deleted' ? '' : undefined"
+                  @click="onOpen(node.path)"
+                >
+                  <span class="badge" :class="badgeKind(node.status!)">{{ badgeGlyph(node.status!) }}</span>
+                  <span class="tree-name">{{ node.name }}</span>
+                </button>
+              </Tooltip>
+              <IconButton
+                v-if="badgeKind(node.status!) !== 'deleted'"
+                class="tree-row-editor"
+                size="sm"
+                :label="t('header.openInEditor')"
+                :tooltip="t('header.openInEditor')"
+                @click="onOpenInEditor(node.path)"
               >
-                <span class="badge" :class="badgeKind(node.status!)">{{ badgeGlyph(node.status!) }}</span>
-                <span class="tree-name">{{ node.name }}</span>
-              </button>
-            </Tooltip>
+                <Icon name="folder-jump" size="sm" />
+              </IconButton>
+            </div>
           </li>
         </TransitionGroup>
       </ScrollArea>
@@ -492,6 +520,20 @@ function treeRowStyle(depth: number): Record<string, string> {
   outline-offset: -2px;
 }
 
+.ch-row-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ch-row-group > .ch-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ch-row-editor,
+.tree-row-editor {
+  flex: none;
+}
+
 .ch-tree {
   --tree-base-indent: 14px;
   --tree-indent-step: 12px;
@@ -560,6 +602,15 @@ function treeRowStyle(depth: number): Record<string, string> {
 .tree-row:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;
+}
+.tree-row-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tree-row-group > .tree-row {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .tree-folder {
   color: var(--color-text);

@@ -481,6 +481,7 @@ describe('conversation fold', () => {
 
     expect(state.turns).toHaveLength(1);
     expect(shape(state.turns[0])).toEqual(['opener:first', 'steer:steer now', 'steer:legacy steer']);
+    expect(state.anchors.map((anchor) => anchor.undoable)).toEqual([true, false, true]);
     expect(state.turns[0]?.items[1]).toMatchObject({ prompt_ids: ['p2', 'p3'] });
   });
 

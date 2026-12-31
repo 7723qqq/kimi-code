@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import {
@@ -20,7 +20,9 @@ import { useSessionHoverCard } from './sidebar/useSessionHoverCard';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { configStore, sessionViewsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { useSidebarTabs } from '@moonshot-ai/app-core';
-import { sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
+import { sessionDisplayStatus, sessionEnvironmentTag } from '@moonshot-ai/app-core/lib';
+import { useSidebarMenu } from './sidebar/useSidebarMenu';
+import { sidebarSessionSources } from './sidebar/groupScopedProps';
 
 const { t } = useI18n();
 
@@ -81,10 +83,25 @@ const subLabel = computed(() =>
     ? resolvedPinnedWorkspaceLabel.value
     : (props.session.workspaceName ?? props.session.cwdLabel),
 );
-const showSubRow = computed(() => isFlat.value || showPinnedSubRow.value);
-const showSubIcon = computed(() => !props.compactPinned || props.session.hostId !== undefined);
+const sources = inject(sidebarSessionSources, null);
+const source = computed(() => sources?.value.get(props.session.id));
+const pullRequest = computed(() => props.session.pullRequest ?? source.value?.pullRequest);
+const showSubRow = computed(() => isFlat.value || showPinnedSubRow.value ||
+  (!props.compactPinned && !!(pullRequest.value || environment.value)));
+const timeLabel = computed(() => {
+  if (!sources || !props.session.updatedAt) return props.session.time;
+  void sessionViewsStore().sessionTimeClock;
+  const minutes = Math.floor((Date.now() - Date.parse(props.session.updatedAt)) / 60000);
+  if (!Number.isFinite(minutes)) return props.session.time;
+  if (minutes < 1) return t('sidebar.now');
+  if (minutes < 60) return t('sidebar.minutes', { count: minutes });
+  if (minutes < 1440) return t('sidebar.hours', { count: Math.floor(minutes / 60) });
+  if (minutes < 2880) return t('sidebar.yesterday');
+  return t('sidebar.days', { count: Math.floor(minutes / 1440) });
+});
+const showSubIcon = computed(() => props.session.hostId !== undefined);
 const showCompactPr = computed(
-  () => props.compactPinned && !showSubRow.value && !renaming.value && Boolean(props.session.pullRequest),
+  () => props.compactPinned && !showSubRow.value && !renaming.value && Boolean(pullRequest.value),
 );
 const displayStatus = computed(() =>
   renaming.value
@@ -101,7 +118,7 @@ const displayStatus = computed(() =>
 const showQuestionBadge = computed(() => displayStatus.value === 'awaiting-question');
 const showApprovalBadge = computed(() => displayStatus.value === 'awaiting-approval');
 const showAbortedBadge = computed(() => displayStatus.value === 'aborted');
-const environment = computed(() => (renaming.value ? undefined : props.session.environment));
+const environment = computed(() => renaming.value ? undefined : props.session.environment ?? sessionEnvironmentTag(source.value));
 const settingUp = computed(() => environment.value === 'settingUp');
 const environmentLabel = computed(() => {
   if (environment.value === 'invalid') return t('worktreeSession.rowInvalid');
@@ -113,8 +130,7 @@ const showBusySpinner = computed(
     displayStatus.value === 'running' ||
     (settingUp.value && (displayStatus.value === 'idle' || displayStatus.value === 'unread')),
 );
-const showUnreadDot = computed(() => displayStatus.value === 'unread' && !showBusySpinner.value);
-const hasStatus = computed(() => displayStatus.value !== 'idle' || showBusySpinner.value);
+const showUnreadDot = computed(() => props.unread && !renaming.value && !showBusySpinner.value);
 
 const {
   open: hoverCardOpen,
@@ -148,10 +164,19 @@ const hasBadge = computed(
 const menuOpen = ref(false);
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const menuStyle = ref<Record<string, string>>({});
+const rowButton = ref<HTMLButtonElement | null>(null);
+const menuButton = ref<InstanceType<typeof IconButton> | null>(null);
+const { focusMenu, onMenuKeydown } = useSidebarMenu(closeMenu);
+const optionsLabel = computed(() => t('sidebar.sessionOptions', { title: props.session.title || displayText.value }));
+
+function onOuterScroll(event: Event): void {
+  if (event.target instanceof Node && menuRef.value?.el?.contains(event.target)) return;
+  closeMenu();
+}
 
 function onDocClick(e: MouseEvent): void {
   const target = e.target as Node;
-  if (menuRef.value?.el?.contains(target)) return;
+  if (menuRef.value?.el?.contains(target) || menuButton.value?.el?.contains(target)) return;
   closeMenu();
 }
 
@@ -179,6 +204,7 @@ async function openMenu(): Promise<void> {
     if (menuOpen.value) document.addEventListener('mousedown', onDocClick);
   }, 0);
   window.addEventListener('resize', closeMenu);
+  document.addEventListener('scroll', onOuterScroll, true);
   await nextTick();
 }
 function closeMenu(): void {
@@ -186,6 +212,7 @@ function closeMenu(): void {
   clearMenuTimers();
   document.removeEventListener('mousedown', onDocClick);
   window.removeEventListener('resize', closeMenu);
+  document.removeEventListener('scroll', onOuterScroll, true);
 }
 
 onUnmounted(() => {
@@ -194,6 +221,7 @@ onUnmounted(() => {
   document.removeEventListener('mousedown', onPickerDocClick);
   window.removeEventListener('keydown', onPickerKeydown, true);
   window.removeEventListener('resize', closeMenu);
+  document.removeEventListener('scroll', onOuterScroll, true);
   window.removeEventListener('resize', closePicker);
 });
 
@@ -415,6 +443,11 @@ function onGenTitle(): void {
   });
 }
 
+async function startGenerateTitle(): Promise<void> {
+  await startRename();
+  onGenTitle();
+}
+
 watch(renaming, (editing) => {
   emit('renameStateChange', editing);
 });
@@ -426,20 +459,34 @@ async function onRowContextMenu(e: MouseEvent): Promise<void> {
   if (menuOpen.value) closeMenu();
   await openMenu();
   positionMenuAtCursor(e);
+  focusMenu(menuRef.value?.el, rowButton.value);
 }
 
-function positionMenuAtCursor(e: MouseEvent): void {
+async function toggleRowMenu(): Promise<void> {
+  if (menuOpen.value) {
+    closeMenu();
+    return;
+  }
+  const trigger = menuButton.value?.el;
+  if (!trigger) return;
+  const rect = trigger.getBoundingClientRect();
+  await openMenu();
+  positionMenuAtCursor({ clientX: rect.right + 6, clientY: rect.top });
+  focusMenu(menuRef.value?.el, trigger);
+}
+
+function positionMenuAtCursor(e: Pick<MouseEvent, 'clientX' | 'clientY'>): void {
   const menu = menuRef.value?.el;
   const margin = 8;
   const menuH = menu?.offsetHeight ?? 0;
   const menuW = menu?.offsetWidth ?? 0;
-  let top = e.clientY;
+  let top = Math.max(margin, e.clientY);
   let flippedY = false;
   if (top + menuH > window.innerHeight - margin) {
     top = Math.max(margin, e.clientY - menuH);
     flippedY = true;
   }
-  let left = e.clientX;
+  let left = Math.max(margin, e.clientX);
   let flippedX = false;
   if (left + menuW > window.innerWidth - margin) {
     left = Math.max(margin, e.clientX - menuW);
@@ -519,7 +566,7 @@ function startDelete(): void {
 defineExpose({ closeMenu });
 
 function openPullRequest(): void {
-  const url = props.session.pullRequest?.url;
+  const url = pullRequest.value?.url;
   const record = sessionsStore().sessions.find((item) => item.id === props.session.id);
   if (isWorktreeSession(record)) {
     track('worktree_artifact_opened', { target: 'pr', source: 'session_row', outcome: url ? 'ok' : 'error' });
@@ -535,6 +582,8 @@ function openPullRequest(): void {
     class="se"
     :class="{
       on: active,
+      unread,
+      'menu-open': menuOpen,
       flat: isFlat,
       'compact-pinned': compactPinned,
       'has-sub': showSubRow,
@@ -551,8 +600,21 @@ function openPullRequest(): void {
     <div class="row">
       <Tooltip :text="compactWorkspaceTooltip">
         <div class="row-main">
-          <span v-if="!isFlat" class="lead">
-            <Icon v-if="compactPinned" class="lead-icon" name="message" />
+          <span class="lead">
+            <Spinner v-if="showBusySpinner" size="sm" />
+            <StatusDot v-else-if="showUnreadDot" status="unread" data-testid="session-unread" />
+            <Icon v-else-if="stateTag === 'done'" class="done-icon" name="check" :label="t('sidebar.tabDone')" />
+            <Icon v-else-if="compactPinned" class="lead-icon" name="message" />
+            <Icon v-else-if="session.pinned" class="lead-icon" name="pin" />
+            <Tooltip v-if="showQuestionBadge" :text="t('workspace.awaitingAnswerTitle')">
+              <Badge variant="info" size="sm">{{ t('workspace.awaitingAnswer') }}</Badge>
+            </Tooltip>
+            <Tooltip v-if="showApprovalBadge" :text="t('workspace.awaitingPermissionTitle')">
+              <Badge variant="warning" size="sm">{{ t('sidebar.pendingApproval') }}</Badge>
+            </Tooltip>
+            <Tooltip v-if="showAbortedBadge" :text="t('workspace.abortedTitle')">
+              <Badge variant="danger" size="sm">{{ t('sidebar.aborted') }}</Badge>
+            </Tooltip>
           </span>
 
           <div class="left">
@@ -593,65 +655,62 @@ function openPullRequest(): void {
               :aria-label="t('sidebar.setEmoji')"
               @click.stop="openPickerFromRow"
               @dblclick.stop
-            >{{ emojiSplit.emoji }}</button>{{ displayText }}</span></span>
+            >{{ emojiSplit.emoji }}</button><button
+              ref="rowButton"
+              class="se-open"
+              type="button"
+              :aria-current="active || undefined"
+              :aria-label="session.title || displayText"
+              @click.stop="onRowSelect"
+              @keydown.shift.f10.prevent.stop="toggleRowMenu"
+              @keydown.f2.prevent.stop="startRename"
+            >{{ displayText }}</button></span></span>
+            <div v-if="showSubRow" class="sub" :class="{ 'sub--pinned': compactPinned }">
+              <WorkspaceIcon v-if="showSubIcon" class="sub-icon" :host-id="session.hostId" size="sm" status="none" />
+              <Tooltip v-if="showPinnedSubRow && !renaming" :text="subLabel">
+                <span class="sub-text">{{ subLabel }}</span>
+              </Tooltip>
+              <span v-else-if="isFlat || showPinnedSubRow" class="sub-text">{{ subLabel }}</span>
+              <SessionWorktreeIcon
+                v-if="environment"
+                class="wt"
+                size="sm"
+                :slashed="environment === 'invalid'"
+                :label="environmentLabel"
+                :data-environment="environment"
+              />
+              <button
+                v-if="pullRequest && !(compactPinned && renaming)"
+                type="button"
+                class="pr"
+                :class="`pr--${pullRequestStateKey(pullRequest.state)}`"
+                :aria-label="`PR #${pullRequest.number}`"
+                @click.stop="openPullRequest"
+              >
+                <Icon :name="pullRequestIcon(pullRequest.state)" size="sm" />
+                <span>#{{ pullRequest.number }}</span>
+              </button>
+            </div>
           </div>
         </div>
       </Tooltip>
 
       <button
-        v-if="showCompactPr && session.pullRequest"
+        v-if="showCompactPr && pullRequest"
         type="button"
         class="pr compact-pr"
-        :class="`pr--${pullRequestStateKey(session.pullRequest.state)}`"
-        :aria-label="`PR #${session.pullRequest.number}`"
+        :class="`pr--${pullRequestStateKey(pullRequest.state)}`"
+        :aria-label="`PR #${pullRequest.number}`"
         @click.stop="openPullRequest"
       >
-        <Icon :name="pullRequestIcon(session.pullRequest.state)" size="sm" />
-        <span>#{{ session.pullRequest.number }}</span>
+        <Icon :name="pullRequestIcon(pullRequest.state)" size="sm" />
+        <span>#{{ pullRequest.number }}</span>
       </button>
 
       <span v-if="!renaming" class="act">
-        <Tooltip :text="t('workspace.awaitingAnswerTitle')">
-          <Badge
-            v-if="showQuestionBadge"
-            variant="info"
-            size="sm"
-          >
-            {{ t('workspace.awaitingAnswer') }}
-          </Badge>
-        </Tooltip>
-        <Tooltip :text="t('workspace.awaitingPermissionTitle')">
-          <Badge
-            v-if="showApprovalBadge"
-            variant="warning"
-            size="sm"
-          >
-            {{ t('workspace.awaitingPermission') }}
-          </Badge>
-        </Tooltip>
-        <Tooltip :text="t('workspace.abortedTitle')">
-          <Badge
-            v-if="showAbortedBadge"
-            variant="danger"
-            size="sm"
-          >
-            {{ t('workspace.aborted') }}
-          </Badge>
-        </Tooltip>
-        <SessionWorktreeIcon
-          v-if="environment"
-          class="wt"
-          size="sm"
-          :slashed="environment === 'invalid'"
-          :label="environmentLabel"
-          :data-environment="environment"
-        />
-        <span v-if="!hasStatus" class="ts">{{ session.time }}</span>
-        <span v-else-if="showBusySpinner || showUnreadDot" class="st">
-          <Spinner v-if="showBusySpinner" size="sm" />
-          <StatusDot v-else status="unread" data-testid="session-unread" />
-        </span>
-        <span v-if="!renaming" class="ha">
+        <SessionWorktreeIcon v-if="environment && !showSubRow" class="wt" size="sm" :slashed="environment === 'invalid'" :label="environmentLabel" :data-environment="environment" />
+        <time class="ts" :datetime="session.updatedAt">{{ timeLabel }}</time>
+        <span class="ha">
           <template v-if="stateTag === 'done'">
             <Tooltip :text="t('sidebar.reopen')">
               <IconButton
@@ -686,37 +745,26 @@ function openPullRequest(): void {
               </IconButton>
             </Tooltip>
           </template>
+          <IconButton
+            ref="menuButton"
+            class="session-more"
+            size="sm"
+            :label="optionsLabel"
+            aria-haspopup="menu"
+            :aria-expanded="menuOpen"
+            @click.stop="toggleRowMenu"
+          >
+            <Icon name="dots-horizontal" />
+          </IconButton>
         </span>
       </span>
-    </div>
-
-    <div v-if="showSubRow" class="sub" :class="{ 'sub--pinned': compactPinned }">
-      <WorkspaceIcon v-if="showSubIcon" class="sub-icon" :host-id="session.hostId" size="sm" status="none" />
-      <Tooltip v-if="showPinnedSubRow && !renaming" :text="subLabel">
-        <span class="sub-text">{{ subLabel }}</span>
-      </Tooltip>
-      <span v-else class="sub-text">{{ subLabel }}</span>
-      <!-- PR association (v2 git domain): a small tag at the second line's
-           right edge; click opens the PR (system browser / new tab). Open PRs
-           stand out in success green, merged in purple, closed stays neutral. -->
-      <button
-        v-if="session.pullRequest && !(compactPinned && renaming)"
-        type="button"
-        class="pr"
-        :class="`pr--${pullRequestStateKey(session.pullRequest.state)}`"
-        :aria-label="`PR #${session.pullRequest.number}`"
-        @click.stop="openPullRequest"
-      >
-        <Icon :name="pullRequestIcon(session.pullRequest.state)" size="sm" />
-        <span>#{{ session.pullRequest.number }}</span>
-      </button>
     </div>
 
     <!-- Right-click dropdown — teleported to <body> and position:fixed so it
          escapes the `overflow: hidden` on the collapsing `.group-sessions` list. -->
     <Teleport to="body">
       <Transition name="ui-menu-pop">
-        <Menu ref="menuRef" v-if="menuOpen" class="menu ui-menu-floating" :style="menuStyle" @click.stop>
+        <Menu ref="menuRef" v-if="menuOpen" class="menu sidebar-menu ui-menu-floating" :style="menuStyle" :aria-label="optionsLabel" @keydown="onMenuKeydown" @click.stop>
         <MenuItem @click="openPickerFromMenu">
           <Icon name="emoji" size="sm" />
           {{ t('sidebar.setEmoji') }}
@@ -748,6 +796,10 @@ function openPullRequest(): void {
         <MenuItem @click="startRename">
           <Icon name="pencil" size="sm" />
           {{ t('sidebar.rename') }}
+        </MenuItem>
+        <MenuItem v-if="config?.autoSessionTitle !== false" @click="startGenerateTitle">
+          <Icon name="gen-title" size="sm" />
+          {{ t('sidebar.genTitle') }}
         </MenuItem>
         <MenuItem separator />
         <MenuItem :danger="copyFailed === 'id'" @click="copyFromMenu('id')">
@@ -803,11 +855,14 @@ function openPullRequest(): void {
 
 <style scoped>
 .se {
-  --se-pad-x: var(--space-2);
-  display: block;
+  display: grid;
+  align-items: center;
   margin: 0;
-  padding: 8px var(--se-pad-x);
-  border-radius: var(--radius-sm);
+  padding: 5px 6px 5px 9px;
+  min-height: var(--sb-row, 36px);
+  min-width: 0;
+  box-sizing: border-box;
+  border-radius: 8px;
   font-family: var(--font-ui);
   color: var(--color-text);
   cursor: pointer;
@@ -815,10 +870,22 @@ function openPullRequest(): void {
 }
 .se:hover { background: var(--sb-hover, var(--color-hover)); color: var(--color-text); }
 .se.on {
-  background: var(--sb-selected, var(--color-selected));
-  color: var(--color-text);
+  background: var(--highlight);
+  color: var(--accent);
+  box-shadow: inset 2px 0 var(--accent);
 }
-
+.se:has(.se-open:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.se-open {
+  padding: 0;
+  font: inherit;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  outline: none;
+}
+.se:is(.on, .unread) .t { font-weight: 600; }
+.se.on .t { color: var(--accent); }
 .row {
   display: flex;
   align-items: center;
@@ -835,8 +902,9 @@ function openPullRequest(): void {
 }
 
 .left {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
   flex: 1;
   min-width: 0;
 }
@@ -851,12 +919,11 @@ function openPullRequest(): void {
 .lead-icon {
   color: var(--color-text-muted);
 }
-.se.compact-pinned.has-sub {
-  padding: var(--space-1-5) var(--se-pad-x);
-}
-.se.has-compact-pr:hover .act {
-  min-width: calc(2 * var(--icon-button-sm) + 2px - (var(--se-pad-x) - var(--sb-action-inset, 3px)));
-}
+.has-badge .lead { width: auto; gap: 3px; }
+.lead :deep(.ui-badge) { height: auto; padding: 1px 4px; font-size: 10px; line-height: 15px; }
+.lead :deep(.ui-spinner) { color: var(--accent); }
+.lead :deep(svg) { width: 14px; height: 14px; }
+.lead .done-icon { color: var(--sea); }
 .se.env-invalid .t {
   color: var(--color-text-faint);
 }
@@ -884,8 +951,8 @@ function openPullRequest(): void {
   --sb-fade-l: 0px;
   color: inherit;
   font-size: var(--text-sm);
-  font-weight: 450;
-  line-height: var(--leading-tight);
+  font-weight: 400;
+  line-height: 1.55;
   user-select: none;
   flex: 1;
   min-width: 0;
@@ -915,14 +982,6 @@ function openPullRequest(): void {
     transition-delay: 0s;
   }
 }
-.se:hover .t {
-  --sb-fade: 34px;
-  --sb-fade-len: 26px;
-}
-.se.has-badge:hover .t {
-  --sb-fade: 0px;
-  --sb-fade-len: 16px;
-}
 
 .t .emoji {
   padding: 0;
@@ -935,17 +994,17 @@ function openPullRequest(): void {
 .sub {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  margin: var(--space-1) 0 0;
-  color: var(--color-text-faint);
+  min-width: 0;
+  gap: 5px;
+  color: var(--muted);
   font-size: var(--text-xs);
-  line-height: var(--leading-tight);
+  line-height: 1.55;
   user-select: none;
 }
-.sub--pinned {
-  margin-top: var(--space-05);
-  padding-left: calc(var(--sb-gutter, 16px) + var(--sb-gap, 6px));
-}
+.sub .wt { width: 12px; height: 12px; }
+.se.env-invalid .sub .wt { color: var(--red); }
+.sub .pr { margin-left: auto; }
+.pr :deep(svg) { width: 11px; height: 11px; }
 .sub-icon {
   flex: none;
   color: var(--color-text-muted);
@@ -954,12 +1013,13 @@ function openPullRequest(): void {
 .pr {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-05);
+  gap: 3px;
   flex: none;
-  padding: 1px var(--space-1);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-sunken);
+  min-height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
   color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
@@ -974,18 +1034,9 @@ function openPullRequest(): void {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
-.pr--open,
-.pr--open:hover {
-  background: var(--color-pr-open-soft);
-  border-color: var(--color-pr-open-bd);
-  color: var(--color-pr-open);
-}
-.pr--merged,
-.pr--merged:hover {
-  background: var(--color-pr-merged-soft);
-  border-color: var(--color-pr-merged-bd);
-  color: var(--color-pr-merged);
-}
+.pr--open { color: var(--color-pr-open); }
+.pr--merged { color: var(--sea); }
+.pr:hover { background: var(--dim); color: var(--fg); }
 .pr--closed,
 .pr--closed:hover,
 .pr--draft,
@@ -1007,11 +1058,9 @@ function openPullRequest(): void {
 }
 
 .ts {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  font-family: var(--font-ui);
-  font-weight: 475;
-  line-height: var(--leading-tight);
+  color: var(--muted);
+  white-space: nowrap;
+  font: 400 var(--text-xs)/1.55 'Segoe UI', var(--font-ui);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -1024,61 +1073,30 @@ function openPullRequest(): void {
   align-items: center;
   justify-content: flex-end;
   gap: var(--sb-gap, 6px);
-  min-width: var(--icon-button-sm);
+  min-width: 34px;
 }
 .act .ha {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  right: calc(var(--sb-action-inset, 3px) - var(--se-pad-x));
+  right: 0;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   opacity: 0;
-  visibility: hidden;
-  border-radius: var(--radius-sm);
-  transition:
-    opacity var(--duration-fast) var(--ease-out),
-    visibility 0s linear var(--duration-fast);
-}
-.se:hover .ha {
-  opacity: 1;
-  visibility: visible;
+  pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
-.act .ts {
-  transition: opacity var(--duration-fast) var(--ease-out);
+.se:is(:hover, :focus-within, .menu-open) .ha { opacity: 1; pointer-events: auto; }
+.se:is(:hover, :focus-within, .menu-open) .act .ts { visibility: hidden; }
+.ha .session-more { width: var(--sb-btn, 30px); height: var(--sb-btn, 30px); }
+@container sidebar-col (min-width: 310px) {
+  .se:is(:hover, :focus-within, .menu-open) .act { min-width: 88px; }
 }
-.se:hover .act .ts {
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--duration-fast) var(--ease-out),
-    visibility 0s linear var(--duration-fast);
+@container sidebar-col (max-width: 309px) {
+  .ha :deep(.ui-tip) { display: none; }
 }
-
-.act .st {
-  display: inline-flex;
-  align-items: center;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.se:hover .act .st {
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--duration-fast) var(--ease-out),
-    visibility 0s linear var(--duration-fast);
-}
-
-.act .ui-badge {
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.se:hover .act .ui-badge {
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--duration-fast) var(--ease-out),
-    visibility 0s linear var(--duration-fast);
+@media (pointer: coarse), (hover: none) {
+  .act .ha { opacity: 1; pointer-events: auto; }
+  .ha :deep(.ui-tip), .act .ts { display: none; }
 }
 
 .rename-wrap {
@@ -1150,16 +1168,8 @@ function openPullRequest(): void {
   background: transparent;
 }
 
-.sessions .se {
-  margin: 0;
-  border-radius: var(--radius-sm);
-  --se-pad-x: calc(var(--sb-pad-x, 20px) - var(--sb-inset, 12px));
-  padding: 8px var(--se-pad-x);
-}
-.sessions .se.flat + .se.flat {
-  margin-top: var(--space-05);
-}
 .sessions .se .rename-input { border-radius: var(--radius-sm); font-family: var(--font-ui); }
 </style>
 
 <style src="./lib/anchored-menu.css"></style>
+<style scoped src="./sidebar/sidebar-menu.css"></style>

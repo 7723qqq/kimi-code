@@ -464,9 +464,9 @@ describe('ChoicePickerComponent', () => {
     picker.render(80);
 
     expect(picker.handleMouse(mouse('wheel', 5, 1))).toEqual({ handled: true, render: true });
-    expect(picker.render(80).map(strip).join('\n')).toContain('Page 2/2');
+    expect(picker.render(80).map(strip).join('\n')).toContain('Page 2/3');
     expect(picker.handleMouse(mouse('wheel', 5, -1))).toEqual({ handled: true, render: true });
-    expect(picker.render(80).map(strip).join('\n')).toContain('Page 1/2');
+    expect(picker.render(80).map(strip).join('\n')).toContain('Page 1/3');
   });
 
   it('fades while unfocused and makes the first click only take focus', () => {
@@ -498,7 +498,7 @@ describe('SettingsSelectorComponent experimental entries', () => {
     setExperimentalFeatures([]);
   });
 
-  it('dispatches every listed option through the guard, prompt optimizer included', () => {
+  it('dispatches every listed option including compaction and the Edge & Guard directory', () => {
     setExperimentalFeatures([{ id: 'prompt_optimizer', enabled: true }]);
     const selected: string[] = [];
     const picker = new SettingsSelectorComponent({
@@ -526,21 +526,23 @@ describe('SettingsSelectorComponent experimental entries', () => {
       'upgrade',
       'usage',
       'advisor',
-      'completionGuard',
+      'compaction',
+      'edgeGuard',
       'github_token',
-      'promptOptimizer',
     ]);
   });
 
-  it('renders the prompt optimizer row last when the flag is on', () => {
+  it('lists model compaction next to Edge & Guard when the optimizer flag is on', () => {
     setExperimentalFeatures([{ id: 'prompt_optimizer', enabled: true }]);
     const picker = new SettingsSelectorComponent({ onSelect: mock(), onCancel: mock() });
     picker.focused = true;
 
-    for (let i = 0; i < 16; i++) picker.handleInput('\u001B[B');
+    for (let i = 0; i < 14; i++) picker.handleInput('\u001B[B');
     const out = picker.render(120).map(strip);
-    expect(out).toContain('  ❯ Prompt optimizer');
-    expect(out).toContain('    Thinking effort and time budget for the Ctrl+P rewrite.');
+    expect(out).toContain('  ❯ Model compaction');
+    expect(out).toContain('    Choose a context usage percentage or a number of model replies.');
+    expect(out).toContain('    Edge & Guard');
+    expect(out).toContain('    Submenu: local 4B runtime, completion guard, return shaping, and copilot tools.');
   });
 
   it('omits the prompt optimizer entry when the flag is off', () => {
@@ -552,9 +554,10 @@ describe('SettingsSelectorComponent experimental entries', () => {
     });
     picker.focused = true;
 
-    expect(picker.render(120).map(strip).join('\n')).not.toContain('Prompt optimizer');
-
-    for (let i = 0; i < 15; i++) picker.handleInput('\u001B[B');
+    for (let i = 0; i < 16; i++) picker.handleInput('\u001B[B');
+    const lastPage = picker.render(120).map(strip).join('\n');
+    expect(lastPage).not.toContain('Prompt optimizer');
+    expect(lastPage).toContain('Model compaction');
     picker.handleInput('\r');
     expect(selected).toEqual(['github_token']);
   });

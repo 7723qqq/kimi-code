@@ -31,6 +31,7 @@ export function computeProgressSig(
     goalCheck?.redCount ?? 'na',
     goalCheck?.exitCode ?? 'na',
     state.lastVerifyExit ?? 'na',
+    state.verificationPending ? 'pending' : state.noTestsRan ? 'empty' : 'settled',
     files,
     normalizedTail,
   ].join('|');

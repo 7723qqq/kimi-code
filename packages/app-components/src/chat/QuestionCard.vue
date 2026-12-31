@@ -9,6 +9,7 @@ import { Button, Icon, IconButton, isImeKeyEvent, openDialogCount } from '@moons
 const props = defineProps<{
   question: UIQuestion;
   busyKind?: 'answer' | 'dismiss';
+  otherTestId?: string;
 }>();
 
 const { t } = useI18n();
@@ -215,8 +216,13 @@ function isOtherSelected(qid: string): boolean {
   return !!(cur && (cur.kind === 'other' || cur.kind === 'multiWithOther'));
 }
 
-function canSubmit(): boolean {
-  return props.question.questions.every((qi) => isQuestionAnswered(qi.id));
+function submittedAnswers(): Record<string, QuestionAnswer> {
+  const next: Record<string, QuestionAnswer> = { ...answers.value };
+  for (const qi of props.question.questions) {
+    if (isQuestionAnswered(qi.id)) continue;
+    next[qi.id] = { kind: 'skipped' };
+  }
+  return next;
 }
 
 const submitting = computed(() => props.busyKind === 'answer');
@@ -224,9 +230,9 @@ const dismissing = computed(() => props.busyKind === 'dismiss');
 const busy = computed(() => !!props.busyKind);
 
 function submit(): void {
-  if (busy.value || !canSubmit()) return;
+  if (busy.value) return;
   const response: QuestionResponse = {
-    answers: answers.value,
+    answers: submittedAnswers(),
     method: 'click',
   };
   emit('answer', props.question.questionId, response);
@@ -298,7 +304,7 @@ function handleKeydown(e: KeyboardEvent): void {
     e.preventDefault();
     if (step.value < total.value - 1 && isCurrentAnswered()) {
       goNext();
-    } else if (canSubmit()) {
+    } else {
       submit();
     }
     return;
@@ -449,6 +455,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
                 v-model="otherTexts[current.id]"
                 class="other-input"
                 type="text"
+                :data-testid="otherTestId ?? 'pendingOther'"
                 :placeholder="current.otherLabel || t('question.otherPlaceholder')"
                 @click.stop="highlight = current.options.length; pickOther(current.id)"
                 @input="pickOther(current.id)"
@@ -482,7 +489,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
               class="qmain"
               variant="primary"
               :keys="['enter']"
-              :disabled="!canSubmit()"
+              :disabled="busy"
               :loading="submitting"
               @click="submit"
             >{{ t('question.submit') }}</Button>

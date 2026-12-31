@@ -42,7 +42,11 @@ const emit = defineEmits<TaskListEmits>();
         <Tooltip v-for="task in tasks" :key="task.id" :text="task.name">
         <div
           class="tp-row"
-          :class="{ fail: task.state === 'fail', expandable: isClickable(task) }"
+          :class="{
+            fail: task.state === 'fail',
+            stopped: task.state === 'cancelled',
+            expandable: isClickable(task),
+          }"
         >
           <div class="tp-main">
             <button
@@ -106,6 +110,10 @@ const emit = defineEmits<TaskListEmits>();
 }
 .tp-row.fail .tp-name {
   color: var(--color-danger);
+}
+/* 基准 .job-row.stopped .job{opacity:.72}（workbench.html:587）。 */
+.tp-row.stopped {
+  opacity: 0.72;
 }
 
 .tp-main {
@@ -200,8 +208,22 @@ const emit = defineEmits<TaskListEmits>();
   color: var(--color-text-muted);
 }
 .tp-stop:hover:not(:disabled) { color: var(--color-danger); }
+/* 基准 .job-stop（workbench.html:583-590）：30px 命中区 / 1px 线 / 10px 圆角 /
+   --bg 底 / muted，hover 转红边；仅 live 行渲染（模板 v-if="task.state === 'run'"）。 */
+.tp-row .tp-stop {
+  width: 30px;
+  height: 30px;
+  border: var(--p-hairline) solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--muted);
+}
+.tp-row .tp-stop:hover:not(:disabled) {
+  color: var(--red);
+  border-color: var(--red);
+}
 @media (hover: none) {
-  .tp-stop {
+  .tp-row .tp-stop {
     width: var(--touch-target-min);
     height: var(--touch-target-min);
   }

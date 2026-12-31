@@ -3,10 +3,11 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { ThemedToken } from 'shiki';
 import { useIsDark } from '@moonshot-ai/app-core';
 import { codeLanguageFromPath, logWarn } from '@moonshot-ai/app-core/lib';
-import { splitLines } from '@moonshot-ai/app-core/client';
+import { MAX_HIGHLIGHT_CHARS, splitLines } from '@moonshot-ai/app-core/client';
 import type { DiffFullTexts } from '@moonshot-ai/app-core/client';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 import VirtualList from './chat/VirtualList.vue';
+import type { FileMatch } from './lib/fileSearch';
 
 const props = withDefaults(
   defineProps<{
@@ -21,6 +22,8 @@ const props = withDefaults(
     boldWords?: readonly string[];
     virtualize?: boolean;
     targetLine?: number;
+    match?: FileMatch;
+    navigationId?: number;
   }>(),
   { code: undefined, lines: undefined, path: undefined, lineNumbers: false, framed: true, fullTexts: null, lineClass: undefined, wrap: false, virtualize: false, targetLine: undefined },
 );
@@ -35,8 +38,17 @@ const showOldGutter = computed(() => (props.lines ?? []).some((l) => l.oldNo !==
 const showNewGutter = computed(() => (props.lines ?? []).some((l) => l.newNo !== undefined));
 const plainGutter = computed(() => (Array.isArray(props.lineNumbers) ? props.lineNumbers : null));
 const showPlainGutter = computed(() => props.lineNumbers === true || plainGutter.value !== null);
-const virtualEnabled = computed(() => props.virtualize && !isDiff.value && !props.wrap);
-const virtualRowHeight = ref(22);
+const virtualEnabled = computed(() => props.virtualize && !isDiff.value);
+const listRef = ref<{
+  scrollToIndex: (index: number) => void;
+  firstIndex: number;
+  renderedCount: number;
+} | null>(null);
+const windowInfo = computed(() => {
+  const list = listRef.value;
+  if (!list || !virtualEnabled.value) return null;
+  return { first: lineNumberAt(list.firstIndex), rendered: list.renderedCount };
+});
 
 const plainRows = computed(() => (Array.isArray(props.code) ? props.code : splitLines(props.code ?? '')));
 
@@ -70,14 +82,19 @@ async function highlight(): Promise<void> {
   lastHighlightAt = Date.now();
   const lang = language.value;
   const path = props.path;
-  if (!lang) {
-    if (mine === ticket) clearTokens();
+  const texts = diffTexts.value;
+  if (
+    !lang ||
+    (!texts && !plainText.value) ||
+    (texts && Math.max(texts.before.length, texts.after.length) > MAX_HIGHLIGHT_CHARS)
+  ) {
+    clearTokens();
     return;
   }
   try {
     const { codeToTokens } = await import('shiki');
+    if (mine !== ticket) return;
     const theme = isDark.value ? 'github-dark' : 'github-light';
-    const texts = diffTexts.value;
     if (texts) {
       const [before, after] = await Promise.all([
         texts.before ? codeToTokens(texts.before, { lang, theme }) : Promise.resolve(null),
@@ -86,10 +103,10 @@ async function highlight(): Promise<void> {
       if (mine !== ticket) return;
       beforeTokens.value = before?.tokens ?? null;
       afterTokens.value = after?.tokens ?? null;
-    } else {
-      const result = plainRows.value.length > 0 ? await codeToTokens(plainRows.value.join('\n'), { lang, theme }) : null;
+    } else if (plainText.value) {
+      const result = await codeToTokens(plainText.value, { lang, theme });
       if (mine !== ticket) return;
-      plainTokens.value = result?.tokens ?? null;
+      plainTokens.value = result.tokens;
     }
   } catch (error) {
     if (mine === ticket) clearTokens();
@@ -106,26 +123,28 @@ function scheduleHighlight(): void {
   }, wait);
 }
 
-const plainText = computed(() => plainRows.value.join('\n'));
+const plainText = computed(() => {
+  if (virtualEnabled.value || isDiff.value || !language.value) return null;
+  let size = plainRows.value.length - 1;
+  for (const row of plainRows.value) {
+    size += row.length;
+    if (size > MAX_HIGHLIGHT_CHARS) return null;
+  }
+  return plainRows.value.join('\n');
+});
 const diffBefore = computed(() => diffTexts.value?.before ?? null);
 const diffAfter = computed(() => diffTexts.value?.after ?? null);
 
-watch([plainText, diffBefore, diffAfter], scheduleHighlight);
-watch([language, isDark, () => props.fullTexts], () => {
+watch([plainText, diffBefore, diffAfter, language, isDark, () => props.fullTexts], () => {
   ticket++;
-  scheduleHighlight();
+  if (!isDiff.value && !plainText.value) clearTokens();
+  else scheduleHighlight();
 });
 
 onMounted(highlight);
-onMounted(() => {
-  void nextTick(() => {
-    measureVirtualRow();
-    scrollToTargetLine();
-  });
-});
-watch([virtualEnabled, () => props.targetLine, virtualRowHeight], () => {
+watch([virtualEnabled, () => props.targetLine, () => props.navigationId], () => {
   void nextTick(scrollToTargetLine);
-});
+}, { immediate: true });
 onUnmounted(() => {
   ticket++;
   if (throttleTimer !== null) clearTimeout(throttleTimer);
@@ -151,23 +170,31 @@ function lineNumberAt(index: number): number {
   return plainGutter.value?.[index] ?? index + 1;
 }
 
-function measureVirtualRow(): void {
-  if (!virtualEnabled.value) return;
-  const row = rootRef.value?.querySelector<HTMLElement>('.hl-row');
-  const height = row?.getBoundingClientRect().height;
-  if (height !== undefined && height > 0 && height !== virtualRowHeight.value) {
-    virtualRowHeight.value = height;
+async function scrollToTargetLine(): Promise<void> {
+  const line = props.targetLine;
+  if (line === undefined || !Number.isInteger(line)) return;
+  const root = rootRef.value;
+  const scroller = root?.closest<HTMLElement>('.fp-body') ?? root?.parentElement;
+  if (!root || !scroller) return;
+  if (virtualEnabled.value) {
+    const index = plainGutter.value ? plainGutter.value.indexOf(line) : line - 1;
+    listRef.value?.scrollToIndex(index);
+    await nextTick();
+    if (line !== props.targetLine || !root.isConnected) return;
   }
-}
-
-function scrollToTargetLine(): void {
-  if (!virtualEnabled.value || props.targetLine === undefined) return;
-  const scroller = rootRef.value?.closest<HTMLElement>('.fp-body') ?? rootRef.value?.parentElement;
-  if (!scroller) return;
-  scroller.scrollTop = Math.max(
-    0,
-    (props.targetLine - 1) * virtualRowHeight.value - scroller.clientHeight / 2,
-  );
+  const row = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
+  if (!row) return;
+  const area = scroller.getBoundingClientRect();
+  const mark = row.querySelector('mark');
+  const target = (mark ?? row).getBoundingClientRect();
+  if (!virtualEnabled.value || mark) {
+    scroller.scrollTop += target.top - area.top - Math.max(0, (scroller.clientHeight - target.height) / 2);
+  }
+  const gutter = row.querySelector('.hl-gutter')?.getBoundingClientRect().width ?? 0;
+  if (!mark) scroller.scrollLeft = 0;
+  else if (target.left < area.left + gutter || target.right > area.right) {
+    scroller.scrollLeft += target.left - area.left - gutter - Math.max(0, (scroller.clientWidth - gutter - target.width) / 2);
+  }
 }
 
 function rowTokens(line: DiffViewLine): ThemedToken[] | null {
@@ -249,6 +276,36 @@ const lineEols = computed<string[] | null>(() => {
   return eols;
 });
 
+function copyVirtual(range: Range, root: HTMLElement, clip: DataTransfer): boolean {
+  const rows = plainRows.value;
+  let plain: string;
+  if (range.startContainer === root && range.startOffset === 0 &&
+      range.endContainer === root && range.endOffset === root.childNodes.length) {
+    plain = typeof props.code === 'string' ? props.code : rows.join('\n');
+  } else {
+    const parts: string[] = [];
+    let previous = -1;
+    for (const row of root.querySelectorAll<HTMLElement>('.hl-row[data-index]')) {
+      const text = row.querySelector('.hl-text');
+      if (!text || comparePoints(range.endContainer, range.endOffset, text, 0) <= 0) break;
+      if (comparePoints(range.startContainer, range.startOffset, text, text.childNodes.length) > 0) continue;
+      const index = Number(row.dataset.index);
+      const selected = root.ownerDocument.createRange();
+      selected.selectNodeContents(text);
+      if (text.contains(range.startContainer)) selected.setStart(range.startContainer, range.startOffset);
+      if (text.contains(range.endContainer)) selected.setEnd(range.endContainer, range.endOffset);
+      if (previous !== -1 && index > previous + 1) parts.push(rows.slice(previous + 1, index).join('\n'));
+      parts.push(selected.toString());
+      previous = index;
+    }
+    if (parts.length === 0) return false;
+    plain = parts.join('\n');
+  }
+  clip.setData('text/plain', plain);
+  clip.setData('text/html', `<pre>${escapeHtml(plain)}</pre>`);
+  return true;
+}
+
 function onCopy(event: ClipboardEvent): void {
   const sel = window.getSelection();
   const root = rootRef.value;
@@ -258,19 +315,6 @@ function onCopy(event: ClipboardEvent): void {
   const range = sel.getRangeAt(0);
   const full = doc.createRange();
   full.selectNodeContents(root);
-  if (
-    virtualEnabled.value &&
-    comparePoints(range.startContainer, range.startOffset, full.startContainer, full.startOffset) <= 0 &&
-    comparePoints(range.endContainer, range.endOffset, full.endContainer, full.endOffset) >= 0
-  ) {
-    clip.setData('text/plain', plainRows.value.join('\n'));
-    clip.setData(
-      'text/html',
-      plainRows.value.map((row) => `<div class="hl-row"><span class="hl-text">${escapeHtml(row)}</span></div>`).join(''),
-    );
-    event.preventDefault();
-    return;
-  }
   const before = doc.createRange();
   if (comparePoints(range.startContainer, range.startOffset, full.startContainer, full.startOffset) < 0) {
     before.setStart(range.startContainer, range.startOffset);
@@ -286,6 +330,11 @@ function onCopy(event: ClipboardEvent): void {
   const selected = range.cloneRange();
   if (comparePoints(selected.startContainer, selected.startOffset, full.startContainer, full.startOffset) < 0) selected.setStart(full.startContainer, full.startOffset);
   if (comparePoints(selected.endContainer, selected.endOffset, full.endContainer, full.endOffset) > 0) selected.setEnd(full.endContainer, full.endOffset);
+
+  if (virtualEnabled.value) {
+    if (copyVirtual(selected, root, clip)) event.preventDefault();
+    return;
+  }
 
   const parts: string[] = [];
   const partEols: string[] = [];
@@ -342,6 +391,8 @@ function onCopy(event: ClipboardEvent): void {
   clip.setData('text/html', htmlHost.innerHTML);
   event.preventDefault();
 }
+
+defineExpose({ onCopy, windowInfo });
 </script>
 
 <template>
@@ -357,29 +408,30 @@ function onCopy(event: ClipboardEvent): void {
           <span class="hl-text"><template v-if="rowTokens(line)"><span v-for="(t, j) in rowTokens(line) ?? []" :key="j" :style="tokenStyle(t)">{{ t.content }}</span></template><template v-else>{{ line.text }}</template></span>
         </div>
       </template>
-      <template v-else>
-        <VirtualList
-          v-if="virtualEnabled"
-          :items="plainRows"
-          :item-key="(_row, index) => String(index)"
-          :item-size="virtualRowHeight"
-          :overscan="2"
-          scroll-root=".fp-body"
-        >
-          <template #default="{ item: row, index }">
-            <div class="hl-row" :class="lineClass?.(lineNumberAt(index))" :data-line="lineNumberAt(index)">
-              <span v-if="showPlainGutter" class="hl-gutter">{{ lineNumberAt(index) }}</span>
-              <span class="hl-text">{{ row }}</span>
-            </div>
-          </template>
-        </VirtualList>
-        <template v-else>
-          <div v-for="(row, i) in plainRows" :key="i" class="hl-row" :class="lineClass?.(lineNumberAt(i))" :data-line="showPlainGutter ? lineNumberAt(i) : undefined">
-            <span v-if="showPlainGutter" class="hl-gutter">{{ lineNumberAt(i) }}</span>
-            <span class="hl-text"><template v-if="plainTokens?.[i]"><span v-for="(t, j) in plainTokens[i] ?? []" :key="j" :style="tokenStyle(t)">{{ t.content }}</span></template><template v-else>{{ row }}</template></span>
+      <VirtualList
+        v-else
+        ref="listRef"
+        :enabled="virtualEnabled"
+        :items="plainRows"
+        :item-key="(_row, index) => String(index)"
+        :item-size="22"
+        :measure-key="wrap ? 'wrap' : 'pre'"
+        :overscan="1"
+        scroll-root=".fp-body"
+      >
+        <template #default="{ item: row, index }">
+          <div
+            class="hl-row"
+            :class="lineClass?.(lineNumberAt(index))"
+            :data-line="showPlainGutter || virtualEnabled ? lineNumberAt(index) : undefined"
+            :data-index="virtualEnabled ? index : undefined"
+            :aria-current="targetLine === lineNumberAt(index) ? 'location' : undefined"
+          >
+            <span v-if="showPlainGutter" class="hl-gutter">{{ lineNumberAt(index) }}</span>
+            <span class="hl-text"><template v-if="match && match.line === lineNumberAt(index)">{{ row.slice(0, match.start) }}<mark>{{ row.slice(match.start, match.end) }}</mark>{{ row.slice(match.end) }}</template><template v-else-if="!virtualEnabled && plainTokens?.[index]"><span v-for="(t, j) in plainTokens[index] ?? []" :key="j" :style="tokenStyle(t)">{{ t.content }}</span></template><template v-else>{{ row }}</template></span>
           </div>
         </template>
-      </template>
+      </VirtualList>
     </div>
   </div>
 </template>
@@ -451,6 +503,12 @@ function onCopy(event: ClipboardEvent): void {
 .hl-gutter + .hl-text {
   padding-left: var(--space-2);
 }
+.hl-text mark {
+  color: inherit;
+  background: var(--color-search-match-current);
+  outline: 1px solid var(--color-warning);
+  border-radius: 2px;
+}
 .hl-code.wrap .hl-body {
   width: 100%;
 }
@@ -471,6 +529,10 @@ function onCopy(event: ClipboardEvent): void {
 }
 .row-del .hl-sign {
   color: var(--color-diff-del-fg);
+}
+html[data-diff-style='plain'] .row-add,
+html[data-diff-style='plain'] .row-del {
+  background: transparent;
 }
 .row-hunk {
   background: var(--color-surface-sunken);

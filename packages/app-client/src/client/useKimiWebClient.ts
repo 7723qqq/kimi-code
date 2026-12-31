@@ -216,7 +216,6 @@ import {
   undoBatchDirectionOf,
   type AdminBatchToastPlan,
 } from './adminBatchToast';
-import { promptAttachmentToTurnAttachment } from './attachmentsToContent';
 import { createWorkspaceBoot } from './boot';
 import { getKimiWebApi, hasKimiClientApiDeps, t } from './deps';
 import { getDraftPromotion } from './draftPromotion';
@@ -248,6 +247,7 @@ import type {
   AppGoalJudge,
   AppLocale,
   AppUpcomingGoal,
+  AppGoalOptimizeAnswer,
   AppMessage,
   AppModel,
   AppProvider,
@@ -284,7 +284,6 @@ import type {
   ConversationStatus,
   DiffViewLine,
   PermissionMode,
-  QueuedPromptView,
   Session,
   TaskItem,
   TaskState,
@@ -674,7 +673,7 @@ const {
   pruneSettledOptimisticPrompts,
   mainPromptIdToAbort,
 } = useOptimisticPrompts();
-const { turns, activeModelContext, getFileUrl, getSessionMediaUrl } = useMainTranscript();
+const { turns, queued, activeModelContext, getFileUrl, getSessionMediaUrl } = useMainTranscript();
 const {
   inFlight,
   isStartingFirstPrompt,
@@ -1029,22 +1028,6 @@ const activationBadges = computed<ActivationBadges>(() => {
   };
 });
 
-const queued = computed<QueuedPromptView[]>(() => {
-  const sid = rawState.activeSessionId;
-  if (!sid) return [];
-  const api = getKimiWebApi();
-  return (promptStore().queuedBySession[sid] ?? []).map((q) => ({
-    id: q.id ?? q.text,
-    text: q.text,
-    attachmentCount: q.attachments?.length ?? 0,
-    attachments: q.attachments?.map((a) => promptAttachmentToTurnAttachment(api, a)),
-    editText: q.editText,
-    snapshot: q.snapshot,
-    kind: q.kind,
-    instruction: q.instruction,
-  }));
-});
-
 const warnings = computed<AppWarning[]>(() => rawState.warnings);
 
 const questions = computed<UIQuestion[]>(() => {
@@ -1071,20 +1054,12 @@ const pendingApprovals = computed<
 });
 
 const modelProvider = useModelProvider();
-const { gitInfo, changes, status } = useConversationStatus();
+const { gitInfo, gitDiffStats, changes, status } = useConversationStatus();
 
 const activePullRequest = computed<{ number: number; state: string; url: string } | null>(() => {
   const sid = rawState.activeSessionId;
   if (!sid) return null;
   return rawState.gitStatusBySession[sid]?.pullRequest ?? null;
-});
-
-const gitDiffStats = computed<{ totalAdditions: number; totalDeletions: number } | null>(() => {
-  const sid = rawState.activeSessionId;
-  if (!sid) return null;
-  const gs = rawState.gitStatusBySession[sid];
-  if (!gs) return null;
-  return { totalAdditions: gs.additions, totalDeletions: gs.deletions };
 });
 
 const fileDiff = computed<DiffViewLine[]>(() => filesStore().fileDiffLines);
@@ -1931,6 +1906,20 @@ export function useKimiWebClient() {
         { signal: opts?.signal },
       );
     },
+    optimizeGoal: (
+      input: {
+        objective: string;
+        completionCriterion?: string;
+        answers?: AppGoalOptimizeAnswer[];
+        timeoutMs?: number;
+        thinking?: string;
+      },
+      opts?: { sessionId?: string; signal?: AbortSignal },
+    ) => {
+      const sid = opts?.sessionId ?? rawState.activeSessionId;
+      if (!sid) return Promise.resolve(null);
+      return getKimiWebApi().optimizeGoal(sid, input, { signal: opts?.signal });
+    },
     runShellCommand: (
       command: string,
       opts?: { commandId?: string; sessionId?: string; signal?: AbortSignal },
@@ -2037,6 +2026,10 @@ export function useKimiWebClient() {
     takeoverExternalSession,
 
     unqueue: promptPipeline.unqueue,
+    withdrawn: promptPipeline.withdrawn,
+    canRestoreWithdrawn: promptPipeline.canRestoreWithdrawn,
+    restoreWithdrawn: promptPipeline.restoreWithdrawn,
+    clearWithdrawn: promptPipeline.clearWithdrawn,
     reorderQueue: promptPipeline.reorderQueue,
     searchFiles,
     loadGitStatus,

@@ -3,7 +3,10 @@ import { isSleepPreventionMode, type PreventSleepState, type SleepPreventionMode
 import { isDesktopFailureKind, type DesktopFailureKind } from '../../../shared/failure-feedback';
 import {
   isTerminalActivityList,
+  isTerminalRuntime,
+  normalizeTerminalProfile,
   normalizeTerminalSshTarget,
+  type NativeTerminalInfo,
   type NativeTerminalBridge,
   type NativeTerminalCreateOptions,
   type NativeTerminalSshTarget,
@@ -52,8 +55,7 @@ function asProviderModelsFetchResult(value: unknown): ProviderModelsFetchResult 
   return null;
 }
 
-export type NativeTerminalInfo = { id: string; shell: string; cwd: string };
-export type { NativeTerminalCreateOptions, NativeTerminalSshTarget };
+export type { NativeTerminalCreateOptions, NativeTerminalInfo, NativeTerminalSshTarget };
 
 export type ScreenshotCaptureResult =
   | { status: 'ok'; pngBytes: Uint8Array; comment: string; captureId: string }
@@ -93,14 +95,10 @@ function asNativeTerminalInfo(value: unknown): NativeTerminalInfo | null {
   if (typeof value !== 'object' || value === null) {
     return null;
   }
-  const candidate = value as { id?: unknown; shell?: unknown; cwd?: unknown };
-  if (
-    typeof candidate.id === 'string' &&
-    candidate.id !== '' &&
-    typeof candidate.shell === 'string' &&
-    typeof candidate.cwd === 'string'
-  ) {
-    return { id: candidate.id, shell: candidate.shell, cwd: candidate.cwd };
+  const { id, shell, cwd, runtime } = value as Record<string, unknown>;
+  if (typeof id === 'string' && id !== '' && typeof shell === 'string' && typeof cwd === 'string') {
+    if (runtime === undefined) return { id, shell, cwd };
+    if (isTerminalRuntime(runtime)) return { id, shell, cwd, runtime };
   }
   return null;
 }
@@ -232,6 +230,16 @@ export const systemBridge: SystemBridge = {
       ipcRenderer.send('kimi:track', event, properties);
     }
   },
+  getNativeTerminalRuntimes: async () => {
+    const result: unknown = await ipcRenderer.invoke('kimi:terminal-runtimes');
+    if (result && typeof result === 'object') {
+      const { windows, runtimes } = result as Record<string, unknown>;
+      if (typeof windows === 'boolean' && Array.isArray(runtimes) && runtimes.every(isTerminalRuntime)) {
+        return { windows, runtimes };
+      }
+    }
+    throw new Error('terminal-runtimes: invalid response from main process');
+  },
   createNativeTerminal: async (opts) => {
     const options: Record<string, unknown> = {};
     if (typeof opts?.cwd === 'string' && opts.cwd !== '') options['cwd'] = opts.cwd;
@@ -239,6 +247,11 @@ export const systemBridge: SystemBridge = {
     if (typeof opts?.rows === 'number' && Number.isFinite(opts.rows)) options['rows'] = opts.rows;
     const ssh = normalizeTerminalSshTarget(opts?.ssh);
     if (ssh !== undefined) options['ssh'] = ssh;
+    else if (opts?.profile !== undefined) {
+      const profile = normalizeTerminalProfile(opts.profile);
+      if (!profile) throw new Error('terminal-create: invalid profile');
+      options['profile'] = profile;
+    }
     const info = asNativeTerminalInfo(await ipcRenderer.invoke('kimi:terminal-create', options));
     if (info === null) {
       throw new Error('terminal-create: invalid response from main process');

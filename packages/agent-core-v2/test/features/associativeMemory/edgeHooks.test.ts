@@ -47,6 +47,50 @@ describe('associativeMemory edgeHooks', () => {
     expect(await shouldSupersedeWithEdge(low, 'a', 'b')).toBeUndefined();
   });
 
+  it('rejects ambiguous, invalid and mismatched answers even with a high confidence', async () => {
+    const answer = {
+      id: 'supersede_check',
+      probs: [0.1, 0.9],
+      selected: 1,
+      expectedScore: 0.9,
+      confidence: 0.9,
+    };
+    for (const answers of [
+      [],
+      [answer, answer],
+      [{ ...answer, id: 'another' }],
+      [{ ...answer, confidence: Number.NaN }],
+      [{ ...answer, confidence: 1.1 }],
+      [{ ...answer, selected: 2 }],
+      [{ ...answer, probs: [0.9, 0.1] }],
+      [{ ...answer, probs: [0.1, Number.NaN] }],
+      [{ ...answer, probs: [0, 0.9] }],
+    ]) {
+      const client = mockClient({ decide: () => Promise.resolve(answers) });
+      expect(await shouldSupersedeWithEdge(client, 'old', 'new')).toBeUndefined();
+    }
+    const no = mockClient({
+      decide: () => Promise.resolve([{ ...answer, selected: 0, probs: [0.9, 0.1], expectedScore: 0.1 }]),
+    });
+    expect(await shouldSupersedeWithEdge(no, 'old', 'new')).toBe(false);
+  });
+
+  it('uses the value comparison only for matching numeric fields and keeps scopes separate', async () => {
+    const prompts: string[] = [];
+    const client = mockClient({
+      decide: (_slot, _state, questions) => {
+        prompts.push(...questions.map((q) => q.prompt));
+        return Promise.resolve([]);
+      },
+    });
+    await shouldSupersedeWithEdge(client, 'cache ttl 30s', 'cache ttl 60s');
+    await shouldSupersedeWithEdge(client, 'cache ttl 30s', 'cache ttl for tests 60s');
+    await shouldSupersedeWithEdge(client, 'cache ttl 30s', 'cache ttl 30s');
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain('exact same setting');
+    expect(prompts[1]).toContain('supersede');
+  });
+
   it('normalizes proposed concept labels and rejects empty or oversized output', async () => {
     const okClient = mockClient({
       editShort: () =>

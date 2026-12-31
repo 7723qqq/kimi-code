@@ -10,8 +10,10 @@ import {
   SideChatPanel,
   TurnDiffPanel,
 } from '@moonshot-ai/app-components';
+import ContextPanel from '../../inspector/ContextPanel.vue';
+import ActivityPanel from './ActivityPanel.vue';
 
-export const panelComponents: Partial<Record<PanelTabType, Component>> = {
+export const panelComponents: Record<Exclude<PanelTabType, 'term' | 'browser'>, Component> = {
   file: FilePreviewPanel,
   files: FilesPanel,
   diff: DiffView,
@@ -20,4 +22,6 @@ export const panelComponents: Partial<Record<PanelTabType, Component>> = {
   agent: AgentPanel,
   btw: SideChatPanel,
   inspector: InspectorPane,
+  context: ContextPanel as Component,
+  activity: ActivityPanel as Component,
 };

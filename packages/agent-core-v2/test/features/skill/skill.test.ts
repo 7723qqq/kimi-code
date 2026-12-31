@@ -6,7 +6,7 @@ import {
   resetUnexpectedErrorHandler,
   setUnexpectedErrorHandler,
 } from '#/_base/errors/unexpectedError';
-import type { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IEventService } from '#/app/event/event';
@@ -78,6 +78,46 @@ describe('AgentSkillService', () => {
       kind: 'skill_activation',
       skillName: 'commit',
     });
+  });
+
+  it('drops single and bundled activations cancelled during loop startup', async () => {
+    ctx = await openTestAgent(skillServices(catalogWithCommit()), { autoStart: false });
+    const loop = ctx.get(IAgentLoopService);
+    const service = ctx.get(IAgentSkillService);
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    loop.beforeStart('skill-startup', () => {
+      entered.resolve();
+      return release;
+    });
+    const single = service.activate({ name: 'commit', promptId: 'single' }, options);
+    const bundled = service.promptWithSkills(
+      {
+        input: [{ type: 'text', text: 'Review this.' }],
+        skills: [{ name: 'commit' }],
+        promptId: 'bundled',
+      },
+      options,
+    );
+    const outcomes = Promise.allSettled([single, bundled]);
+    const reason = new Error('cancelled during startup');
+    try {
+      await entered;
+      controller.abort(reason);
+    } finally {
+      release.resolve();
+    }
+    expect(await outcomes).toEqual([
+      { status: 'rejected', reason },
+      { status: 'rejected', reason },
+    ]);
+    expect(loop.promptSnapshot('single')).toBeUndefined();
+    expect(loop.promptSnapshot('bundled')).toBeUndefined();
+    expect(ctx.allEvents).not.toContainEqual(
+      expect.objectContaining({ type: '[rpc]', event: 'skill.activated' }),
+    );
   });
 
   it('activate throws for an unknown skill', async () => {

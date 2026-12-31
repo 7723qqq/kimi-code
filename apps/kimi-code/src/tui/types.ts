@@ -15,6 +15,7 @@ import type {
 import type { ClientBanner } from '@moonshot-ai/kimi-code-product/resource-configs/node';
 
 import type {
+  DiffStyle,
   FollowUpBehavior,
   MarkdownConfig,
   NotificationsConfig,
@@ -139,6 +140,7 @@ export interface AppState {
   /** Pending step retry backoff (fed by `turn.step.retrying`); null when no retry is in flight. */
   stepRetry: StepRetryState | null;
   theme: ThemeName;
+  diffStyle?: DiffStyle;
   tuiMode?: TuiMode;
   version: string;
   editorCommand: string | null;

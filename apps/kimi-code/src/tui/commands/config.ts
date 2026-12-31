@@ -35,6 +35,7 @@ import {
 } from '#/utils/effort-switch-config';
 
 import { formatTokenCount } from '../../utils/usage/usage-format';
+import { ApiKeyInputDialogComponent } from '../components/dialogs/api-key-input-dialog';
 import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
 import { EdgeGuardDirectoryComponent } from '../components/dialogs/edge-guard-selector';
 import { EditorSelectorComponent } from '../components/dialogs/editor-selector';
@@ -73,6 +74,11 @@ import {
 import { SurveyPreferenceSelectorComponent } from '../components/dialogs/survey-preference-selector';
 import { TabbedModelSelectorComponent } from '../components/dialogs/tabbed-model-selector';
 import { ThemeSelectorComponent } from '../components/dialogs/theme-selector';
+import {
+  DiffStyleSelectorComponent,
+  ThemeSettingsComponent,
+  diffStyleOptionLabel,
+} from '../components/dialogs/theme-settings';
 import { TuiModeSelectorComponent } from '../components/dialogs/tui-mode-selector';
 import { UpdatePreferenceSelectorComponent } from '../components/dialogs/update-preference-selector';
 import {
@@ -82,6 +88,7 @@ import {
   resolveTuiMode,
   resolveWheelScrollLines,
   saveTuiConfig,
+  type DiffStyle,
   type FollowUpBehavior,
   type MarkdownConfig,
   type TranscriptConfig,
@@ -145,6 +152,9 @@ const MODEL_SWITCH_COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
 export function currentTuiConfig(host: Pick<SlashCommandHost, 'state'>): TuiConfig {
   return {
     theme: host.state.appState.theme,
+    ...(host.state.appState.diffStyle === undefined
+      ? {}
+      : { diffStyle: host.state.appState.diffStyle }),
     locale: host.state.appState.locale as Locale,
     tuiMode: host.state.appState.tuiMode,
     editorCommand: host.state.appState.editorCommand,
@@ -346,7 +356,7 @@ export async function handleEditorCommand(host: SlashCommandHost, args: string):
 export async function handleThemeCommand(host: SlashCommandHost, args: string): Promise<void> {
   const theme = args.trim();
   if (theme.length === 0) {
-    showThemePicker(host);
+    showThemeSettings(host);
     return;
   }
   if (!isBuiltInTheme(theme)) {
@@ -1251,7 +1261,32 @@ async function performAdvisorModelSave(
   );
 }
 
-function showThemePicker(host: SlashCommandHost): void {
+function showThemeSettings(host: SlashCommandHost, onBack?: () => void): void {
+  host.mountEditorReplacement(
+    new ThemeSettingsComponent({
+      currentTheme: host.state.appState.theme,
+      currentDiffStyle: host.state.appState.diffStyle ?? currentTheme.diffStyle,
+      terminalRows: () => host.state.terminal.rows,
+      onSelect: (value) => {
+        host.restoreEditor();
+        const reopen = () => {
+          showThemeSettings(host, onBack);
+        };
+        if (value === 'theme') {
+          showThemePicker(host, reopen);
+        } else {
+          showDiffStylePicker(host, reopen);
+        }
+      },
+      onCancel: () => {
+        host.restoreEditor();
+        onBack?.();
+      },
+    }),
+  );
+}
+
+function showThemePicker(host: SlashCommandHost, onBack?: () => void): void {
   host.mountEditorReplacement(
     new ThemeSelectorComponent({
       currentValue: host.state.appState.theme,
@@ -1262,8 +1297,57 @@ function showThemePicker(host: SlashCommandHost): void {
       },
       onCancel: () => {
         host.restoreEditor();
+        onBack?.();
       },
     }),
+  );
+}
+
+function showDiffStylePicker(host: SlashCommandHost, onBack?: () => void): void {
+  host.mountEditorReplacement(
+    new DiffStyleSelectorComponent({
+      currentValue: host.state.appState.diffStyle ?? currentTheme.diffStyle,
+      terminalRows: () => host.state.terminal.rows,
+      onSelect: (style) => {
+        host.restoreEditor();
+        void applyDiffStyleChoice(host, style);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+        onBack?.();
+      },
+    }),
+  );
+}
+
+async function applyDiffStyleChoice(host: SlashCommandHost, style: DiffStyle): Promise<void> {
+  const current = host.state.appState.diffStyle ?? currentTheme.diffStyle;
+  if (style === current) {
+    host.showStatus(
+      t('tui.messages.configDiffStyleSet', { style: diffStyleOptionLabel(style) }),
+      'success',
+    );
+    return;
+  }
+  try {
+    await saveTuiConfig({
+      ...currentTuiConfig(host),
+      diffStyle: style,
+    });
+  } catch (error) {
+    host.showStatus(
+      t('tui.messages.configDiffStyleSaveFailed', { error: formatErrorMessage(error) }),
+      'error',
+    );
+    return;
+  }
+  host.setAppState({ diffStyle: style });
+  currentTheme.setDiffStyle(style);
+  host.state.transcriptContainer.invalidate();
+  host.state.ui.requestRender(true);
+  host.showStatus(
+    t('tui.messages.configDiffStyleSet', { style: diffStyleOptionLabel(style) }),
+    'success',
   );
 }
 
@@ -2162,7 +2246,9 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
       showPermissionPicker(host);
       return;
     case 'theme':
-      showThemePicker(host);
+      showThemeSettings(host, () => {
+        showSettingsSelector(host);
+      });
       return;
     case 'tuiMode':
       showTuiModePicker(host);
@@ -2206,6 +2292,11 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
     case 'advisor':
       void handleAdvisorCommand(host, '');
       return;
+    case 'compaction':
+      void showCompactionSettings(host).catch((error: unknown) => {
+        host.showError(formatErrorMessage(error));
+      });
+      return;
     case 'edgeGuard':
       showEdgeGuardDirectory(host);
       return;
@@ -2216,6 +2307,93 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
       showSurveyPreferencePicker(host);
       return;
   }
+}
+
+async function showCompactionSettings(host: SlashCommandHost): Promise<void> {
+  const { loopControl } = await host.harness.getConfig({ reload: true });
+  const turns = loopControl?.compactionTriggerTurns ?? 80;
+  const percent = Number(((loopControl?.compactionTriggerRatio ?? 0.85) * 100).toFixed(10));
+  const cancel = () => {
+    host.restoreEditor();
+  };
+  host.mountEditorReplacement(
+    new ChoicePickerComponent({
+      title: t('tui.dialogs.settingsSelector.compaction'),
+      currentValue: loopControl?.compactionTriggerMode ?? 'tokens',
+      terminalRows: () => host.state.terminal.rows,
+      options: [
+        {
+          value: 'tokens',
+          label: `${t('tui.dialogs.compactionSettings.tokens')} · ${percent}%`,
+          description: t('tui.dialogs.compactionSettings.ratioHint'),
+        },
+        {
+          value: 'turns',
+          label: `${t('tui.dialogs.compactionSettings.turns')} · ${turns}`,
+          description: t('tui.dialogs.compactionSettings.turnsHint'),
+        },
+      ],
+      onSelect: (mode) => {
+        if (mode === 'turns' || mode === 'tokens') {
+          editCompactionThreshold(host, mode, mode === 'turns' ? turns : percent);
+        }
+      },
+      onCancel: cancel,
+      onExitKey: cancel,
+    }),
+  );
+}
+
+function editCompactionThreshold(
+  host: SlashCommandHost,
+  mode: 'tokens' | 'turns',
+  initial: number,
+): void {
+  const byTurns = mode === 'turns';
+  const title = byTurns
+    ? t('tui.dialogs.compactionSettings.turnsLabel')
+    : t('tui.dialogs.compactionSettings.ratioLabel');
+  const hint = byTurns
+    ? t('tui.dialogs.compactionSettings.turnsHint')
+    : t('tui.dialogs.compactionSettings.ratioHint');
+  const error = byTurns
+    ? t('tui.dialogs.compactionSettings.turnsError')
+    : t('tui.dialogs.compactionSettings.ratioError');
+  host.mountEditorReplacement(
+    new ApiKeyInputDialogComponent(
+      title,
+      [hint],
+      (result) => {
+        host.restoreEditor();
+        if (result.kind === 'cancel') return;
+        const value = Number(result.value);
+        const loopControl = byTurns
+          ? { compactionTriggerMode: mode, compactionTriggerTurns: value }
+          : { compactionTriggerMode: mode, compactionTriggerRatio: value / 100 };
+        void (async () => {
+          try {
+            await host.harness.setConfig({ loopControl });
+            host.showStatus(t('tui.dialogs.compactionSettings.saved'), 'success');
+          } catch (error) {
+            host.showError(formatErrorMessage(error));
+          }
+        })();
+      },
+      {
+        title,
+        mask: false,
+        initialValue: String(initial),
+        emptyHint: error,
+        validate: (text) => {
+          const value = Number(text);
+          const valid = byTurns
+            ? /^\d+$/.test(text) && Number.isSafeInteger(value) && value >= 1
+            : /^\d+(\.\d+)?$/.test(text) && value >= 50 && value <= 99;
+          return valid ? undefined : error;
+        },
+      },
+    ),
+  );
 }
 
 export function showEdgeGuardDirectory(host: SlashCommandHost): void {

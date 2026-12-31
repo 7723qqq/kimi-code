@@ -73,6 +73,10 @@ export const ProviderConfigSchema = z.object({
   oauth: OAuthRefSchema.optional(),
   env: StringRecordSchema.optional(),
   customHeaders: StringRecordSchema.optional(),
+  maxModelTurns: z.number().int().positive().optional(),
+  compactTurnRatio: z.number().positive().lt(1).optional(),
+  compactionMode: z.enum(['summary', 'responses', 'local']).optional(),
+  compactionMetadata: z.boolean().optional(),
   registry: z.string().optional(),
 });
 

@@ -11,6 +11,8 @@ export { currentTheme, Theme } from './theme';
 export type { ColorToken } from './theme';
 export { darkColors, lightColors, getBuiltInPalette } from './colors';
 export type { ColorPalette, ResolvedPalette, ResolvedTheme } from './colors';
+export { DIFF_STYLES } from './diff-style';
+export type { DiffStyle } from './diff-style';
 export { detectTerminalTheme } from './detect';
 export { loadCustomThemeMerged } from './custom-theme-loader';
 

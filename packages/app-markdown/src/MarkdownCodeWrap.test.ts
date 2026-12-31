@@ -173,8 +173,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mountMarkdown(text: string): Promise<HTMLElement> {
-  app = createApp({ render: () => h(Markdown, { text }) });
+async function mountMarkdown(text: string, options: {
+  workbench?: boolean;
+  resolveFilePath?: (path: string) => { path: string; assumed: boolean } | null;
+  openFile?: (target: { path: string; line?: number }) => void;
+} = {}): Promise<HTMLElement> {
+  app = createApp({ render: () => h(Markdown, { text, ...options }) });
   app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
   await vi.waitFor(
@@ -205,6 +209,67 @@ async function waitForShadowPre(container: HTMLElement): Promise<{ shadow: Shado
   );
   return { shadow: shadow!, pre: pre! };
 }
+
+describe('workbench snippets', () => {
+  it('starts with wrapped, numbered lines and keeps manual toggles across DOM updates', async () => {
+    const container = await mountMarkdown('```ts\nconst x = 1;\n```', { workbench: true });
+    const { pre } = await waitForShadowPre(container);
+    expect(pre.dataset['overflow']).toBe('wrap');
+    expect(pre.dataset['mdNums']).toBe('on');
+    container.querySelector<HTMLButtonElement>('.md-code-nums-toggle')!.click();
+    container.querySelector<HTMLButtonElement>('.md-code-wrap-toggle')!.click();
+    container.querySelector('.md-code-nums-toggle')!.remove();
+    await vi.waitFor(() => {
+      expect(container.querySelector('.md-code-nums-toggle')?.getAttribute('aria-pressed')).toBe('false');
+    });
+    expect(pre.dataset['overflow']).toBe('scroll');
+    expect(pre.dataset['mdNums']).toBe('off');
+  });
+
+  it('uses the same source line for the gutter and file destination across multiple renderers', async () => {
+    const openFile = vi.fn<(target: { path: string; line?: number }) => void>();
+    const text = ['```js\nplain\n```', '```diff\n-old\n+new\n```', '- item\n\n  ```js nested.js\n  example\n  ```',
+      '```mermaid\ngraph TD\n```', '```ts src/preview.ts#L999\nconst x = 1;\nconst y = 2;\n```'].join('\n\n');
+    await mountMarkdown(text, { workbench: true, openFile, resolveFilePath: path => ({ path, assumed: false }) });
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll('.code-open-file')).toHaveLength(1);
+    });
+    const button = host.querySelector<HTMLButtonElement>('.code-open-file')!;
+    const container = button.closest<HTMLElement>('.code-block-container')!;
+    const { pre } = await waitForShadowPre(container);
+    expect(pre.textContent).toContain('const x = 1;');
+    expect(container.style.getPropertyValue('--md-code-line-offset')).toBe('998');
+    expect(pre.style.getPropertyValue('--md-nums-gutter')).toBe('5ch');
+    button.click();
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: 'src/preview.ts', line: 999 });
+  });
+
+  it('keeps file navigation in the lightweight renderer for long snippets', async () => {
+    const openFile = vi.fn<(target: { path: string; line?: number }) => void>();
+    const container = await mountMarkdown('```ts preview.ts:36\n' + 'const x = 1;\n'.repeat(2400) + '```', {
+      workbench: true, openFile, resolveFilePath: path => ({ path, assumed: false }),
+    });
+    expect(container.querySelector('pre[data-markstream-pre]')).not.toBeNull();
+    container.querySelector<HTMLButtonElement>('.code-open-file')!.click();
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: 'preview.ts', line: 36 });
+  });
+
+  it('opens only a filename resolved in the current turn', async () => {
+    const openFile = vi.fn<(target: { path: string; line?: number }) => void>();
+    const container = await mountMarkdown('```ts preview.ts\nconst x = 1;\n```\n\n```ts other.ts\nconst y = 2;\n```', {
+      workbench: true,
+      openFile,
+      resolveFilePath: name => ({ path: `src/${name}`, assumed: name !== 'preview.ts' }),
+    });
+    expect(container.querySelector('.code-file-title')?.textContent).toBe('preview.ts');
+    expect(container.querySelector('.code-header-title')?.textContent).toBe('TypeScript');
+    expect(container.querySelector('.code-open-file')?.getAttribute('title')).toBe('src/preview.ts');
+    expect(host.querySelectorAll('.code-open-file')).toHaveLength(1);
+    expect(openFile).not.toHaveBeenCalled();
+    container.querySelector<HTMLButtonElement>('.code-open-file')!.click();
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: 'src/preview.ts' });
+  });
+});
 
 describe('Markdown code block word-wrap cascade', () => {
   it('overrides markstream unsafeCSS white-space/overflow-wrap on highlighted blocks and restores scroll mode on unwrap', async () => {

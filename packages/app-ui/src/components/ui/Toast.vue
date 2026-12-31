@@ -177,7 +177,7 @@ onUnmounted(() => {
   background: var(--color-surface-raised);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--sheet);
   font-family: var(--font-ui);
   line-height: 1.45;
 }
@@ -266,7 +266,7 @@ onUnmounted(() => {
   background: var(--color-surface-raised);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--sheet);
   font-family: var(--font-ui);
   font-size: var(--text-base);
   line-height: 1.45;

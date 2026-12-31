@@ -32,8 +32,12 @@ function parseRgba(value: string): { rgb: Rgb; alpha: number } {
 
 const css = readFileSync(new URL('../../../app-ui/src/style.css', import.meta.url), 'utf8');
 
-function tokenValues(name: string): string[] {
-  return [...css.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].map((m) => m[1]!.trim());
+function tokenValues(name: string): [string, string] {
+  const declarations = [...css.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))];
+  const value = declarations.at(-1)?.[1]?.trim();
+  const branches = value?.match(/^light-dark\((rgba\([^)]+\)),\s*(rgba\([^)]+\))\)$/);
+  if (!branches) throw new Error(`expected a light and dark selection color for ${name}: ${value}`);
+  return [branches[1]!, branches[2]!];
 }
 
 const WELL_LIGHT = hex('#f5f5f5');

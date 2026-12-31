@@ -82,6 +82,24 @@ describe('useResizable', () => {
     expect(useResizable(OPTIONS).width.value).toBe(300);
   });
 
+  it('tracks the responsive default until explicitly resized and resumes on reset', async () => {
+    const size = ref(270);
+    const handle = useResizable({ ...OPTIONS, defaultWidth: size });
+    size.value = 288;
+    await nextTick();
+    expect(handle.width.value).toBe(288);
+    handle.setWidth(320);
+    size.value = 306;
+    await nextTick();
+    expect(handle.width.value).toBe(320);
+    handle.resetWidth();
+    expect(handle.width.value).toBe(306);
+    expect(store.has('k')).toBe(false);
+    size.value = 255;
+    await nextTick();
+    expect(handle.width.value).toBe(255);
+  });
+
   it('clamps a stored width into [min, max]', () => {
     store.set('k', '600');
     expect(useResizable(OPTIONS).width.value).toBe(480);

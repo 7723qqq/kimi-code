@@ -94,7 +94,7 @@ function copyOutput(): void {
 </script>
 
 <template>
-  <div v-if="member" class="bp" data-panel-content>
+  <div v-if="member" class="bp" data-testid="bashHost" data-panel-content>
     <div v-if="command" class="bp-cmd-wrap">
       <div class="bp-cmd">
         <span class="bp-dollar" aria-hidden="true">$</span> {{ command }}

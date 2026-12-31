@@ -45,14 +45,14 @@ export interface TerminalTheme {
 }
 
 export const TERMINAL_THEME_TOKENS: Readonly<Record<keyof TerminalTheme, string>> = {
-  background: '--color-bg',
-  foreground: '--color-text',
-  cursor: '--color-accent',
-  selectionBackground: '--color-accent-soft',
+  background: '--color-term-bg',
+  foreground: '--color-term-fg',
+  cursor: '--color-term-cursor',
+  selectionBackground: '--color-term-selection',
   black: '--color-term-black',
-  red: '--color-danger',
-  green: '--color-success',
-  yellow: '--color-warning',
+  red: '--color-term-red',
+  green: '--color-term-green',
+  yellow: '--color-term-yellow',
   blue: '--color-term-blue',
   magenta: '--color-term-magenta',
   cyan: '--color-term-cyan',
@@ -119,8 +119,13 @@ export function readTerminalTheme(dark: boolean, root?: Element | null): Termina
   const target = root ?? (typeof document !== 'undefined' ? document.documentElement : null);
   const style = target && typeof getComputedStyle === 'function' ? getComputedStyle(target) : null;
   const read = (key: keyof TerminalTheme): string => {
-    const value = style?.getPropertyValue(TERMINAL_THEME_TOKENS[key]).trim() ?? '';
-    return value === '' ? fallback[key] : value;
+    const raw = style?.getPropertyValue(TERMINAL_THEME_TOKENS[key]).trim() ?? '';
+    if (raw === '') return fallback[key];
+    // Custom properties keep light-dark() unresolved, so pick the branch here.
+    const lightDark = raw.match(/^light-dark\(([\s\S]+),\s*([\s\S]+)\)$/);
+    if (!lightDark) return raw;
+    const branch = dark ? lightDark.at(2) : lightDark.at(1);
+    return (branch ?? '').trim();
   };
   return {
     background: read('background'),

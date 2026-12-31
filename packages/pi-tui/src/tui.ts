@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 
 import { type AnimationClock, AnimationFrameScheduler } from "./animation-frame.ts";
 import { isKeyRelease, matchesKey } from "./keys.ts";
+import { parseScreenColor } from "./screen-background.ts";
 import { isKeyPressOrPaste } from "./stdin-buffer.ts";
 import {
 	isOsc11BackgroundColorResponse,
@@ -522,6 +523,15 @@ export class Container implements Component {
  */
 export const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
 
+function sameColor(first: RgbColor | undefined, second: RgbColor | undefined): boolean {
+	return (
+		first?.r === second?.r &&
+		first?.g === second?.g &&
+		first?.b === second?.b &&
+		(first === undefined) === (second === undefined)
+	);
+}
+
 export function withLineReset(line: string): string {
 	return normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + SEGMENT_RESET;
 }
@@ -637,6 +647,10 @@ export interface TUI extends Component {
 	setShowHardwareCursor(enabled: boolean): void;
 	getClearOnShrink(): boolean;
 	setClearOnShrink(enabled: boolean): void;
+	/** Paint the whole screen with this background color (`#RRGGBB`), or `undefined` for the terminal default. */
+	setScreenBackground(color: string | undefined): void;
+	/** Paint unstyled text with this foreground color (`#RRGGBB`), or `undefined` for the terminal default. */
+	setScreenForeground(color: string | undefined): void;
 	/** Returns the component that receives keyboard input, or null when nothing has focus. */
 	getFocusedComponent(): Component | null;
 	setFocus(component: Component | null): void;
@@ -750,6 +764,8 @@ export abstract class TuiBase extends Container implements TUI {
 	private forcedFrameReArms = 0;
 	private showHardwareCursor = false;
 	private clearOnShrink = false;
+	private screenBackgroundColor: RgbColor | undefined;
+	private screenForegroundColor: RgbColor | undefined;
 	protected fullRedrawCount = 0;
 	protected stopped = false;
 	/**
@@ -841,6 +857,34 @@ export abstract class TuiBase extends Container implements TUI {
 	 */
 	setClearOnShrink(enabled: boolean): void {
 		this.clearOnShrink = enabled;
+	}
+
+	setScreenBackground(color: string | undefined): void {
+		const next = color === undefined ? undefined : parseScreenColor(color);
+		if (sameColor(next, this.screenBackgroundColor)) return;
+		this.screenBackgroundColor = next;
+		this.onScreenBackgroundChanged();
+		if (this.ownsTerminal) this.requestRender(true);
+	}
+
+	setScreenForeground(color: string | undefined): void {
+		const next = color === undefined ? undefined : parseScreenColor(color);
+		if (sameColor(next, this.screenForegroundColor)) return;
+		this.screenForegroundColor = next;
+		this.onScreenBackgroundChanged();
+		if (this.ownsTerminal) this.requestRender(true);
+	}
+
+	protected getScreenBackgroundColor(): RgbColor | undefined {
+		return this.screenBackgroundColor;
+	}
+
+	protected getScreenForegroundColor(): RgbColor | undefined {
+		return this.screenForegroundColor;
+	}
+
+	protected onScreenBackgroundChanged(): void {
+		void this;
 	}
 
 	getFocusedComponent(): Component | null {

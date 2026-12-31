@@ -19,8 +19,9 @@ function asObj(val: unknown): Record<string, unknown> {
 
 const toolDefinition = computed(() => {
   if (props.part.kind !== 'definition') return null;
-  const tool = asObj(props.part.data);
-  const schema = asObj(tool['parameters']);
+  const raw = asObj(props.part.data);
+  const tool = Object.keys(asObj(raw['function'])).length > 0 ? asObj(raw['function']) : raw;
+  const schema = asObj(tool['parameters'] ?? tool['input_schema'] ?? tool['inputSchema']);
   const properties = asObj(schema['properties']);
   const required = new Set(Array.isArray(schema['required']) ? schema['required'].map(String) : []);
   const parameters = Object.entries(properties).map(([name, value]) => {

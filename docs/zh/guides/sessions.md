@@ -67,7 +67,19 @@ kimi --session
 
 ## 上下文压缩
 
-对话变长时，Kimi Code CLI 会在上下文接近窗口上限时自动压缩历史消息，释放 token 空间。也可以随时手动触发：
+打开 Kimi Code CLI 的 `/settings` →「模型压缩」，或桌面端的「设置 → 智能体与会话 → 模型压缩」，选择一种自动压缩方式：
+
+- **按 Token**：设置上下文占用比例（`50%` 到 `99%`，默认 `85%`）。达到该比例或进入预留空间时压缩。
+- **按轮次**：输入正整数（默认 `80`）。每次模型回复计一轮，包括调用工具的回复。一次提问可能产生多轮回复。压缩成功后从零开始计数。
+
+切换方式会保留两项阈值。例如，要每隔 `30` 次模型回复压缩一次，可以在 `config.toml` 的 [`[loop_control]`](../configuration/config-files.md#loop-control) 中设置：
+
+```toml
+compaction_trigger_mode = "turns"
+compaction_trigger_turns = 30
+```
+
+两种方式都支持手动压缩：
 
 ```sh
 /compact
@@ -80,6 +92,17 @@ kimi --session
 ```
 
 Agent 运行期间输入 `/compact` 会加入消息队列，轮到它时自动执行；已有排队中的 `/compact` 时重复输入会被拒绝；等待期间若上下文已被自动压缩，该次排队会被跳过。
+
+如果没有设置 `compaction_trigger_mode`，Kimi Code CLI 还会沿用为各供应商配置的提前压缩阈值。例如，供应商限制每个窗口最多回复 `100` 次时，可在该供应商已有的 [`[providers.<name>]`](../configuration/config-files.md#providers) 表中加入以下两行，在 `80` 次回复后提前压缩：
+
+```toml
+max_model_turns = 100
+compact_turn_ratio = 0.8
+```
+
+如果供应商返回 `session_turn_limit_exceeded`，Kimi Code CLI 会在有可压缩回复时重建上下文。默认在本机整理最近的对话摘录、工具执行状态和待办事项。手动 `/compact` 的摘要请求遇到同一错误时也能在本机完成。自动恢复会在回复数减少后重试当前步骤一次；如果供应商仍然拒绝新窗口，可以用 `/new` 新建会话。
+
+压缩完成后，上下文占用会立即按新窗口重新估算。会话累计的轮数、耗时和输入输出总量继续累加。
 
 ## 派生会话
 

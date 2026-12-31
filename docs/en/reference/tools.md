@@ -87,7 +87,7 @@ Results are capped at 20 entries per call; narrow the query or add filters to fi
 | --- | --- | --- |
 | `Bash` | Requires approval | Execute a shell command |
 | `PowerShell` | Requires approval | Execute a PowerShell script natively (Windows only) |
-| `run_code` | Requires approval | Run a TypeScript/JavaScript program in an isolated subprocess |
+| `run_code` | Requires approval | Run a JavaScript program in an isolated subprocess |
 
 **`Bash`** is the most permission-demanding tool and also the most general-purpose. Parameters:
 
@@ -102,7 +102,7 @@ Foreground mode blocks the current turn until the command completes or times out
 
 **`PowerShell`** (Windows only) executes PowerShell scripts as a direct PowerShell process — not routed through bash — so output encoding stays clean UTF-8 even for non-ASCII text. Prefer it over invoking `powershell.exe` / `pwsh` from `Bash`, and for registry, services, winget, and other Windows-native tasks. Parameters mirror `Bash` (`command` (required), `cwd`, `timeout`, `run_in_background`, `description`, `disable_timeout`); foreground and background timeout defaults are the same. The script is passed as a single encoded payload, so quoting is handled for you; each call runs a fresh non-interactive process (`-NoProfile -NonInteractive`). The executable resolution order, including the `KIMI_PWSH_PATH` override and the bundled pwsh payload (`kimi shells provision --pwsh`), is listed under [Environment Variables](../configuration/env-vars.md).
 
-**`run_code`** runs a TypeScript/JavaScript program in an isolated subprocess and returns its console output and completion value. Parameters: `code` (required; the program body runs as an async function, so top-level `await` and `return` work) and `timeout_ms` (default `30000`, between `1000` and `120000`). Each call spawns a fresh subprocess — no state survives between calls — and the subprocess runs under a memory cap. The completion value must be JSON-serializable; functions, classes, and circular structures fail. The subprocess is a soft isolation boundary, not a security sandbox: treat model-written code with the same trust level as a Bash command, and prefer this tool over Bash for pure computation, data transformation, and parsing that does not need shell features.
+**`run_code`** runs a JavaScript program in an isolated subprocess and returns its console output and completion value. Parameters: `code` (required; the program body runs as an async function, so top-level `await` and `return` work) and `timeout_ms` (default `30000`, between `1000` and `120000`). Each call spawns a fresh subprocess — no state survives between calls — and the subprocess runs under a memory cap. The completion value must be JSON-serializable; functions, classes, and circular structures fail. The subprocess is a soft isolation boundary, not a security sandbox: treat model-written code with the same trust level as a Bash command, and prefer this tool over Bash for pure computation, data transformation, and parsing that does not need shell features. When the workspace has a Graphify code graph at `graphify-out/graph.json`, the program can also use a read-only `graphify` object (`info`, `search`, `node`, `neighbors`, `path`, `affected`, `query`, `god_nodes`, `communities`) backed by a background worker that parses and caches the graph; graph calls are capped at 200 per run with a 256 KB limit per call and per result, while tool calls keep their own 50-call and 256 KB limits.
 
 ## Web Tools
 

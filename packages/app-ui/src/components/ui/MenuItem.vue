@@ -87,8 +87,8 @@ const buttonAttrs = computed(() => ({
   transition: background var(--duration-base), color var(--duration-base);
 }
 .ui-menu-item:hover:not(:disabled):not(.is-active):not(.is-danger):not(.is-selected) { background: var(--color-hover); color: var(--color-text-strong); }
-.ui-menu-item:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.ui-menu-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.ui-menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: none; }
+.ui-menu-item:disabled { opacity: 0.5; cursor: default; }
 .ui-menu-item.is-active { background: var(--color-hover); color: var(--color-text); }
 .ui-menu-item.is-selected:not(:disabled) { background: var(--color-selected); color: var(--color-text); }
 .ui-menu-item.is-danger { color: var(--color-danger); }

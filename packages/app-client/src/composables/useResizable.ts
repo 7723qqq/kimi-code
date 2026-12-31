@@ -1,10 +1,10 @@
 
 import { computed, onBeforeUnmount, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue';
-import { safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
+import { safeGetString, safeRemove, safeSetString } from '@moonshot-ai/app-core/lib';
 
 export interface UseResizableOptions {
   storageKey: string;
-  defaultWidth: number;
+  defaultWidth: MaybeRefOrGetter<number>;
   min: MaybeRefOrGetter<number>;
   max: MaybeRefOrGetter<number>;
   reverse?: MaybeRefOrGetter<boolean>;
@@ -19,6 +19,7 @@ export interface UseResizable {
   cursor: Ref<string>;
   clamp: (value: number) => number;
   setWidth: (value: number) => void;
+  resetWidth: () => void;
   onPointerDown: (event: PointerEvent) => void;
 }
 
@@ -43,12 +44,12 @@ export function useResizable(options: UseResizableOptions): UseResizable {
   const { storageKey, defaultWidth, min, max, reverse = false, axis = 'x', applyLive, persist } = options;
 
   function clamp(value: number): number {
-    if (!Number.isFinite(value)) return defaultWidth;
-    return Math.min(toValue(max), Math.max(toValue(min), Math.round(value)));
+    const next = Number.isFinite(value) ? value : toValue(defaultWidth);
+    return Math.min(toValue(max), Math.max(toValue(min), Math.round(next)));
   }
 
-  let committed = readStored(storageKey) ?? defaultWidth;
-  const width = ref<number>(clamp(committed));
+  let committed = readStored(storageKey);
+  const width = ref<number>(clamp(committed ?? toValue(defaultWidth)));
   const dragging = ref(false);
 
   function cursorFor(w: number): string {
@@ -102,8 +103,14 @@ export function useResizable(options: UseResizableOptions): UseResizable {
     write(next);
   }
 
-  watch([() => toValue(min), () => toValue(max)], () => {
-    if (!dragging.value) width.value = clamp(committed);
+  function resetWidth(): void {
+    committed = null;
+    if (!persist || persist()) safeRemove(storageKey);
+    width.value = clamp(toValue(defaultWidth));
+  }
+
+  watch([() => toValue(min), () => toValue(max), () => toValue(defaultWidth)], () => {
+    if (!dragging.value) width.value = clamp(committed ?? toValue(defaultWidth));
   });
 
   let startX = 0;
@@ -192,5 +199,5 @@ export function useResizable(options: UseResizableOptions): UseResizable {
 
   onBeforeUnmount(endDrag);
 
-  return { width, dragging, cursor, clamp, setWidth, onPointerDown };
+  return { width, dragging, cursor, clamp, setWidth, resetWidth, onPointerDown };
 }

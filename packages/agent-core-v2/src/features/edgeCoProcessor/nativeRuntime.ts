@@ -70,6 +70,7 @@ export interface NativeGenerateResult {
 }
 
 export interface InProcessEdgeNativeRuntime {
+  readonly guardTemperature?: number;
   risk(text: string): Promise<NativeRiskVerdict | undefined>;
   embed(texts: readonly string[]): Promise<readonly (readonly number[])[]>;
   rerank(query: string, documents: readonly string[]): Promise<readonly number[]>;

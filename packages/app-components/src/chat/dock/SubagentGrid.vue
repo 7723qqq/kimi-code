@@ -27,53 +27,59 @@ const emit = defineEmits<TaskListEmits>();
 </script>
 
 <template>
-  <div v-if="tasks.length === 0" class="sg-empty">{{ t('tasks.emptyTasks') }}</div>
+  <div v-if="tasks.length === 0" class="sg-empty">
+    <span class="sg-empty-icon" aria-hidden="true"><Icon name="sparkles" size="sm" /></span>
+    <span>{{ t('tasks.emptyTasks') }}</span>
+  </div>
   <div v-else class="sg-grid">
     <Tooltip v-for="(task, i) in tasks" :key="task.id" :text="task.name">
-    <div
-      class="sg-card"
-      :class="[`s-${task.state}`, { openable: canOpen(task) }]"
-    >
-      <button
-        v-if="canOpen(task)"
-        type="button"
-        class="sg-open"
-        :aria-label="task.name"
-        @click="panelApi?.openAgent(task.agentId ?? task.id)"
-      />
-      <div class="sg-top">
-        <span class="sg-num">{{ num(task, i) }}</span>
-        <span class="sg-name">{{ task.name }}</span>
-      </div>
-      <div v-if="task.meta" class="sg-desc">{{ task.meta }}</div>
-      <div class="sg-foot">
-        <div v-if="modelEffortLabel(task)" class="sg-model">
-          <Icon name="robot" size="sm" /><span>{{ modelEffortLabel(task) }}</span>
+      <div
+        class="sg-card"
+        :class="[`s-${task.state}`, { openable: canOpen(task) }]"
+        :aria-busy="task.state === 'run'"
+      >
+        <button
+          v-if="canOpen(task)"
+          type="button"
+          class="sg-open"
+          :aria-label="task.name"
+          @click="panelApi?.openAgent(task.agentId ?? task.id)"
+        />
+        <div class="sg-top">
+          <span class="sg-num">{{ num(task, i) }}</span>
+          <div class="sg-heading">
+            <span class="sg-name">{{ task.name }}</span>
+            <span v-if="task.meta" class="sg-desc">{{ task.meta }}</span>
+          </div>
         </div>
-        <div class="sg-status">
-          <span class="sg-state">
-            <StatusDot v-if="task.state === 'run'" status="running" />
-            <Icon v-else-if="task.state === 'done'" class="sg-ic-done" name="circle-check" size="sm" />
-            <Icon v-else-if="task.state === 'cancelled'" class="sg-cancelled" name="stop" size="sm" />
-            <Icon v-else name="close" size="sm" />
-            {{ stateLabel(task.state) }}
-          </span>
-          <span v-if="durationLabel(task)" class="sg-time"><Icon name="clock" size="sm" />{{ durationLabel(task) }}</span>
+        <div class="sg-foot">
+          <div v-if="modelEffortLabel(task)" class="sg-model">
+            <Icon name="robot" size="sm" /><span>{{ modelEffortLabel(task) }}</span>
+          </div>
+          <div class="sg-status">
+            <span class="sg-state">
+              <StatusDot v-if="task.state === 'run'" status="running" />
+              <Icon v-else-if="task.state === 'done'" class="sg-ic-done" name="circle-check" size="sm" />
+              <Icon v-else-if="task.state === 'cancelled'" class="sg-cancelled" name="stop" size="sm" />
+              <Icon v-else name="close" size="sm" />
+              {{ stateLabel(task.state) }}
+            </span>
+            <span v-if="durationLabel(task)" class="sg-time"><Icon name="clock" size="sm" />{{ durationLabel(task) }}</span>
+          </div>
         </div>
+        <Tooltip v-if="task.state === 'run'" :text="t('tasks.stop')">
+          <IconButton
+            class="sg-cancel"
+            size="sm"
+            :label="t('tasks.stop')"
+            :disabled="isCancelling(task)"
+            @click.stop="emit('cancel', task.id)"
+          >
+            <Spinner v-if="isCancelling(task)" size="sm" />
+            <Icon v-else name="stop" size="sm" />
+          </IconButton>
+        </Tooltip>
       </div>
-      <Tooltip v-if="task.state === 'run'" :text="t('tasks.stop')">
-        <IconButton
-          class="sg-cancel"
-          size="sm"
-          :label="t('tasks.stop')"
-          :disabled="isCancelling(task)"
-          @click.stop="emit('cancel', task.id)"
-        >
-          <Spinner v-if="isCancelling(task)" size="sm" />
-          <Icon v-else name="stop" size="sm" />
-        </IconButton>
-      </Tooltip>
-    </div>
     </Tooltip>
   </div>
 </template>
@@ -82,31 +88,81 @@ const emit = defineEmits<TaskListEmits>();
 .sg-empty {
   height: 100%;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: var(--space-2);
   color: var(--color-text-faint);
   font-size: var(--text-sm);
   user-select: none;
 }
+.sg-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+}
 .sg-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--p-subagent-card-min), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--p-subagent-card-min), 220px)), 1fr));
   gap: var(--space-2);
 }
 .sg-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   padding: var(--space-3);
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-line) 60%, transparent);
   border-radius: var(--radius-lg);
-  background: var(--color-selected);
+  background: var(--color-surface);
+  transition:
+    background var(--duration-base) var(--ease-out),
+    border-color var(--duration-base) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
+}
+.sg-card.s-run {
+  border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-line));
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 5%, transparent), transparent 42%),
+    var(--color-surface);
+}
+.sg-card.s-run::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: var(--radius-lg);
+  left: var(--radius-lg);
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, transparent, var(--color-accent), transparent);
+  background-size: 200% 100%;
+  animation: sg-run-flow 1.8s linear infinite;
+  pointer-events: none;
+}
+@keyframes sg-run-flow {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-card.s-run::before { animation: none; }
 }
 .sg-card.openable {
   cursor: pointer;
 }
 .sg-card.openable:hover {
-  background: var(--color-selected-hover);
+  border-color: color-mix(in srgb, var(--color-text) 16%, var(--color-line));
+  background-color: var(--color-surface-raised);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-text) 7%, transparent);
+  transform: translateY(-1px);
+}
+.sg-card.s-run.openable:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-line));
 }
 .sg-card:not(.openable) {
   cursor: not-allowed;
@@ -114,6 +170,7 @@ const emit = defineEmits<TaskListEmits>();
 .sg-open {
   position: absolute;
   inset: 0;
+  z-index: 1;
   padding: 0;
   border: none;
   border-radius: var(--radius-lg);
@@ -126,23 +183,51 @@ const emit = defineEmits<TaskListEmits>();
 }
 .sg-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
+  min-width: 0;
+}
+.sg-heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
 .sg-name {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug, 1.35);
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-text);
-  font-weight: var(--weight-medium);
 }
 .sg-num {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  background: var(--color-selected);
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-medium);
+}
+.s-run .sg-num {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.s-done .sg-num {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+.s-fail .sg-num {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
 }
 .sg-card:has(.sg-cancel) .sg-top {
   padding-right: calc(var(--icon-button-sm) + var(--space-1));
@@ -164,12 +249,18 @@ const emit = defineEmits<TaskListEmits>();
 .sg-foot {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  margin-top: auto;
 }
 .sg-model {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  align-self: flex-start;
   gap: var(--space-1);
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-selected);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
@@ -182,21 +273,37 @@ const emit = defineEmits<TaskListEmits>();
 .sg-status {
   display: flex;
   align-items: center;
+  gap: var(--space-2);
 }
 .sg-state {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-selected);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   text-autospace: normal;
 }
-.sg-ic-done {
+.s-run .sg-state {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.s-done .sg-state {
+  background: var(--color-success-soft);
   color: var(--color-success);
+}
+.s-fail .sg-state {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.sg-ic-done {
+  color: currentColor;
   transform: scale(0.91);
 }
-.sg-cancelled { color: var(--color-text-muted); }
-.s-fail .sg-state { color: var(--color-danger); }
+.sg-cancelled { color: currentColor; }
 .sg-time {
   margin-left: auto;
   display: inline-flex;
@@ -209,6 +316,7 @@ const emit = defineEmits<TaskListEmits>();
 }
 .sg-cancel {
   position: absolute;
+  z-index: 2;
   top: var(--space-2);
   right: var(--space-2);
   color: var(--color-text-muted);

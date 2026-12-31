@@ -224,6 +224,7 @@ interface ContextAppendMessagePayload {
     attributes?: MessageAttributes;
     id?: string;
     providerMessageId?: string;
+    responseModel?: string;
     origin?: 'user' | 'skill_activation' | 'plugin_command' | 'injection' | 'shell_command' | 'compaction_summary' | 'system_trigger' | 'task' | 'cron_job' | 'cron_missed' | 'hook_result' | 'retry' | undefined;
     isError?: boolean;
     toolCallDisplays?: Record<string, ToolInputDisplay>;
@@ -481,6 +482,7 @@ interface GoalUpdatePayload {
   agentId: string;
   goalId?: string;
   objective?: string;
+  completionCriterion?: string;
   status?: 'active' | 'paused' | 'blocked' | 'complete' | 'budget_limited' | 'usage_limited';
   reason?: string;
   turnsUsed?: number;

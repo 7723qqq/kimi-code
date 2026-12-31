@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { listAvailableOpenInApps, openInApp, OPEN_IN_APP_IDS } from '../../../src/main/system/open-in';
+import { createRegQuery, type RegBatchRunner } from '../../../src/main/system/win-registry';
 import type * as WinRegistry from '../../../src/main/system/win-registry';
 import { SYMLINKS } from '../../support/symlink';
 
@@ -902,6 +903,24 @@ function fakeQueryReg(entries: Record<string, string>): WinRegistry.RegQuery {
 }
 
 describe('win32 custom install dir fallback', () => {
+  it('starts one process for all the registry values of a first listing, Typora included, and none for the next listing', async () => {
+    const run = vi.fn<RegBatchRunner>().mockImplementation(async (queries) => queries.map(() => ''));
+    const queryReg = createRegQuery(run);
+    const list = () => listAvailableOpenInApps({ platform: 'win32', env: WIN_ENV, exists: () => false, queryReg, filePath: 'C:\\work\\main.ts' });
+
+    expect((await list()).map((app) => app.id)).toEqual(['explorer', 'windows-terminal']);
+    expect(run).toHaveBeenCalledOnce();
+    const keys = run.mock.calls[0]![0].map((args) => args[1]);
+    expect(keys).toHaveLength(14);
+    expect(keys).toContain(APP_PATHS_CODE_HKCU);
+    expect(keys).toContain(GIT_INSTALL_KEY);
+    expect(keys).toContain('HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Typora.exe');
+
+    await list();
+    await listAvailableOpenInApps({ platform: 'win32', env: WIN_ENV, exists: () => false, queryReg, filePath: 'C:\\work\\notes.md' });
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it('detects VS Code through App Paths when fixed paths miss', async () => {
     const apps = await listAvailableOpenInApps({
       platform: 'win32',

@@ -1,21 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { Icon, IconButton, Select } from '@moonshot-ai/app-ui';
 import { useConfirmDialog, useIsMobile, useWarningActions } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
-import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
+import { ResizeHandle, resolveOpenInTarget, useDefaultOpenInTarget, useFileStaleness } from '@moonshot-ai/app-components';
+import { OpenInServiceKey } from '@moonshot-ai/app-client/contracts';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
 import PanelTabBar from './PanelTabBar.vue';
 import PanelLauncher from './PanelLauncher.vue';
+import ProjectInfoDialog from './ProjectInfoDialog.vue';
+import type { PanelQuickAction } from './panelQuickActions';
 import PanelTermTab from '../terminal/PanelTermTab.vue';
 import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
   BrowserTabPayload,
+  BtwTabPayload,
   PanelLauncherType,
   TermTabPayload,
   TurnDiffTabPayload,
@@ -345,7 +350,8 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     return;
   }
   let landed: Promise<unknown> | void = undefined;
-  if (type === 'diff') props.panel.openDiffDetail();
+  if (type === 'activity') props.panel.openTab('activity', {});
+  else if (type === 'diff') props.panel.openDiffDetail();
   else if (type === 'files') props.panel.openFilesPanel();
   else if (type === 'inspector') props.panel.openTab('inspector');
   else if (type === 'term') landed = props.onOpenTerm();
@@ -363,7 +369,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     window.removeEventListener('blur', onUserAction);
     document.removeEventListener('visibilitychange', onUserAction);
   };
-  if (type !== 'diff' && type !== 'files' && type !== 'inspector') {
+  if (type === 'term' || type === 'btw') {
     document.addEventListener('pointerdown', onUserAction, true);
     document.addEventListener('keydown', onUserAction, true);
     window.addEventListener('blur', onUserAction);
@@ -387,7 +393,8 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
       focusSideChatInput();
       return;
     }
-    document.querySelector<HTMLElement>('.ptb-tab.on .ptb-tab-main')?.focus();
+    const target = type === 'activity' ? '.workspace-views [data-view="activity"]' : '.ptb-tab.on .ptb-tab-main';
+    rootEl.value?.querySelector<HTMLElement>(target)?.focus();
   } finally {
     disarm();
   }
@@ -395,6 +402,68 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
 
 function activatePanelTab(id: string): void {
   props.panel.activateTab(id);
+}
+
+const openInService = inject(OpenInServiceKey);
+const projectInfoOpen = ref(false);
+const projectCwd = computed(() => client.status.value.cwd);
+const projectLabel = computed(() => client.visibleWorkspace?.value?.name || projectCwd.value);
+const projectStats = computed(() => {
+  const stats = client.gitDiffStats?.value;
+  return stats && (stats.totalAdditions > 0 || stats.totalDeletions > 0) ? stats : null;
+});
+const projectChanges = computed(() => {
+  const count = client.changes?.value.length;
+  return count ? t('panel.projectInfoChanges', { count }) : '';
+});
+const canOpenBottomTerm = computed(() => terminalStore.available && !isMobile.value);
+const launcherProps = computed(() => ({
+  canOpenDiff: Boolean(client.activeSessionId.value),
+  canOpenFiles: Boolean(client.activeWorkspaceId.value),
+  canOpenTerm: props.canOpenTerm,
+  canOpenBrowser: props.canOpenBrowser,
+  canOpenBtw: Boolean(client.activeSessionId.value),
+  canOpenBottomTerm: canOpenBottomTerm.value,
+}));
+
+function onQuickAction(action: PanelQuickAction): void {
+  if (action === 'newWeb') {
+    void onAddTab('browser');
+    return;
+  }
+  if (action === 'bottomTerm') {
+    if (canOpenBottomTerm.value) terminalStore.openPanel(projectCwd.value || undefined);
+    return;
+  }
+  projectInfoOpen.value = true;
+}
+
+async function openProjectInDefaultApp(): Promise<void> {
+  const root = projectCwd.value;
+  if (openInService === undefined || !root) return;
+  try {
+    const apps = await openInService.catalog();
+    const target = resolveOpenInTarget(apps.map((app) => app.id), useDefaultOpenInTarget().value);
+    if (target === null) return;
+    await openInService.open(target, { path: root });
+  } catch (error) {
+    pushOperationFailure('open-project-in-app', error, { title: t('filePreview.openFailed') });
+  }
+}
+
+function onProjectViewChanges(): void {
+  projectInfoOpen.value = false;
+  props.panel.openDiffDetail();
+}
+
+function onProjectViewFiles(): void {
+  projectInfoOpen.value = false;
+  props.panel.openFilesPanel();
+}
+
+function onProjectOpenWith(): void {
+  projectInfoOpen.value = false;
+  void openProjectInDefaultApp();
 }
 
 const activePanelRef = ref<{
@@ -418,7 +487,11 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 }
 
 const pfcHostEl = ref<HTMLElement | null>(null);
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl });
+defineExpose({
+  focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab,
+  openProjectInfo: () => { projectInfoOpen.value = true; },
+  syncActiveBrowserBounds, rootEl, pfcHostEl,
+});
 const pfcHostH = ref(0);
 let pfcHostRO: ResizeObserver | null = null;
 watch(pfcHostEl, (el, prev) => {
@@ -482,6 +555,7 @@ watch(
     <ResizeHandle
       v-if="panel.panelVisible.value && !isMobile && !panel.panelExpanded.value"
       class="panel-resize"
+      data-testid="railSizer"
       :storage-key="panel.PREVIEW_WIDTH_KEY"
       :default-width="panel.previewDefaultWidth.value"
       :min="panel.PREVIEW_MIN"
@@ -507,6 +581,7 @@ watch(
         :can-fork-browser="Boolean(client.activeSessionId.value)"
         :browser-states="browserStates"
         :can-open-btw="Boolean(client.activeSessionId.value)"
+        :can-open-bottom-term="canOpenBottomTerm"
         @activate="activatePanelTab"
         @move="panel.moveTab"
         @move-to-bottom="moveTerminalToBottom"
@@ -515,10 +590,54 @@ watch(
         @close-to-right="requestClose('right', $event)"
         @close-all="requestClose('all')"
         @add="onAddTab"
+        @quick="onQuickAction"
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
       />
+      <div v-if="activeBinding?.component === panelComponents.activity && projectLabel" class="project-strip">
+        <button type="button" :title="t('panel.projectInfoTitle')" @click="projectInfoOpen = true">
+          <Icon name="folder" size="sm" /><strong>{{ projectLabel }}</strong><Icon name="chevron-down" size="sm" />
+        </button>
+        <button
+          v-if="client.gitInfo?.value && client.activeSessionId.value"
+          type="button"
+          class="project-git"
+          :title="t('panel.projectInfoViewChanges')"
+          :aria-description="projectChanges || undefined"
+          @click="onProjectViewChanges"
+        >
+          <Icon name="worktree-branch" size="sm" /><span>{{ client.gitInfo.value.branch }}</span>
+          <small v-if="client.gitInfo.value.ahead">↑{{ client.gitInfo.value.ahead }}</small>
+          <small v-if="client.gitInfo.value.behind">↓{{ client.gitInfo.value.behind }}</small>
+          <template v-if="projectStats">
+            <small class="git-add" :title="projectChanges">+{{ projectStats.totalAdditions }}</small>
+            <small class="git-del" :title="projectChanges">−{{ projectStats.totalDeletions }}</small>
+          </template>
+          <small v-else-if="projectChanges">{{ projectChanges }}</small>
+        </button>
+      </div>
+      <div v-if="activeBinding?.component === panelComponents.btw" class="side-controls">
+        <div class="side-heading">
+          <strong>{{ t('sideChat.title') }}</strong>
+          <button type="button" class="side-new" data-testid="newSide" @click="onAddTab('btw')">
+            <Icon name="plus" size="sm" />{{ t('sideChat.newThread') }}
+          </button>
+          <IconButton size="sm" :label="t('sideChat.collapse')" @click="panel.hidePanel()">
+            <Icon name="close" size="sm" />
+          </IconButton>
+        </div>
+        <Select
+          data-testid="sideThread"
+          :aria-label="t('sideChat.switchThread')"
+          :model-value="activeBinding.tabId"
+          :options="presentedTabs.filter(tab => tab.type === 'btw').map(tab => ({
+            value: tab.id,
+            label: (tab.payload as BtwTabPayload).seq === 1 ? t('sideChat.independent') : tab.title,
+          }))"
+          @update:model-value="activatePanelTab"
+        />
+      </div>
       <div class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"
@@ -569,19 +688,33 @@ watch(
           :key="activeBinding.key"
           ref="activePanelRef"
           v-bind="activeBinding.props"
-        />
+        >
+          <template #launcher>
+            <PanelLauncher inline v-bind="launcherProps" @open="onAddTab" @quick="onQuickAction" />
+          </template>
+        </component>
         <PanelLauncher
           v-if="!activeBinding && panel.panelTabs.value.length === 0"
-          :can-open-diff="Boolean(client.activeSessionId.value)"
-          :can-open-files="Boolean(client.activeWorkspaceId.value)"
-          :can-open-term="canOpenTerm"
-          :can-open-browser="canOpenBrowser"
-          :can-open-btw="Boolean(client.activeSessionId.value)"
+          v-bind="launcherProps"
           @open="onAddTab"
+          @quick="onQuickAction"
         />
       </div>
       <div ref="pfcHostEl" class="pfc-host" />
     </div>
+    <ProjectInfoDialog
+      :open="projectInfoOpen"
+      :cwd="projectCwd"
+      :git-info="client.gitInfo?.value ?? null"
+      :change-count="client.changes?.value?.length ?? 0"
+      :can-open-changes="Boolean(client.activeSessionId.value)"
+      :can-open-files="Boolean(client.activeWorkspaceId.value)"
+      :can-open-with="openInService !== undefined && Boolean(projectCwd)"
+      @close="projectInfoOpen = false"
+      @view-changes="onProjectViewChanges"
+      @view-files="onProjectViewFiles"
+      @open-with="onProjectOpenWith"
+    />
   </aside>
 </template>
 
@@ -656,9 +789,80 @@ watch(
   width: var(--preview-w);
   border-left: var(--p-hairline) solid var(--color-line);
 }
+@media (max-width: 859px) {
+  .global-preview:not(.mobile).open .pt-shell { width: 100%; }
+  .panel-resize { display: none; }
+}
 .global-preview:not(.mobile).expanded .pt-shell {
   width: auto;
   border-left: none;
+}
+.project-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 0 16px;
+  min-height: 42px;
+  background: var(--bg);
+  color: var(--muted);
+  font: 13px var(--font-ui);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+}
+.project-strip button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  padding: 4px;
+  min-height: 32px;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.project-strip button:hover { background: var(--side); }
+.project-strip button:focus-visible { outline: 2px solid var(--accent); }
+.project-strip strong { color: var(--fg); font-weight: 600; }
+.project-strip :is(strong, span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-strip .project-git { flex-shrink: 0; max-width: 72%; gap: 4px; }
+.project-strip small { flex: none; color: var(--accent); font-variant-numeric: tabular-nums; }
+.project-strip .git-add { color: var(--sea); }
+.project-strip .git-del { color: var(--red); }
+.side-controls {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  width: min(100%, 820px);
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding: 12px 16px 4px;
+  font-size: 14px;
+}
+.side-heading, .side-new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.side-heading strong { margin-right: auto; font-weight: 600; }
+.side-new {
+  min-height: 32px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-accent);
+  font: 13px var(--font-ui);
+  cursor: pointer;
+}
+.side-new:hover { background: var(--color-hover); }
+.side-new:focus-visible { outline: 2px solid var(--color-accent); }
+@media (max-width: 640px) {
+  .side-controls { padding-inline: 12px; }
+  .side-heading button { min-height: 44px; min-width: 44px; }
 }
 .pt-body {
   flex: 1;

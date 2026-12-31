@@ -35,7 +35,7 @@ function toggleTerminalPanel(): void {
   <div class="ws-home">
     <div class="ws-home-title">
       <WorkspaceIcon class="ws-home-folder" :host-id="workspaceHostId" status="all" />
-      <span class="ws-home-name">{{ workspaceName }}</span>
+      <span class="ws-home-name" :title="workspaceName">{{ workspaceName }}</span>
       <span v-if="hostLabel" class="ws-home-host" :title="hostLabel">{{ hostLabel }}</span>
     </div>
     <div v-if="dirs.length > 0" class="ws-home-dirs">
@@ -53,6 +53,7 @@ function toggleTerminalPanel(): void {
         type="button"
         class="ws-home-action"
         :class="{ open: terminalStore.open.value }"
+        :aria-pressed="terminalStore.open.value"
         @click="toggleTerminalPanel"
       >
         <Icon name="terminal" size="sm" />
@@ -76,12 +77,21 @@ function toggleTerminalPanel(): void {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--color-text);
+  max-width: 100%;
+  color: var(--fg);
   font-size: var(--ui-t1);
-  font-weight: var(--weight-section-label);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.ws-home-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .ws-home-folder {
-  color: var(--color-text-muted);
+  flex: none;
+  color: var(--accent);
 }
 .ws-home-host {
   max-width: 120px;
@@ -114,10 +124,11 @@ function toggleTerminalPanel(): void {
   min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: var(--color-text-faint);
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  user-select: text;
 }
 .ws-home-primary {
   flex: none;
@@ -126,16 +137,19 @@ function toggleTerminalPanel(): void {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
   margin-top: var(--space-2);
 }
 .ws-home-action {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
   color: var(--color-text-muted);
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-xs);
@@ -156,7 +170,10 @@ function toggleTerminalPanel(): void {
   box-shadow: var(--p-focus-ring);
 }
 .ws-home-action.open {
-  background: var(--color-well);
-  color: var(--color-text);
+  background: var(--highlight);
+  color: var(--accent);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .ws-home-action { min-height: 44px; }
 }
 </style>

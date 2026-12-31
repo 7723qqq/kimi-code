@@ -146,6 +146,23 @@ describe('createTerminalManager', () => {
     expect((spawn.options['env'] as Record<string, string>)['LANG']).toBe('zh_CN.UTF-8');
   });
 
+  it('spawns the resolved profile with its own environment, but never applies it to ssh', async () => {
+    const profile = { shell: 'bash', source: 'internal', exact: true } as const;
+    const runtime = { ...profile, name: 'MSYS2 Bash', version: '5.3.1', path: 'C:\\app\\bash.exe' };
+    const resolveRuntime = vi.fn<NonNullable<TerminalManagerDeps['resolveRuntime']>>(() =>
+      Promise.resolve({ runtime, env: { PATH: 'C:\\app' } }),
+    );
+    const { deps, spawns } = makeDeps({ platform: 'win32', resolveRuntime });
+    const manager = createTerminalManager(deps);
+    const info = await manager.create({ profile, cwd: '/work' });
+    expect(info.runtime).toEqual(runtime);
+    expect(spawns[0]).toMatchObject({ file: runtime.path, options: { cwd: '/work', env: { PATH: 'C:\\app' } } });
+    const remote = await manager.create({ profile, ssh: { host: 'dev' } });
+    expect(remote.shell).toBe('ssh');
+    expect(remote.runtime).toBeUndefined();
+    expect(resolveRuntime).toHaveBeenCalledTimes(1);
+  });
+
   it('reads a function locale lazily at create time', async () => {
     let locale = 'en-US';
     const { deps, spawns } = makeDeps({ locale: () => locale });

@@ -4,6 +4,7 @@ import { FlagRegistryService } from '#/app/flag/flagRegistryService';
 import {
   ASSOCIATIVE_MEMORY_FLAG_ENV,
   ASSOCIATIVE_MEMORY_FLAG_ID,
+  ASSOCIATIVE_MEMORY_PREFETCH_FLAG_ID,
 } from '#/features/associativeMemory/flag';
 import { ASSOCIATIVE_MEMORY_PARAMS } from '#/features/associativeMemory/params';
 
@@ -22,6 +23,9 @@ describe('associative memory flag', () => {
       web: 'experimental',
     });
     expect(definition?.env).toBe(ASSOCIATIVE_MEMORY_FLAG_ENV);
+    const prefetch = registry.get(ASSOCIATIVE_MEMORY_PREFETCH_FLAG_ID);
+    expect(prefetch?.stages).toEqual(definition?.stages);
+    expect(prefetch?.env).toBe('KIMI_CODE_EXPERIMENTAL_ASSOCIATIVE_MEMORY_PREFETCH');
   });
 });
 

@@ -237,33 +237,45 @@ function detectShellEdits(cmd: string): ShellEditInfo | undefined {
   };
 }
 
-function findVerifyCommandIndex(
+const VERIFY_PREFIX = /(?:^|[;&|\n]+)\s*(?:timeout\s+(?:\S+\s+)?|env\s+|[a-z_][a-z0-9_]*=\S+\s+)*(?:(?:bun|npm|pnpm|yarn|uv)\s+run\s+|(?:yarn|npx|bunx|bun|node|deno)\s+(?:--bun\s+)?(?:[^\s;&|]+\/)*)?$/;
+const PROBE_FLAG = /(?:^|\s)(?:--(?:version|help|showconfig|list|listtests|listfilesonly|collect-only|co|dry-run)|-h)(?=\s|$)/i;
+
+function isProbe(candidate: string, args: string): boolean {
+  if (PROBE_FLAG.test(args) || /(?:^|\s)-V(?:\s|$)/.test(args)) return true;
+  if (/^(?:vue-tsc|tsc|vitest|jest|oxlint|eslint)$/.test(candidate) && /(?:^|\s)-v(?:\s|$)/.test(args)) {
+    return true;
+  }
+  return candidate === 'vitest' && /^\s*list\b/.test(args);
+}
+
+export function findVerifyCommandIndex(
   cmd: string,
   patterns: readonly string[],
   goalCheckCmd: string,
 ): number {
   const lower = cmd.toLowerCase();
-  const candidates = [goalCheckCmd.trim().toLowerCase(), ...patterns.map((pattern) => pattern.trim().toLowerCase())];
+  const masked = cmd.replaceAll(/'[^']*'|"(?:\\.|[^"\\])*"/g, (value) => '_'.repeat(value.length));
+  const unquoted = masked.toLowerCase();
   let best = -1;
-  for (const candidate of candidates) {
+  for (const pattern of [goalCheckCmd, ...patterns]) {
+    const candidate = pattern.trim().toLowerCase();
     if (candidate.length === 0) continue;
-    let searchFrom = 0;
-    while (searchFrom < lower.length) {
-      const index = lower.indexOf(candidate, searchFrom);
-      if (index < 0) break;
-      const before = lower.slice(0, index);
-      const after = lower[index + candidate.length];
-      const atBoundaryStart =
-        index === 0 ||
-        /(?:^|[;&|\n]+\s*)(?:timeout\s+(?:\S+\s+)?|env\s+|[a-z_][a-z0-9_]*=\S+\s+)*(?:(?:bun|npm|pnpm)\s+run\s+|uv\s+run\s+|(?:(?:yarn|npx|bunx|bun|node|deno)\s+(?:[^\s;&|]+\/)*))?$/.test(
-          before,
-        );
-      const atBoundaryEnd = after === undefined || /[\s;&|]/.test(after);
-      if (atBoundaryStart && atBoundaryEnd) {
-        if (best < 0 || index < best) best = index;
-        break;
+    let index = lower.indexOf(candidate);
+    while (index >= 0 && (best < 0 || index < best)) {
+      const end = index + candidate.length;
+      const after = lower[end];
+      const namedScript = after === ':' && /^(?:bun|npm|pnpm|yarn) run (?:test|build|check|lint|e2e|typecheck)$/.test(candidate);
+      if (
+        (after === undefined || /[\s;&|]/.test(after) || namedScript) &&
+        unquoted[index] === candidate[0] && VERIFY_PREFIX.test(unquoted.slice(0, index))
+      ) {
+        const args = masked.slice(end).split(/[;&|\n]/, 1)[0] ?? '';
+        if (!isProbe(candidate, args)) {
+          best = index;
+          break;
+        }
       }
-      searchFrom = index + 1;
+      index = lower.indexOf(candidate, index + 1);
     }
   }
   return best;

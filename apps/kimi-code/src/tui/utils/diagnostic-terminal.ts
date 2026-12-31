@@ -6,12 +6,18 @@ import { ProcessTerminal } from '@moonshot-ai/pi-tui';
 import { t } from '#/i18n';
 import { DIAGNOSTIC_CONSOLE_LEVELS } from '#/tui/constant/terminal';
 
+import { restoreTerminalBackground } from './terminal-background-color';
+
 const diagnosticTerminals: DiagnosticTerminal[] = [];
 let restoreOutput: (() => void) | undefined;
 
 export class DiagnosticTerminal extends ProcessTerminal {
   onDiagnostic?: (message: string) => void;
   private restoreDiagnostics?: () => void;
+
+  get active(): boolean {
+    return this.restoreDiagnostics !== undefined;
+  }
   private reporting = false;
   private noticePending = false;
   private notifying = false;
@@ -39,6 +45,7 @@ export class DiagnosticTerminal extends ProcessTerminal {
   override stop(): void {
     if (this.restoreDiagnostics === undefined) return;
     try {
+      restoreTerminalBackground(this);
       super.stop();
     } finally {
       this.restoreDiagnostics();

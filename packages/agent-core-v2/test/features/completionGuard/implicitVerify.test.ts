@@ -82,6 +82,23 @@ describe('inferInferredVerify', () => {
     expect(inferredVerifyToGoalCheckResult(passSignal!).ok).toBe(true);
   });
 
+  test('does not manufacture a green verdict from empty test runs or tool metadata queries', () => {
+    for (const cmd of ['bun run tsc --version', 'bun test --help', 'vitest list', 'echo "bun test"']) {
+      expect(isInferredVerifyCommand(cmd, checks)).toBe(false);
+    }
+    for (const [cmd, output] of [
+      ['bun test ./fixture.ts', '0 pass\n0 fail\nRan 0 tests across 1 file.\nexit code 0'],
+      ['vitest run', '\u001B[33mNo test files found, exiting with code 0\u001B[0m'],
+      ['pytest', 'no tests ran in 0.01s'],
+    ] as const) {
+      expect(inferInferredVerify(deriveWorkState(runVerify(cmd, output), checks), checks)).toBeUndefined();
+    }
+    const failed = runVerify('bun test', '0 pass\n2 fail\nCommand failed with exit code: 1.');
+    expect(inferInferredVerify(deriveWorkState(failed, checks), checks)?.exitCode).toBe(1);
+    const mixed = runVerify('bun test', 'Ran 3 tests across 1 file.\nRan 0 tests across 1 file.');
+    expect(inferInferredVerify(deriveWorkState(mixed, checks), checks)?.exitCode).toBe(0);
+  });
+
   test('ignores stale verification followed by newer edits and non-verify commands', () => {
     const stale = runVerify('bun test', ' 3 pass\n 2 fail', [
       createAssistantMessage([{ type: 'text', text: 'edit' }], [

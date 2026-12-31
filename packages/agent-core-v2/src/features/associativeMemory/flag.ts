@@ -17,3 +17,14 @@ export const associativeMemoryFlag: FlagDefinitionInput = {
 };
 
 registerFlagDefinition(associativeMemoryFlag);
+
+export const ASSOCIATIVE_MEMORY_PREFETCH_FLAG_ID = 'associative_memory_prefetch';
+
+registerFlagDefinition({
+  id: ASSOCIATIVE_MEMORY_PREFETCH_FLAG_ID,
+  title: 'Predictive memory prefetch',
+  description: 'Prepare a local query embedding for the next predicted prompt while idle.',
+  env: 'KIMI_CODE_EXPERIMENTAL_ASSOCIATIVE_MEMORY_PREFETCH',
+  stages: { tui: 'experimental', desktop: 'experimental', web: 'experimental' },
+  effectTiming: 'immediate',
+});

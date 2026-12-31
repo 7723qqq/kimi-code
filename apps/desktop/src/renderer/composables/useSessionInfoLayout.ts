@@ -24,13 +24,14 @@ export function useSessionInfoLayout(input: {
   activeSessionId: Readonly<Ref<string | undefined>>;
   rightPanelOpen: Readonly<Ref<boolean>>;
   eligible: Readonly<Ref<boolean>>;
+  floatingOnly?: boolean;
 }) {
   const enabled = ref(loadSessionInfoPanelEnabled());
   const besidePanel = ref(loadSessionInfoBesidePanel());
   const floatingOpen = ref(false);
-  const mode = computed<SessionInfoMode>(() => sessionInfoModeForWidth(input.conversationWidth.value));
+  const mode = computed<SessionInfoMode>(() => input.floatingOnly ? 'floating' : sessionInfoModeForWidth(input.conversationWidth.value));
 
-  watch([mode, input.rightPanelOpen], () => {
+  watch([mode, input.rightPanelOpen, () => input.floatingOnly && input.activeSessionId.value], () => {
     floatingOpen.value = false;
   }, { flush: 'sync' });
 
@@ -50,7 +51,7 @@ export function useSessionInfoLayout(input: {
   function toggle(): void {
     if (mode.value === 'floating') {
       floatingOpen.value = !floatingOpen.value;
-      if (floatingOpen.value && input.rightPanelOpen.value && !enabled.value) setEnabled(true);
+      if (!input.floatingOnly && floatingOpen.value && input.rightPanelOpen.value && !enabled.value) setEnabled(true);
       return;
     }
     if (!input.rightPanelOpen.value) {

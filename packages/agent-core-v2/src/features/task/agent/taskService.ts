@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { watch as watchFile, type FSWatcher } from 'node:fs';
 
 import { join } from 'pathe';
 import { z } from 'zod';
@@ -133,6 +134,7 @@ interface ManagedTask {
   readonly forceStopFn?: () => Promise<void>;
   readonly onDetachFn?: () => void;
   readonly outputChunks: string[];
+  readonly outputChunkSizes: number[];
   outputSizeBytes: number;
   retainedOutputBytes: number;
   outputLimitTripped: boolean;
@@ -156,7 +158,8 @@ interface ManagedTask {
     offset: number;
     emitOffset: number;
     timer?: ReturnType<typeof setInterval>;
-    pumping: boolean;
+    pump?: Promise<void>;
+    watcher?: FSWatcher;
     decoder: TextDecoder;
   };
   outputFlushTimer?: ReturnType<typeof setTimeout>;
@@ -178,14 +181,23 @@ const TERMINAL_OUTPUT_TAIL_BYTES = 4 * 1024;
 
 const MAX_TASK_OUTPUT_BYTES = 16 * 1024 * 1024;
 
+const MAX_EXTERNAL_OUTPUT_BYTES = 5 * 1024 * 1024 * 1024;
+
+const EXTERNAL_OUTPUT_SLICE_BYTES = 1024 * 1024;
+
+const EXTERNAL_OUTPUT_MAX_BYTES_PER_PUMP = 4 * 1024 * 1024;
+
 const _OUTPUT_FLUSH_INTERVAL_MS = 100;
 
 const _OUTPUT_EVENT_INTERVAL_MS = 100;
 
-function outputLimitReason(): string {
-  const mib = Math.floor(MAX_TASK_OUTPUT_BYTES / (1024 * 1024));
+function outputLimitReason(limitBytes: number = MAX_TASK_OUTPUT_BYTES): string {
+  const limit =
+    limitBytes >= 1024 * 1024 * 1024 && limitBytes % (1024 * 1024 * 1024) === 0
+      ? `${limitBytes / (1024 * 1024 * 1024)} GiB`
+      : `${Math.floor(limitBytes / (1024 * 1024))} MiB`;
   return (
-    `Output limit exceeded: the command produced more than ${mib} MiB and was ` +
+    `Output limit exceeded: the command produced more than ${limit} and was ` +
     'terminated. Redirect large output to a file (e.g. `command > out.txt`) and ' +
     'inspect it in slices instead.'
   );
@@ -435,6 +447,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     const entryOptions: RegisterAgentTaskOptions = {
       taskId: options.taskId,
       externalOutputFile: options.externalOutputFile,
+      maxExternalOutputBytes: options.maxExternalOutputBytes,
       detached,
       detachable: options.detachable,
       timeoutMs,
@@ -455,6 +468,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       task,
       handle: undefined,
       outputChunks: [],
+      outputChunkSizes: [],
       outputSizeBytes: 0,
       retainedOutputBytes: 0,
       outputLimitTripped: false,
@@ -535,6 +549,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       forceStopFn: options.forceStop,
       onDetachFn: options.onDetach,
       outputChunks: [],
+      outputChunkSizes: [],
       outputSizeBytes: 0,
       retainedOutputBytes: 0,
       outputLimitTripped: false,
@@ -824,35 +839,70 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     const watch: NonNullable<ManagedTask['externalWatch']> = {
       offset: 0,
       emitOffset: 0,
-      pumping: false,
       decoder: new TextDecoder(),
     };
     entry.externalWatch = watch;
     const pump = async (): Promise<void> => {
-      if (watch.pumping) return;
-      watch.pumping = true;
+      if (entry.externalWatch !== watch) return;
       try {
-        const slices = await this.persistence.readExternalOutputSlice(
-          entry.taskId,
-          watch.offset,
-          256 * 1024,
-        );
-        if (entry.externalWatch !== watch || slices === undefined) return;
-        if (slices.data.byteLength > 0) {
+        let budget = EXTERNAL_OUTPUT_MAX_BYTES_PER_PUMP;
+        while (budget > 0) {
+          const maxBytes = Math.min(EXTERNAL_OUTPUT_SLICE_BYTES, budget);
+          const slices = await this.persistence.readExternalOutputSlice(
+            entry.taskId,
+            watch.offset,
+            maxBytes,
+          );
+          if (entry.externalWatch !== watch || slices === undefined) return;
+          this.applyExternalOutputLimit(entry, slices.totalBytes);
+          if (slices.data.byteLength === 0) return;
           watch.offset = slices.offset + slices.data.byteLength;
           this.recordExternalOutput(entry, slices.data, slices.offset, watch);
+          budget -= slices.data.byteLength;
+          if (slices.data.byteLength < maxBytes) return;
         }
       } catch (error) {
         this.log.warn('external task output read failed', { taskId: entry.taskId, error });
-      } finally {
-        watch.pumping = false;
       }
     };
-    watch.timer = setInterval(() => {
-      void pump();
-    }, 100);
+    const schedulePump = (): void => {
+      if (watch.pump !== undefined) return;
+      const current = pump();
+      watch.pump = current;
+      void current.finally(() => {
+        if (watch.pump === current) watch.pump = undefined;
+      });
+    };
+    watch.timer = setInterval(schedulePump, 100);
     watch.timer.unref?.();
-    void pump();
+    try {
+      const outputPath = this.persistence.taskOutputPhysicalPath(entry.taskId);
+      const watcher = watchFile(outputPath, { persistent: false }, () => {
+        schedulePump();
+      });
+      watcher.on('error', () => {
+        try {
+          watcher.close();
+        } catch (error) {
+          void error;
+        }
+        if (watch.watcher === watcher) watch.watcher = undefined;
+      });
+      watch.watcher = watcher;
+    } catch (error) {
+      void error;
+    }
+    schedulePump();
+  }
+
+  private applyExternalOutputLimit(entry: ManagedTask, totalBytes: number): void {
+    entry.outputSizeBytes = Math.max(entry.outputSizeBytes, totalBytes);
+    const limitBytes = entry.options.maxExternalOutputBytes ?? MAX_EXTERNAL_OUTPUT_BYTES;
+    if (entry.outputLimitTripped || entry.task?.kind !== 'process' || totalBytes <= limitBytes) {
+      return;
+    }
+    entry.outputLimitTripped = true;
+    void this.stop(entry.taskId, outputLimitReason(limitBytes));
   }
 
   private recordExternalOutput(
@@ -884,20 +934,27 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     const watch = entry.externalWatch;
     if (watch === undefined) return;
     if (watch.timer !== undefined) clearInterval(watch.timer);
-    entry.externalWatch = undefined;
-    while (watch.pumping) {
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 10);
-        timer.unref?.();
-      });
+    const watcher = watch.watcher;
+    watch.watcher = undefined;
+    if (watcher !== undefined) {
+      try {
+        watcher.close();
+      } catch (error) {
+        void error;
+      }
     }
+    entry.externalWatch = undefined;
+    if (watch.pump !== undefined) await watch.pump;
     for (let round = 0; round < 1024; round++) {
+      if (entry.outputLimitTripped) break;
       const slice = await this.persistence.readExternalOutputSlice(
         entry.taskId,
         watch.offset,
         1024 * 1024,
       );
-      if (slice === undefined || slice.data.byteLength === 0) break;
+      if (slice === undefined) break;
+      this.applyExternalOutputLimit(entry, slice.totalBytes);
+      if (slice.data.byteLength === 0) break;
       watch.offset = slice.offset + slice.data.byteLength;
       this.recordExternalOutput(entry, slice.data, slice.offset, watch);
       if (slice.data.byteLength < 1024 * 1024) break;
@@ -1130,6 +1187,15 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
   override dispose(): void {
     if (!this.keepAliveOnExit()) {
       for (const entry of this.tasks.values()) {
+        const watcher = entry.externalWatch?.watcher;
+        if (watcher !== undefined) {
+          if (entry.externalWatch !== undefined) entry.externalWatch.watcher = undefined;
+          try {
+            watcher.close();
+          } catch (error) {
+            void error;
+          }
+        }
         if (TERMINAL_STATUSES.has(entry.status)) continue;
         if (entry.timeoutHandle !== undefined) {
           this.timers.clearTimeout(entry.timeoutHandle);
@@ -1381,22 +1447,27 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
   }
 
   private appendRetainedOutput(entry: ManagedTask, chunk: string, chunkBytes: number): void {
-    if (chunkBytes >= MAX_OUTPUT_BYTES) {
+    if (chunkBytes > MAX_OUTPUT_BYTES) {
       const retained = Buffer.from(chunk, 'utf-8')
         .subarray(chunkBytes - MAX_OUTPUT_BYTES)
         .toString('utf-8');
       entry.outputChunks.length = 0;
+      entry.outputChunkSizes.length = 0;
       entry.outputChunks.push(retained);
-      entry.retainedOutputBytes = Buffer.byteLength(retained, 'utf-8');
+      const retainedBytes = Buffer.byteLength(retained, 'utf-8');
+      entry.outputChunkSizes.push(retainedBytes);
+      entry.retainedOutputBytes = retainedBytes;
       return;
     }
 
     entry.outputChunks.push(chunk);
+    entry.outputChunkSizes.push(chunkBytes);
     entry.retainedOutputBytes += chunkBytes;
     while (entry.retainedOutputBytes > MAX_OUTPUT_BYTES) {
-      const removed = entry.outputChunks.shift();
-      if (removed === undefined) break;
-      entry.retainedOutputBytes -= Buffer.byteLength(removed, 'utf-8');
+      entry.outputChunks.shift();
+      const removedBytes = entry.outputChunkSizes.shift();
+      if (removedBytes === undefined) break;
+      entry.retainedOutputBytes -= removedBytes;
     }
   }
 
@@ -1407,8 +1478,11 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     const offset = Math.max(0, retained.byteLength - TERMINAL_RETAINED_OUTPUT_BYTES);
     const tail = retained.subarray(alignToCharacterStart(retained, offset)).toString('utf-8');
     entry.outputChunks.length = 0;
+    entry.outputChunkSizes.length = 0;
     entry.outputChunks.push(tail);
-    entry.retainedOutputBytes = Buffer.byteLength(tail, 'utf-8');
+    const tailBytes = Buffer.byteLength(tail, 'utf-8');
+    entry.outputChunkSizes.push(tailBytes);
+    entry.retainedOutputBytes = tailBytes;
   }
 
   private recordSettledTask(entry: ManagedTask): void {

@@ -21,6 +21,7 @@ import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/clie
 import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
 import { isEdgeModuleEnabledForHost } from '#/features/edgeCoProcessor/edgeLifecycle';
 import { getInProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
+import { isProbability } from '#/features/edgeCoProcessor/riskGate';
 import { IFlagService } from '#/app/flag/flag';
 import { IGitService } from '#/app/git/git';
 import type {
@@ -151,7 +152,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
       return subagentVerdict;
     }
 
-    const verdict = await this.evaluateFromTranscript(goal, options.signal, () => {
+    const verdict = await this.evaluateFromTranscript(goal, mode, options.signal, () => {
       emitJudgePhase(this.log, options, { phase: 'started', mode, path: 'transcript' });
     });
     emitJudgePhase(this.log, options, {
@@ -358,6 +359,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
 
   private async evaluateFromTranscript(
     goal: GoalSnapshot,
+    mode: GoalJudgeMode,
     signal: AbortSignal | undefined,
     onStarted: () => void,
   ): Promise<JudgeVerdict> {
@@ -374,7 +376,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
     });
     onStarted();
 
-    const edgeVerdict = await this.tryEvaluateViaEdge(goal, history);
+    const edgeVerdict = mode === 'checkin' ? await this.tryEvaluateViaEdge(goal, history) : undefined;
     if (edgeVerdict !== undefined) {
       this.log.debug('goal.judge.edge.result', {
         goalId: goal.goalId,
@@ -472,27 +474,22 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
     if (!isEdgeModuleEnabledForHost('goalJudge')) return undefined;
     const boot = this.bootstrap?.current;
     const edgeOpts = boot === undefined ? undefined : resolveEdgeCoProcessorOptions(boot);
-    if (edgeOpts === undefined) return undefined;
-    const tail = history
-      .slice(-8)
-      .map((msg) => {
-        const text = extractText(msg).trim().slice(0, 700);
-        return text.length === 0 ? '' : `${msg.role}: ${text}`;
-      })
-      .filter((line) => line.length > 0)
-      .join('\n');
-    if (tail.length === 0) return undefined;
+    if (edgeOpts === undefined || history.length > 8) return undefined;
+    const lines: string[] = [];
+    for (const msg of history) {
+      const text = extractText(msg).trim();
+      if (text.length > 700 || msg.attributes?.partial) return undefined;
+      if (msg.role === 'tool' && msg.attributes?.isError) return undefined;
+      if (text.length > 0) lines.push(`${msg.role}: ${text}`);
+    }
+    const tail = lines.join('\n');
+    if (!tail || tail.length > 1500) return undefined;
     try {
-      const runtime = getInProcessEdgeNativeRuntime();
-      let npuRiskProb = 0;
-      let npuRisky = false;
-      if (runtime !== undefined && typeof runtime.risk === 'function') {
-        const r = await runtime.risk(tail.slice(-1500));
-        if (r !== undefined) {
-          npuRiskProb = r.riskProb;
-          npuRisky = r.risky;
-        }
-      }
+      const risk = await getInProcessEdgeNativeRuntime()?.risk(tail);
+      if (
+        !risk || typeof risk.risky !== 'boolean' || risk.risky || !isProbability(risk.riskProb) ||
+        risk.riskProb >= GOAL_JUDGE_EDGE_RISK_CEILING
+      ) return undefined;
       const client = createHttpEdgeCoProcessorClient(edgeOpts);
       const res = await client.editShort<unknown>('micro-review', {
         system: RETRY_SYSTEM_PROMPT,
@@ -507,10 +504,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
         temperature: 0,
       });
       const parsed = parseVerdict(JSON.stringify(res.value));
-      if (parsed === undefined || parsed.reason.trim().length === 0) return undefined;
-      if (parsed.ok && (npuRisky || npuRiskProb >= GOAL_JUDGE_EDGE_RISK_CEILING)) {
-        return undefined;
-      }
+      if (!parsed || parsed.ok || parsed.impossible || parsed.reason.trim().length === 0) return undefined;
       return parsed;
     } catch {
       return undefined;

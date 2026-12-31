@@ -560,6 +560,7 @@ export class LoopJournal implements IDisposable {
           llmClientConsumeMs: event.timing?.clientConsumeMs,
           llmClientBlockedMs: event.timing?.clientBlockedMs,
           messageId: assistant?.attributes?.messageId,
+          responseModel: assistant?.attributes?.responseModel,
           providerFinishReason: assistant?.attributes?.finish?.finishReason ?? undefined,
           rawFinishReason: assistant?.attributes?.finish?.rawFinishReason ?? undefined,
           provider: modelStep?.provider,

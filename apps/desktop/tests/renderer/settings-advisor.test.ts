@@ -90,6 +90,59 @@ async function mountSettings(configOverrides: Record<string, unknown> = {}) {
   return { updateConfig };
 }
 
+it('searches only available rows and navigates from a scrolled panel to the matching control', async () => {
+  await mountSettings({ loopControl: { compaction_trigger_mode: 'turns' } });
+  const input = document.querySelector<HTMLInputElement>('[data-testid="pfSearch"]')!;
+  const body = document.querySelector<HTMLElement>('#pfPanel')!;
+  const search = async (query: string) => {
+    input.value = query;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+  };
+  body.scrollTop = 900;
+  await search('compaction');
+  expect(body.scrollTop).toBe(0);
+  expect(body.querySelector('[data-hit="compressMode"]')).not.toBeNull();
+  expect(body.querySelector('[data-hit="compressTurns"]')).not.toBeNull();
+  expect(body.querySelector('[data-hit="compressRatio"]')).toBeNull();
+  expect(document.querySelector('[data-testid="pfTabs"] [aria-selected="true"]')).toBeNull();
+  await search('compressTurns');
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await flush();
+  expect(input.value).toBe('');
+  expect(body.querySelector('.pf-hit input')).toBe(document.activeElement);
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Turn threshold');
+  await search('GitHub token');
+  body.querySelector<HTMLButtonElement>('.pf-match')!.click();
+  await flush();
+  expect(body.querySelector('.settings-category-title')?.textContent).toBe('About');
+  expect(body.querySelector('.pf-hit input[type="password"]')).toBe(document.activeElement);
+  await search('terminal');
+  expect(body.querySelector('[data-pf-go="terminal"]')).toBeNull();
+  expect(body.querySelector('[data-hit="terminalFont"]')).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-testid="pfTabs"] [data-pf-go="general"]')!.click();
+  await flush();
+  expect(input.value).toBe('');
+  expect(body.querySelector('.search-results')).toBeNull();
+  expect(body.querySelector('.settings-category-title')?.textContent).toBe('General');
+});
+
+it('opens the desktop terminal panel from the matching setting without changing preferences', async () => {
+  vi.stubGlobal('kimiDesktop', {});
+  await mountSettings();
+  const input = document.querySelector<HTMLInputElement>('[data-testid="pfSearch"]')!;
+  input.value = 'Default terminal';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await flush();
+  const hit = document.querySelector<HTMLButtonElement>('.pf-match[data-hit="shell"]')!;
+  expect(hit.dataset['pfGo']).toBe('terminal');
+  hit.click();
+  await flush();
+  expect(document.querySelector('.settings-category-title')?.textContent).toBe('Terminal');
+  expect(document.querySelector('[data-testid="terminalSettings"] .pf-hit [data-pf="shell"]')).not.toBeNull();
+  expect(document.querySelector('[data-testid="pfSave"]')?.hasAttribute('disabled')).toBe(true);
+});
+
 it('selects an advisor model through the provider tabs and keeps the effort in one selection', async () => {
   const { updateConfig } = await mountSettings();
   const trigger = document.querySelector<HTMLButtonElement>(
@@ -120,6 +173,48 @@ it('selects an advisor model through the provider tabs and keeps the effort in o
   expect(updateConfig).toHaveBeenCalledWith({
     advisor: expect.objectContaining({ enabled: true, model: 'other/gamma' }),
   });
+}, 60_000);
+
+it('selects one compaction trigger and restores the saved turn threshold', async () => {
+  const { updateConfig } = await mountSettings({
+    loopControl: { compaction_trigger_ratio: 0.72, compaction_trigger_turns: 37 },
+  });
+  const section = document.querySelector('.compaction-settings')!;
+  const modes = section.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+  expect([...modes].map((el) => el.textContent?.trim())).toEqual(['By tokens', 'By turns']);
+  expect(modes.item(0).getAttribute('aria-selected')).toBe('true');
+  expect(section.querySelector('input')?.value).toBe('72');
+  modes.item(1).click();
+  expect(updateConfig).toHaveBeenCalledWith({
+    loopControl: { compaction_trigger_mode: 'turns', compaction_trigger_turns: 37 },
+  });
+}, 60_000);
+
+it('validates turn edits and switches back to tokens without rewriting other settings', async () => {
+  const { updateConfig } = await mountSettings({
+    loopControl: { compactionTriggerMode: 'turns', compactionTriggerTurns: 37, maxStepsPerTurn: 13 },
+  });
+  const section = document.querySelector('.compaction-settings')!;
+  const input = section.querySelector<HTMLInputElement>('input[aria-label="Turn threshold"]')!;
+  expect(input.value).toBe('37');
+  for (const text of ['', '0', '1.2', '-2', 'abc', '1e2', '9007199254740992']) {
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(section.querySelector('[role="alert"]')).not.toBeNull();
+    expect(updateConfig).not.toHaveBeenCalled();
+  }
+  input.value = '21';
+  input.dispatchEvent(new Event('input'));
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  await flush();
+  expect(section.querySelector('[role="alert"]')).toBeNull();
+  expect(updateConfig).toHaveBeenCalledWith({
+    loopControl: { compaction_trigger_mode: 'turns', compaction_trigger_turns: 21 },
+  });
+  section.querySelector<HTMLButtonElement>('[role="tab"]')!.click();
+  expect(updateConfig).toHaveBeenLastCalledWith({ loopControl: { compaction_trigger_mode: 'tokens' } });
 }, 60_000);
 
 it('saves completion guard controls through SettingsDialog', async () => {

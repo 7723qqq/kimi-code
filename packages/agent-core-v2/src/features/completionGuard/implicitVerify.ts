@@ -1,3 +1,4 @@
+import { findVerifyCommandIndex } from './classifier';
 import type { EffectiveChecksConfig } from './completionGuardConfig';
 import type { GoalCheckResult, WorkState } from './types';
 
@@ -11,28 +12,14 @@ export interface InferredVerifySignal {
 
 const ANSI_ESCAPE_RE = /\u001B\[[0-9;]*[A-Za-z]/g;
 
-const FALLBACK_VERIFY_CMD_PATTERNS: readonly RegExp[] = [
-  /\bbun\s+test\b/i,
-  /\b(?:npx\s+|bunx\s+)?(?:vitest|jest)\b/i,
-  /\bpytest\b/i,
-  /\bpython3?\s+-m\s+(?:pytest|unittest)\b/i,
-  /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|typecheck|build|check)\b/i,
-  /\b(?:tsc|vue-tsc)\b/i,
-  /\bgo\s+test\b/i,
-  /\bcargo\s+(?:check|test|clippy|build)\b/i,
-  /\b(?:eslint|oxlint|mypy|pyright)\b/i,
-  /\bruff\s+check\b/i,
-];
-
 export function isInferredVerifyCommand(cmd: string, checks: EffectiveChecksConfig): boolean {
-  const trimmed = cmd.trim();
-  if (trimmed.length === 0) return false;
-  const lower = trimmed.toLowerCase();
-  for (const pattern of checks.verifyPatterns) {
-    const token = pattern.trim().toLowerCase();
-    if (token.length > 0 && lower.includes(token)) return true;
-  }
-  return FALLBACK_VERIFY_CMD_PATTERNS.some((pattern) => pattern.test(trimmed));
+  return findVerifyCommandIndex(cmd.trim(), checks.verifyPatterns, checks.goalCheckCmd) >= 0;
+}
+
+export function isEmptyTestRun(output: string): boolean {
+  const text = output.replace(ANSI_ESCAPE_RE, '');
+  if (/\bRan [1-9]\d* tests?\b|\b[1-9]\d* (?:pass(?:ed)?|fail(?:ed)?)\b/i.test(text)) return false;
+  return /^\s*(?:Ran 0 tests?\b|No test(?: files?|s) (?:found|ran)\b|collected 0 items\b|0 pass\s+0 fail\b)/im.test(text);
 }
 
 export function parseFailureCount(outputText: string): number | undefined {
@@ -78,7 +65,8 @@ export function inferInferredVerify(
   state: WorkState,
   checks: EffectiveChecksConfig,
 ): InferredVerifySignal | undefined {
-  if (state.lastVerifySeq <= 0) return undefined;
+  if (state.lastVerifySeq <= 0 || state.verificationPending) return undefined;
+  if (state.noTestsRan && state.lastVerifyExit === 0) return undefined;
   const cmd = state.lastVerifyCmd;
   if (cmd === undefined || !isInferredVerifyCommand(cmd, checks)) return undefined;
   if (state.lastVerifySeq < state.lastEditSeq) return undefined;

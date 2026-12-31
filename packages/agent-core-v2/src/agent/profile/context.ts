@@ -1,7 +1,7 @@
 import { basename, dirname, join, normalize } from 'pathe';
 
 import { findGitWorkTree } from '#/app/git/workTree';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import type { HostDirEntry, IHostFileSystem } from '#/os/interface/hostFileSystem';
 
 import type { SystemPromptContext } from './profile';
 
@@ -379,35 +379,42 @@ interface ListDirectoryOptions {
   readonly collapseHiddenDirs?: boolean;
 }
 
-interface Entry {
-  readonly name: string;
-  readonly isDir: boolean;
+function compareEntries(a: HostDirEntry, b: HostDirEntry): number {
+  if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+  return a.name.localeCompare(b.name, 'en');
 }
 
 async function collectEntries(
   deps: ProfileContextDeps,
   dirPath: string,
   maxWidth: number,
-): Promise<{ entries: Entry[]; total: number; readable: boolean }> {
-  const all: Entry[] = [];
+): Promise<{ entries: HostDirEntry[]; total: number; readable: boolean }> {
+  let dirents: readonly HostDirEntry[];
   try {
-    const dirents = await deps.fs.readdir(dirPath);
-    for (const d of dirents) {
-      if (!d.isDirectory && LIST_DIR_IGNORED_FILES.has(d.name)) continue;
-      all.push({ name: d.name, isDir: d.isDirectory });
-    }
+    dirents = await deps.fs.readdir(dirPath);
   } catch {
     return { entries: [], total: 0, readable: false };
   }
-  all.sort((a, b) => {
-    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return a.name.localeCompare(b.name, 'en');
-  });
-  return { entries: all.slice(0, maxWidth), total: all.length, readable: true };
+  const candidates: HostDirEntry[] = [];
+  let cutoff: HostDirEntry | undefined;
+  let total = 0;
+  for (const entry of dirents) {
+    if (!entry.isDirectory && LIST_DIR_IGNORED_FILES.has(entry.name)) continue;
+    total++;
+    if (cutoff !== undefined && compareEntries(entry, cutoff) >= 0) continue;
+    candidates.push(entry);
+    if (candidates.length === maxWidth * 2) {
+      candidates.sort(compareEntries);
+      candidates.length = maxWidth;
+      cutoff = candidates[maxWidth - 1];
+    }
+  }
+  if (cutoff === undefined || candidates.length > maxWidth) candidates.sort(compareEntries);
+  return { entries: candidates.slice(0, maxWidth), total, readable: true };
 }
 
-function shouldCollapseDirectory(entry: Entry, options: ListDirectoryOptions): boolean {
-  if (!entry.isDir) return false;
+function shouldCollapseDirectory(entry: HostDirEntry, options: ListDirectoryOptions): boolean {
+  if (!entry.isDirectory) return false;
   if (LIST_DIR_COLLAPSED_DIRS.has(entry.name)) return true;
   return options.collapseHiddenDirs === true && entry.name.startsWith('.');
 }
@@ -424,7 +431,7 @@ async function listDirectory(
 
   const children = await Promise.all(
     entries.map(async (entry) =>
-      entry.isDir && !shouldCollapseDirectory(entry, options)
+      entry.isDirectory && !shouldCollapseDirectory(entry, options)
         ? collectEntries(deps, join(workDir, entry.name), LIST_DIR_CHILD_WIDTH)
         : undefined,
     ),
@@ -433,7 +440,7 @@ async function listDirectory(
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     if (entry === undefined) continue;
-    const { name, isDir } = entry;
+    const { name, isDirectory: isDir } = entry;
     const isLast = i === entries.length - 1 && remaining === 0;
     const connector = isLast ? '└── ' : '├── ';
 
@@ -452,7 +459,7 @@ async function listDirectory(
         if (ce === undefined) continue;
         const cIsLast = j === child.entries.length - 1 && childRemaining === 0;
         const cConnector = cIsLast ? '└── ' : '├── ';
-        const suffix = ce.isDir ? '/' : '';
+        const suffix = ce.isDirectory ? '/' : '';
         lines.push(`${childPrefix}${cConnector}${ce.name}${suffix}`);
       }
       if (childRemaining > 0) {

@@ -36,6 +36,7 @@ function pickRoot(root: string): void {
       <button
         type="button"
         class="files-root-select"
+        data-testid="treeRoot"
         :class="{ 'is-open': rootMenuOpen }"
         :aria-label="t('fileTree.switchRoot')"
         :aria-expanded="rootMenuOpen"

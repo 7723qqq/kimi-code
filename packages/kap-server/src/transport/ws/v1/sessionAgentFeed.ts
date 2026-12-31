@@ -135,6 +135,7 @@ class AgentWatch implements IDisposable {
   private readonly canceledPromptIds = new Set<string>();
   private lastUsage?: string;
   private pendingUsage?: UsageState;
+  private flushUsageImmediately = false;
   private usageTimer?: ReturnType<typeof setTimeout>;
   private readonly subscriptions: IDisposable[] = [];
 
@@ -254,6 +255,12 @@ class AgentWatch implements IDisposable {
   }
 
   private onEvent(event: Event2<unknown>): void {
+    if (event.type === 'compaction.completed') {
+      this.flushUsageImmediately = true;
+      if (this.usageTimer !== undefined) clearTimeout(this.usageTimer);
+      this.usageTimer = undefined;
+      this.pendingUsage = undefined;
+    }
     if (event.type === 'goal.updated') {
       const change = (event as { readonly change?: GoalChange }).change;
       if (change?.kind === 'judge' && change.judgePhase !== undefined && change.judgeMode !== undefined) {
@@ -354,6 +361,12 @@ class AgentWatch implements IDisposable {
     const usage = this.tryReadUsage('flush');
     if (usage === undefined) return;
     const nextUsage = JSON.stringify(usage);
+    if (this.flushUsageImmediately) {
+      this.flushUsageImmediately = false;
+      this.lastUsage = nextUsage;
+      this.send(this.agentId, this.usageMessage(usage));
+      return;
+    }
     if (nextUsage === this.lastUsage) return;
     this.lastUsage = nextUsage;
     this.pendingUsage = usage;

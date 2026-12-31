@@ -28,8 +28,10 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 
 import { t } from '#/i18n';
-import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { BRAILLE_SPINNER_FRAMES, BRAILLE_SPINNER_INTERVAL_MS } from '#/tui/constant/rendering';
+import { STATUS_BULLET, STATUS_DOT } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import type { ColorPalette } from '#/tui/theme/colors';
 import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import {
   SYSTEM_RENDER_CLOCK,
@@ -170,11 +172,12 @@ export class AgentGroupComponent extends Container implements DomComponent {
     }
 
     const snapshots = this.entries.map((e) => e.tc.getSubagentSnapshot());
+    const nowMs = this.clock.now();
     this.headerText.setText(this.buildHeader(snapshots));
     this.bodyContainer.clear();
     snapshots.forEach((snap, idx) => {
       const isLast = idx === snapshots.length - 1;
-      this.appendLines(snap, isLast);
+      this.appendLines(snap, isLast, nowMs);
     });
     if (this.shouldShowDetachHint(snapshots)) {
       this.bodyContainer.addChild(
@@ -224,7 +227,7 @@ export class AgentGroupComponent extends Container implements DomComponent {
     const allDone = total > 0 && counts.terminal === total;
     const elapsedSeconds = maxElapsedSeconds(snapshots);
 
-    this.domBulletBlock!.style.color = themeColor(allDone ? 'success' : 'text');
+    this.domBulletBlock!.style.color = themeColor(allDone ? 'success' : 'primary');
     const headerLabel = computeHeaderLabel(snapshots, counts, allDone);
     const headerTailPlain = formatHeaderTailPlain(
       allDone
@@ -241,9 +244,10 @@ export class AgentGroupComponent extends Container implements DomComponent {
     );
 
     const bodyChildren: Element[] = [];
+    const frame = spinnerFrame(this.clock.now());
     snapshots.forEach((snap, idx) => {
       const isLast = idx === snapshots.length - 1;
-      bodyChildren.push(...buildAgentDomRows(snap, isLast));
+      bodyChildren.push(...buildAgentDomRows(snap, isLast, frame));
     });
     if (this.shouldShowDetachHint(snapshots)) {
       const hintBox = new Box();
@@ -262,7 +266,7 @@ export class AgentGroupComponent extends Container implements DomComponent {
     const allDone = counts.terminal === total;
     const bullet = allDone
       ? currentTheme.fg('success', STATUS_BULLET)
-      : currentTheme.fg('text', STATUS_BULLET);
+      : currentTheme.fg('primary', STATUS_BULLET);
     const elapsedSeconds = maxElapsedSeconds(snapshots);
 
     if (allDone) {
@@ -292,22 +296,28 @@ export class AgentGroupComponent extends Container implements DomComponent {
     return `${bullet}${currentTheme.boldFg('primary', runningLabel)}${tail}`;
   }
 
-  private appendLines(snap: ToolCallSubagentSnapshot, isLast: boolean): void {
-    const dim = (text: string) => currentTheme.dim(text);
+  private appendLines(snap: ToolCallSubagentSnapshot, isLast: boolean, nowMs: number): void {
+    const dim = (text: string) => currentTheme.fg('textDim', text);
+    const glyph = statusGlyphFor(snap, spinnerFrame(nowMs));
 
     // First-level branch line.
     const branch1 = isLast ? '└─' : '├─';
     const agentType = sanitizeShellOutput(snap.agentName ?? t('tui.messages.agentGroup.agentDefault'));
     const desc = sanitizeShellOutput(snap.toolCallDescription || t('tui.messages.agentGroup.noDescription'));
     const tail = formatLineTail(snap);
-    const namePart = currentTheme.fg('primary', agentType);
+    const namePart =
+      snap.phase === 'queued'
+        ? currentTheme.fg('textDim', agentType)
+        : currentTheme.boldFg('primary', agentType);
     const descPart = dim(`· ${desc}`);
-    const stats = formatStats(snap);
-    const line1 = `  ${branch1} ${namePart} ${descPart}${stats}${tail}`;
+    const stats = currentTheme.fg('textMuted', formatStatsPlain(snap));
+    const glyphPart = currentTheme.fg(glyph.token, `${glyph.text} `);
+    const line1 = `  ${currentTheme.fg('textMuted', branch1)} ${glyphPart}${namePart} ${descPart}${stats}${tail}`;
     this.bodyContainer.addChild(new Text(line1, 0, 0));
 
     // Second-level line: latest activity, or Error for failures.
     const branch2 = isLast ? '   ' : '│  ';
+    const branch2Part = currentTheme.fg('textMuted', branch2);
     if (snap.phase === 'failed') {
       // Show one error line; error messages can be long.
       const errLine = sanitizeShellOutput(
@@ -318,7 +328,7 @@ export class AgentGroupComponent extends Container implements DomComponent {
         'error',
         t('tui.messages.agentGroup.errorPrefix', { error: errLine }),
       );
-      this.bodyContainer.addChild(new Text(`  ${branch2}    ${errStr}`, 0, 0));
+      this.bodyContainer.addChild(new Text(`  ${branch2Part}    ${errStr}`, 0, 0));
       return;
     }
     if (snap.phase === 'done' || snap.phase === 'backgrounded') {
@@ -327,7 +337,7 @@ export class AgentGroupComponent extends Container implements DomComponent {
     }
     // Running or not-yet-started agents show latest activity, with a fallback.
     const activity = sanitizeShellOutput(snap.latestActivity ?? fallbackActivityForPhase(snap.phase));
-    this.bodyContainer.addChild(new Text(`  ${branch2}    ${dim(activity)}`, 0, 0));
+    this.bodyContainer.addChild(new Text(`  ${branch2Part}    ${dim(activity)}`, 0, 0));
   }
 
   /**
@@ -404,13 +414,24 @@ function computeHeaderLabel(
     : t('tui.messages.agentGroup.running', { count: total });
 }
 
-function buildAgentDomRows(snap: ToolCallSubagentSnapshot, isLast: boolean): Box[] {
+function buildAgentDomRows(
+  snap: ToolCallSubagentSnapshot,
+  isLast: boolean,
+  frame: string,
+): Box[] {
   const agentType = sanitizeShellOutput(snap.agentName ?? t('tui.messages.agentGroup.agentDefault'));
   const desc = sanitizeShellOutput(snap.toolCallDescription || t('tui.messages.agentGroup.noDescription'));
+  const glyph = statusGlyphFor(snap, frame);
   const row1 = buildTreeBranchRow(isLast ? '└─ ' : '├─ ', 3, [
-    styledSpan(agentType, { color: themeColor('primary') }),
+    styledSpan(`${glyph.text} `, { color: themeColor(glyph.token), userSelect: 'none' }),
+    styledSpan(agentType, {
+      color: themeColor(snap.phase === 'queued' ? 'textDim' : 'primary'),
+      bold: snap.phase !== 'queued',
+    }),
     ' ',
-    styledSpan(`· ${desc}${formatStatsPlain(snap)} · `, { dim: true }),
+    styledSpan(`· ${desc}`, { color: themeColor('textDim') }),
+    styledSpan(formatStatsPlain(snap), { color: themeColor('textMuted') }),
+    styledSpan(' · ', { color: themeColor('textMuted') }),
     ...formatLineTailSpans(snap),
   ]);
   if (snap.phase === 'done' || snap.phase === 'backgrounded') return [row1];
@@ -456,6 +477,32 @@ function formatLineTailSpans(snap: ToolCallSubagentSnapshot): Span[] {
     case 'spawning':
     case undefined:
       return [styledSpan(t('tui.messages.agentGroup.starting'), { color: themeColor('primary') })];
+  }
+}
+
+function spinnerFrame(nowMs: number): string {
+  const index =
+    Math.floor(nowMs / BRAILLE_SPINNER_INTERVAL_MS) % BRAILLE_SPINNER_FRAMES.length;
+  return BRAILLE_SPINNER_FRAMES[index] ?? BRAILLE_SPINNER_FRAMES[0] ?? '';
+}
+
+function statusGlyphFor(
+  snap: ToolCallSubagentSnapshot,
+  frame: string,
+): { readonly text: string; readonly token: keyof ColorPalette } {
+  switch (snap.phase) {
+    case 'done':
+      return { text: '●', token: 'success' };
+    case 'failed':
+      return { text: '●', token: 'error' };
+    case 'backgrounded':
+      return { text: '◐', token: 'textDim' };
+    case 'queued':
+      return { text: STATUS_DOT, token: 'textMuted' };
+    case 'running':
+    case 'spawning':
+    case undefined:
+      return { text: frame, token: 'primary' };
   }
 }
 
@@ -532,10 +579,6 @@ function formatStatsPlain(snap: ToolCallSubagentSnapshot): string {
   if (snap.elapsedSeconds !== undefined) parts.push(formatElapsed(snap.elapsedSeconds));
   if (snap.tokens > 0) parts.push(formatTokens(snap.tokens));
   return ` · ${parts.join(' · ')}`;
-}
-
-function formatStats(snap: ToolCallSubagentSnapshot): string {
-  return currentTheme.dim(formatStatsPlain(snap));
 }
 
 function formatLineTail(snap: ToolCallSubagentSnapshot): string {

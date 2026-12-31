@@ -101,6 +101,7 @@ interface PendingPrompt {
 
 interface UndoAnchor {
   readonly turnId: string;
+  readonly undoable: boolean;
   readonly itemCount: number;
   readonly stepCount: number;
   readonly contextCount: number;
@@ -583,6 +584,7 @@ export function applyMessage(
     if (isUndoAnchor(message) || inTurn) {
       state.anchors.push({
         turnId: turn.turn_id,
+        undoable: isUndoAnchor(message),
         itemCount: turn.items.length,
         stepCount: state.steps[turn.turn_id]?.length ?? 0,
         contextCount: state.modelContext[turn.turn_id]?.length ?? 0,
@@ -606,7 +608,7 @@ export function applyMessage(
   const promptId = message.id ?? state.pendingPrompt?.promptId;
   const turn = owned ? startTurn(state, time) : addTurn(state, time);
   if (isUndoAnchor(message))
-    state.anchors.push({ turnId: turn.turn_id, itemCount: 0, stepCount: 0, contextCount: 0 });
+    state.anchors.push({ turnId: turn.turn_id, undoable: true, itemCount: 0, stepCount: 0, contextCount: 0 });
   if (notification) turn.items.push(...notificationItems(turn, message, time));
   else {
     turn.items.push(userMessage(promptId ?? nextItemId(turn), 'opener', promptId, message, time));

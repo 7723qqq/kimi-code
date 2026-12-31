@@ -58,6 +58,11 @@
           "pattern": "^#[0-9a-fA-F]{6}$",
           "description": "Most faded text; for counters, scroll info"
         },
+        "background": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Full-screen background painted behind the TUI"
+        },
         "border": {
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$",
@@ -102,6 +107,16 @@
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$",
           "description": "Diff removed lines (strong)"
+        },
+        "diffAddedBg": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Background for added diff lines when the tinted diff style is active"
+        },
+        "diffRemovedBg": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Background for removed diff lines when the tinted diff style is active"
         },
         "diffGutter": {
           "type": "string",

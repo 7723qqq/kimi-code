@@ -10,18 +10,28 @@ import { useModelProvider } from './useModelProvider';
 function createConversationStatus() {
   const { models } = useModelProvider();
 
-  const gitInfo = computed<{ branch: string; ahead: number; behind: number } | null>(() => {
+  const gitStatus = computed(() => {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return null;
-    const gs = filesStore().gitStatusBySession[sid];
+    return sid ? filesStore().gitStatusBySession[sid] : undefined;
+  });
+
+  const gitInfo = computed(() => {
+    const gs = gitStatus.value;
     if (!gs) return null;
     return { branch: gs.branch, ahead: gs.ahead, behind: gs.behind };
   });
 
+  const gitDiffStats = computed(() => {
+    const gs = gitStatus.value;
+    if (!gs || gs.statsError !== undefined) return null;
+    const { additions, deletions } = gs;
+    if (!Number.isSafeInteger(additions) || additions < 0) return null;
+    if (!Number.isSafeInteger(deletions) || deletions < 0) return null;
+    return { totalAdditions: additions, totalDeletions: deletions };
+  });
+
   const changes = computed<{ path: string; status: string }[]>(() => {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return [];
-    const gs = filesStore().gitStatusBySession[sid];
+    const gs = gitStatus.value;
     if (!gs) return [];
     return Object.entries(gs.entries)
       .map(([path, status]) => ({ path, status }))
@@ -66,7 +76,7 @@ function createConversationStatus() {
     };
   });
 
-  return { gitInfo, changes, status };
+  return { gitInfo, gitDiffStats, changes, status };
 }
 
 let sharedStatus: ReturnType<typeof createConversationStatus> | undefined;

@@ -78,7 +78,6 @@ describe('repoMutation declarations', () => {
         'MemoryGraph',
         'NotifyUser',
         'Read',
-        'ReadMediaFile',
         'RepoMap',
         'select_tools',
         'session_query',

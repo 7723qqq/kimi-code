@@ -11,6 +11,8 @@ defineProps<{
   toggleClass?: string;
   collapsedToggleClass?: string;
   actionsClass?: string;
+  titleTestId?: string;
+  toggleTestId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -21,11 +23,12 @@ const emit = defineEmits<{
 <template>
   <div class="sb-sec-label" :class="labelClass">
     <div class="sb-sec-heading" :class="headingClass" @click.stop="emit('toggle')">
-      <span class="sb-sec-title" :class="titleClass">{{ title }}</span>
+      <span class="sb-sec-title" :class="titleClass" :data-testid="titleTestId">{{ title }}</span>
       <button
         type="button"
         class="sb-sec-fold"
         :class="[toggleClass, collapsed && ['sb-sec-fold--on', collapsedToggleClass]]"
+        :data-testid="toggleTestId"
         :aria-expanded="!collapsed"
         :aria-label="toggleLabel"
         @click.stop="emit('toggle')"
@@ -43,12 +46,11 @@ const emit = defineEmits<{
 .sb-sec-label {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding-inline: var(--space-2) var(--sb-action-inset);
-  padding-block-end: var(--space-1);
-  font: var(--weight-section-label) var(--text-xs) var(--font-ui);
-  text-transform: uppercase;
-  color: var(--color-text-quaternary);
+  gap: 1px;
+  padding-inline: 8px 0;
+  padding-block-end: 4px;
+  font: 600 var(--text-xs)/1.55 var(--font-ui);
+  color: var(--color-text-muted);
   user-select: none;
 }
 
@@ -120,8 +122,16 @@ const emit = defineEmits<{
   margin-inline-start: auto;
   display: flex;
   align-items: center;
-  gap: var(--space-05);
+  gap: 1px;
   flex: none;
+}
+
+@container sidebar-col (max-width: 245px) {
+  .sb-sec-label { padding-inline-start: 4px; }
+  .sb-sec-heading { position: relative; }
+  .sb-sec-fold { position: absolute; inset-inline-end: 0; }
+  .sb-sec-heading:is(:hover, :focus-within) .sb-sec-title,
+  .sb-sec-heading:has(.sb-sec-fold--on) .sb-sec-title { padding-inline-end: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

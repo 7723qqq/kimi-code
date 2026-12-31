@@ -93,6 +93,7 @@ function onClick(): void {
 <template>
   <div
     class="mascot-host"
+    data-testid="mascot"
     role="img"
     :aria-label="t('common.mascotLabel')"
     @pointerenter="onHover(true)"
@@ -144,7 +145,7 @@ function onClick(): void {
         </g>
       </g>
     </svg>
-    <canvas ref="canvasRef" class="mascot-canvas" :class="{ ready }" />
+    <canvas ref="canvasRef" class="mascot-canvas" data-testid="face" :class="{ ready }" />
   </div>
 </template>
 

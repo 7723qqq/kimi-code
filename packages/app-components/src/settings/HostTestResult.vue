@@ -65,7 +65,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="etr" role="status">
+  <div class="etr" data-testid="pfResult" role="status">
     <div v-if="state === 'running'" class="etr-line etr-line--running">
       <span class="etr-marker"><Spinner size="xs" /></span>
       <span class="etr-label">{{ t('settings.hosts.testing') }}</span>

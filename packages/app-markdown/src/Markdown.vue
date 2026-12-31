@@ -35,7 +35,7 @@ import { splitDiffFences } from './lib/codeFences';
 import { fenceBareJsonBlocks } from './lib/jsonFences';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
 import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
-import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
+import { codeFileReferences, isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
 import { listMarkerWidth } from './lib/listMarkerWidth';
 import { HistoryImageCacheKey } from './lib/historyImages';
 import { createMarkdownImageSizes, MarkdownImageSizesKey, pendingImageIndex, pendingImageSrc, type ImageSize } from './lib/imageSizes';
@@ -115,6 +115,7 @@ const props = withDefaults(
     resolveImage?: (src: string) => Promise<string>;
     resolveMentionPath?: (path: string) => string;
     streaming?: boolean;
+    workbench?: boolean;
     stateKey?: string;
   }>(),
   { streaming: false },
@@ -649,10 +650,15 @@ function codeBlockToggleLabels(): CodeBlockToggleLabels {
   };
 }
 
+const initializedCodeBlocks = new WeakSet<HTMLElement>();
 function processCodeBlockToggles(): void {
   if (!mdRef.value || props.streaming) return;
   const labels = codeBlockToggleLabels();
   for (const container of mdRef.value.querySelectorAll<HTMLElement>('.code-block-container')) {
+    if (props.workbench && !initializedCodeBlocks.has(container) && !restoredElements.has(container)) {
+      container.classList.add('md-code-nums', 'md-code-wrap');
+      initializedCodeBlocks.add(container);
+    }
     ensureCodeBlockToggles(container, labels);
   }
 }
@@ -757,6 +763,7 @@ function flushFileLinkProcessing(): void {
     hideCodeTooltipIfAnchorGone();
     syncLinkTooltipWithAnchor();
     processCodePreviews();
+    syncSnippetFiles();
     if (!props.streaming) {
       processInlinePunctuation();
       processOrderedListMarkers();
@@ -895,6 +902,48 @@ const codeBlockProps = {
 };
 
 const segments = computed(() => splitDiffFences(displayBody.value));
+const fileReferences = computed(() => props.workbench && props.openFile && !props.streaming
+  ? segments.value.flatMap(segment => segment.kind === 'md' ? [codeFileReferences(segment.text)] : [])
+  : []);
+interface SnippetFile {
+  header: HTMLElement;
+  name: string;
+  target: FilePreviewRequest;
+}
+const snippetFiles = shallowRef<SnippetFile[]>([]);
+function syncSnippetFiles(): void {
+  const next: SnippetFile[] = [];
+  const sources = fileReferences.value;
+  if (sources.some(refs => refs.some(Boolean))) {
+    const renderers = mdRef.value?.querySelectorAll(':scope > .markdown-renderer');
+    if (renderers?.length === sources.length) renderers.forEach((renderer, i) => {
+      const slots = renderer.querySelectorAll(':scope > .node-slot[data-node-type="code_block"]');
+      const refs = sources[i];
+      if (slots.length !== refs?.length) return;
+      slots.forEach((slot, index) => {
+        const ref = refs[index];
+        if (!ref) return;
+        const resolved = resolveCandidate(ref.path);
+        const header = slot.querySelector<HTMLElement>('.code-block-container > .code-block-header');
+        if (!header || !resolved || resolved.assumed || !isRelativeLinkCandidate(resolved.path)) return;
+        const target: FilePreviewRequest = { path: resolved.path };
+        if (ref.line !== undefined) target.line = ref.line;
+        next.push({ header, name: ref.path.split('/').at(-1) ?? ref.path, target });
+      });
+    });
+  }
+  if (next.length === snippetFiles.value.length && next.every((file, index) => {
+    const old = snippetFiles.value[index];
+    return old?.header === file.header && old.name === file.name &&
+      old.target.path === file.target.path && old.target.line === file.target.line;
+  })) return;
+  for (const old of snippetFiles.value) old.header.parentElement?.style.removeProperty('--md-code-line-offset');
+  for (const { header, target } of next) {
+    if (target.line !== undefined) header.parentElement?.style.setProperty('--md-code-line-offset', String(target.line - 1));
+  }
+  snippetFiles.value = next;
+}
+watch([fileReferences, () => props.resolveFilePath], scheduleFileLinkProcessing);
 
 type DiffRowType = 'add' | 'del' | 'hunk' | 'ctx';
 interface DiffRow {
@@ -1038,6 +1087,15 @@ watch([() => numberedDiffs.size, segments], async () => {
         ><span v-if="ln.type !== 'hunk'" class="diff-sign">{{ ln.sign }}</span><span class="diff-text">{{ ln.text }}</span></span></code></pre>
       </div>
     </template>
+    <Teleport v-for="(file, index) in snippetFiles" :key="`snippet-${index}`" :to="file.header">
+      <strong class="code-file-title" :title="file.target.path">{{ file.name }}</strong>
+      <button type="button" class="code-open-file" :title="file.target.path"
+        :aria-label="`${t('conversation.turnFiles.openFile')} · ${file.name}`"
+        @click.stop="openFileTarget(file.target)">
+        <span>{{ t('conversation.turnFiles.openFile') }}</span>
+        <Icon name="folder-jump" size="sm" />
+      </button>
+    </Teleport>
     <template v-for="entry in codePreviews" :key="entry.id">
       <Teleport :to="entry.header">
         <SegmentedControl
@@ -1287,6 +1345,46 @@ watch([() => numberedDiffs.size, segments], async () => {
 }
 .md :deep(.code-block-header .code-header-main) {
   font-family: var(--markdown-font-family);
+}
+.md :deep(.code-block-header:has(.code-open-file)) {
+  container: snippet / inline-size;
+  gap: 6px;
+}
+.md :deep(.code-block-header:has(.code-open-file) .code-header-main) {
+  order: -2;
+  flex: none;
+}
+.md :deep(.code-block-header:has(.code-open-file) .code-header-copy) { display: none; }
+.md :deep(.code-block-header .code-file-title) {
+  order: -1;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--markdown-text-color);
+}
+.md :deep(.code-block-header .code-open-file) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  min-width: var(--markdown-code-action-size);
+  height: var(--markdown-code-action-size);
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--markdown-code-action-radius);
+  background: transparent;
+  cursor: pointer;
+}
+.md :deep(.code-block-header .code-open-file:hover) { background: var(--markdown-code-action-hover-background); }
+.md :deep(.code-block-header .code-open-file:hover *) { color: var(--markdown-text-color); }
+.md :deep(.code-block-header .code-open-file:focus-visible) { box-shadow: var(--p-focus-ring); }
+@container snippet (width < 380px) {
+  .md :deep(.code-open-file > span:first-child) { display: none; }
+  .md :deep(.code-block-header:has(.markdown-preview-toggle) > .code-header-main) { display: none; }
 }
 .md :deep(.code-block-header .code-header-title) {
   font-size: var(--markdown-code-font-size);

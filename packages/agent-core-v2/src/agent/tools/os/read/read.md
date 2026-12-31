@@ -1,8 +1,12 @@
-Read a UTF-8 or UTF-16 text file, an image, or a video file from the active environment's filesystem, or a `kimi-file://` attachment of this session. Attachments live in session storage; preserve the reference when paging. For directory entries use `ls` in Bash; to discover files by pattern use `Glob`.
+Read a UTF-8 or UTF-16 text file from the active environment's filesystem, or a `kimi-file://` attachment of this session.
 
-- Grep and Glob locate code; they do not read it for you. Before editing a file, read the affected region and enough surrounding context, callers, and tests to understand the change — search snippets are not the file.
-- Text is displayed as `<line-number>\t<content>`. The prefix and trailing `<system>` status are not file content. The default is ${DEFAULT_MAX_CHARS} characters, capped at ${MAX_CHARS} and also subject to a token limit.
-- If you need more of an incomplete range, copy its `Next Read` arguments exactly. Join fragments of the same line without adding a newline. Tail continuations can point to earlier lines. Do not infer what an unread portion contains.
-- Images, videos and PDFs (up to ${MAX_MEDIA_MEGABYTES}MB, subject to format and model limits) require matching input support (`image_in`, `video_in`, `pdf_in`). Text paging does not apply to media. A binary attachment may require a converter with access to the reported server-local path.
-- Images may be downsampled or re-encoded. Use the reported original dimensions for coordinates. For fine detail request a smaller `region` in original pixels, or set `full_resolution=true` for native resolution within the byte limit. Check the returned crop size. If processing fails, follow the error rather than repeating the same call.
-- After a successful Edit or Write, do not re-read solely to confirm the write landed.
+The path may be a `kimi-file://` attachment reference. Its bytes come from the current session's storage, independently of the workspace environment. Next Read keeps the reference so pagination also works after a fork. For a binary attachment, the error includes a server-local path when available; a converter must be able to access that filesystem.
+
+If the user provides a concrete file path to a text file, call Read directly. Do not `Glob`, `ls`, or otherwise pre-check known text file paths; missing or invalid file paths return errors you can handle.
+
+When you need several files, prefer to read them in parallel: emit multiple `Read` calls in a single response instead of reading one file per turn.
+
+- Output is `<line-number>\t<content>` per line. A `<system>` status block may follow; it is not part of the file.
+- Results are bounded by `max_chars`: ${DEFAULT_MAX_CHARS} by default, up to ${MAX_CHARS}.
+- If the status block reports an incomplete range, continue with its `Next Read` arguments exactly. Do not answer from a partial page when the task requires the remaining content.
+- After a successful `Edit`/`Write`, do not re-read solely to prove the write landed.

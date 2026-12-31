@@ -91,5 +91,11 @@ export default {
     objectiveTooLong: 'The objective is too long. Please shorten it and try again.',
     objectiveEmpty: 'The objective cannot be empty.',
     editComplete: 'This goal is already complete, so its objective can no longer be edited.',
+    optimizeBusy: 'The goal optimizer is already running. Wait for it to finish, then try again.',
+    optimizeDisabled: 'Goal optimization is turned off for this session.',
+    optimizeEmptyObjective: 'The objective cannot be empty.',
+    optimizeInputTooLong: 'The objective is too long to optimize. Please shorten it and try again.',
+    optimizeInvalidOutput: 'The optimizer returned an unusable result. Please try again.',
+    optimizeTimeout: 'Goal optimization timed out. Please try again.',
   },
 } as const;

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { isBrowserReferenceId, parseBrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { browserAnnotationCrop, type BrowserAnnotationAsset, type BrowserAnnotationLocation, type BrowserAnnotationPickOptions, type BrowserAnnotationPickResult } from '../../shared/browser-annotation';
 import { getBrowserPage } from './browser-view';
+import { browserPageZoom } from './browser-device-zoom';
 import { suspendBrowserMouseTouch } from './browser-debugger';
 import { log } from '../diagnostics/log';
 import { BROWSER_ANNOTATION_WORLD, browserAnnotationCommandScript, browserAnnotationPickerScript, browserAnnotationScreenshotScript } from './browser-annotation-script';
@@ -148,7 +149,7 @@ export async function pickBrowserAnnotation(browserId: string, options: BrowserA
     const current = getBrowserPage(browserId);
     if (current === null || current.webContents !== contents || current.generation !== generation || !current.visible) return null;
     capture.bindingId = id;
-    capture.viewport.zoomFactor = contents.getZoomFactor();
+    capture.viewport.zoomFactor = browserPageZoom(contents);
     const clip = browserAnnotationCrop(capture.target.bounds, capture.viewport, capture.viewport);
     if (clip === null) throw new Error('Browser annotation is outside the viewport');
     await isolated(contents, browserAnnotationScreenshotScript(id, true, { bounds: clip.crop, ordinal: capture.ordinal, options }));

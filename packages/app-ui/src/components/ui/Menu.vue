@@ -32,7 +32,7 @@ onBeforeUnmount(() => releaseSurface?.());
   backdrop-filter: var(--p-menu-backdrop);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-menu);
+  box-shadow: var(--sheet);
   display: flex;
   flex-direction: column;
 }

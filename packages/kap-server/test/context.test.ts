@@ -368,6 +368,12 @@ describe('context routes on restored sessions and dynamic tools', () => {
     expect(minified.length).toBeGreaterThan(512);
     expect(raw.content[0].text).toBe(minified);
     expect(raw.content[1].imageUrl.url).toBe(`[encoded media · ${imageData.length} chars]`);
+    const search = await getJson<ContextItemsResponse>(
+      `/api/v1/sessions/${sid}/context/items?role=user&include_search_text=true`,
+    );
+    expect(search.items[0]?.search_text).toContain('key79');
+    expect(search.items[0]?.search_text).not.toContain(imageData);
+    expect(search.items[0]?.preview).not.toContain('key79');
   });
 
   it('restores a persisted subagent before reading its context', async () => {
@@ -443,6 +449,17 @@ describe('context routes on restored sessions and dynamic tools', () => {
     expect(page.items.map((entry) => entry.role)).toEqual([
       'system', 'user', 'assistant', 'user', 'tool', 'assistant', 'tool', 'assistant', 'user',
     ]);
+    expect(page.items.filter((entry) => entry.segment === 'tool_call').map((entry) => entry.tool_call_id))
+      .toEqual(['call_1', 'call_2', 'call_3']);
+    expect(page.items[4]?.search_text).toBeUndefined();
+    expect(page.items[4]).toMatchObject({ tool_call_id: 'call_1', duration_ms: 1500, is_error: false });
+    expect(page.items[6]).toMatchObject({ tool_call_id: 'call_2', is_error: true });
+    const selected = await getJson<ContextItemsResponse>(
+      `/api/v1/sessions/${sid}/context/items?role=tool&offset=1&limit=1&include_search_text=true`,
+    );
+    expect(selected.items).toHaveLength(1);
+    expect(selected.items[0]?.tool_call_id).toBe('call_2');
+    expect(selected.items[0]?.search_text).toContain('missing file');
     const toolTexts = await Promise.all(
       page.items
         .filter((entry) => entry.role === 'tool')
@@ -522,6 +539,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         { role: 'user', content: [{ type: 'text', text: 'read the readme' }] },
         {
           role: 'assistant',
+          attributes: { responseModel: 'served-v2' },
           content: [
             { type: 'think', think: 'I should open the readme first.' },
             { type: 'text', text: 'Reading it now.' },
@@ -530,11 +548,15 @@ describe('context routes on restored sessions and dynamic tools', () => {
         },
         { role: 'tool', toolCallId: 'call_1', content: [{ type: 'text', text: '# Demo' }] },
       ],
-      'fork',
     );
     await main.accessor.get(IEventDispatcher).flush();
 
     const page = await getJson<ContextItemsResponse>(`/api/v1/sessions/${sid}/context/items`);
+    expect(page.summary.response_model).toBe('served-v2');
+    await main.accessor.get(IWireService).flush();
+    await closeSessionById(server!.core.accessor, sid);
+    const summary = await getJson<ContextSummary>(`/api/v1/sessions/${sid}/context/summary`);
+    expect(summary.response_model).toBe('served-v2');
     expect(page.items.map((entry) => [entry.id, entry.role, entry.segment, entry.name, entry.sequence])).toEqual([
       ['system', 'system', undefined, undefined, undefined],
       ['message-0', 'user', undefined, undefined, 1],
@@ -550,6 +572,14 @@ describe('context routes on restored sessions and dynamic tools', () => {
     const call = await getJson<ContextItemDetail>(`/api/v1/sessions/${sid}/context/items/message-1-call-0`);
     expect(call).toMatchObject({ role: 'assistant', segment: 'tool_call', name: 'Read', sequence: 2 });
     expect(call.parts).toEqual([{ kind: 'function', name: 'Read', data: { path: 'README.md' } }]);
+    const request = page.items.find((entry) => entry.segment === 'tool_call');
+    const result = page.items.find((entry) => entry.role === 'tool');
+    expect(request?.tool_call_id).toBe('call_1');
+    expect(result?.tool_call_id).toBe(request?.tool_call_id);
+    expect(result?.is_error).toBe(false);
+    expect(call.raw).toMatchObject({ id: request?.tool_call_id });
+    const response = await getJson<ContextItemDetail>(`/api/v1/sessions/${sid}/context/items/message-2`);
+    expect(response.raw).toMatchObject({ toolCallId: result?.tool_call_id });
     const thinking = await getJson<ContextItemDetail>(`/api/v1/sessions/${sid}/context/items/message-1-part-0`);
     expect(thinking.parts).toEqual([{ kind: 'think', text: 'I should open the readme first.' }]);
 
@@ -564,6 +594,8 @@ describe('context routes on restored sessions and dynamic tools', () => {
     await seedMainAgent(sid);
 
     const page = await getJson<ContextItemsResponse>(`/api/v1/sessions/${sid}/context/items`);
+    expect(page.summary.model).toBe('kimi-code/k3');
+    expect(page.summary.response_model).toBeUndefined();
     expect(page.summary.tokens.used).toBeGreaterThan(0);
     expect(sumTokens(page.summary.groups)).toBe(page.summary.tokens.used);
     expect(sumTokens(page.tools) + sumTokens(page.items)).toBe(page.summary.tokens.used);

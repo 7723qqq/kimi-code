@@ -16,7 +16,3 @@
 .tree-toggle-head {
   order: 2;
 }
-
-.tree-toggle-head.tree-toggle-left {
-  order: -1;
-}

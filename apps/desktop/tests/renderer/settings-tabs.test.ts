@@ -7,9 +7,14 @@ describe('visibleSettingsTabs', () => {
       SETTINGS_TABS.map((tab) => tab.id),
     );
     expect(SETTINGS_TABS.find((tab) => tab.id === 'plugins')?.icon).toBe('plugin');
+    const remote = SETTINGS_TABS.findIndex((tab) => tab.id === 'remoteControl');
+    expect(SETTINGS_TABS[remote + 1]).toEqual({
+      id: 'terminal', labelKey: 'settings.tabs.terminal', icon: 'terminal',
+    });
+    expect(SETTINGS_TABS[remote + 2]?.id).toBe('browser');
   });
 
-  it('hides only the browser and shortcuts tabs without the desktop bridge', () => {
+  it('hides terminal, browser and shortcuts without the desktop bridge', () => {
     expect(visibleSettingsTabs(false, false).map((tab) => tab.id)).toEqual([
       'general',
       'account',
@@ -21,6 +26,7 @@ describe('visibleSettingsTabs', () => {
       'worktrees',
       'plugins',
       'superagent',
+      'edgeGuard',
       'advanced',
       'lab',
       'archived',
@@ -38,6 +44,7 @@ describe('visibleSettingsTabs', () => {
       'remoteControl',
       'worktrees',
       'superagent',
+      'edgeGuard',
       'advanced',
       'lab',
       'archived',
@@ -46,6 +53,7 @@ describe('visibleSettingsTabs', () => {
 
   it('hides only the plugins tab in the desktop shell when unsupported', () => {
     const ids = visibleSettingsTabs(true, true).map((tab) => tab.id);
+    expect(ids).toContain('terminal');
     expect(ids).toContain('browser');
     expect(ids).toContain('shortcuts');
     expect(ids).toContain('remoteControl');

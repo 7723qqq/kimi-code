@@ -67,6 +67,7 @@ Only set tokens from this set — unknown keys are silently ignored at load. If 
 | `textStrong` | Emphasized / bold text: input dialogs, status messages |
 | `textDim` | Secondary, dimmed text (the most widely used dim shade): thinking, hints, descriptions, completed todos, Markdown quotes, footer status bar |
 | `textMuted` | Faintest text: counters, scroll info, descriptions, Markdown link URLs, code-block borders |
+| `background` | Full-screen background painted behind the TUI (dark `#0B0E14`, light `#FFFFFF`) |
 | `border` | Pane and editor borders, Markdown horizontal rule |
 | `borderFocus` | Focus / attention border (the status strip's focused unit) |
 | `success` | Success state: `✓`, "enabled", completed |
@@ -76,6 +77,8 @@ Only set tokens from this set — unknown keys are silently ignored at load. If 
 | `diffRemoved` | Diff removed lines |
 | `diffAddedStrong` | Diff intra-line changed words, added (bold) |
 | `diffRemovedStrong` | Diff intra-line changed words, removed (bold) |
+| `diffAddedBg` | Background for added diff lines when the tinted diff style is active |
+| `diffRemovedBg` | Background for removed diff lines when the tinted diff style is active |
 | `diffGutter` | Diff line-number gutter |
 | `diffMeta` | Diff meta / hunk headers |
 | `roleUser` | User message bullet and text, skill-activation name (the one role color with its own hue) |

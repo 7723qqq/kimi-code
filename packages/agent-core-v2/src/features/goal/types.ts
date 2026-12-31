@@ -109,4 +109,5 @@ export interface CreateGoalInput {
 
 export interface EditGoalObjectiveInput {
   readonly objective: string;
+  readonly completionCriterion?: string;
 }

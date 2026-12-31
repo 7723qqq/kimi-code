@@ -1,6 +1,3 @@
-import { registerLegacyBeforeExecute, registerLegacyStarting, registerLegacyDidExecute, registerLegacyExecuteTool, registerLegacyWillExecute } from '#test/harness/legacyHookCompat';
-import { legacyTool } from '#test/tools/fixtures/execute-tool';
-import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -9,77 +6,90 @@ import { join } from 'node:path';
 
 import { Jimp } from 'jimp';
 
-import { stubImageLimits } from '../media/stubs';
-
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
-import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
-import type { IAgentProfileService } from '#/agent/profile/profile';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
+import type { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
+import type { IAgentProfileService } from '#/agent/profile/profile';
 import { makeAgentScopeContext, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { IAgentTaskService } from '#/features/task/agent/task';
 import {
   IAgentToolExecutorService,
   type AgentToolExecutionHandler,
 } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
-import { stubTaskOutputService } from './stubs';
 import type {
   ToolCallStarted,
   ToolProgress,
   ToolResultEvent,
 } from '#/agent/toolExecutor/toolExecutorEvents';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
-import type { BeforeToolExecuteEvent, ToolExecutionOutcome } from '#test/harness/legacyTypes';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { GlobTool } from '#/agent/tools/os/glob/globTool';
 import { ReadInputSchema, type ReadInput } from '#/agent/tools/os/read/read';
-import { WaitForTool } from '#/features/task/tools/task-wait/taskWaitTool';
-import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
-import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
-import { FakeEnvironment } from '#/environment/fakeEnvironment';
-import { SnapshotService } from '#/features/snapshot/snapshotService';
-import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import type { IHostClock } from '#/os/interface/hostClock';
-import { hostWorkspacePathSemantics } from '#/session/workspaceContext/workspacePaths';
-import { IProjectContext } from '../../session/workspaceContext/stub-workspace-context';
-import { stubAgentEnvironment } from '../../environment/stubs';
-import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import { ReadTool } from '#/agent/tools/os/read/readTool';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
+import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { FakeEnvironment } from '#/environment/fakeEnvironment';
+import { RunCodeTool } from '#/features/codeGraph/runCodeTool';
+import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
+import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+import { SnapshotService } from '#/features/snapshot/snapshotService';
+import type { IAgentTaskService } from '#/features/task/agent/task';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { WaitForTool } from '#/features/task/tools/task-wait/taskWaitTool';
 import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
 import type { MCPClient } from '#/mcpCore/types';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import type { IHostClock } from '#/os/interface/hostClock';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
+import { hostWorkspacePathSemantics } from '#/session/workspaceContext/workspacePaths';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { ToolAccesses, type ExecutableTool } from '#/tool/toolContract';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution, ToolResult, ToolUpdate } from '#test/harness/legacyTypes';
-
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { ToolCall } from '#human/llm/message';
+import {
+  registerLegacyBeforeExecute,
+  registerLegacyStarting,
+  registerLegacyDidExecute,
+  registerLegacyExecuteTool,
+  registerLegacyWillExecute,
+} from '#test/harness/legacyHookCompat';
+import type { BeforeToolExecuteEvent, ToolExecutionOutcome } from '#test/harness/legacyTypes';
+import type {
+  ExecutableToolContext,
+  ExecutableToolResult,
+  ToolExecution,
+  ToolResult,
+  ToolUpdate,
+} from '#test/harness/legacyTypes';
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 
 import { registerLogServices, stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { stubAgentEnvironment } from '../../environment/stubs';
 import { stubGoal } from '../../features/goal/stubs';
+import { IProjectContext } from '../../session/workspaceContext/stub-workspace-context';
 import { registerStateServices } from '../../state/stubs';
 import { registerTestAgentWireServices } from '../../wire/stubs';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ReadTool } from '#/agent/tools/os/read/readTool';
-import { RunCodeTool } from '#/features/codeRuntime/runCodeTool';
-
+import { stubImageLimits } from '../media/stubs';
+import { stubTaskOutputService } from './stubs';
 
 type ToolExecutorEvent = {
   readonly type: 'tool.result';
@@ -377,19 +387,24 @@ describe('AgentToolExecutorService', () => {
   });
 
   it('emits bash_command_executed distinguishing raw_sleep, no_output, noop_only, and sleep_with_output kinds', async () => {
-    registry.register(new TestTool('Bash', {
-      execute: async (_ctx, args) => {
-        const command = String(args['command']);
-        if (command.includes('tail')) return { output: 'log line 1' };
-        if (command === 'sleep 60s; true') return { output: 'noop done' };
-        if (command === 'true') return { output: 'bare true out' };
-        return { output: 'slept out' };
-      },
-    }));
+    registry.register(
+      new TestTool('Bash', {
+        execute: async (_ctx, args) => {
+          const command = String(args['command']);
+          if (command.includes('tail')) return { output: 'log line 1' };
+          if (command === 'sleep 60s; true') return { output: 'noop done' };
+          if (command === 'true') return { output: 'bare true out' };
+          return { output: 'slept out' };
+        },
+      }),
+    );
 
     await execute([
       toolCall('call_bash_plain', 'Bash', { command: 'echo hello' }),
-      toolCall('call_sleep_tail', 'Bash', { command: 'sleep 600s; tail xx.log', run_in_background: false }),
+      toolCall('call_sleep_tail', 'Bash', {
+        command: 'sleep 600s; tail xx.log',
+        run_in_background: false,
+      }),
       toolCall('call_sleep_true', 'Bash', { command: 'sleep 60s; true', run_in_background: false }),
       toolCall('call_sleep_pure', 'Bash', { command: 'sleep 10s', run_in_background: true }),
       toolCall('call_bare_true', 'Bash', { command: 'true', run_in_background: false }),
@@ -476,7 +491,7 @@ describe('AgentToolExecutorService', () => {
     expect(results).toEqual([
       expect.objectContaining({
         output: expect.stringContaining(
-          'Invalid args for tool "Read": must NOT have additional property \'offset\'; valid parameters: path, line_offset, column_offset, n_lines, region, full_resolution, max_chars',
+          'Invalid args for tool "Read": must NOT have additional property \'offset\'; valid parameters: path, line_offset, column_offset, n_lines, max_chars',
         ),
         isError: true,
       }),
@@ -615,25 +630,36 @@ describe('AgentToolExecutorService', () => {
       toolCall('call_extra_key', 'list_tasks', { unexpected: 1 }),
     ]);
 
-    expect(results[0]).toEqual(expect.objectContaining({
-      isError: true,
-      output: 'Invalid args for tool "list_tasks": Tool arguments must be a JSON object.\n\nReceived arguments:\n42\n\nUpdate the arguments and call the tool again.',
-    }));
-    expect(results[1]).toEqual(expect.objectContaining({
-      isError: true,
-      output: expect.stringContaining('Invalid args for tool "list_tasks":'),
-    }));
+    expect(results[0]).toEqual(
+      expect.objectContaining({
+        isError: true,
+        output:
+          'Invalid args for tool "list_tasks": Tool arguments must be a JSON object.\n\nReceived arguments:\n42\n\nUpdate the arguments and call the tool again.',
+      }),
+    );
+    expect(results[1]).toEqual(
+      expect.objectContaining({
+        isError: true,
+        output: expect.stringContaining('Invalid args for tool "list_tasks":'),
+      }),
+    );
     expect(tool.calls).toEqual([]);
     expect(validating).toHaveBeenCalledTimes(1);
-    expect(validating).toHaveBeenCalledWith(expect.objectContaining({
-      call: expect.objectContaining({ id: 'call_extra_key' }),
-    }));
+    expect(validating).toHaveBeenCalledWith(
+      expect.objectContaining({
+        call: expect.objectContaining({ id: 'call_extra_key' }),
+      }),
+    );
     expect(starting).not.toHaveBeenCalled();
     expect(permitting).not.toHaveBeenCalled();
     expect(beforeExecute).not.toHaveBeenCalled();
-    const startedEvents = protocolEvents.filter((event): event is ToolCallStarted => event.type === 'tool.call.started');
+    const startedEvents = protocolEvents.filter(
+      (event): event is ToolCallStarted => event.type === 'tool.call.started',
+    );
     expect(startedEvents.map((event) => event.args)).toEqual([{}, { unexpected: 1 }]);
-    const resultEvents = protocolEvents.filter((event): event is ToolResultEvent => event.type === 'tool.result');
+    const resultEvents = protocolEvents.filter(
+      (event): event is ToolResultEvent => event.type === 'tool.result',
+    );
     expect(resultEvents).toHaveLength(2);
     expect(resultEvents[0]?.output).toBe(results[0]?.output);
     expect(typeof resultEvents[1]?.output).toBe('string');
@@ -645,9 +671,11 @@ describe('AgentToolExecutorService', () => {
       parameters: { type: 'object', properties: {}, additionalProperties: false },
     });
     registry.register(tool);
-    disposables.add(executor.registerHook({
-      validating: (context) => context.call.id === 'call_rewrite' ? { args: {} } : undefined,
-    }));
+    disposables.add(
+      executor.registerHook({
+        validating: (context) => (context.call.id === 'call_rewrite' ? { args: {} } : undefined),
+      }),
+    );
 
     const results = await execute([toolCall('call_rewrite', 'list_tasks', { unexpected: 1 })]);
 
@@ -662,19 +690,25 @@ describe('AgentToolExecutorService', () => {
       parameters: { type: 'object', properties: {}, additionalProperties: false },
     });
     registry.register(tool);
-    disposables.add(executor.registerHook({
-      afterExecute: (context) => ({
-        toolCallId: context.call.id,
-        content: [{ type: 'text', text: 'rewritten by afterExecute' }],
-        outcome: context.result.outcome,
+    disposables.add(
+      executor.registerHook({
+        afterExecute: (context) => ({
+          toolCallId: context.call.id,
+          content: [{ type: 'text', text: 'rewritten by afterExecute' }],
+          outcome: context.result.outcome,
+        }),
       }),
-    }));
+    );
 
-    const results = await execute([toolCall('call_after_rewrite', 'list_tasks', { unexpected: 1 })]);
+    const results = await execute([
+      toolCall('call_after_rewrite', 'list_tasks', { unexpected: 1 }),
+    ]);
 
     expect(results[0]?.output).toBe('rewritten by afterExecute');
     expect(results[0]?.isError).toBe(true);
-    const resultEvent = protocolEvents.find((event): event is ToolResultEvent => event.type === 'tool.result');
+    const resultEvent = protocolEvents.find(
+      (event): event is ToolResultEvent => event.type === 'tool.result',
+    );
     expect(resultEvent?.output).toBe('rewritten by afterExecute');
   });
 
@@ -715,10 +749,14 @@ describe('AgentToolExecutorService', () => {
 
     const results = await execute([toolCall('call_broken_schema', 'broken', {})]);
 
-    expect(results).toEqual([expect.objectContaining({
-      isError: true,
-      output: expect.stringMatching(/^Invalid args for tool "broken": .+Update the arguments and call the tool again\.$/s),
-    })]);
+    expect(results).toEqual([
+      expect.objectContaining({
+        isError: true,
+        output: expect.stringMatching(
+          /^Invalid args for tool "broken": .+Update the arguments and call the tool again\.$/s,
+        ),
+      }),
+    ]);
     expect(tool.calls).toEqual([]);
   });
 
@@ -817,7 +855,8 @@ describe('AgentToolExecutorService', () => {
         required: ['count', 'tags'],
         additionalProperties: false,
       },
-      execute: (ctx, args) => Promise.resolve({ output: JSON.stringify({ callId: ctx.toolCallId, args }) }),
+      execute: (ctx, args) =>
+        Promise.resolve({ output: JSON.stringify({ callId: ctx.toolCallId, args }) }),
     });
     registry.register(childTool);
     const configStub = {
@@ -1870,11 +1909,7 @@ describe('same-batch tool ordering', () => {
     registry.register(readOnlyCommand('read-only-1'));
     registry.register(readOnlyCommand('read-only-2'));
 
-    const handlers = runBatch(
-      ['c1', 'barrier'],
-      ['c2', 'read-only-1'],
-      ['c3', 'read-only-2'],
-    );
+    const handlers = runBatch(['c1', 'barrier'], ['c2', 'read-only-1'], ['c3', 'read-only-2']);
     await barrierStarted.promise;
     await flushBatchMicrotasks();
     expect(order).toEqual(['barrier']);
@@ -2059,12 +2094,12 @@ describe('onBeforeExecuteTool veto semantics', () => {
 
     expect(captured).toBeDefined();
     const closed = captured!;
-    expect(() =>{  closed.waitUntil(async () => {}); }).toThrow(
-      'waitUntil can NOT be called asynchronously',
-    );
-    expect(() =>{  closed.veto({ output: 'x', isError: true }); }).toThrow(
-      'veto can NOT be called asynchronously',
-    );
+    expect(() => {
+      closed.waitUntil(async () => {});
+    }).toThrow('waitUntil can NOT be called asynchronously');
+    expect(() => {
+      closed.veto({ output: 'x', isError: true });
+    }).toThrow('veto can NOT be called asynchronously');
   });
 });
 
@@ -2185,27 +2220,47 @@ describe('truncation pipeline', () => {
     );
     const binding = stubAgentEnvironment(environment);
     mediaEnvironment = binding;
-    registry.register(new ReadTool(
-      binding,
-      IProjectContext(homeDir),
-      { catalog: { getSkillRoots: () => [] } } as unknown as ISessionSkillCatalog,
-      {
-        _serviceBrand: undefined,
-        getMediaReadContext: () => ({
-          capabilities: { image_in: true, video_in: true, audio_in: false, thinking: false, tool_use: true, max_context_tokens: 128_000 },
-          inlineVideoSupported: false,
-          imageLimits: stubImageLimits(),
-        }),
-      },
-      truncation,
-      readConfig,
-      {
-        getModelCapabilities: () => ({ image_in: true, video_in: true }),
-      } as unknown as IAgentProfileService,
-      { isToolActive: () => true } as unknown as IAgentToolPolicyService,
-      { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
-      attachmentStore,
-    ));
+    registry.register(
+      new ReadTool(
+        binding,
+        IProjectContext(homeDir),
+        { catalog: { getSkillRoots: () => [] } } as unknown as ISessionSkillCatalog,
+        {
+          _serviceBrand: undefined,
+          getMediaReadContext: () => ({
+            capabilities: {
+              image_in: true,
+              video_in: true,
+              audio_in: false,
+              thinking: false,
+              tool_use: true,
+              max_context_tokens: 128_000,
+            },
+            inlineVideoSupported: false,
+            imageLimits: stubImageLimits(),
+          }),
+        },
+        truncation,
+        readConfig,
+        {
+          getModelCapabilities: () => ({ image_in: true, video_in: true }),
+        } as unknown as IAgentProfileService,
+        { isToolActive: () => true } as unknown as IAgentToolPolicyService,
+        { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
+        attachmentStore,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          _serviceBrand: undefined,
+          merged: () => true,
+          registersMediaTool: () => false,
+        } as unknown as IAgentReadMediaModeService,
+      ),
+    );
     registry.register(new GlobTool(binding, IProjectContext(homeDir), noopTelemetryService));
   });
 
@@ -2213,16 +2268,12 @@ describe('truncation pipeline', () => {
     await rm(homeDir, { recursive: true, force: true });
   });
 
-
-
   it('keeps a real Read result intact because Read opts out of spill truncation', async () => {
     const bearer = `Bearer ${'C'.repeat(32)}`;
     const content = `AUTH: ${bearer}\n${`${'y'.repeat(99)}\n`.repeat(700)}`;
     await writeFile(join(homeDir, 'fixture.spec.ts'), content, 'utf8');
 
-    const [read] = await execute([
-      toolCall('call_read_spec', 'Read', { path: 'fixture.spec.ts' }),
-    ]);
+    const [read] = await execute([toolCall('call_read_spec', 'Read', { path: 'fixture.spec.ts' })]);
     expect(read?.isError).not.toBe(true);
     expect(read?.truncated).toBeUndefined();
     const text = read?.output;
@@ -2231,39 +2282,61 @@ describe('truncation pipeline', () => {
     expect(text).toContain(bearer);
   });
 
-
-
-
-
   it('resolves attachment references for media reads and exposes binary paths for converters', async () => {
     const environmentFs = mediaEnvironment.inspect().fs!;
-    spyOn(environmentFs, 'stat').mockRejectedValue(new Error('client cannot access daemon storage'));
-    spyOn(environmentFs, 'readBytes').mockRejectedValue(new Error('client cannot access daemon storage'));
+    spyOn(environmentFs, 'stat').mockRejectedValue(
+      new Error('client cannot access daemon storage'),
+    );
+    spyOn(environmentFs, 'readBytes').mockRejectedValue(
+      new Error('client cannot access daemon storage'),
+    );
     spyOn(environmentFs, 'readLines').mockImplementation(() => {
       throw new Error('client cannot access daemon storage');
     });
-    registry.register(new ReadTool(
-      mediaEnvironment,
-      IProjectContext(homeDir),
-      { catalog: { getSkillRoots: () => [] } } as unknown as ISessionSkillCatalog,
-      {
-        _serviceBrand: undefined,
-        getMediaReadContext: () => ({
-          capabilities: { image_in: true, video_in: false, audio_in: false, thinking: false, tool_use: true, max_context_tokens: 128_000 },
-          inlineVideoSupported: false,
-          imageLimits: stubImageLimits(),
-        }),
-      },
-      truncation,
-      readConfig,
-      {
-        getModelCapabilities: () => ({ image_in: true, video_in: true }),
-      } as unknown as IAgentProfileService,
-      { isToolActive: () => true } as unknown as IAgentToolPolicyService,
-      { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
-      attachmentStore,
-    ));
-    const png = Buffer.from(await new Jimp({ width: 32, height: 32, color: 0x3366ccff }).getBuffer('image/png'));
+    registry.register(
+      new ReadTool(
+        mediaEnvironment,
+        IProjectContext(homeDir),
+        { catalog: { getSkillRoots: () => [] } } as unknown as ISessionSkillCatalog,
+        {
+          _serviceBrand: undefined,
+          getMediaReadContext: () => ({
+            capabilities: {
+              image_in: true,
+              video_in: false,
+              audio_in: false,
+              thinking: false,
+              tool_use: true,
+              max_context_tokens: 128_000,
+            },
+            inlineVideoSupported: false,
+            imageLimits: stubImageLimits(),
+          }),
+        },
+        truncation,
+        readConfig,
+        {
+          getModelCapabilities: () => ({ image_in: true, video_in: true }),
+        } as unknown as IAgentProfileService,
+        { isToolActive: () => true } as unknown as IAgentToolPolicyService,
+        { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
+        attachmentStore,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          _serviceBrand: undefined,
+          merged: () => true,
+          registersMediaTool: () => false,
+        } as unknown as IAgentReadMediaModeService,
+      ),
+    );
+    const png = Buffer.from(
+      await new Jimp({ width: 32, height: 32, color: 0x3366ccff }).getBuffer('image/png'),
+    );
     const bytes = [png, Buffer.from('%PDF-1.4\nexample\n%%EOF')];
     const client: MCPClient = {
       async listTools() {
@@ -2321,7 +2394,8 @@ describe('truncation pipeline', () => {
         region: { x: 0, y: 0, width: 16, height: 16 },
       }),
     ]);
-    expect(crop?.isError).not.toBe(true);
+    expect(crop?.isError).toBe(true);
+    expect(crop?.output).toContain("must NOT have additional property 'region'");
     const [pdf] = await execute([toolCall('read_pdf', 'Read', { path: refs[1] })]);
     expect(pdf?.isError).toBe(true);
     expect(pdf?.output).toContain(paths[1]);
@@ -2381,11 +2455,6 @@ describe('truncation pipeline', () => {
     expect(workspace?.output).toBe('1\tunsaved client buffer');
     expect(clientRead).toHaveBeenCalledTimes(1);
   });
-
-
-
-
-
 
   it('delivers a bounded Read result above 50000 characters without replacing its text', async () => {
     const content = `${'x'.repeat(100)}\n`.repeat(650);
@@ -2608,13 +2677,22 @@ class TestTool implements ExecutableTool<Record<string, unknown>> {
   private __legacyNative?: any;
   private __legacyTool(): any {
     if (this.__legacyNative === undefined) {
-      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+      this.__legacyNative = legacyTool({
+        name: (this as any).name,
+        resolveExecution: (args: any) => (this as any).resolveExecution(args),
+      });
     }
     return this.__legacyNative;
   }
-  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
-  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
-  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
+  prepare(ctx: any): any {
+    return this.__legacyTool().prepare(ctx);
+  }
+  execute(ctx: any): any {
+    return this.__legacyTool().execute(ctx);
+  }
+  stopping(ctx: any): any {
+    return this.__legacyTool().stopping(ctx);
+  }
 }
 
 class SlowPrepareTool implements ExecutableTool<Record<string, unknown>> {
@@ -2644,13 +2722,22 @@ class SlowPrepareTool implements ExecutableTool<Record<string, unknown>> {
   private __legacyNative?: any;
   private __legacyTool(): any {
     if (this.__legacyNative === undefined) {
-      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+      this.__legacyNative = legacyTool({
+        name: (this as any).name,
+        resolveExecution: (args: any) => (this as any).resolveExecution(args),
+      });
     }
     return this.__legacyNative;
   }
-  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
-  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
-  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
+  prepare(ctx: any): any {
+    return this.__legacyTool().prepare(ctx);
+  }
+  execute(ctx: any): any {
+    return this.__legacyTool().execute(ctx);
+  }
+  stopping(ctx: any): any {
+    return this.__legacyTool().stopping(ctx);
+  }
 }
 
 class ControlledTool implements ExecutableTool<Record<string, unknown>> {
@@ -2700,11 +2787,20 @@ class ControlledTool implements ExecutableTool<Record<string, unknown>> {
   private __legacyNative?: any;
   private __legacyTool(): any {
     if (this.__legacyNative === undefined) {
-      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+      this.__legacyNative = legacyTool({
+        name: (this as any).name,
+        resolveExecution: (args: any) => (this as any).resolveExecution(args),
+      });
     }
     return this.__legacyNative;
   }
-  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
-  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
-  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
+  prepare(ctx: any): any {
+    return this.__legacyTool().prepare(ctx);
+  }
+  execute(ctx: any): any {
+    return this.__legacyTool().execute(ctx);
+  }
+  stopping(ctx: any): any {
+    return this.__legacyTool().stopping(ctx);
+  }
 }

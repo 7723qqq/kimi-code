@@ -26,6 +26,7 @@ export interface Atom {
   readonly baseWeight: number;
   readonly confidence: number;
   readonly replayPriority: number;
+  readonly supersededBy?: string;
   readonly pinned: boolean;
   readonly suppressed: boolean;
   readonly validFrom: number;

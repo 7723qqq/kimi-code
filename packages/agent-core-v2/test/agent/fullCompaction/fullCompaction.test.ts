@@ -3091,6 +3091,48 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('recovers a rejected manual summary locally even with infinite retry and replays the handoff', async () => {
+    setEnv('KIMI_CODE_INFINITE_RETRY', '1');
+    const failure = new APIStatusError(400, 'Session full', false, null, null, null, null, null,
+      'session_turn_limit_exceeded');
+    const generate = requesterFromGenerateFn(() => Promise.reject(failure));
+    const ctx = await openTestAgent({ generate });
+    ctx.configure({ provider: CATALOGUED_PROVIDER, modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+    ctx.appendExchange(1, 'retain this request', 'last known progress', 20);
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({ instruction: 'keep the decisions' });
+    await completed;
+    const history = ctx.compactHistory();
+    expect(history.some((m) => m.role === 'assistant')).toBe(false);
+    expect(JSON.stringify(history)).toContain('last known progress');
+    expect(JSON.stringify(history)).toContain('keep the decisions');
+    await ctx.expectResumeMatches();
+  });
+
+  it('retries a blocked step once with a reduced window and no additional summary request', async () => {
+    const failure = new APIStatusError(400, 'Session full', false, null, null, null, null, null,
+      'session_turn_limit_exceeded');
+    const counts: number[] = [];
+    const gateway = jest.fn(() => Promise.resolve()).mockRejectedValueOnce(failure);
+    const generate = requesterFromGenerateFn(async (_provider, _system, _tools, history, callbacks) => {
+      counts.push(history.filter((m) => m.role === 'assistant').length);
+      await gateway();
+      await callbacks?.onMessagePart?.({ type: 'text', text: 'resumed' });
+      return textResult('resumed');
+    });
+    const ctx = await openTestAgent({ generate });
+    ctx.configure({ provider: CATALOGUED_PROVIDER, modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+    ctx.appendExchange(1, 'earlier request', 'earlier progress', 20);
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue task' }] });
+    const events = await ctx.untilTurnEnd();
+    expect(counts).toEqual([1, 0]);
+    expect(events).toContainEqual(expect.objectContaining({ event: 'compaction.completed' }));
+    expect(events).toContainEqual(expect.objectContaining({
+      event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }),
+    }));
+    await ctx.expectResumeMatches();
+  });
+
   it('compacts and retries when provider context overflow follows an earlier LLM retry', async () => {
     let callCount = 0;
     const inputs: string[][] = [];

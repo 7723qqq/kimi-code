@@ -55,6 +55,30 @@ describe('queue actions', () => {
     expect(queued[0]!.id).not.toBe(queued[1]!.id);
   });
 
+  it('bounds withdrawn messages per session and globally, and releases them on teardown', () => {
+    const store = promptStore();
+    const sessions = [sid(), sid(), sid(), sid(), sid(), sid()] as const;
+    const [first, , , , previous, latest] = sessions;
+    for (const session of sessions) {
+      for (let index = 0; index < 12; index += 1) {
+        store.rememberWithdrawal(session, String(index), envelope(String(index)));
+      }
+    }
+    expect(store.withdrawn).toHaveLength(50);
+    expect(store.withdrawnForSession(first)).toEqual([]);
+    expect(store.withdrawnForSession(latest).map((row) => row.id)).toEqual([
+      '2', '3', '4', '5', '6', '7', '8', '9', '10', '11',
+    ]);
+    store.rememberWithdrawal(latest, '5', envelope('updated'));
+    expect(store.withdrawnForSession(latest)).toHaveLength(10);
+    expect(store.withdrawnForSession(latest).at(-1)?.prompt.text).toBe('updated');
+    store.forgetPromptState(latest);
+    expect(store.withdrawnForSession(latest)).toEqual([]);
+    expect(store.withdrawnForSession(previous)).toHaveLength(10);
+    for (const session of sessions) store.clearWithdrawn(session);
+    expect(store.withdrawn).toEqual([]);
+  });
+
   it('removeQueuedAt splices and reports the head change', () => {
     const s = sid();
     promptStore().restoreQueueEntry(s, { ...envelope('a'), id: 'a' });

@@ -9,7 +9,7 @@ const { t } = useI18n();
 
 <template>
   <Transition name="jump-pill">
-    <button v-if="show" class="jump-pill" type="button" :aria-label="ariaLabel" @click="emit('click')">
+    <button v-if="show" class="jump-pill" type="button" data-testid="jumpBottom" :aria-label="ariaLabel" @click="emit('click')">
       <Icon class="jump-pill-car" name="arrow-down" size="sm" />
       <span>{{ label ?? t('conversation.backToBottom') }}</span>
     </button>

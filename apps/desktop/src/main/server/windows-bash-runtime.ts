@@ -32,7 +32,7 @@ function normalizedPath(path: string): string {
   return win32.normalize(path).replace(/[\\/]+$/, '').toLowerCase();
 }
 
-function bundledRoot(options: WindowsBashRuntimeOptions = {}): string {
+export function bundledRoot(options: WindowsBashRuntimeOptions = {}): string {
   return options.runtimeRoot ?? ((options.packaged ?? app.isPackaged)
     ? win32.join(options.resourcesPath ?? process.resourcesPath, 'windows-bash')
     : win32.join(options.appPath ?? app.getAppPath(), 'resources-stage', 'windows-bash'));

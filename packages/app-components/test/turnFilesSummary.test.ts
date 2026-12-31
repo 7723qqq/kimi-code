@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, type App } from 'vue';
+import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, expect, it } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
@@ -78,4 +78,20 @@ it('reserves the completed card layout while the expected changes load', () => {
     expect(skeleton).toEqual(done);
     expect(done.rows).toBe(Math.min(count, 3));
   }
+});
+
+it('collapses the whole summary from its header', async () => {
+  const change = (n: number) => ({ path: `src/file_${n}.ts`, added: n, removed: 0 });
+  const root = mountSummary({ changes: Array.from({ length: 5 }, (_, n) => change(n)) });
+  const toggle = root.querySelector<HTMLButtonElement>('.tf-toggle');
+
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+  expect(root.querySelector('.tf-more')).not.toBeNull();
+
+  toggle?.click();
+  await nextTick();
+
+  expect(root.querySelector('.tf-toggle')?.getAttribute('aria-expanded')).toBe('false');
+  expect(root.querySelector<HTMLElement>('.tf-list')?.style.display).toBe('none');
+  expect(root.querySelector('.tf-more')).toBeNull();
 });

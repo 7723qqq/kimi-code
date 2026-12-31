@@ -87,7 +87,7 @@
 | --- | --- | --- |
 | `Bash` | 需审批 | 执行 Shell 命令 |
 | `PowerShell` | 需审批 | 原生执行 PowerShell 脚本（仅 Windows） |
-| `run_code` | 需审批 | 在隔离子进程中运行 TypeScript/JavaScript 程序 |
+| `run_code` | 需审批 | 在隔离子进程中运行 JavaScript 程序 |
 
 **`Bash`** 是权限要求最严格的工具，也是功能最通用的工具。参数：
 
@@ -102,7 +102,7 @@
 
 **`PowerShell`**（仅 Windows）以独立的 PowerShell 进程执行脚本——不经 bash 中转——因此非 ASCII 文本（含中文）的输出也始终是干净的 UTF-8。需要执行 PowerShell 脚本、或处理注册表、服务、winget 等 Windows 原生任务时，用它代替在 `Bash` 里调用 `powershell.exe` / `pwsh`。参数与 `Bash` 一致（`command`（必填）、`cwd`、`timeout`、`run_in_background`、`description`、`disable_timeout`），前台/后台超时默认值也相同。脚本以单个编码载荷传入，引号转义无需操心；每次调用都是全新的非交互进程（`-NoProfile -NonInteractive`）。可执行文件的解析顺序（含 `KIMI_PWSH_PATH` 覆盖项与内置 pwsh 载荷 `kimi shells provision --pwsh`）见[环境变量](../configuration/env-vars.md)。
 
-**`run_code`** 在隔离子进程中运行 TypeScript/JavaScript 程序，并返回其控制台输出和完成值。参数：`code`（必填；程序体作为 async 函数执行，因此顶层 `await` 和 `return` 都可用）和 `timeout_ms`（默认 `30000`，取值 `1000` 到 `120000`）。每次调用都会启动全新的子进程——调用之间不保留任何状态——子进程受内存上限约束。完成值必须可 JSON 序列化；函数、类和循环引用结构会失败。该子进程是软隔离边界，不是安全沙箱：对模型编写的代码要与 Bash 命令同信任级别对待；纯计算、数据转换和不需要 shell 特性的解析任务，优先用它而不是 Bash。
+**`run_code`** 在隔离子进程中运行 JavaScript 程序，并返回其控制台输出和完成值。参数：`code`（必填；程序体作为 async 函数执行，因此顶层 `await` 和 `return` 都可用）和 `timeout_ms`（默认 `30000`，取值 `1000` 到 `120000`）。每次调用都会启动全新的子进程——调用之间不保留任何状态——子进程受内存上限约束。完成值必须可 JSON 序列化；函数、类和循环引用结构会失败。该子进程是软隔离边界，不是安全沙箱：对模型编写的代码要与 Bash 命令同信任级别对待；纯计算、数据转换和不需要 shell 特性的解析任务，优先用它而不是 Bash。工作区存在 Graphify 代码图谱 `graphify-out/graph.json` 时，程序还可以使用只读的 `graphify` 对象（`info`、`search`、`node`、`neighbors`、`path`、`affected`、`query`、`god_nodes`、`communities`），由后台 worker 解析并缓存图谱；图谱调用每次运行最多 200 次，单次调用与单次结果均限制 256 KB，工具调用保留独立的 50 次与 256 KB 上限。
 
 ## 网络类
 

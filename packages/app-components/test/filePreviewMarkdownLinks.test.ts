@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { OpenInServiceKey } from '@moonshot-ai/app-client/contracts';
@@ -78,5 +78,75 @@ it('virtualizes large text previews instead of mounting every source row', async
   app.mount(host);
   await nextTick();
 
-  expect(host.querySelectorAll('.hl-row').length).toBeLessThan(10_000);
+  expect(host.querySelectorAll('.hl-row').length).toBeLessThan(250);
+});
+
+it('finds literal occurrences across windows, wraps both ways and validates manual jumps', async () => {
+  const content = '[A] [a]\n' + 'x\n'.repeat(29998) + '[a]';
+  const file = ref<FileData>({
+    path: 'short.log', content, encoding: 'utf-8', mime: 'text/plain', isBinary: false, size: content.length,
+  });
+  const target = ref(8000);
+  app = createApp({ render: () => h(FilePreview, { file: file.value, loading: false, line: target.value }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(OpenInServiceKey);
+  app.mount(host);
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Find text"]');
+  const line = host.querySelector<HTMLInputElement>('input[aria-label="Line number"]');
+  if (!search || !line) throw new Error('Missing file navigation controls');
+  const status = () => host.querySelector('[data-testid="stats"][role="status"]')?.textContent;
+  const enter = (input: HTMLInputElement, shiftKey = false) => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true }));
+  };
+  async function expectLine(n: number, text?: string): Promise<void> {
+    await vi.waitFor(() => {
+      const row = host.querySelector(`[data-line="${n}"][aria-current="location"]`);
+      expect(row).not.toBeNull();
+      expect(row?.querySelector('mark')?.textContent).toBe(text);
+      expect(host.querySelectorAll('.hl-row').length).toBeLessThan(250);
+    });
+  }
+  await expectLine(8000);
+  host.querySelector<HTMLButtonElement>('[aria-label="Enable word wrap"]')?.click();
+  await nextTick();
+  expect(host.querySelector('.hl-code.wrap .virtual-list')).not.toBeNull();
+  search.value = '[a]';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await nextTick();
+  enter(search);
+  await expectLine(1, '[A]');
+  expect(status()).toBe('Match 1 of 3 · Line 1');
+  enter(search);
+  await expectLine(1, '[a]');
+  expect(status()).toBe('Match 2 of 3 · Line 1');
+  enter(search);
+  await expectLine(30000, '[a]');
+  enter(search);
+  await expectLine(1, '[A]');
+  enter(search, true);
+  await expectLine(30000, '[a]');
+  for (const invalid of ['0', '1.5', '30001', '']) {
+    line.value = invalid;
+    enter(line);
+    await nextTick();
+    expect(line.getAttribute('aria-invalid')).toBe('true');
+    expect(status()).toContain('1 to 30000');
+    await expectLine(30000, '[a]');
+  }
+  line.value = '12000';
+  enter(line);
+  await expectLine(12000);
+  expect(status()).toBe('Line 12000 of 30000');
+  target.value = 2;
+  file.value = { ...file.value, content: 'one\ntwo', size: 7 };
+  await expectLine(2);
+  expect(search.value).toBe('');
+  expect(status()).toBe('Line 2 of 2');
+  search.value = 'three';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await nextTick();
+  enter(search);
+  await nextTick();
+  expect(status()).toBe('No matches found');
+  expect(host.querySelector('mark')).toBeNull();
 });

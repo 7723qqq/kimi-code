@@ -123,6 +123,37 @@ describe('Agent token counting (stateless projection)', () => {
     expect(size.size).toBe(size.estimated);
   });
 
+  it.each(['measured', 'measured+estimated', 'estimated'] as const)(
+    'reports the rebuilt window under %s until the next response, including after resume',
+    async (strategy) => {
+      const agent = await openTestAgent({ initialConfig: { tokenCounting: { strategy } } });
+      agent.appendTurnExchange('task', 'running step', 315_000);
+      const loop = agent.get(IAgentLoopService);
+      compactContext(loop, {
+        summary: 'work so far', compactedCount: 2, tokensBefore: 315_000, inFlightTurn: loop.history().slice(1),
+      }, { dispatcher: agent.dispatcher });
+      const size = agent.tokenCounting.statusSize();
+      expect(size).toBeGreaterThan(0);
+      expect(size).toBeLessThan(315_000);
+      expect(agent.tokenCounting.latestMeasured()).toBe(0);
+      const resumed = await agent.resumeFromWire();
+      try {
+        expect(resumed.tokenCounting.statusSize()).toBe(size);
+        resumed.appendTurnExchange('continue', 'finished', 18_000);
+        expect(resumed.tokenCounting.latestMeasured()).toBe(18_000);
+        const expected = {
+          measured: 18_000,
+          'measured+estimated': 18_000,
+          estimated: estimateMessagesTokens(resumed.get(IAgentLoopService).history() as never),
+        };
+        expect(resumed.tokenCounting.statusSize()).toBe(expected[strategy]);
+      } finally {
+        await resumed.dispose();
+        await agent.dispose();
+      }
+    },
+  );
+
   it('resets to zero when the context is cleared', () => {
     ctx.appendAssistantTextWithUsage(1, 'answer', 1_000);
     expect(tokenCounting.get().measured).toBe(1_000);

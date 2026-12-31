@@ -38,6 +38,7 @@ import {
   taskIdLine,
   taskRawFields,
   taskRowText,
+  taskStatusGlyph,
   taskStatusLabel,
   taskStatusToken,
   type TaskDetailContext,
@@ -548,17 +549,31 @@ export class TasksPanelComponent extends Container implements Focusable {
     return out;
   }
 
-  private renderDetailChrome(_width: number): string[] {
-    const title = currentTheme.boldFg('primary', t('tui.dialogs.tasksBrowser.detailTitle'));
+  private renderDetailChrome(width: number): string[] {
+    const title = currentTheme.boldFg('primary', ` ${t('tui.dialogs.tasksBrowser.detailTitle')}`);
+    const task = this.selectedTask();
+    const right =
+      task === undefined
+        ? ''
+        : `${currentTheme.fg(taskStatusToken(task.status), taskStatusGlyph(task.status))} ${currentTheme.fg(taskStatusToken(task.status), taskStatusLabel(task.status))}`;
     const hint = currentTheme.fg(
       'textMuted',
       ` Esc ${t('tui.dialogs.tasksBrowser.hintBack')} · Ctrl+O ${t('tui.dialogs.tasksBrowser.hintRaw')}`,
     );
-    return [title, hint, ''];
+    return [fitWithRight(title, right, width), hint, ''];
   }
 
   private renderChrome(width: number): string[] {
-    const title = currentTheme.boldFg('primary', t('tui.dialogs.tasksBrowser.panelTitle'));
+    const title = currentTheme.boldFg('primary', ` ${t('tui.dialogs.tasksBrowser.panelTitle')}`);
+    const backgroundOnly = this.props.tasks.filter((task) => task.detached !== false);
+    const running = backgroundOnly.filter((task) => isActiveTaskStatus(task.status)).length;
+    const summary = currentTheme.fg(
+      'textMuted',
+      t('tui.dialogs.tasksBrowser.summary', {
+        running,
+        finished: backgroundOnly.length - running,
+      }),
+    );
     const tabs = layoutTabStrip({
       labels: [
         t('tui.dialogs.tasksBrowser.tabAll'),
@@ -572,7 +587,7 @@ export class TasksPanelComponent extends Container implements Focusable {
     this.hintRow = 2;
     this.tabRow = 4;
     this.tabSpans = tabs.spans;
-    return [title, this.renderHint(width), '', tabs.text, ''];
+    return [fitWithRight(title, summary, width), this.renderHint(width), '', tabs.text, ''];
   }
 
   private renderHint(width: number): string {
@@ -834,28 +849,29 @@ export class TasksPanelComponent extends Container implements Focusable {
     const pointer = selected ? `${SELECT_POINTER} ` : '  ';
     const pointerStyled = currentTheme.fg(selected ? 'primary' : 'textDim', pointer);
     const pending = this.pendingStopTaskId === task.taskId;
-    const statusIcon = pending
-      ? '⏸'
-      : task.status === 'completed'
-        ? '✓'
-        : task.status === 'failed' ||
-            task.status === 'timed_out' ||
-            task.status === 'killed' ||
-            task.status === 'lost'
-          ? '✗'
-          : '●';
+    const statusIcon = pending ? '⏸' : taskStatusGlyph(task.status);
+    const statusToken = taskStatusToken(task.status);
     const statusText = pending
       ? currentTheme.boldFg(
           'warning',
           `${statusIcon} ${t('tui.dialogs.tasksBrowser.stopConfirmHint')}`,
         )
-      : `${currentTheme.fg(taskStatusToken(task.status), statusIcon)} ${currentTheme.fg(taskStatusToken(task.status), taskStatusLabel(task.status))}`;
+      : `${currentTheme.fg(statusToken, statusIcon)} ${currentTheme.boldFg(statusToken, taskStatusLabel(task.status))}`;
     const statusWidth = visibleWidth(statusText);
     const budget = Math.max(0, width - visibleWidth(pointerStyled) - statusWidth - 1);
     const clipped = truncateToWidth(taskRowText(task), budget, ELLIPSIS);
+    const nameToken = selected
+      ? 'primary'
+      : task.status === 'running'
+        ? 'textStrong'
+        : task.status === 'completed'
+          ? 'textDim'
+          : statusToken === 'error'
+            ? 'error'
+            : 'text';
     const name = selected
       ? currentTheme.boldFg('primary', clipped)
-      : currentTheme.fg('text', clipped);
+      : currentTheme.fg(nameToken, clipped);
     const gap = Math.max(
       1,
       width - visibleWidth(pointerStyled) - visibleWidth(clipped) - statusWidth,
@@ -907,7 +923,7 @@ export class TasksPanelComponent extends Container implements Focusable {
       if (budget <= 0) return;
       lines.push(
         currentTheme.boldFg(
-          'textStrong',
+          'primary',
           t(
             block === 'activity'
               ? 'tui.dialogs.tasksBrowser.sectionActivity'
@@ -1060,4 +1076,13 @@ function indent(line: string): string {
 function fitExactly(line: string, width: number): string {
   const clipped = visibleWidth(line) > width ? truncateToWidth(line, width, ELLIPSIS) : line;
   return clipped + ' '.repeat(Math.max(0, width - visibleWidth(clipped)));
+}
+
+function fitWithRight(left: string, right: string, width: number): string {
+  const rightWidth = visibleWidth(right);
+  if (rightWidth <= 0) return fitExactly(left, width);
+  const leftBudget = Math.max(0, width - rightWidth - 1);
+  const clippedLeft = truncateToWidth(left, leftBudget, ELLIPSIS);
+  const gap = Math.max(1, width - visibleWidth(clippedLeft) - rightWidth);
+  return fitExactly(`${clippedLeft}${' '.repeat(gap)}${right}`, width);
 }

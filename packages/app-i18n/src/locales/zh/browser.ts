@@ -76,6 +76,17 @@ export default {
     showDeviceToolbar: '显示设备工具栏',
     hideDeviceToolbar: '隐藏设备工具栏',
     screenshot: '截取网页截图',
+    sitePermissions: '站点权限',
+    agentDetails: 'Agent 接管详情',
+  },
+  agentDetails: {
+    idle: '当前没有 Agent 控制此标签页',
+    controller: '操作者：{name}',
+    page: '当前页面：{title}',
+    setting: '{label}：{value}',
+    on: '已开启',
+    off: '已关闭',
+    takeover: '点击页面上的「我来接管」，即可停止 Agent 在本轮的浏览器操作。',
   },
   find: {
     placeholder: '在页面中查找',
@@ -281,6 +292,8 @@ export default {
   invalidAddress: '输入有效网址',
   loadFailed: '网页加载失败',
   retry: '重试',
+  retryFailed: '重试失败',
+  notice: { reloaded: '已刷新' },
   empty: {
     title: '新标签页',
     lead: '在上方输入网址，或让 Agent：',

@@ -37,7 +37,7 @@ await test('the custom theme schema, built-in skill and localized references exp
 });
 
 await test('light palette text and borders remain legible on white', () => {
-  for (const [token, color] of Object.entries(lightColors)) {
+  for (const [token, color] of Object.entries(lightColors).filter(([token]) => !/^(?:background|.*Bg)$/.test(token))) {
     const minimum = token === 'border' || token === 'borderFocus' ? 3 : 4.5;
     assert.ok(contrastRatio(color, '#ffffff') >= minimum, `${token} must have ${minimum}:1 contrast on white`);
   }

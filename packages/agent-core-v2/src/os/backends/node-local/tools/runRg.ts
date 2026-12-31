@@ -73,14 +73,16 @@ export async function runRgOnce(
       .wait()
       .then(() => true)
       .catch(() => true);
-    const raced = await Promise.race([
-      exited,
-      new Promise<false>((resolve) => {
-        timers.setTimeout(() => {
-          resolve(false);
-        }, SIGTERM_GRACE_MS);
-      }),
-    ]);
+    const raced = await new Promise<boolean>((resolve) => {
+      const timer = timers.setTimeout(() => {
+        resolve(false);
+      }, SIGTERM_GRACE_MS);
+      void exited.then((value) => {
+        timers.clearTimeout(timer);
+        resolve(value);
+        return value;
+      });
+    });
     if (!raced && proc.exitCode === null) {
       try {
         await proc.kill('SIGKILL');
@@ -123,6 +125,7 @@ export async function runRgOnce(
     exitCode = code;
   } catch (error) {
     if (!(isPrematureCloseError(error) && (timedOut || aborted || killed))) {
+      await killProc();
       throw error;
     }
   } finally {

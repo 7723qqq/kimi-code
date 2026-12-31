@@ -92,6 +92,7 @@ const directories = computed<HoverDirectory[]>(() => {
   <Menu
     class="session-hover-card ui-menu-floating"
     data-session-hover-card
+    data-testid="hoverCard"
     role="dialog"
     :register="false"
     :aria-label="session.title"

@@ -99,6 +99,19 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('account.unnamedWorkspace')).toBe('未设置');
   });
 
+  it('renders native file navigation and admin date validation in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('filePreview.goToLine')).toBe('Line number');
+    expect(i18n.global.t('admin.invalidDateRange')).toBe(
+      'Use valid YYYY-MM-DD dates with start no later than end',
+    );
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('filePreview.goToLine')).toBe('行号');
+    expect(i18n.global.t('admin.invalidDateRange')).toBe(
+      '日期须为有效的 YYYY-MM-DD，且开始日期不能晚于结束日期',
+    );
+  });
+
   it('uses unified optional-first feedback contact placeholder in en and zh', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     expect(i18n.global.t('feedback.contactPlaceholder')).toBe('(Optional) Email address for follow-up');

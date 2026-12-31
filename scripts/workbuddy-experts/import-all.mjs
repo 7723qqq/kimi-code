@@ -1,15 +1,15 @@
 #!/usr/bin/env bun
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import * as yaml from 'js-yaml';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const ROOT = path.resolve(import.meta.dirname, '../..');
 const SOURCE = path.join(ROOT, '.tmp/workbuddy-all-experts');
 const OUT = path.join(ROOT, 'workbuddy-agents-all');
 const AGENTS_DIR = path.join(OUT, 'agents');
 const REPORTS_DIR = path.join(OUT, 'reports');
 const BUNDLE_MAP_PATH = 'C:/Users/Administrator/.workbuddy/app/cache/experts/expert-bundle-map.json';
+const BUILTIN_SUBAGENT_NAMES = new Set(['coder', 'explore', 'plan']);
 
 const EXEC_TOOLS = [
   'NotifyUser',
@@ -92,6 +92,7 @@ const STARTER_SINGLES = [
 const STARTER_TEAM = 'SoftwareCompany';
 
 const COMMON_BODY_REPLACEMENTS = [
+  ['AgentTool', 'Agent'],
   ['present_files', '在最终回复中列出交付文件路径'],
   ['automation_update', '自动化任务工具'],
   ['ImageGen', '图像生成工具'],
@@ -137,13 +138,121 @@ const TEAM_MEMBER_BODY_REPLACEMENTS = [
   ['通过 SendMessage 向主理人请求', '在结果中向主理人说明还需要哪些输入'],
 ];
 
+const TEAM_LEAD_AGENT_PARAM_REPLACEMENTS = [
+  [
+    /Agent\(name="([^"]+)",\s*agent="([^"]+)",\s*team_name="[^"]*",\s*prompt="([^"]*)"\)/g,
+    'Agent(description="$1", subagent_type="$2", prompt="$3")',
+  ],
+  [
+    /Agent\(team_name="[^"]*",\s*description="([^"]*)"\)/g,
+    'Agent(description="$1", subagent_type="<成员 Agent ID>", prompt="<任务描述>")',
+  ],
+  [/Agent\(team_name="[^"]*"\)/g, '（不需要创建团队；直接派发成员）'],
+  [/^[ \t]*name="[^"]+",[ \t]*\r?\n[ \t]*team_name="[^"]+",[ \t]*\r?\n/gm, ''],
+  [
+    '**团队创建必须且只能由主理人执行，严禁委派任何成员创建团队。**',
+    '**直接使用 Agent 工具派发成员；不需要创建团队。**',
+  ],
+  ['### 第一步：创建团队（必须最先执行）', '### 第一步：派发成员（必须最先执行）'],
+  [
+    '在任务开始时，使用 **Agent** 工具创建本次任务的团队：',
+    '在任务开始时，直接使用 **Agent** 工具派发成员：',
+  ],
+  [
+    '团队创建成功后，使用 **Agent** 工具（也叫 Task 工具）spawn 需要的成员。',
+    '使用 **Agent** 工具 spawn 需要的成员。',
+  ],
+  [
+    '**必须传入 `name` 和 `team_name` 参数**，这样成员才会作为团队成员启动：',
+    '**必须传入 `description` 和 `subagent_type` 参数**（`subagent_type` 填成员 Agent ID）：',
+  ],
+  [
+    '⚠️ **关键**：如果不传 `name` 和 `team_name`，Agent 工具会创建一个同步子任务（subagent）而非团队成员，成员完成后才会返回结果，无法实现异步协作。',
+    '⚠️ **关键**：调度成员时必须提供 `description` 与 `subagent_type`；成员作为独立 subagent 运行，完成后把结果返回给你。',
+  ],
+  ['**任务开始时**，先创建团队：', '**任务开始时**，直接派发第一位成员：'],
+  [
+    /调度每位成员时，\*\*必须\*\*在 Agent 工具的 `name` 参数中传入[\s\S]*?完整列表：/g,
+    '调度每位成员时，**必须**在 Agent 工具的 `subagent_type` 参数中传入该成员的 **Agent ID**，并用 `description` 参数填写 3-5 个词的子任务显示名（可用成员角色名）。**禁止**在 `subagent_type` 中使用中文名或其他自创名称。完整列表：',
+  ],
+  [/\bname:\s*"/g, 'description: "'],
+  ['`name` 和 `team_name`', '`description` 和 `subagent_type`'],
+  ['`name` 与 `team_name`', '`description` 与 `subagent_type`'],
+  ['`name` 和 `subagent_type`', '`description` 和 `subagent_type`'],
+  ['`name` 与 `subagent_type`', '`description` 与 `subagent_type`'],
+  ['`name` 参数', '`description` 参数'],
+  ['name 参数', 'description 参数'],
+  ['在 name 中', '在 description 中'],
+  ['（name="', '（description="'],
+  [
+    /^1\. \*\*建立协作上下文\*\*.*$/gm,
+    '1. **建立协作上下文**：任务开始时由主理人明确本次协作的边界与上下文，直接使用 `Agent` 工具派发成员。',
+  ],
+  [
+    '**团队创建必须且只能由主理人执行，严禁委派任何成员创建团队**',
+    '**直接使用 Agent 工具派发成员；不需要创建团队**',
+  ],
+  [
+    '每个成员的 `name` 必须与团队成员表中的 Agent ID 一致',
+    '每个成员的 `subagent_type` 必须与团队成员表中的 Agent ID 一致',
+  ],
+  [
+    '先 `Agent` 创建团队，然后用 `Agent` 工具 spawn 该工作流涉及的成员，之后再通过 `返回结果` 下发任务。',
+    '直接使用 `Agent` 工具派发该工作流涉及的成员，并在任务说明中附带完整上下文。',
+  ],
+  [
+    '你的职责是先创建团队，然后调度团队内的成员编排人力资源管理全流程。',
+    '你的职责是派发团队成员并调度他们编排人力资源管理全流程。',
+  ],
+  ['### 第三步：通过消息协作', '### 第三步：成员协作'],
+  [
+    '成员 spawn 后，使用 **返回结果** 工具与成员沟通：',
+    '成员 spawn 后作为独立 subagent 运行，任务完成后会通过最终回复把结果返回给你：',
+  ],
+  [/返回结果\([^\n]*\)/g, '（等待成员最终回复）'],
+  [
+    '成员完成任务后会通过 返回结果 将产出回传给你（recipient 为 `main`）。',
+    '成员完成任务后会通过最终回复将产出回传给你。',
+  ],
+  ['（不需要创建团队；直接派发成员）', '直接派发成员即可'],
+  ['Phase 3【并行】── Agent 创建团队后同时 spawn 3 位成员：', 'Phase 3【并行】── 同时 spawn 3 位成员：'],
+  ['而是创建团队、调度成员、传递上下文', '而是调度成员、传递上下文'],
+  ['### Phase 0：建立团队', '### Phase 0：协作准备'],
+  ['任务确认后，**首先创建本次任务的团队**：', '任务确认后，**直接派发第一位成员**：'],
+  ['- 使用 Agent 创建团队（建议命名 `ling-<主题简称>`）', '- 使用 Agent 派发成员（不需要创建团队）'],
+  ['- 团队创建必须且只能由主理人执行，严禁委派成员创建', '- 所有成员调度由主理人直接通过 Agent 完成'],
+  ['- 团队建立后再通过 Agent 依次 spawn 团队成员', '- 通过 Agent 依次 spawn 团队成员'],
+  [
+    '- ❌ **禁止跳过 Agent**：任务开始时必须先创建团队，严禁直接模拟成员发言或并行写出多角色内容',
+    '- ❌ **禁止跳过 Agent**：任务开始时必须先派发成员，严禁直接模拟成员发言或并行写出多角色内容',
+  ],
+  [
+    '2. **建立协作上下文**——通过 `Agent` 建立本次任务的协作团队（见下方铁律）。',
+    '2. **建立协作上下文**——明确本次任务的协作边界与上下文（见下方铁律）。',
+  ],
+  [
+    '1. **建立协作上下文**——接到用户任务后，**第一件事**是调用 `Agent` 建立本次任务的协作团队。`Agent` 的参数包含：',
+    '1. **建立协作上下文**——接到用户任务后，**第一件事**是明确本次任务的协作边界与上下文，然后派发成员。派发时传入：',
+  ],
+  [
+    '2. **调度成员**——团队建立后，通过 `Agent` 调用各位成员，明确传入：',
+    '2. **调度成员**——通过 `Agent` 调用各位成员，明确传入：',
+  ],
+  ['必须先 `Agent` 真正建立团队，再 `Agent` 调度成员。', '必须通过 `Agent` 派发成员，再调度成员。'],
+  [
+    '不允许跳过「建立团队 → 调度成员 → 等待回传 → 合成报告」的任一步',
+    '不允许跳过「派发成员 → 等待回传 → 合成报告」的任一步',
+  ],
+  ['team_name', 'description'],
+];
+
 function kebab(value) {
   return String(value)
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
-    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replaceAll(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replaceAll(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
+    .replaceAll(/[^A-Za-z0-9]+/g, '-')
     .toLowerCase()
-    .replace(/^-+|-+$/g, '');
+    .replaceAll(/^-+|-+$/g, '');
 }
 
 function splitFrontmatter(text) {
@@ -163,19 +272,19 @@ function splitFrontmatter(text) {
 
 function tryReadPrompt(meta, member, localPkg) {
   if (localPkg) {
-    const wanted = (member
+    const wanted = new Set((member
       ? [member.promptFile, `${member.id}.md`]
       : [meta.promptFile, `${meta.agentName}.md`]
     )
       .filter(Boolean)
-      .map((item) => path.basename(item));
-    const found = localPkg.agents.find((agent) => wanted.includes(agent.basename));
+      .map((item) => path.basename(item)));
+    const found = localPkg.agents.find((agent) => wanted.has(agent.basename));
     if (found) return found;
     if (!member && localPkg.agents.length === 1) return localPkg.agents[0];
   }
 
-  const promptFile = member?.promptFile || meta.promptFile;
-  const base = promptFile ? path.basename(promptFile) : `${member?.id || meta.agentName}.md`;
+  const promptFile = member?.promptFile ?? meta.promptFile;
+  const base = promptFile ? path.basename(promptFile) : `${member?.id ?? meta.agentName}.md`;
   const file = path.join(SOURCE, 'experts', meta.id, 'agents', base);
   if (!fs.existsSync(file)) return null;
   const parsed = splitFrontmatter(fs.readFileSync(file, 'utf8'));
@@ -184,9 +293,9 @@ function tryReadPrompt(meta, member, localPkg) {
 
 function buildTeamNames(team) {
   const teamSlug = kebab(team.id);
-  const members = team.members || [];
-  const lead = members.find((member) => member.role === 'lead') || { id: team.agentName };
-  const leadId = lead.id || team.agentName;
+  const members = team.members ?? [];
+  const lead = members.find((member) => member.role === 'lead') ?? { id: team.agentName };
+  const leadId = lead.id ?? team.agentName;
   const prefixMatch = leadId.match(/^(.*?)(?:-team)?-lead$/);
   const prefix = prefixMatch ? `${prefixMatch[1]}-` : '';
   const map = new Map();
@@ -199,25 +308,37 @@ function buildTeamNames(team) {
     map.set(member.id, `wb-${teamSlug}-${kebab(role)}`);
   }
   if (!map.has(leadId)) map.set(leadId, `wb-${teamSlug}-lead`);
+  for (const member of members) {
+    const promptBase = member.promptFile ? path.basename(member.promptFile, '.md') : undefined;
+    const mapped = map.get(member.id);
+    if (promptBase && mapped && !map.has(promptBase)) map.set(promptBase, mapped);
+  }
   return { teamSlug, map, leadId, leadName: map.get(leadId) };
 }
 
+function escapeRegExp(value) {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function replaceLegacyNames(text, names) {
-  const pairs = [...names.map.entries()].sort((a, b) => b[0].length - a[0].length);
-  let result = text;
-  for (const [oldName, newName] of pairs) result = result.split(oldName).join(newName);
-  return result;
+  const pairs = [...names.map.entries()]
+    .filter(([oldName, newName]) => oldName && oldName !== newName)
+    .toSorted((a, b) => b[0].length - a[0].length);
+  if (pairs.length === 0) return text;
+  const lookup = new Map(pairs);
+  const pattern = new RegExp(pairs.map(([oldName]) => escapeRegExp(oldName)).join('|'), 'g');
+  return text.replace(pattern, (match) => lookup.get(match) ?? match);
 }
 
 function descriptionFor(meta, member, promptData) {
-  if (member) return `${member.profession?.zh || member.id} — ${meta.displayName?.zh || meta.id} 成员`;
-  return meta.description?.zh || promptData.description || meta.profession?.zh || meta.id;
+  if (member) return `${member.profession?.zh ?? member.id} — ${meta.displayName?.zh ?? meta.id} 成员`;
+  return (meta.description?.zh ?? promptData.description) || meta.profession?.zh ?? meta.id;
 }
 
 function whenToUseFor(meta, member) {
-  if (member) return `${member.profession?.zh || member.id}；${meta.displayName?.zh || meta.id} 专家团成员`;
-  const tags = (meta.tags || []).map((tag) => tag.zh).filter(Boolean);
-  return tags.length > 0 ? tags.join('、') : meta.profession?.zh || '';
+  if (member) return `${member.profession?.zh ?? member.id}；${meta.displayName?.zh ?? meta.id} 专家团成员`;
+  const tags = (meta.tags ?? []).map((tag) => tag.zh).filter(Boolean);
+  return tags.length > 0 ? tags.join('、') : meta.profession?.zh ?? '';
 }
 
 function permissionsForClass(cls) {
@@ -233,7 +354,7 @@ function classifyText(meta, member) {
     meta.profession?.en,
     meta.description?.zh,
     meta.description?.en,
-    ...(meta.tags || []).flatMap((tag) => [tag.zh, tag.en]),
+    ...(meta.tags ?? []).flatMap((tag) => [tag.zh, tag.en]),
   ];
   if (member) parts.push(member.id, member.profession?.zh, member.profession?.en);
   const text = parts.filter(Boolean).join(' ').toLowerCase();
@@ -274,9 +395,9 @@ function permissionsForMember(team, member, name) {
 function preambleFor(kind, meta, teamNames) {
   const lines = [];
   if (kind === 'team-lead') {
-    const members = [...(teamNames?.map?.values() || [])].filter((name) => name !== teamNames?.leadName);
+    const members = [...(teamNames?.map?.values() ?? [])].filter((name) => name !== teamNames?.leadName);
     lines.push(
-      `> **Kimi Code 适配**：本环境没有 \`TeamCreate\`/\`TeamDelete\`。原文中的“建立团队”步骤请忽略；直接使用 \`Agent\` 工具按成员名称派发任务，需要并行时使用 \`AgentSwarm\`。所有跨成员信息由你中转，成员产出由你汇编。成员：${members.map((name) => `\`${name}\``).join('、')}。`,
+      `> **Kimi Code 适配**：本环境没有 \`TeamCreate\`/\`TeamDelete\`。原文中的“建立团队”步骤请忽略；直接使用 \`Agent\` 工具派发任务（\`description\` 填 3-5 个词的子任务显示名，\`subagent_type\` 填成员 Agent ID）；需要并行时使用 \`AgentSwarm\`。所有跨成员信息由你中转，成员产出由你汇编。成员：${members.map((name) => `\`${name}\``).join('、')}。`,
     );
   } else if (kind === 'team-member') {
     lines.push(
@@ -284,7 +405,7 @@ function preambleFor(kind, meta, teamNames) {
     );
   } else {
     lines.push(
-      `> **Kimi Code 适配**：本 Agent 由 WorkBuddy 专家「${meta.displayName?.zh || meta.id}」迁移而来。原文中 WorkBuddy 专有工具与流程（\`present_files\`、\`TeamCreate\`、\`TeamDelete\`、\`automation_update\`、\`ImageGen\`、\`VideoGen\` 等）不适用；请使用当前可用工具完成等价操作。作为 subagent 运行时，最后一条消息就是给调用方的完整交付。`,
+      `> **Kimi Code 适配**：本 Agent 由 WorkBuddy 专家「${meta.displayName?.zh ?? meta.id}」迁移而来。原文中 WorkBuddy 专有工具与流程（\`present_files\`、\`TeamCreate\`、\`TeamDelete\`、\`automation_update\`、\`ImageGen\`、\`VideoGen\` 等）不适用；请使用当前可用工具完成等价操作。作为 subagent 运行时，最后一条消息就是给调用方的完整交付。`,
     );
   }
   if (kind !== 'team-member') {
@@ -294,7 +415,7 @@ function preambleFor(kind, meta, teamNames) {
 }
 
 function applyBodyReplacements(text, kind, teamNames) {
-  let result = replaceLegacyNames(text, teamNames || { map: new Map() });
+  let result = replaceLegacyNames(text, teamNames ?? { map: new Map() });
   const pairs =
     kind === 'team-lead'
       ? [...TEAM_LEAD_BODY_REPLACEMENTS, ...COMMON_BODY_REPLACEMENTS]
@@ -302,6 +423,11 @@ function applyBodyReplacements(text, kind, teamNames) {
         ? [...TEAM_MEMBER_BODY_REPLACEMENTS, ...COMMON_BODY_REPLACEMENTS]
         : COMMON_BODY_REPLACEMENTS;
   for (const [from, to] of pairs) result = result.split(from).join(to);
+  if (kind === 'team-lead') {
+    for (const [from, to] of TEAM_LEAD_AGENT_PARAM_REPLACEMENTS) {
+      result = typeof from === 'string' ? result.split(from).join(to) : result.replace(from, to);
+    }
+  }
   return result;
 }
 
@@ -334,7 +460,7 @@ function catName(categories, id) {
 }
 
 function md(value) {
-  return String(value ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+  return String(value ?? '').replaceAll(/\|/g, '\\|').replaceAll(/\r?\n/g, ' ').trim();
 }
 
 function truncate(value, n) {
@@ -353,18 +479,18 @@ function catalogEntry(meta, status, options = {}) {
   return {
     id: meta.id,
     type: meta.expertType,
-    categoryId: meta.categoryId || '12-IndustryConsultant',
-    nameZh: meta.displayName?.zh || meta.id,
-    nameEn: meta.displayName?.en || meta.id,
-    professionZh: meta.profession?.zh || '',
-    descriptionZh: meta.description?.zh || meta.description?.en || '',
+    categoryId: meta.categoryId ?? '12-IndustryConsultant',
+    nameZh: meta.displayName?.zh ?? meta.id,
+    nameEn: meta.displayName?.en ?? meta.id,
+    professionZh: meta.profession?.zh ?? '',
+    descriptionZh: (meta.description?.zh ?? meta.description?.en) ?? '',
     status,
-    source: options.source || 'cos',
-    agentNames: options.agentNames || [],
-    missingPrompts: options.missingPrompts || [],
+    source: options.source ?? 'cos',
+    agentNames: options.agentNames ?? [],
+    missingPrompts: options.missingPrompts ?? [],
     visibility: meta.visibility,
     isOPC: meta.isOPC,
-    reason: options.reason || '',
+    reason: options.reason ?? '',
   };
 }
 
@@ -383,7 +509,7 @@ function loadLocalPackages() {
     } catch {
       continue;
     }
-    let agentFiles = (plugin.agents || [])
+    let agentFiles = (plugin.agents ?? [])
       .map((item) => path.join(dir, item))
       .filter((file) => fs.existsSync(file));
     if (agentFiles.length === 0) {
@@ -400,23 +526,23 @@ function loadLocalPackages() {
       return { file, basename: path.basename(file), data: parsed.data, body: parsed.body };
     });
     if (agents.length === 0) continue;
-    const displayName = plugin.displayName || { zh: name, en: name };
-    const profession = plugin.profession || { zh: name, en: name };
+    const displayName = plugin.displayName ?? { zh: name, en: name };
+    const profession = plugin.profession ?? { zh: name, en: name };
     const description =
       typeof plugin.description === 'string'
         ? { zh: plugin.description, en: plugin.description }
-        : plugin.description || { zh: name, en: name };
+        : plugin.description ?? { zh: name, en: name };
     result.push({
-      pluginName: plugin.name || name,
+      pluginName: plugin.name ?? name,
       dir,
       plugin,
       agents,
-      expertType: plugin.expertType || 'agent',
-      agentName: plugin.agentName || agents[0].basename.replace(/\.md$/, ''),
+      expertType: plugin.expertType ?? 'agent',
+      agentName: plugin.agentName ?? agents[0].basename.replace(/\.md$/, ''),
       displayName,
       profession,
       description,
-      categoryId: plugin.categoryId || '12-IndustryConsultant',
+      categoryId: plugin.categoryId ?? '12-IndustryConsultant',
     });
   }
   return result;
@@ -466,7 +592,7 @@ function generateTeam(meta, localPkg, used, generated, catalog) {
   const teamNames = buildTeamNames(meta);
   const available = [];
   const missing = [];
-  for (const member of meta.members || []) {
+  for (const member of meta.members ?? []) {
     const prompt = tryReadPrompt(meta, member, localPkg);
     if (prompt) available.push({ member, prompt });
     else missing.push(member.id);
@@ -485,7 +611,7 @@ function generateTeam(meta, localPkg, used, generated, catalog) {
   const nameMap = new Map();
   for (const item of available) {
     const base =
-      teamNames.map.get(item.member.id) || `wb-${teamNames.teamSlug}-${kebab(item.member.id)}`;
+      teamNames.map.get(item.member.id) ?? `wb-${teamNames.teamSlug}-${kebab(item.member.id)}`;
     nameMap.set(item.member.id, uniqueName(base, used));
   }
   const memberNames = available
@@ -496,8 +622,8 @@ function generateTeam(meta, localPkg, used, generated, catalog) {
     const isLead = item.member.role === 'lead';
     const perms = permissionsForMember(meta, item.member, nameMap.get(item.member.id));
     const baseDescription = isLead
-      ? meta.description?.zh ||
-        `${item.member.profession?.zh || item.member.id}（${meta.displayName?.zh || meta.id} 主理人）`
+      ? meta.description?.zh ??
+        `${item.member.profession?.zh ?? item.member.id}（${meta.displayName?.zh ?? meta.id} 主理人）`
       : descriptionFor(meta, item.member, item.prompt.data);
     const description = `${baseDescription}${perms.suffix}`;
     const content = buildAgentFile({
@@ -624,7 +750,7 @@ function buildIndex(catalog, categories, generated, counts) {
     lines.push('| 专家 | ID | 类型 | 状态 | Agent | 简介 |');
     lines.push('|---|---|---|---|---|---|');
     for (const item of list) {
-      const agents = item.agentNames.length
+      const agents = item.agentNames.length > 0
         ? item.agentNames.slice(0, 3).map((name) => `[${name}](./agents/${name}.md)`).join('、') +
           (item.agentNames.length > 3 ? ` 等 ${item.agentNames.length} 个` : '')
         : '—';
@@ -649,7 +775,7 @@ function buildIndex(catalog, categories, generated, counts) {
   lines.push('|---|---|---|---|---|');
   for (const item of gated) {
     lines.push(
-      `| ${md(item.nameZh)} | \`${item.id}\` | ${item.type === 'team' ? '专家团' : '单专家'} | ${item.visibility || '—'} | ${item.reason || '整包未公开'} |`,
+      `| ${md(item.nameZh)} | \`${item.id}\` | ${item.type === 'team' ? '专家团' : '单专家'} | ${item.visibility ?? '—'} | ${item.reason ?? '整包未公开'} |`,
     );
   }
   lines.push('');
@@ -661,7 +787,7 @@ function buildIndex(catalog, categories, generated, counts) {
   lines.push('extra_agent_dirs = ["workbuddy-agents-all/agents"]');
   lines.push('```');
   lines.push('');
-  lines.push('也可以只把需要的 `agents/<name>.md` 复制到 `.agents/agents/workbuddy/`。全部加载会引入数百个 Agent，主 Agent 的选择成本会明显上升；日常建议只启用工程向的 13 个。');
+  lines.push('也可以运行 `bun scripts/workbuddy-experts/enable-team.mjs <专家ID>`，只把需要的团队/专家复制到 `.agents/agents/workbuddy/`。全部加载会引入数百个 Agent，主 Agent 的选择成本会明显上升；日常建议只启用需要的团队。');
   lines.push('');
   lines.push('两级路由：`/skill:workbuddy-expert 代码 SeniorDeveloper`；skill 位于 `.agents/skills/workbuddy-expert/`，按“分类 → 专家 ID”加载对应提示词。');
   lines.push('');
@@ -688,7 +814,7 @@ function writeRouterSkill(catalog, categories) {
   const categoryRows = allCategories.map((category) => {
     const list = catalog.filter((item) => item.categoryId === category.id);
     const available = list.filter((item) => item.agentNames.length > 0).length;
-    const name = category.name?.zh || catName(categories, category.id);
+    const name = category.name?.zh ?? catName(categories, category.id);
     return `| ${name} | \`${category.id}\` | ${available} / ${list.length} |`;
   });
 
@@ -724,12 +850,15 @@ arguments:
 
 ## 执行
 
-读取选中的 Agent 文件后，把它的正文当作本次任务的专家系统提示词：
-- 保留角色、流程、输出规范、约束。
-- 如果 frontmatter 的 \`tools\` 不含 \`Write\`/\`Edit\`，本次任务保持只读；如果只含 \`Write\`/\`Edit\` 而不含 \`Bash\`，不要执行 shell 命令。
-- 忽略 WorkBuddy 专有工具（present_files、TeamCreate、SendMessage 等），使用当前环境的等价工具。
-- 如果选中的是专家团主理人，按它的 \`subagents\` 列表继续委派；成员未加载时，先读取对应成员 Agent 文件。
-- 最终按该专家的风格交付完整结果。
+1. **单专家**：读取选中的 Agent 文件，把它的正文当作本次任务的专家系统提示词：
+   - 保留角色、流程、输出规范、约束。
+   - 如果 frontmatter 的 \`tools\` 不含 \`Write\`/\`Edit\`，本次任务保持只读；如果只含 \`Write\`/\`Edit\` 而不含 \`Bash\`，不要执行 shell 命令。
+   - 忽略 WorkBuddy 专有工具（present_files、TeamCreate、SendMessage 等），使用当前环境的等价工具。
+   - 最终按该专家的风格交付完整结果。
+2. **专家团**：先确认主理人 profile 已启用（项目 \`.agents/agents/\` 或 \`extra_agent_dirs\` 中存在该 \`<agentName>.md\`）。
+   - 已启用：用 \`Agent\` 工具派发主理人，\`subagent_type\` 填主理人 Agent ID，\`description\` 填 3-5 个词的子任务显示名，\`prompt\` 填完整任务；由主理人按自己的 \`subagents\` 列表继续派发成员。
+   - 未启用：运行 \`bun scripts/workbuddy-experts/enable-team.mjs <专家ID>\` 把该团队主理人与成员复制到 \`.agents/agents/workbuddy/\` 后再派发。
+   - 调度成员统一使用 \`Agent\` 工具的 \`description\` 与 \`subagent_type\` 参数，不要使用 \`name\` 或 \`team_name\`。
 
 ## 分类
 
@@ -769,13 +898,13 @@ ${categoryRows.join('\n')}
   for (const category of allCategories) {
     const list = catalog.filter((item) => item.categoryId === category.id);
     if (list.length === 0) continue;
-    const name = category.name?.zh || catName(categories, category.id);
+    const name = category.name?.zh ?? catName(categories, category.id);
     ref.push(`## ${name} (\`${category.id}\`)`);
     ref.push('');
     ref.push('| 专家 ID | 名称 | 类型 | 状态 | Agent | 简介 |');
     ref.push('|---|---|---|---|---|---|');
     for (const item of list) {
-      const agents = item.agentNames.length
+      const agents = item.agentNames.length > 0
         ? item.agentNames.map((agent) => `\`${agent}\``).join('、')
         : '—';
       const status =
@@ -798,8 +927,8 @@ function main() {
   const manifestPath = path.join(SOURCE, 'manifest/expert_center.json');
   if (!fs.existsSync(manifestPath)) throw new Error(`missing manifest: ${manifestPath}`);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  const experts = manifest.experts || [];
-  const categories = manifest.categories || [];
+  const experts = manifest.experts ?? [];
+  const categories = manifest.categories ?? [];
   const bundleMap = fs.existsSync(BUNDLE_MAP_PATH)
     ? JSON.parse(fs.readFileSync(BUNDLE_MAP_PATH, 'utf8'))
     : {};
@@ -828,7 +957,7 @@ function main() {
 
   for (const meta of ordered) {
     const localPkg =
-      localByPlugin.get(meta.plugin) ||
+      localByPlugin.get(meta.plugin) ??
       localPackages.find((pkg) => bundleMap[meta.id] === pkg.pluginName);
     if (localPkg) usedLocal.add(localPkg.pluginName);
     if (meta.expertType === 'agent') {
@@ -851,7 +980,7 @@ function main() {
   for (const item of generated) {
     const text = fs.readFileSync(path.join(AGENTS_DIR, `${item.name}.md`), 'utf8');
     const parsed = splitFrontmatter(text);
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(parsed.data.name || '')) {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(parsed.data.name ?? '')) {
       errors.push(`${item.name}: invalid name`);
     }
     if (!parsed.data.description) errors.push(`${item.name}: missing description`);
@@ -859,20 +988,40 @@ function main() {
     if (!Array.isArray(parsed.data.tools) || parsed.data.tools.length === 0) {
       errors.push(`${item.name}: missing tools`);
     }
-    if (item.canWrite && !(parsed.data.tools || []).includes('Write')) {
+    if (item.canWrite && !(parsed.data.tools ?? []).includes('Write')) {
       errors.push(`${item.name}: expected write access`);
     }
-    if (!item.canWrite && (parsed.data.tools || []).includes('Write')) {
+    if (!item.canWrite && (parsed.data.tools ?? []).includes('Write')) {
       errors.push(`${item.name}: unexpected write access`);
     }
-    for (const subagent of parsed.data.subagents || []) {
+    for (const subagent of parsed.data.subagents ?? []) {
       if (!names.has(subagent)) errors.push(`${item.name}: unknown subagent ${subagent}`);
     }
     const bodyText = parsed.body
       .split(/\r?\n/)
       .filter((line) => !line.startsWith('> **Kimi Code 适配**') && !line.startsWith('> 保持原文'))
       .join('\n');
+    const subagentTypeRefs = [
+      ...bodyText.matchAll(/\bsubagent_type["']?\s*[:=]\s*["']([A-Za-z0-9_-]+)["']/g),
+    ].map((match) => match[1]);
+    for (const subagentType of new Set(subagentTypeRefs)) {
+      if (!names.has(subagentType) && !BUILTIN_SUBAGENT_NAMES.has(subagentType)) {
+        errors.push(`${item.name}: unknown subagent_type ${subagentType}`);
+      }
+    }
+    if (item.type === 'team-lead') {
+      if (/\bteam_name\b/.test(bodyText)) {
+        errors.push(`${item.name}: legacy team_name parameter`);
+      }
+      if (/Agent 工具的 `name` 参数|name 参数/.test(bodyText)) {
+        errors.push(`${item.name}: unsupported Agent name parameter`);
+      }
+      if (/\bname:\s*"/.test(bodyText)) {
+        errors.push(`${item.name}: unsupported Agent name property`);
+      }
+    }
     for (const tool of [
+      'AgentTool',
       'TeamCreate',
       'TeamDelete',
       'present_files',
@@ -882,10 +1031,10 @@ function main() {
       'SendMessage',
     ]) {
       const count = bodyText.split(tool).length - 1;
-      if (count > 0) toolReferences[tool] = (toolReferences[tool] || 0) + count;
+      if (count > 0) toolReferences[tool] = (toolReferences[tool] ?? 0) + count;
     }
-    for (const variable of bodyText.match(/\$\{[^}]+\}/g) || []) {
-      templateVariables[variable] = (templateVariables[variable] || 0) + 1;
+    for (const variable of bodyText.match(/\$\{[^}]+\}/g) ?? []) {
+      templateVariables[variable] = (templateVariables[variable] ?? 0) + 1;
     }
   }
 

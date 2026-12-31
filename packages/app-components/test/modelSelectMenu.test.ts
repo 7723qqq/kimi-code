@@ -544,7 +544,7 @@ describe('ModelSelectMenu custom options', () => {
     expect(body.children[1]?.classList.contains('mqm-divider')).toBe(true);
     expect(body.children[2]?.textContent?.trim()).toBe('最近使用');
     const actionKeys = [...host.querySelectorAll('.mqm-actions .mqm-row')].map((row) => row.dataset.rowKey);
-    expect(actionKeys).toEqual(['action:provider', 'action:effort', 'option:manage']);
+    expect(actionKeys).toEqual(['action:provider', 'action:thinking', 'action:effort', 'action:info', 'option:manage']);
 
     const follow = host.querySelector<HTMLElement>('.mqm-options [data-row-key="option:follow"]')!;
     expect(follow.classList.contains('mqm-row--two-line')).toBe(true);

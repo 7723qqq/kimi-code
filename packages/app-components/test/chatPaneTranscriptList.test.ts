@@ -52,7 +52,7 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, QueuedPromptView } from '@moonshot-ai/app-core/client/types';
 import { useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '@moonshot-ai/app-client/composables';
 import ChatPane from '../src/chat/ChatPane.vue';
 
@@ -102,6 +102,34 @@ afterEach(() => {
 });
 
 describe('ChatPane with the transcript list', () => {
+  it('targets queue actions by ID after a server row leaves and blocks sending rows', async () => {
+    const queueHost = document.createElement('div');
+    const queued = ref<QueuedPromptView[]>([
+      { id: 's1', source: 'server', text: 'First', attachmentCount: 0 },
+      { id: 's2', source: 'server', text: 'Shared', attachmentCount: 0 },
+      { id: 'pending', source: 'sending', text: 'Sending', attachmentCount: 0 },
+      { id: 'local', source: 'local', text: 'Shared', attachmentCount: 0 },
+    ]);
+    const onQueueAction = vi.fn<(id: string, action: string) => void>();
+    app = createApp({ render: () => h(ChatPane, { turns, queueHost, queued: queued.value, onQueueAction }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    expect(host.querySelector('.q-stack')).toBeNull();
+    const rows = () => queueHost.querySelectorAll<HTMLElement>('.q-turn');
+    expect(rows()).toHaveLength(4);
+    expect(rows()[2]?.querySelector('button:enabled')).toBeNull();
+    rows()[1]?.querySelector<HTMLButtonElement>('.q-send')?.click();
+    queued.value.shift();
+    await nextTick();
+    rows()[0]?.querySelector<HTMLButtonElement>('.q-edit')?.click();
+    rows()[2]?.querySelector<HTMLButtonElement>('.q-rm')?.click();
+    expect(onQueueAction.mock.calls).toEqual([['s2', 'insert'], ['s2', 'edit'], ['local', 'remove']]);
+    queued.value = [];
+    await nextTick();
+    expect(queueHost.querySelector('.q-stack')).toBeNull();
+  });
+
   it('keeps a finished reply folded when the next turn starts before its prompt arrives', async () => {
     const active = ref(false);
     app = createApp({

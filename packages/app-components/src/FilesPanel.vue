@@ -48,6 +48,7 @@ function pickTreeRoot(root: string): void {
 
 const TREE_OPEN_KEY = 'kimi-web.file-tree-open';
 const treeOpen = ref(safeGetString(TREE_OPEN_KEY) !== '0');
+const treeActions = ref<HTMLElement | null>(null);
 watch(treeOpen, (open) => {
   safeSetString(TREE_OPEN_KEY, open ? '1' : '0');
 });
@@ -138,7 +139,7 @@ function onOpenFile(target: FilePreviewRequest): void {
 </script>
 
 <template>
-  <div class="files-panel">
+  <div class="files-panel" data-testid="fileSlot">
     <EmptyState v-if="fileTreeKey === null" class="files-panel-empty" :title="t('fileTree.noSession')" />
     <template v-else>
       <PanelHeader
@@ -150,7 +151,6 @@ function onOpenFile(target: FilePreviewRequest): void {
         <IconButton
           size="sm"
           class="tree-toggle-head"
-          :class="{ 'tree-toggle-left': treePosition === 'left' }"
           :pressed="treeOpen"
           :label="treeOpen ? t('fileTree.treeHide') : t('fileTree.treeShow')"
           :tooltip="treeOpen ? t('fileTree.treeHide') : t('fileTree.treeShow')"
@@ -158,12 +158,13 @@ function onOpenFile(target: FilePreviewRequest): void {
         >
           <Icon name="folder-tree" size="md" />
         </IconButton>
-        <div class="panel-file-head-actions">
+        <div ref="treeActions" class="panel-file-head-actions">
           <FileTreePositionMenu />
         </div>
       </PanelHeader>
       <div v-if="previewTarget === null" class="files-panel-body">
         <EmptyState
+          v-if="!treeOpen"
           class="files-panel-empty"
           :title="t('fileTree.emptyTitle')"
           :hint="t('fileTree.emptyHint')"
@@ -172,12 +173,7 @@ function onOpenFile(target: FilePreviewRequest): void {
             <Icon name="folder-tree" size="lg" />
           </template>
         </EmptyState>
-        <FileTreeSidebarFrame
-          v-if="treeOpen"
-          class="files-panel-aside"
-          :class="{ 'files-panel-aside-left': treePosition === 'left' }"
-          :position="treePosition"
-        >
+        <template v-else>
           <FileTreeRootSelect
             v-if="treeRoots.length > 1"
             :roots="treeRoots"
@@ -185,6 +181,7 @@ function onOpenFile(target: FilePreviewRequest): void {
             @select="pickTreeRoot"
           />
           <FileTreeSidebar
+            :actions-target="treeActions"
             :session-id="sessionId"
             :workspace-id="registeredWorkspaceId"
             :cwd="cwd"
@@ -192,7 +189,7 @@ function onOpenFile(target: FilePreviewRequest): void {
             :selected-path="previewNormalizedPath"
             @select="onSelectFile"
           />
-        </FileTreeSidebarFrame>
+        </template>
       </div>
       <FilePreview
         v-else
@@ -254,6 +251,7 @@ function onOpenFile(target: FilePreviewRequest): void {
 
 .files-panel-body {
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -264,8 +262,21 @@ function onOpenFile(target: FilePreviewRequest): void {
   min-height: 0;
 }
 
-.files-panel-aside-left {
-  order: -1;
+.files-panel-body :deep(.fts-head) {
+  padding: 7px 16px 10px;
+}
+.files-panel-body :deep(.fts-head input) {
+  height: 40px;
+  padding-left: 38px;
+  border-radius: 10px;
+  background: var(--color-sidebar-bg);
+}
+.files-panel-body :deep(.fts-head input:not(:focus)) {
+  border-color: var(--color-line);
+  box-shadow: none;
+}
+.files-panel-body :deep(.fts-body) {
+  padding-inline: 8px;
 }
 
 .files-panel > .file-preview {

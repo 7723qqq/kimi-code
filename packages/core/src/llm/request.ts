@@ -196,6 +196,7 @@ export interface LlmRequestAttributes {
   readonly providerType?: string;
   readonly logFields?: Readonly<Record<string, unknown>>;
   readonly promptCacheProbe?: 'compaction';
+  readonly compactionMetadata?: boolean;
 }
 
 export interface LlmRequest {

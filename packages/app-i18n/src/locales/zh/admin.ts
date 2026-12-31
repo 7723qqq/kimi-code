@@ -18,6 +18,7 @@ export default {
   timeDaysAgo: '{n} 天以前',
   query: '查询',
   reset: '重置',
+  invalidDateRange: '日期须为有效的 YYYY-MM-DD，且开始日期不能晚于结束日期',
 
   colStatus: '状态',
   colTitle: '会话名',

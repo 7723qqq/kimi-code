@@ -112,13 +112,19 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
       });
   }
 
-  async function editGoalObjective(objective: string): Promise<boolean> {
+  async function editGoalObjective(
+    objective: string,
+    completionCriterion?: string,
+  ): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return false;
     const trimmed = objective.trim();
     if (!trimmed || trimmed.length > GOAL_OBJECTIVE_MAX_LENGTH) return false;
     try {
-      await getKimiWebApi().updateSession(sid, { goalControl: 'edit', goalObjective: trimmed });
+      await getKimiWebApi().editSessionGoal(sid, {
+        objective: trimmed,
+        ...(completionCriterion === undefined ? {} : { completionCriterion }),
+      });
     } catch (error) {
       pushOperationFailure('editGoal', error, {
         sessionId: sid,

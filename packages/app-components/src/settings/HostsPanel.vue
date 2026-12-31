@@ -612,7 +612,7 @@ void loadHosts();
           :hint="testFailure?.hint"
           :detail="testFailure?.detail"
         />
-        <Banner v-if="error" variant="danger" role="alert">{{ error }}</Banner>
+        <Banner v-if="error" variant="danger" data-testid="pfFormError" role="alert">{{ error }}</Banner>
         <div class="re-foot-actions">
           <Button v-if="pageMode === 'edit' && original" variant="secondary" danger :disabled="busy || testing" @click="remove(original)">{{ t('settings.hosts.delete') }}</Button>
           <span class="re-spacer" />

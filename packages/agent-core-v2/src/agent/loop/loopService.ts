@@ -765,6 +765,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       attributes: {
         modelAlias: resolved.modelAlias,
         providerType: model.providerType,
+        compactionMetadata: model.protocol === 'openai_responses' &&
+          this.providerCatalog.getProviderConfig(model.providerName)?.compactionMetadata === true,
       },
       policy: {
         retry: {
@@ -994,7 +996,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   replaceHistory(messages: readonly Message[], reason?: string, onAccepted?: () => void): boolean {
     const previous = this.history();
-    this.replacedHistory = [...messages];
     if (!this.released) {
       this.replacedHistory = [...messages];
       const splice = new ContextSpliced({
@@ -1012,6 +1013,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     const ack = this.loop?.setContext([...messages], reason);
     if (ack?.type !== 'context.settled') return false;
+    this.replacedHistory = reason === 'compaction' ? undefined : ack.messages;
     onAccepted?.();
     if (reason !== 'compaction') {
       const splice = new ContextSpliced({

@@ -24,10 +24,12 @@ describe('panel registry', () => {
   it('registers all panel types', () => {
     expect(Object.keys(panelRegistry).sort()).toEqual(
       [
+        'activity',
         'agent',
         'browser',
         'btw',
         'compaction',
+        'context',
         'diff',
         'file',
         'files',
@@ -55,6 +57,8 @@ describe('panel registry', () => {
       term: { policy: 'always', restorable: true },
       browser: { policy: 'always', restorable: true },
       inspector: { policy: 'singleton', restorable: true },
+      context: { policy: 'singleton', restorable: true },
+      activity: { policy: 'singleton', restorable: true },
     };
     for (const [type, want] of Object.entries(expected)) {
       const def = panelRegistry[type as PanelTabType];
@@ -117,8 +121,8 @@ describe('panel registry', () => {
     expect(panelRegistry.term.title(undefined, t)).toBe('panel.tabs.term');
   });
 
-  it('orders launcher entries as diff, browser, term, files, btw, inspector with registry metadata', () => {
-    expect([...panelLauncherOrder]).toEqual(['diff', 'browser', 'term', 'files', 'btw', 'inspector']);
+  it('orders workspace views with activity first and the debug inspector last', () => {
+    expect([...panelLauncherOrder]).toEqual(['activity', 'diff', 'files', 'browser', 'term', 'btw', 'inspector']);
     for (const type of panelLauncherOrder) {
       expect(panelRegistry[type].icon, `${type} icon`).toBeTruthy();
       expect(panelRegistry[type].i18nKey, `${type} i18nKey`).toBeTruthy();

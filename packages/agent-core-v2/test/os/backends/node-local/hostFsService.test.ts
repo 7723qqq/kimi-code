@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
@@ -226,6 +237,24 @@ describe('HostFileSystem stat / lstat', () => {
 
         expect(await readFile(target, 'utf8')).toBe('new');
         expect((await fs.lstat(link)).isSymbolicLink).toBe(true);
+      },
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'preserves the existing mode and hard links',
+      async () => {
+        const file = join(dir, 'mode.sh');
+        await writeFile(file, 'old', { mode: 0o755 });
+        await chmod(file, 0o755);
+        await fs.writeText(file, 'new');
+        expect((await stat(file)).mode & 0o777).toBe(0o755);
+
+        const linked = join(dir, 'linked.txt');
+        const alias = join(dir, 'alias.txt');
+        await writeFile(linked, 'old', 'utf8');
+        await link(linked, alias);
+        await fs.writeText(linked, 'new');
+        expect(await readFile(alias, 'utf8')).toBe('new');
       },
     );
   });

@@ -15,7 +15,11 @@ import { unwrapErrorCause } from '#/errors';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { isSessionTurnLimitError } from '@moonshot-ai/core/llm/policy/retry';
+import { ResponsesCompactionUnavailableError } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/compact';
 import { compactionRequestUsedTokens } from './compactionBudget';
+import { localCompactionSummary } from './localCompaction';
+import { countModelTurns } from './turnBudget';
 import {
   collectSummary,
   CompactionTruncatedError,
@@ -79,10 +83,51 @@ export interface CompactionGenerationDeps {
 export interface CompactionGenerationOutcome {
   readonly attempt: CompactionAttemptResult;
   readonly droppedCount: number;
+  readonly localHandoff?: boolean;
+}
+
+export interface CompactionRecoveryOptions {
+  readonly local?: boolean;
+  readonly native?: boolean;
+  readonly exhausted?: boolean;
+  readonly turnBudgetReached?: boolean;
+  readonly source?: 'manual' | 'auto';
+  readonly hint?: string;
+  readonly onTurnLimit?: () => void;
+  readonly onEdgeFailure?: (reason: string) => void;
 }
 
 export async function generateCompactionSummary(
   deps: CompactionGenerationDeps,
+  options: CompactionRecoveryOptions = {},
+): Promise<CompactionGenerationOutcome> {
+  if (!options.local) {
+    try {
+      const requester = options.native
+        ? deps.llmRequester.with({
+            protocol: { options: { compactBeforeSummary: options.exhausted ? 'required' : 'preferred' } },
+          })
+        : deps.llmRequester;
+      return await requestSummary({ ...deps, llmRequester: requester }, options);
+    } catch (error) {
+      deps.signal.throwIfAborted();
+      if (countModelTurns(deps.history) === 0) throw error;
+      if (isSessionTurnLimitError(error)) options.onTurnLimit?.();
+      else if (!options.native || !(error instanceof ResponsesCompactionUnavailableError)) throw error;
+    }
+  }
+  const summary = await localCompactionSummary(
+    deps.history,
+    deps.signal,
+    options.hint,
+    options.onEdgeFailure,
+  );
+  return { attempt: { summary, usage: null }, droppedCount: 0, localHandoff: true };
+}
+
+async function requestSummary(
+  deps: CompactionGenerationDeps,
+  { source, native, turnBudgetReached }: CompactionRecoveryOptions,
 ): Promise<CompactionGenerationOutcome> {
   const {
     state,
@@ -104,7 +149,7 @@ export async function generateCompactionSummary(
   } = deps;
   let attempt: CompactionAttemptResult | undefined;
   const preparedHistory = history;
-  const cut = planCompactionCut(preparedHistory);
+  const cut = planCompactionCut(preparedHistory, turnBudgetReached);
   const anchor = cut.anchorIndex >= 0 ? preparedHistory[cut.anchorIndex]! : undefined;
   const toolStubs = cut.toolStubs;
   let historyForModel: readonly ContextMessage[] = cut.summaryPrefix;
@@ -182,10 +227,11 @@ export async function generateCompactionSummary(
               : { tools },
             maxOutputTokens: resolveMaxOutputTokens(compactionMaxOutputSize),
             usedContextTokens,
+            ...(native ? { retry: { maxAttemptsPerStep: 1, infiniteRetry: false } } : {}),
             attributes: {
               kind: 'compaction',
               ...(originTurnId === undefined ? {} : { turnId: originTurnId }),
-              logFields: { droppedCount },
+              logFields: { droppedCount, compactionSource: source },
               ...(cacheProbePending ? { promptCacheProbe: 'compaction' as const } : {}),
             },
           },
@@ -203,6 +249,7 @@ export async function generateCompactionSummary(
       attempt = collectSummary(result, getThinkingLevel());
       break;
     } catch (error) {
+      if (isSessionTurnLimitError(error)) throw error;
       const isContextOverflow = shouldRecoverFromContextOverflow(
         error,
         estimatedCompactionRequestTokens,

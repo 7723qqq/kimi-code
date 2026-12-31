@@ -98,9 +98,8 @@ async function trustWorkspaceIn(window: Page): Promise<void> {
   await expect(window.getByRole('button', { name: 'Trust project' })).toBeHidden();
 }
 
-async function seedRenderer(window: Page, origin: string, workspace: string | null, onboarded: boolean): Promise<void> {
-  await window.evaluate(async ([serverOrigin, root, done]) => {
-    if (done) localStorage.setItem('kimi-web.onboarded', '1');
+async function seedRenderer(window: Page, origin: string, workspace: string | null): Promise<void> {
+  await window.evaluate(async ([serverOrigin, root]) => {
     localStorage.setItem('kimi-locale', 'en');
     localStorage.setItem('kimi-web.notify-enabled', '0');
     localStorage.setItem('kimi-web.notify-sound', '0');
@@ -110,7 +109,7 @@ async function seedRenderer(window: Page, origin: string, workspace: string | nu
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ root }),
     });
-  }, [origin, workspace, onboarded] as const);
+  }, [origin, workspace] as const);
   await window.reload();
   if (workspace !== null) {
     await trustWorkspaceIn(window);
@@ -160,6 +159,7 @@ export const test = base.extend<Options & Fixtures>({
     const downloads = join(scratch, 'downloads');
     const workspace = join(scratch, 'workspace');
     await Promise.all([home, userData, downloads, workspace].map(dir => mkdir(dir, { recursive: true })));
+    if (onboarded) await writeFile(join(userData, 'ui-state.json'), JSON.stringify({ onboarded }));
     await writeFile(join(home, 'config.toml'), stubModelConfig(model.baseUrl, permissionMode) + extraConfig);
     const token = randomBytes(24).toString('base64url');
     const env: Record<string, string> = {};
@@ -249,7 +249,7 @@ export const test = base.extend<Options & Fixtures>({
       await expect.poll(launch.serverOrigin, { message: 'waiting for the embedded server address in the app log', timeout: STARTUP_TIMEOUT_MS }).toBeDefined();
       serverOrigin = launch.serverOrigin()!;
       if (quietMode) await window.emulateMedia({ reducedMotion: 'reduce' });
-      if (seed !== 'none') await seedRenderer(window, serverOrigin, seed === 'workspace' ? workspace : null, onboarded);
+      if (seed !== 'none') await seedRenderer(window, serverOrigin, seed === 'workspace' ? workspace : null);
       await expect.poll(launch.browserUrl, { message: 'waiting for the browser test endpoint in the app log', timeout: 30_000 }).toBeDefined();
       return window;
     };

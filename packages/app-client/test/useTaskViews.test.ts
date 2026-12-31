@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { effectScope, nextTick } from 'vue';
 
 import type { SessionTask } from '@moonshot-ai/app-core/api';
 import type { ConversationTurn } from '@moonshot-ai/app-core/conversation';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { setConversationHooks, useConversations } from '../src/composables/useConversations';
 import { useSideChat } from '../src/composables/useSideChat';
-import { useTaskViews } from '../src/composables/useTaskViews';
+import { useActivityTaskFeeds, useTaskViews } from '../src/composables/useTaskViews';
+import { agentStatesStore } from '../src/stores/agentStates';
 import { sessionsStore } from '../src/stores/sessions';
 import { tasksStore } from '../src/stores/tasks';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
@@ -67,6 +69,9 @@ beforeEach(() => {
 afterEach(() => {
   useSideChat().clearSideChatForSession(SID);
   useConversations().mainConversations.forget(SID);
+  useConversations().auxiliaryConversations.forget(SID);
+  useConversations().auxiliaryConversations.forget('s2');
+  agentStatesStore().resetAgentStates();
   tasksStore().resetTasks();
   sessionsStore().setActiveSessionId(undefined);
   setConversationHooks(null);
@@ -74,6 +79,86 @@ afterEach(() => {
 });
 
 describe('useTaskViews', () => {
+  it('projects only the owning child agent’s todos and updates when they change or clear', () => {
+    sessionsStore().setActiveSessionId(SID);
+    const task: SessionTask = {
+      taskId: 'run', kind: 'subagent', state: 'running', agentId: 'child', detached: true,
+    };
+    const store = tasksStore();
+    store.upsertTask(SID, 'main', { ...task, taskId: 'old', state: 'completed' });
+    store.upsertTask(SID, 'main', task);
+    store.upsertTask(SID, 'main', { ...task, taskId: 'cmd', kind: 'shell', agentId: 'main' });
+    store.upsertTask(SID, 'main', { ...task, taskId: 'unresolved', agentId: undefined });
+    const agents = agentStatesStore();
+    agents.setTodos(SID, 'main', [{ title: 'Main plan', status: 'done' }]);
+    agents.setTodos('s2', 'child', [{ title: 'Other session', status: 'done' }]);
+    const { tasks: rows } = useTaskViews();
+    expect(rows.value.every((item) => item.progress === undefined)).toBe(true);
+    agents.setTodos(SID, 'child', [
+      { title: 'Read', status: 'done' },
+      { title: 'Implement', status: 'in_progress' },
+      { title: 'Test', status: 'pending' },
+    ]);
+    expect(rows.value.map((item) => item.progress)).toEqual([
+      undefined, { done: 1, total: 3, current: 'Implement' }, undefined, undefined,
+    ]);
+    agents.setTodos(SID, 'child', [{ title: 'Replan', status: 'pending' }]);
+    expect(rows.value[1]?.progress).toMatchObject({ done: 0, total: 1 });
+    store.upsertTask(SID, 'main', { ...task, phase: 'suspended', startedAt: 'invalid' });
+    expect(rows.value[1]?.suspended).toBe(true);
+    expect(rows.value[1]?.durationMs).toBeUndefined();
+    agents.setTodos(SID, 'child', []);
+    expect(rows.value[1]?.progress).toBeUndefined();
+    agents.setTodos(SID, 'child', [{ title: 'Replan', status: 'done' }]);
+    expect(rows.value[1]?.progress).toMatchObject({ done: 1, total: 1 });
+    store.upsertTask(SID, 'main', {
+      ...task, state: 'completed', startedAt: AT, endedAt: '2026-01-01T00:00:05.000Z',
+      resultSummary: 'Reviewed\nNo issues',
+    });
+    expect(rows.value[1]).toMatchObject({
+      progress: { done: 1, total: 1 }, durationMs: 5000, output: ['Reviewed', 'No issues'],
+    });
+    agents.forgetAgent(SID, 'child');
+    expect(rows.value[1]?.progress).toBeUndefined();
+  });
+
+  it('holds active child feeds once and releases them on settlement, session switch and disposal', async () => {
+    sessionsStore().setActiveSessionId(SID);
+    const task: SessionTask = {
+      taskId: 'run', kind: 'subagent', state: 'running', agentId: 'child', detached: true,
+    };
+    const store = tasksStore();
+    store.upsertTask(SID, 'main', task);
+    store.upsertTask(SID, 'main', { ...task, taskId: 'dup', agentId: 'child' });
+    store.upsertTask(SID, 'main', { ...task, taskId: 'cmd', kind: 'shell', agentId: 'main' });
+    store.upsertTask(SID, 'main', { ...task, taskId: 'end', agentId: 'old', state: 'completed' });
+    store.upsertTask('s2', 'main', task);
+    useTaskViews();
+    const { auxiliaryConversations: pool } = useConversations();
+    const scope = effectScope();
+    scope.run(useActivityTaskFeeds);
+    try {
+      expect(pool.entriesOf(SID).map((entry) => entry.agentId)).toEqual(['child']);
+      expect(pool.getEntry(SID, 'child')?.holders).toBe(1);
+      store.upsertTask(SID, 'main', { ...task, taskId: 'dup', state: 'completed' });
+      await nextTick();
+      expect(pool.getEntry(SID, 'child')?.holders).toBe(1);
+      sessionsStore().setActiveSessionId('s2');
+      await nextTick();
+      expect(pool.getEntry(SID, 'child')?.holders).toBe(0);
+      expect(pool.getEntry('s2', 'child')?.holders).toBe(1);
+      store.upsertTask('s2', 'main', { ...task, state: 'failed' });
+      await nextTick();
+      expect(pool.getEntry('s2', 'child')?.holders).toBe(0);
+      sessionsStore().setActiveSessionId(SID);
+      await nextTick();
+      expect(pool.getEntry(SID, 'child')?.holders).toBe(1);
+    } finally {
+      scope.stop();
+    }
+    expect(pool.getEntry(SID, 'child')?.holders).toBe(0);
+  });
+
   it('lists the open session tasks with commands from its transcript and hides open side chat rows', () => {
     sessionsStore().setActiveSessionId(SID);
     const { mainConversations } = useConversations();

@@ -6,6 +6,7 @@ import { defineState } from '#/state/state';
 import {
   buildContextCompactionShape,
   createCompactionSummaryMessage,
+  currentWindowStart,
   type ContextCompactionShapeInput,
 } from './compactionHandoff';
 import {
@@ -223,14 +224,7 @@ export function computeUndoCut(state: readonly ContextMessage[], count: number):
   let cutIndex = -1;
   let removedCount = 0;
   let stoppedAtCompaction = false;
-  let compactionBoundary = -1;
-  for (let i = state.length - 1; i >= 0; i--) {
-    const message = state[i];
-    if (message?.origin?.kind !== 'compaction_summary') continue;
-    const retained = Math.max(0, message.compactionRetainedAfter ?? 0);
-    compactionBoundary = Math.min(i + retained, state.length - 1);
-    break;
-  }
+  const compactionBoundary = currentWindowStart(state) - 1;
   for (let i = state.length - 1; i >= 0 && remaining > 0; i--) {
     const message = state[i];
     if (message === undefined || message.origin?.kind === 'injection') {

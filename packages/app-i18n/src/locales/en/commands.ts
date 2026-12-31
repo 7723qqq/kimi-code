@@ -198,6 +198,8 @@ export default {
   },
   optimize: {
     desc: 'Optimize your draft prompt using the prompt optimizer: /optimize [draft]',
+    buttonLabel: 'Optimize prompt',
+    buttonTooltip: 'Rewrite the draft in the composer with the prompt optimizer',
     running: 'Optimizing prompt…',
     done: 'Prompt optimized.',
     empty: 'Enter a prompt draft first or pass text after /optimize.',
@@ -232,6 +234,7 @@ export default {
   },
   cron: { desc: 'Manage scheduled recurring cron prompts for this session' },
   superagent: { desc: 'Open SuperAgent orchestration panel' },
+  edge: { desc: 'Open local model runtime and guard settings' },
   tasks: { desc: 'Browse running and completed background tasks' },
   workflow: {
     desc: "Run or manage workflows: /workflow [list{'|'}status <runId>{'|'}cancel <runId>{'|'}<name> [args...]]",
@@ -308,9 +311,9 @@ export default {
     done: 'Signed out.',
   },
   copy: {
-    desc: 'Copy the latest assistant response to clipboard',
-    done: 'Copied latest assistant message.',
-    empty: 'No assistant message to copy yet.',
+    desc: 'Copy the whole conversation to clipboard',
+    done: 'Copied the whole conversation.',
+    empty: 'Nothing to copy yet.',
     failed: 'Copy failed.',
   },
   help: { desc: 'Show all slash commands and keyboard shortcuts' },

@@ -262,6 +262,19 @@ export default {
     promptOptimizerOutputTooLongAction: '重试，或缩短草稿使改写结果落在长度限制内。',
     promptOptimizerTimeout: '提示词重写超时',
     promptOptimizerTimeoutAction: '请重试；若持续超时，请缩短草稿。',
+    // goal_optimizer.*
+    goalOptimizerBusy: '已有目标优化正在进行',
+    goalOptimizerBusyAction: '请等待当前优化完成后再开始新的优化。',
+    goalOptimizerDisabled: '目标优化器已禁用',
+    goalOptimizerDisabledAction: '请开启 prompt_optimizer 实验性开关后再使用。',
+    goalOptimizerEmptyObjective: '目标描述为空',
+    goalOptimizerEmptyObjectiveAction: '请先填写目标描述再进行优化。',
+    goalOptimizerInputTooLong: '目标描述过长',
+    goalOptimizerInputTooLongAction: '请缩短目标描述后再优化。',
+    goalOptimizerInvalidOutput: '目标优化器返回的结果无法使用',
+    goalOptimizerInvalidOutputAction: '请重试优化。',
+    goalOptimizerTimeout: '目标优化超时',
+    goalOptimizerTimeoutAction: '请重试，或在设置中调高优化器超时时间。',
     // spec.*
     specModeInvalid: '规格模式无效',
     specModeInvalidAction: '请先退出规格模式再重新进入。',
@@ -1808,6 +1821,20 @@ export default {
         light: '浅色',
         custom: '自定义：{{name}}',
       },
+      themeSettings: {
+        title: '主题',
+        theme: '界面主题',
+        themeDesc: '当前：{{current}}。',
+        diffStyle: '文件修改配色',
+        diffStyleDesc: '当前：{{current}}。',
+      },
+      diffStyleSelector: {
+        title: '文件修改配色',
+        plain: '仅文字',
+        plainDesc: '保留红绿文字，不加背景色。',
+        tinted: '柔和底色',
+        tintedDesc: '给 + / - 行加上柔和的绿/红底色。',
+      },
       settingsSelector: {
         title: '设置',
         model: '模型',
@@ -1815,7 +1842,7 @@ export default {
         permission: '权限',
         permissionDesc: '选择工具操作的审批方式。',
         theme: '主题',
-        themeDesc: '更改终端 UI 主题。',
+        themeDesc: '主题与文件修改配色。',
         tuiMode: 'TUI 模式',
         tuiModeDesc: '选择常规或全屏布局。',
         toolCallDensity: '工具调用密度',
@@ -1848,12 +1875,25 @@ export default {
         githubTokenDesc: '设置内置 GitHub 工具的 Personal Access Token。',
         advisor: '顾问模型',
         advisorDesc: '配置或开关提供二审建议的顾问模型（/advisor）。',
+        compaction: '模型压缩',
+        compactionDesc: '按 Token 占用比例或模型回复轮次自动压缩。',
         edgeGuard: '本地模型与守卫',
         edgeGuardDesc: '二级目录：本地 4B 引擎、完成守卫、思考返回优化与辅助预测工具。',
         completionGuard: '完成守卫',
         completionGuardDesc: '阻止未验证提前收工、注入宿主验证结果并追踪未验证改动。',
         promptOptimizer: '提示词优化',
         promptOptimizerDesc: 'Ctrl+P 重写的思考等级与时间预算。',
+      },
+      compactionSettings: {
+        tokens: '按 Token',
+        turns: '按轮次',
+        ratioLabel: '上下文占用比例（%）',
+        ratioHint: '占用达到设定比例或进入预留空间时自动压缩。',
+        ratioError: '请输入 50 到 99 之间的百分比。',
+        turnsLabel: '触发轮次',
+        turnsHint: '每次模型回复计一轮，包括调用工具的回复。压缩成功后从零开始计数。',
+        turnsError: '请输入大于 0 的整数。',
+        saved: '已保存模型压缩设置。',
       },
       edgeGuard: {
         title: '本地模型与守卫',
@@ -2158,11 +2198,6 @@ export default {
             title: '工具审批复核',
             description:
               '在「需要时询问」和「从不询问」模式下，使用模型复核 agent 的工具调用。可能消耗 Kimi Code 订阅额度。',
-          },
-          read_media_merged: {
-            title: '合并的 Read 工具',
-            description:
-              '给模型单一的 Read 工具，用于读取文本、图片和视频，替代单独的 ReadMediaFile 工具。',
           },
           tui_dom: {
             title: '新全屏渲染器',
@@ -2502,6 +2537,8 @@ export default {
         sectionRaw: '原始信息',
         labelType: '类型',
         labelModel: '模型',
+        labelStatus: '状态',
+        summary: '{{running}} 运行中 · {{finished}} 已结束',
         labelPid: '进程号',
         labelAgentId: '智能体 ID',
         labelEffort: '思考强度',
@@ -3344,6 +3381,7 @@ export default {
         '已忽略 KIMI_CODE_TUI_ANIMATION_FPS={{value}}：应为 1 到 {{max}} 的整数。',
       invalidWheelScrollLines:
         '[tui.toml] 忽略无效的 wheel_scroll_lines 值：{{value}}（应为 "auto" 或正整数）',
+      invalidDiffStyle: '[tui.toml] 忽略未知的 diff_style 值：{{value}}（应为 "plain" 或 "tinted"）',
 
       // tool-renderers/media.ts
       mediaUploaded: '已上传',
@@ -3992,6 +4030,8 @@ export default {
       configThemeLoadFailed: '无法加载主题"{{theme}}"。',
       configThemeSaveFailed: '保存主题失败：{{error}}',
       configThemeSet: '主题已设置为"{{theme}}"{{detail}}。',
+      configDiffStyleSet: '文件修改配色已设置为"{{style}}"。',
+      configDiffStyleSaveFailed: '保存文件修改配色失败：{{error}}',
       configAutoUpdateAlready: '自动更新已{{state}}。',
       configAutoUpdateSaveFailed: '保存自动更新设置失败：{{error}}',
       configAutoUpdateSet: '自动更新已{{state}}。',

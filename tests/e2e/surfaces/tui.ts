@@ -7,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import {
   kimiCliCommand,
-  NETWORK_GUARD_PRELOAD,
   networkGuardEnv,
   readNetworkViolations,
   TIMEOUTS,
@@ -75,7 +74,7 @@ import { MissingPlugin } from './plugin-list';
 import { sessionMismatch } from './session-list';
 import { approveAuthorizationPage, authorizationPageTitle, loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { lagged } from './terminal-lag';
-import { killTerminal, loadNodePty } from './terminal-process';
+import { killTerminal, loadNodePty, terminalPreloads } from './terminal-process';
 
 const TERMINAL_NAME = 'xterm-256color';
 const TERMINAL_SIZES: Readonly<Record<WindowSize, { readonly columns: number; readonly rows: number }>> = {
@@ -4383,7 +4382,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   const launch = secondTerminal === undefined ? (reopen?.launch ?? 1) : 'second-terminal';
   const networkLog = join(home.root, `tui-network-${launch}.log`);
   const launcher = join(home.root, `tui-launch-${launch}.sh`);
-  const preloads = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
+  const preloads = terminalPreloads(command);
   const cliArgs = reopen === undefined ? given : reopenArgs(reopen);
   const args = [...preloads, command.entry, ...cliArgs];
   const { spawn } = await loadNodePty();

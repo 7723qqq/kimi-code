@@ -24,6 +24,7 @@ import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
 import { useFilePreview } from '@moonshot-ai/app-client/composables';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
+import { useViewportWidth } from '@moonshot-ai/app-client/composables';
 import {
   useAppDialogs,
   useCliSessionImportNotice,
@@ -103,7 +104,8 @@ import {
 } from '@moonshot-ai/app-components';
 import { ResizeHandle } from '@moonshot-ai/app-components';
 import { SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-components';
-import { SelectionActionBubble } from '@moonshot-ai/app-components';
+import { SelectionActionBubble, SideChatPanel } from '@moonshot-ai/app-components';
+import { useSideChatPeek } from './composables/useSideChatPeek';
 import { MediaLightbox } from '@moonshot-ai/app-components';
 import { FileContextMenuHost } from '@moonshot-ai/app-components';
 import {
@@ -146,7 +148,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
-import { useSessionMentions } from '@moonshot-ai/app-core';
+import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core';
 import type {
   AppHelloWorldRunItemId,
   AppHelloWorldStage,
@@ -164,7 +166,6 @@ import {
   ResolveImageKey,
 } from '@moonshot-ai/app-core/contracts';
 import {
-  copyTextToClipboard,
   logWarn,
   normalizeSlashAlias,
   SLASH_COMMANDS,
@@ -253,7 +254,8 @@ import { useJumpList } from './composables/useJumpList';
 import { useLayoutMotion } from './composables/useLayoutMotion';
 import { useMenuDragRegions } from './composables/useMenuDragRegions';
 import { useMsys2Prompt } from './composables/useMsys2Prompt';
-import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
+import { useNativeTerminal, nativeTerminalDraftKey, type TerminalProfile } from './composables/useNativeTerminal';
+import { useTerminalDock } from './components/terminal/terminalDock';
 import { usePanelExpandedEscape } from './composables/usePanelExpandedEscape';
 import { usePrPreview } from './composables/usePrPreview';
 import { useQuitConfirm } from './composables/useQuitConfirm';
@@ -643,6 +645,68 @@ const {
 watchStartupMilestones(initialized, bootStage);
 
 const isMobile = useIsMobile();
+
+// A8.2 窄屏抽屉（基准 workbench.html:17/18、:1526 leftSmall/rightSmall）。
+// 桌面桥接下 useIsMobile() 恒为 false，窄窗口仍然渲染桌面外壳，所以断点按视口宽度判定。
+const { viewportWidth } = useViewportWidth();
+const leftDrawerMode = computed(() => !isMobile.value && viewportWidth.value < 1180);
+const rightDrawerMode = computed(() => !isMobile.value && viewportWidth.value < 860);
+const showLeftDrawer = ref(false);
+const showRightDrawer = ref(false);
+const drawerOpen = computed(() => showLeftDrawer.value || showRightDrawer.value);
+let drawerReturnFocus: HTMLElement | null = null;
+
+const DRAWER_FOCUSABLE =
+  'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+function asElement(value: unknown): HTMLElement | null {
+  return value instanceof HTMLElement ? value : null;
+}
+
+function rememberDrawerFocus(): void {
+  drawerReturnFocus = asElement(document.activeElement);
+}
+
+function hideDrawers(): void {
+  showLeftDrawer.value = false;
+  showRightDrawer.value = false;
+}
+
+/** 遮罩 / Esc / 触发按钮关闭：收起抽屉并把焦点还给触发元素。 */
+function closeDrawers(): void {
+  if (!drawerOpen.value) return;
+  hideDrawers();
+  const target = drawerReturnFocus;
+  drawerReturnFocus = null;
+  if (target?.isConnected) void nextTick(() => target.focus());
+}
+
+function focusDrawer(root: HTMLElement | null): void {
+  void nextTick(() => root?.querySelector<HTMLElement>(DRAWER_FOCUSABLE)?.focus());
+}
+
+function toggleLeftDrawer(): void {
+  if (showLeftDrawer.value) {
+    closeDrawers();
+    return;
+  }
+  rememberDrawerFocus();
+  hideDrawers();
+  showLeftDrawer.value = true;
+  focusDrawer(asElement(sidebarRef.value?.$el));
+}
+
+function onDrawerKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || event.defaultPrevented || !drawerOpen.value) return;
+  closeDrawers();
+}
+
+watch([leftDrawerMode, rightDrawerMode], ([left, right]) => {
+  if (!left) showLeftDrawer.value = false;
+  if (!right) showRightDrawer.value = false;
+});
+onMounted(() => window.addEventListener('keydown', onDrawerKeydown));
+onUnmounted(() => window.removeEventListener('keydown', onDrawerKeydown));
 
 const isFullscreen = useFullscreen();
 
@@ -1050,7 +1114,8 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       }
       break;
     case 'toggleSidebar':
-      toggleSidebarCollapse();
+      if (leftDrawerMode.value) toggleLeftDrawer();
+      else toggleSidebarCollapse();
       break;
     case 'toggleRightPanel': {
       const panelRoot = panelTabsRef.value?.rootEl ?? null;
@@ -1272,7 +1337,8 @@ const {
 const browserPersistenceBridge = getNativeBrowserBridge();
 const panel = usePanelTabs({
   client,
-  sideWidth: sidebarOccupiedWidth,
+  sideWidth: computed(() => leftDrawerMode.value || isMobile.value ? 0 : sidebarOccupiedWidth.value),
+  workbench: desktopBridge,
   browserPersistence:
     browserPersistenceBridge === null
       ? undefined
@@ -1763,11 +1829,21 @@ function reapPanelTabs(ids: readonly string[]): void {
   focusHandoffAfterReap(snapshot.reapedActive, snapshot.focusWasInside);
 }
 
+const { contextInspectorEnabled } = useContextInspector();
+watch(
+  () => contextInspectorEnabled.value
+    ? []
+    : panel.panelTabs.value.filter((tab) => tab.type === 'context').map((tab) => tab.id),
+  reapPanelTabs,
+  { immediate: true },
+);
+
 const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value);
 const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value);
 const sessionInfoAvailableTabs = computed(() =>
   panelLauncherItems(
     {
+      activity: Boolean(client.activeSessionId.value),
       diff: Boolean(client.activeSessionId.value),
       files: Boolean(client.activeWorkspaceId.value),
       browser: canOpenBrowserTab.value,
@@ -1806,8 +1882,10 @@ function openFileTarget(request: FilePreviewRequest): void {
   );
 }
 
-function openTermTab(): Promise<void> | void {
+function openTermTab(profile?: TerminalProfile): Promise<void> | void {
   if (!canOpenTermTab.value) return;
+  if (rightDrawerMode.value && !showRightDrawer.value) toggleRightPanel();
+  else if (!panel.panelVisible.value) panel.showPanel();
   const sessionAtCall = client.activeSessionId.value;
   const workspaceAtCall = client.activeWorkspaceId.value;
   const interactionAtCall = panel.panelInteractionVersion.value;
@@ -1829,7 +1907,7 @@ function openTermTab(): Promise<void> | void {
     );
   };
   return terminalStore
-    .newPanelTab(terminalCwd.value ?? undefined, undefined, { stillValid: isSpawnContextCurrent })
+    .newPanelTab(terminalCwd.value ?? undefined, undefined, { stillValid: isSpawnContextCurrent, profile })
     .then(({ tab: pty, error: spawnError }) => {
       if (!isSpawnContextCurrent()) {
         if (pty !== null) terminalStore.closePanelTab(pty.id);
@@ -1910,12 +1988,41 @@ function closeDockWorkPanel(): void {
 }
 function toggleRightPanel(): void {
   track('session_menu_action', { action: 'togglePanel' });
+  if (rightDrawerMode.value) {
+    if (showRightDrawer.value) {
+      closeDrawers();
+      return;
+    }
+    rememberDrawerFocus();
+    hideDrawers();
+    if (!panel.panelVisible.value) panel.showPanel();
+    showRightDrawer.value = true;
+    focusDrawer(panelTabsRef.value?.rootEl ?? null);
+    return;
+  }
   if (panel.panelVisible.value) panel.hidePanel();
   else panel.showPanel();
 }
 
+watch(
+  () => panel.panelVisible.value,
+  (visible) => {
+    if (!visible && showRightDrawer.value) closeDrawers();
+  },
+);
+watch(panel.panelInteractionVersion, () => {
+  if (!rightDrawerMode.value || showRightDrawer.value || !panel.panelVisible.value || panel.panelMotion.value === 'snap') return;
+  rememberDrawerFocus();
+  showLeftDrawer.value = false;
+  showRightDrawer.value = true;
+  focusDrawer(panelTabsRef.value?.rootEl ?? null);
+});
+watch(rightDrawerMode, (drawer) => {
+  if (drawer && panel.panelExpanded.value) panel.toggleExpanded();
+});
+
 const rightPanelToggleLabel = computed(() =>
-  panel.panelVisible.value ? t('panel.hide') : t('panel.openPanel'),
+  (rightDrawerMode.value ? showRightDrawer.value : panel.panelVisible.value) ? t('panel.hide') : t('panel.openPanel'),
 );
 const rightPanelTooltip = computed(() =>
   shortcutTooltip(
@@ -1926,15 +2033,49 @@ const rightPanelTooltip = computed(() =>
   ),
 );
 
-const sidebarToggleLabel = computed(() =>
-  sidebarCollapsed.value ? t('sidebar.expandSidebar') : t('sidebar.collapseSidebar'),
-);
+const sidebarToggleLabel = computed(() => {
+  if (leftDrawerMode.value) {
+    return showLeftDrawer.value ? t('sidebar.collapseSidebar') : t('sidebar.expandSidebar');
+  }
+  return sidebarCollapsed.value ? t('sidebar.expandSidebar') : t('sidebar.collapseSidebar');
+});
+const sidebarToggleIcon = computed(() => {
+  if (leftDrawerMode.value) return showLeftDrawer.value ? 'panel-collapse' : 'panel-expand';
+  return sidebarCollapsed.value ? 'panel-expand' : 'panel-collapse';
+});
 const sidebarToggleTooltip = computed(() =>
   shortcutTooltip(sidebarToggleLabel.value, 'toggleSidebar'),
 );
 const newChatTooltip = computed(() => shortcutTooltip(t('sidebar.newChat'), 'newSession'));
 
+const {
+  openSideChatPeek,
+  sideChatPeekOf,
+  sideChatSelectionOf,
+  floatingPanel,
+  dismiss: dismissSideChatPeek,
+} = useSideChatPeek({
+  client,
+  panel,
+  activate: (id) => {
+    closeDockWorkPanel();
+    panel.activateTab(id);
+    armSideChatFocusForPanel().focusWhenReady();
+  },
+  onError: (error) => {
+    client.notify({ severity: 'warning', title: t('sideChat.openFailed', { message: errorMessageOf(error) }) });
+  },
+});
+
 provide(panelApiKey, {
+  openSideChatPeek,
+  sideChatPeekOf,
+  sideChatSelectionOf,
+  openActivity: () => {
+    if (!client.activeSessionId.value) return;
+    closeDockWorkPanel();
+    panel.openTab('activity');
+  },
   openFile: (req) => {
     closeDockWorkPanel();
     panel.openFilePreview(req);
@@ -1942,6 +2083,15 @@ provide(panelApiKey, {
   openAgent: (id) => {
     closeDockWorkPanel();
     panel.openAgentPanel(id);
+  },
+  compactContext: (sessionId) => {
+    if (!contextInspectorEnabled.value || sessionId !== client.activeSessionId.value) return;
+    void handleCommand({ cmd: '/compact', attachments: [], preserveDraft: true });
+  },
+  openContext: (role) => {
+    if (!contextInspectorEnabled.value || !client.activeSessionId.value) return;
+    closeDockWorkPanel();
+    panel.openTab('context', { role });
   },
   openTurnDiff: (payload) => {
     closeDockWorkPanel();
@@ -1960,6 +2110,20 @@ provide(panelApiKey, {
     closeDockWorkPanel();
     void openBtwFromPanel();
   },
+  openSideChatDraft: async (draft) => {
+    const sessionId = client.activeSessionId.value;
+    if (!sessionId) return;
+    closeDockWorkPanel();
+    const focus = armSideChatFocusForPanel();
+    try {
+      const result = await panel.openSideChatTab({ draft });
+      if (result.agentId && sessionId === client.activeSessionId.value) focus.focusWhenReady();
+      else focus.disarm();
+    } catch (error) {
+      focus.disarm();
+      client.notify({ severity: 'warning', title: t('sideChat.openFailed', { message: errorMessageOf(error) }) });
+    }
+  },
   openTerm: () => {
     closeDockWorkPanel();
     openTermTab();
@@ -1976,13 +2140,7 @@ provide(panelApiKey, {
     return isPurePreviewFile(payload.path, mime);
   },
   pfcHost: () => panelTabsRef.value?.pfcHostEl ?? null,
-  togglePanel: () => {
-    if (panel.panelVisible.value) {
-      panel.hidePanel();
-    } else {
-      panel.showPanel();
-    }
-  },
+  togglePanel: toggleRightPanel,
 } satisfies PanelApi);
 
 watch(
@@ -2113,6 +2271,16 @@ const layoutMotion = useLayoutMotion({
   sidebarElement: () => sidebarRef.value?.$el as Element | undefined,
   panelElement: () => panelTabsRef.value?.rootEl,
   terminalElement: () => terminalPanelEl.value,
+});
+
+useTerminalDock({
+  panel,
+  root: () => panelTabsRef.value?.rootEl,
+  moving: () => layoutMotion.layoutMoving.value,
+  mobile: () => rightDrawerMode.value,
+  rightVisible: () => rightDrawerMode.value ? showRightDrawer.value : panel.panelVisible.value,
+  openSettings: () => openSettingsTab('terminal'),
+  openRight: openTermTab,
 });
 
 function openSessionInfoTab(type: PanelLauncherType): void {
@@ -2437,6 +2605,9 @@ const anyOverlayOpen = computed<boolean>(
     feedbackTarget.value !== null ||
     announcement.current.value !== null,
 );
+watch([anyOverlayOpen, drawerOpen], ([overlay, drawer]) => {
+  if (overlay || drawer) dismissSideChatPeek();
+});
 usePanelExpandedEscape({
   isMobile,
   anyOverlayOpen,
@@ -3346,6 +3517,18 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     return;
   }
   if (cmd === '/compact' || cmd.startsWith('/compact ')) {
+    if (preserveDraft) {
+      const session = client.activeSessionId.value;
+      const workspace = client.activeWorkspaceId.value;
+      const accepted = await confirm({
+        title: t('inspector.confirmCompactTitle'),
+        message: t('inspector.confirmCompactBody'),
+        confirmLabel: t('inspector.confirmCompactAction'),
+        variant: 'primary',
+        initialFocus: 'cancel',
+      });
+      if (!accepted || session !== client.activeSessionId.value || workspace !== client.activeWorkspaceId.value) return;
+    }
     if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot, preserveDraft)))
       return;
     const result = client.compact(commandArgumentText(cmd, snapshot) || undefined);
@@ -4261,6 +4444,9 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     case '/superagent':
       openSettingsTab('superagent');
       break;
+    case '/edge':
+      openSettingsTab('edgeGuard');
+      break;
     case '/tasks':
       showTasksDialog.value = true;
       break;
@@ -4307,14 +4493,13 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       void confirmLogout();
       break;
     case '/copy': {
-      const latestAssistant = client.turns.value
-        .toReversed()
-        .find((turn) => turn.role === 'assistant' && turn.text.trim().length > 0);
-      if (!latestAssistant) {
+      if (client.turns.value.length === 0) {
         client.notify({ severity: 'info', title: t('commands.copy.empty') });
         break;
       }
-      const copied = await copyTextToClipboard(latestAssistant.text);
+      const copied = await new Promise<boolean>((resolve) => {
+        if (conversationPaneRef.value?.copyConversation(resolve) !== true) resolve(false);
+      });
       client.notify({
         severity: copied ? 'info' : 'warning',
         title: t(copied ? 'commands.copy.done' : 'commands.copy.failed'),
@@ -4479,7 +4664,19 @@ async function handleSteerDispatch(
     );
 }
 
-async function handleSteerQueued(index: number): Promise<void> {
+async function handleRestoreWithdrawn(sid: string, id: string): Promise<void> {
+  if (!client.canRestoreWithdrawn(sid, id)) return;
+  const verdict = await client.ensureChatReady();
+  if (verdict !== 'ok') {
+    if (verdict !== 'server-auth-required') await actOnGateVerdict(verdict);
+    return;
+  }
+  await client.restoreWithdrawn(sid, id);
+}
+
+async function handleSteerQueued(id: string): Promise<void> {
+  const item = queued.value.find((entry) => entry.id === id);
+  if (!item || item.kind === 'compact' || item.source === 'sending') return;
   const gateSid = client.activeSessionId.value ?? undefined;
   const verdict = await client.ensureChatReady();
   if (verdict !== 'ok') {
@@ -4487,8 +4684,9 @@ async function handleSteerQueued(index: number): Promise<void> {
     return;
   }
   if ((client.activeSessionId.value ?? undefined) !== gateSid) return;
+  if (!queued.value.some((entry) => entry.id === item.id && entry.source === item.source)) return;
   sendGeneration++;
-  void client.steerQueued(index);
+  await client.steerQueued(item.id);
 }
 
 function restoreDraftAtOrigin(
@@ -4852,22 +5050,27 @@ function openPr(url: string): void {
         fullscreen: isFullscreen,
         'panel-expanded': panel.panelExpanded.value,
         'right-panel-open': panel.panelVisible.value,
+        'left-drawer': leftDrawerMode,
+        'show-left': showLeftDrawer,
+        'show-right': showRightDrawer,
         'layout-moving': layoutMotion.layoutMoving.value,
       }"
+      :style="{ '--brand-width': leftDrawerMode || sidebarCollapsed ? '88px' : `${sideWidth - 1}px` }"
       :inert="showOnboarding"
       @transitionend="layoutMotion.onTransitionEnd"
     >
       <CustomTitleBar
         v-if="hasCustomTitleBar"
         :fullscreen="isFullscreen"
-        :sidebar-collapsed="sidebarCollapsed"
+        :sidebar-collapsed="leftDrawerMode ? !showLeftDrawer : sidebarCollapsed"
         @toggle-sidebar="runShortcutAction('toggleSidebar', 'button')"
         @navigate="navigateHistory"
       />
       <template v-if="!isMobile">
         <Sidebar
           ref="sidebarRef"
-          :collapsed="sidebarCollapsed"
+          :collapsed="sidebarCollapsed && !leftDrawerMode"
+          :inert="showRightDrawer"
           :dragging="sidebarDragging"
           :moving="layoutMotion.layoutMoving.value"
           :col-width="sideWidth"
@@ -4888,7 +5091,7 @@ function openPr(url: string): void {
           @navigate="navigateHistory"
         />
         <ResizeHandle
-          v-show="!sidebarCollapsed"
+          v-show="!sidebarCollapsed && !leftDrawerMode"
           class="side-handle"
           :storage-key="SIDEBAR_WIDTH_KEY"
           :default-width="SIDEBAR_DEFAULT"
@@ -4912,6 +5115,7 @@ function openPr(url: string): void {
       <ConversationPane
         ref="conversationPaneRef"
         v-show="mainView === 'chat'"
+        :inert="drawerOpen"
         :mobile="isMobile"
         :right-panel-open="panel.panelVisible.value"
         :conversation-width="panel.conversationWidth.value"
@@ -4928,6 +5132,9 @@ function openPr(url: string): void {
         :loading-more-error="loadMoreMessagesError"
         :panel-tabs="panel.panelTabs.value"
         :available-tabs="sessionInfoAvailableTabs"
+        :thinking-enabled="statusPanelThinking !== 'off'"
+        @close-tab="id => panelTabsRef?.requestClose('close', id)"
+        @project-info="panelTabsRef?.openProjectInfo()"
         @select-workspace="handleDraftWorkspaceSelect($event)"
         @add-workspace="requestWorkspaceDialog()"
         @open-pr="openPr"
@@ -4940,7 +5147,8 @@ function openPr(url: string): void {
         @login="openLogin()"
         @command="handleCommand"
         @interrupt="handleInterrupt"
-        @steer-queued="handleSteerQueued"
+        :insert-queued="handleSteerQueued"
+        :restore-withdrawn="handleRestoreWithdrawn"
         @toggle-pin="togglePinFromHeader"
         @configure-model="openProviderSettings()"
         @open-media="onOpenMedia"
@@ -4953,14 +5161,22 @@ function openPr(url: string): void {
          with ConversationPane via v-show so the chat keeps its state. -->
       <SessionAdminView
         v-show="mainView === 'sessionAdmin'"
+        :inert="drawerOpen"
         :batch-running="sessionAdminBatchRunning"
         @archive-sessions="(ids) => void runSessionAdminBatch('archive', ids)"
         @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
       />
 
+      <SideChatPanel
+        v-if="floatingPanel"
+        :key="floatingPanel.agentId"
+        v-bind="floatingPanel"
+        @open-media="onOpenMedia"
+      />
       <PanelTabs
         v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
         ref="panelTabsRef"
+        :inert="showLeftDrawer"
         :panel="panel"
         :layout-moving="layoutMotion.layoutMoving.value"
         :file-preview="filePreview"
@@ -4977,6 +5193,16 @@ function openPr(url: string): void {
         @pointerdown="onPreviewQuotePointerdown"
       />
 
+      <!-- A8.2 遮罩：抽屉打开时拦截主区点击（基准 #shade / data-act="dismiss"）。 -->
+      <button
+        v-if="!isMobile"
+        class="drawer-shade"
+        type="button"
+        tabindex="-1"
+        aria-hidden="true"
+        @click="closeDrawers"
+      ></button>
+
       <IconButton
         v-if="!isMobile"
         class="right-panel-toggle"
@@ -4984,7 +5210,7 @@ function openPr(url: string): void {
         :label="rightPanelToggleLabel"
         :tooltip="rightPanelTooltip.text"
         :keys="rightPanelTooltip.keys"
-        :aria-expanded="panel.panelVisible.value"
+        :aria-expanded="rightDrawerMode ? showRightDrawer : panel.panelVisible.value"
         @click="toggleRightPanel"
       >
         <Icon
@@ -4997,15 +5223,19 @@ function openPr(url: string): void {
       </IconButton>
 
       <IconButton
-        v-if="!isMobile && (isMacosDesktop || (sidebarCollapsed && !hasCustomTitleBar))"
+        v-if="
+          !isMobile &&
+          (isMacosDesktop || ((leftDrawerMode || sidebarCollapsed) && !hasCustomTitleBar))
+        "
         class="sidebar-toggle-btn"
         size="sm"
         :label="sidebarToggleLabel"
         :tooltip="sidebarToggleTooltip.text"
         :keys="sidebarToggleTooltip.keys"
+        :aria-expanded="leftDrawerMode ? showLeftDrawer : !sidebarCollapsed"
         @click="runShortcutAction('toggleSidebar', 'button')"
       >
-        <Icon :name="sidebarCollapsed ? 'panel-expand' : 'panel-collapse'" />
+        <Icon :name="sidebarToggleIcon" />
       </IconButton>
 
       <HistoryNavButtons
@@ -5066,7 +5296,7 @@ function openPr(url: string): void {
         role="region"
         :aria-label="t('terminal.panelAria')"
         :aria-hidden="!terminalOpen"
-        :inert="!terminalOpen"
+        :inert="!terminalOpen || drawerOpen"
       >
         <TerminalResizeHandle
           v-if="terminalOpen"
@@ -5086,7 +5316,7 @@ function openPr(url: string): void {
         />
       </section>
 
-      <TerminalDropZone v-if="terminalStore.available && !isMobile" />
+      <TerminalDropZone v-if="terminalStore.available && !isMobile" :inert="drawerOpen" />
 
       <ModelSwitchConfirmDialog
         v-if="modelSwitchConfirmPending !== null"
@@ -5523,11 +5753,35 @@ function openPr(url: string): void {
   overflow: clip;
   box-sizing: border-box;
 }
-.app.custom-titlebar > .right-panel-toggle {
-  top: calc(var(--titlebar-height) + (var(--panel-head-h, 48px) - var(--icon-button-sm)) / 2);
-}
 .app.custom-titlebar {
-  padding-top: var(--titlebar-height);
+  --caption-reserve: max(0px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));
+}
+.app.custom-titlebar.fullscreen { --caption-reserve: 0px; }
+.app.custom-titlebar > .side { padding-top: var(--panel-head-h); box-sizing: border-box; }
+.app.custom-titlebar > .right-panel-toggle { right: calc(var(--caption-reserve) + 6px); }
+.app.custom-titlebar :deep(.chat-header),
+.app.custom-titlebar :deep(.empty-drag),
+.app.custom-titlebar :deep(.panel-tab-bar) { -webkit-app-region: drag; }
+.app.custom-titlebar :deep(.chat-header > :not(.ch-spacer)),
+.app.custom-titlebar :deep(.panel-tab-bar button),
+.app.custom-titlebar :deep(.ptb-tabs) { -webkit-app-region: no-drag; }
+.app.custom-titlebar:is(.left-drawer, .sidebar-collapsed) :deep(.con .chat-header),
+.app.custom-titlebar:is(.left-drawer, .sidebar-collapsed).panel-expanded :deep(.panel-tab-bar) {
+  padding-left: var(--brand-width);
+}
+.app.custom-titlebar:not(.right-panel-open) :deep(.con .chat-header),
+.app.custom-titlebar :deep(.pt-shell .panel-tab-bar) {
+  padding-right: calc(var(--caption-reserve) + 42px);
+}
+.app.custom-titlebar:not(.right-panel-open) :deep(.empty-toggles) { right: calc(var(--caption-reserve) + 42px); }
+@media (max-width: 859px) {
+  .app.custom-titlebar :deep(.con .chat-header) { padding-right: calc(var(--caption-reserve) + 50px); }
+  .app.custom-titlebar :deep(.empty-toggles) { right: calc(var(--caption-reserve) + 50px); }
+  .app.custom-titlebar.show-right :deep(.pt-shell .panel-tab-bar) { padding-right: calc(var(--caption-reserve) + 6px); }
+  .app.show-right:not(.mobile) :deep(.ptb-tail .ptb-hide) { display: inline-flex; }
+  .app.show-right > .right-panel-toggle,
+  .app.show-right > header.custom-titlebar { visibility: hidden; }
+  .app:not(.mobile) > .right-panel-toggle { top: calc((var(--panel-head-h) - 44px) / 2); }
 }
 .app.panel-expanded {
   grid-template-columns: auto 0 0 minmax(0, 1fr);
@@ -5589,6 +5843,21 @@ function openPr(url: string): void {
 }
 .app:not(.mobile) :deep(.panel-tab-bar) {
   padding-right: calc(var(--panel-head-inset) + var(--icon-button-sm) + var(--space-05));
+}
+@media (min-width: 860px) {
+  .app.right-panel-open:not(.panel-expanded, .mobile) > .right-panel-toggle {
+    grid-column: 3 / 4;
+    grid-row: 1 / 2;
+    right: var(--panel-head-inset);
+    background: var(--highlight);
+    color: var(--accent);
+  }
+  .app.right-panel-open:not(.panel-expanded, .mobile) :deep(.con .chat-header) {
+    padding-right: calc(var(--panel-head-inset) + var(--icon-button-sm) + var(--space-2));
+  }
+  .app.right-panel-open:not(.panel-expanded, .mobile) :deep(.pt-shell .panel-tab-bar) {
+    padding-right: calc(var(--caption-reserve, 0px) + 6px);
+  }
 }
 
 .sidebar-toggle-btn {
@@ -5684,8 +5953,14 @@ function openPr(url: string): void {
 
 <style>
 :root {
-  --panel-head-h: 48px;
+  --panel-head-h: 60px;
   --panel-head-inset: calc((var(--panel-head-h) - var(--icon-button-sm)) / 2);
+}
+
+@media (max-width: 640px) {
+  :root {
+    --panel-head-h: 54px;
+  }
 }
 
 .app.sidebar-collapsed .session-admin .sa-head {
@@ -5749,5 +6024,124 @@ function openPr(url: string): void {
   .panel-tab-bar
   .ptb-drag-fill {
   -webkit-app-region: no-drag;
+}
+
+/* A8.2 抽屉态下侧栏不可见：头部与面板标签栏按折叠态留出左侧触发按钮的位置。 */
+.app.left-drawer :deep(.chat-header),
+.app.left-drawer .session-admin .sa-head,
+.app.left-drawer .panel-tab-bar {
+  padding-left: var(--header-collapsed-clearance);
+}
+.app.left-drawer.custom-titlebar :deep(.chat-header),
+.app.left-drawer.custom-titlebar .session-admin .sa-head,
+.app.left-drawer.custom-titlebar .panel-tab-bar {
+  padding-left: var(--space-4);
+}
+.app.left-drawer.macos-desktop :deep(.chat-header),
+.app.left-drawer.macos-desktop .session-admin .sa-head,
+.app.left-drawer.macos-desktop .panel-tab-bar {
+  padding-left: var(--header-collapsed-clearance-macos);
+}
+
+/* A8.2 抽屉（基准 workbench.html:17/18、:629/630、:699-723）。
+   桌面宽度仍是折叠列；≤1179 侧栏改抽屉、≤859 右栏改抽屉。 */
+.drawer-shade {
+  display: none;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  z-index: var(--z-shade);
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: var(--color-scrim);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--quick) ease-out,
+    display var(--quick) allow-discrete;
+}
+
+@media (max-width: 1179px) {
+  .app > .side,
+  .app > .side .col {
+    width: min(310px, 90vw) !important;
+  }
+  .app > .side {
+    display: none;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: var(--z-drawer);
+    transition:
+      opacity var(--quick),
+      transform var(--glide) var(--swift),
+      display var(--glide) allow-discrete;
+  }
+  .app.show-left > .side {
+    display: flex;
+  }
+  .app:not(.show-left) > .side {
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--slide)));
+    pointer-events: none;
+  }
+  .app.show-left > .drawer-shade {
+    display: block;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .app > .side-handle {
+    display: none;
+  }
+  @starting-style {
+    .app.show-left > .side {
+      opacity: 0;
+      transform: translateX(calc(-1 * var(--slide)));
+    }
+  }
+}
+
+@media (max-width: 859px) {
+  .app.panel-expanded { grid-template-columns: auto 0 minmax(0, 1fr) auto; }
+  .app.panel-expanded > .con { display: flex; }
+  .app > .global-preview {
+    display: none;
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(450px, 100vw) !important;
+    z-index: var(--z-drawer);
+    transition:
+      opacity var(--quick),
+      transform var(--glide) var(--swift),
+      display var(--glide) allow-discrete;
+  }
+  .app.show-right > .global-preview {
+    display: flex;
+  }
+  .app:not(.show-right) > .global-preview {
+    opacity: 0;
+    transform: translateX(var(--slide));
+    pointer-events: none;
+  }
+  .app.show-right > .drawer-shade {
+    display: block;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  @starting-style {
+    .app.show-right > .global-preview {
+      opacity: 0;
+      transform: translateX(var(--slide));
+    }
+  }
+}
+
+/* A8.1 手机档骨架（基准 :631 的 44px 触控目标；--pad 覆盖在 app-ui token 源里）。 */
+@media (max-width: 640px) {
+  .app > .right-panel-toggle,
+  .app > .sidebar-toggle-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 </style>

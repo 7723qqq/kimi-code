@@ -15,6 +15,7 @@ const TOOL_INTERRUPTED_ON_RESUME_OUTPUT =
   'Tool execution was interrupted before its result was recorded. Do not assume the tool completed successfully.';
 
 export interface AssistantSealMeta {
+  readonly responseModel?: string;
   readonly usage?: TokenUsage;
   readonly llmTiming?: ContextMessageTiming;
 }
@@ -44,6 +45,7 @@ export type LoopRecordedEvent =
       readonly llmLastTokenOffsetMs?: number;
       readonly llmWindowOnFrameClock?: boolean;
       readonly messageId?: string;
+      readonly responseModel?: string;
       readonly providerFinishReason?: FinishReason;
       readonly rawFinishReason?: string;
       readonly provider?: string;
@@ -511,6 +513,7 @@ function createFoldSink(initial: readonly ContextMessage[], initialMutable: bool
       updateOpen((message) => ({
         ...message,
         usage: meta?.usage,
+        responseModel: meta?.responseModel,
         llmTiming: meta?.llmTiming,
         partial: undefined,
       }));
@@ -575,8 +578,8 @@ function stepEndSealMeta(
     llmStreamDurationMs: event.llmStreamDurationMs,
   };
   const hasTiming = Object.values(timing).some((value) => value !== undefined);
-  if (event.usage === undefined && !hasTiming) return undefined;
-  return { usage: event.usage, llmTiming: hasTiming ? timing : undefined };
+  if (event.usage === undefined && !hasTiming && !event.responseModel) return undefined;
+  return { usage: event.usage, llmTiming: hasTiming ? timing : undefined, responseModel: event.responseModel };
 }
 
 export function foldBeforeCompaction(state: readonly ContextMessage[]): readonly ContextMessage[] {

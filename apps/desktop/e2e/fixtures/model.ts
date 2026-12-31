@@ -14,6 +14,7 @@ export interface Step {
   readonly error?: { readonly status: number; readonly message: string };
   readonly delayMs?: number;
   readonly intervalMs?: number;
+  readonly usage?: { readonly promptTokens: number; readonly completionTokens: number };
   readonly hold?: { readonly name: string; readonly afterChunks: number };
 }
 
@@ -276,7 +277,11 @@ export async function startStubModel(): Promise<StubModel> {
     if (gone(response)) return;
     if (!response.headersSent) response.writeHead(200, SSE_HEADERS);
     response.write(delta({}, finishReason));
-    response.write(sse({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+    const { promptTokens, completionTokens } = step.usage ?? { promptTokens: 10, completionTokens: 5 };
+    response.write(sse({
+      choices: [],
+      usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens },
+    }));
     response.end('data: [DONE]\n\n');
   };
 

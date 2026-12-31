@@ -1,6 +1,7 @@
 import { describe, expect, it, jest, mock } from 'bun:test';
 
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
+import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { advanceTimersByTimeAsync } from '#test/helpers/waitFor';
 import { Emitter } from '#/_base/event';
@@ -82,8 +83,14 @@ function structured(message: string | null): string {
 
 function accessorForTest(
   token: unknown,
-  services: { readonly loop: unknown; readonly lastEnded: unknown; readonly telemetry: unknown },
+  services: {
+    readonly loop: unknown;
+    readonly lastEnded: unknown;
+    readonly telemetry: unknown;
+    readonly memory?: unknown;
+  },
 ): unknown {
+  if (token === IAssociativeMemoryService) return services.memory;
   if (token === IAgentLoopService) return services.loop;
   if (token === IAgentStateService) return { get: () => ({ lastEnded: services.lastEnded }) };
   if (token === IAgentPlanService) return { status: () => Promise.resolve(null) };
@@ -499,12 +506,15 @@ describe('SessionPromptPredictionService', () => {
           hasPendingRequests: false,
         }),
       };
+      const pending = Promise.withResolvers<void>();
+      const prefetchCue = mock((_text: string, _signal: AbortSignal) => pending.promise);
       const handle = {
         id: MAIN_AGENT_ID,
         accessor: {
           get: (token: unknown) =>
             accessorForTest(token, {
               loop,
+              memory: { prefetchCue },
               lastEnded: { turnId: 0, reason: 'completed' },
               telemetry: { track2: mock() },
             }),
@@ -533,6 +543,13 @@ describe('SessionPromptPredictionService', () => {
       expect(result).toBe('run the tests');
       expect(gpuCalls).toBe(1);
       expect(mainCalls).toBe(0);
+      expect(prefetchCue).toHaveBeenCalledTimes(1);
+      expect(prefetchCue.mock.calls[0]?.[0]).toBe('run the tests');
+      const signal = prefetchCue.mock.calls[0]?.[1];
+      expect(signal?.aborted).toBe(false);
+      svc.dispose();
+      expect(signal?.aborted).toBe(true);
+      pending.resolve();
     } finally {
       if (prev === undefined) delete g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'];
       else g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'] = prev;

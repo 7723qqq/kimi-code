@@ -121,9 +121,42 @@ afterEach(() => {
   app = null;
   host.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('ChatDock pending questions', () => {
+  it('closes a task panel reopened during approval when a question takes priority', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const current = ref<UIQuestion>();
+    const panel = ref<'todos' | null>(null);
+    app = createApp({
+      render: () => h(ChatDock, {
+        dockPanel: panel.value,
+        bashTasks: [], subagentTasks: [], bashRunning: 0, subagentRunning: 0,
+        todoDoneCount: 0, hasDockWork: true, todos: [{ title: 'Build', status: 'pending' }],
+        pendingApproval: { approvalId: 'approval-1', block: { kind: 'shell', command: 'echo hello', language: 'bash' } },
+        pendingQuestion: current.value,
+        onToggleDockPanel: () => { panel.value = 'todos'; },
+        onCloseDockPanel: () => { panel.value = null; },
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.provide(panelApiKey, undefined);
+    app.mount(host);
+    const pill = host.querySelector<HTMLButtonElement>('button[data-pill="todos"]')!;
+    pill.click();
+    await nextTick();
+    expect(panel.value).toBe('todos');
+    current.value = question;
+    await nextTick();
+    expect(panel.value).toBeNull();
+    expect(host.querySelector('.qtitle')?.textContent).toBe('Which framework should we use?');
+    pill.click();
+    expect(panel.value).toBeNull();
+  });
+
   it('preserves the current step and answers when the same question is replayed after a reset', async () => {
     const current = ref<UIQuestion | undefined>(question);
     const activeKeydownListeners = new Set<unknown>();

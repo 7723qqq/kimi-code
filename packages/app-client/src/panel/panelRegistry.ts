@@ -12,7 +12,9 @@ export type PanelTabType =
   | 'btw'
   | 'term'
   | 'browser'
-  | 'inspector';
+  | 'inspector'
+  | 'context'
+  | 'activity';
 
 export type PanelTabPolicy = 'singleton' | 'keyed' | 'always';
 
@@ -27,9 +29,8 @@ export interface PanelTabDef {
   expandable?: boolean;
 }
 
-export type PanelLauncherType = 'diff' | 'browser' | 'term' | 'files' | 'btw' | 'inspector';
-
-export const panelLauncherOrder: readonly PanelLauncherType[] = ['diff', 'browser', 'term', 'files', 'btw', 'inspector'];
+export const panelLauncherOrder = ['activity', 'diff', 'files', 'browser', 'term', 'btw', 'inspector'] as const;
+export type PanelLauncherType = (typeof panelLauncherOrder)[number];
 
 export interface DiffTabPayload {
   root?: string;
@@ -60,6 +61,7 @@ export interface BtwTabPayload {
   parentId: string;
   agentId: string;
   seq: number;
+  quote?: string;
 }
 
 export interface TermTabPayload {
@@ -175,12 +177,35 @@ export const panelRegistry: Record<PanelTabType, PanelTabDef> = {
 
     restorable: true,
   },
+  context: {
+    type: 'context',
+    policy: 'singleton',
+    title: (payload, t) => {
+      void payload;
+      return t('inspector.title');
+    },
+    icon: 'list-numbers',
+    i18nKey: 'inspector.title',
+    restorable: true,
+    expandable: true,
+  },
   inspector: {
     type: 'inspector',
     policy: 'singleton',
     title: (_payload, t) => t('panel.tabs.inspector'),
     icon: 'microscope',
     i18nKey: 'panel.tabs.inspector',
+    restorable: true,
+  },
+  activity: {
+    type: 'activity',
+    policy: 'singleton',
+    title: (payload, t) => {
+      void payload;
+      return t('status.activityViewTitle');
+    },
+    icon: 'histogram',
+    i18nKey: 'status.activityViewTitle',
     restorable: true,
   },
 };

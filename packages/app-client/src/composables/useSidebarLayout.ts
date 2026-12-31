@@ -6,25 +6,19 @@ import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportW
 
 const SIDEBAR_WIDTH_KEY = STORAGE_KEYS.sidebarWidth;
 const SIDEBAR_COLLAPSED_KEY = STORAGE_KEYS.sidebarCollapsed;
-const SIDEBAR_DEFAULT = 270;
-const SIDEBAR_MIN = 220;
+const SIDEBAR_MIN = 228;
 const SIDEBAR_MAX = 480;
-const CONVERSATION_MIN = 320;
+const CONVERSATION_MIN = 432;
 
 export interface UseSidebarLayoutOptions {
   previewOpen?: MaybeRefOrGetter<boolean>;
 }
 
-function readStoredWidth(): number {
-  const raw = safeGetString(SIDEBAR_WIDTH_KEY);
-  if (raw === null) return SIDEBAR_DEFAULT;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : SIDEBAR_DEFAULT;
-}
-
 export function useSidebarLayout(options: UseSidebarLayoutOptions = {}) {
   const { viewportWidth } = useViewportWidth();
-  const sessionColWidth = ref(readStoredWidth());
+  const SIDEBAR_DEFAULT = computed(() => clampPanelWidth(Math.round(viewportWidth.value * 0.188), 250, 306));
+  const stored = Number(safeGetString(SIDEBAR_WIDTH_KEY));
+  const sessionColWidth = ref(Number.isFinite(stored) && stored > 0 ? stored : SIDEBAR_DEFAULT.value);
   const sidebarCollapsed = ref(safeGetString(SIDEBAR_COLLAPSED_KEY) === 'true');
   const sidebarDragging = ref(false);
 

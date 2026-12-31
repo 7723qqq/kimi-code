@@ -74,7 +74,7 @@ export interface PanelTabsClient {
     workspaceId: string,
     prompt?: string | PromptEnvelopeContent,
   ): Promise<{ sessionId: string; target: SideChatTarget | null; sent: boolean } | null>;
-  openSideChatOn(parent: string, prompt?: string | PromptEnvelopeContent): Promise<SideChatOpenResult>;
+  openSideChatOn(parent: string, prompt?: string | PromptEnvelopeContent, opts?: { quote?: string }): Promise<SideChatOpenResult>;
   closeSideChat(agentId?: string, sessionId?: string): void;
   sideChatTargetsOfSession(sessionId: string): SideChatTarget[];
   restoreSideChatTarget?(sessionId: string, target: SideChatTarget): void;
@@ -82,7 +82,7 @@ export interface PanelTabsClient {
 
 const MAIN_AGENT_ID = 'main';
 const PREVIEW_WIDTH_KEY = 'kimi-web.file-preview-width';
-export const PREVIEW_MIN = 320;
+export const PREVIEW_MIN = 338;
 const MAX_PARKED_BROWSER_TABS = 16;
 export function panelDraftContextKey(workspaceId: string): string { return `__draft__:${workspaceId}`; }
 
@@ -101,6 +101,7 @@ export function destroyPanelSessionSnapshot(sessionId: string): void {
 export interface UsePanelTabsOptions {
   client: PanelTabsClient;
   sideWidth: Ref<number>;
+  workbench?: boolean;
   t: Translator;
   locale?: Ref<string>;
   onTabRemoved?: (tab: PanelTab) => void;
@@ -113,7 +114,7 @@ export interface UsePanelTabsOptions {
   };
 }
 
-export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBrowserSuspended, browserPersistence, storage = defaultPanelStorage() }: UsePanelTabsOptions) {
+export function usePanelTabs({ client, sideWidth, workbench = false, t, locale, onTabRemoved, onBrowserSuspended, browserPersistence, storage = defaultPanelStorage() }: UsePanelTabsOptions) {
   const { viewportWidth } = useViewportWidth();
 
   const previewAreaWidth = computed(() =>
@@ -121,18 +122,15 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   );
 
   const previewMax = computed(() =>
-    panelMaxWidth(previewAreaWidth.value, PREVIEW_MIN, PREVIEW_MIN),
+    panelMaxWidth(previewAreaWidth.value, PREVIEW_MIN, workbench ? 432 : PREVIEW_MIN),
   );
 
-  function clampPreviewWidth(width: number): number {
+  const previewDefaultWidth = computed(() => {
+    const width = workbench
+      ? clampPanelWidth(viewportWidth.value * 0.28, 364, 470)
+      : previewAreaWidth.value / 2;
     return clampPanelWidth(Math.round(width), PREVIEW_MIN, previewMax.value);
-  }
-
-  function defaultPreviewWidth(): number {
-    return clampPreviewWidth(previewAreaWidth.value / 2);
-  }
-
-  const previewDefaultWidth = computed(() => defaultPreviewWidth());
+  });
   const previewWidth = ref(PREVIEW_MIN);
   const previewPanelWidth = computed(() =>
     clampPanelWidth(previewWidth.value, PREVIEW_MIN, previewMax.value),
@@ -148,7 +146,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const panelExpanded = ref(false);
 
   const conversationWidth = computed(() =>
-    Math.max(0, previewAreaWidth.value - (panelVisible.value && !panelExpanded.value ? previewPanelWidth.value : 0)),
+    Math.max(0, previewAreaWidth.value - (panelVisible.value && !panelExpanded.value && (!workbench || viewportWidth.value >= 860) ? previewPanelWidth.value : 0)),
   );
 
   const panelMotion = ref<LayoutMotion>('animate');
@@ -178,6 +176,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }, { flush: 'sync' });
 
   const LOCALIZED_TITLE_TYPES: ReadonlySet<PanelTabType> = new Set([
+    'activity',
     'agent',
     'diff',
     'files',
@@ -187,6 +186,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     'term',
     'browser',
     'inspector',
+    'context',
   ]);
   if (locale !== undefined) {
     watch(locale, () => {
@@ -225,7 +225,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function agentTaskOf(target: string): AppTask | undefined {
-    return client.activeAppTasks.value.find((tk) => tk.agentId === target || tk.id === target);
+    const tasks = client.activeAppTasks.value;
+    const exact = tasks.find((task) => task.id === target);
+    if (exact) return exact;
+    const matches = (task: AppTask) => task.kind === 'subagent' && task.agentId === target;
+    return tasks.find((task) => matches(task) && task.status === 'running') ?? tasks.findLast(matches);
   }
 
   function agentTaskDescriptionOf(target: string): string | undefined {
@@ -293,7 +297,8 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function resolveAgentTarget(target: string): string {
-    return agentTaskOf(target)?.agentId ?? target;
+    const task = agentTaskOf(target);
+    return task?.kind === 'subagent' ? (task.agentId ?? target) : target;
   }
 
   function syncAgentConversation(): void {
@@ -950,7 +955,49 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     return openTab('files');
   }
 
-  async function openSideChatTab(prompt?: string | PromptEnvelopeContent): Promise<{ sessionId: string | null; agentId: string | null; sent: boolean }> {
+  const openingSelections = new Map<string, Promise<BtwTabPayload | null>>();
+
+  function selectionTab(parentId: string, agentId: string): PanelTab | undefined {
+    return panelTabs.value.find((tab) => {
+      if (tab.type !== 'btw') return false;
+      const payload = tab.payload as BtwTabPayload;
+      return payload.parentId === parentId && payload.agentId === agentId;
+    });
+  }
+
+  async function prepareSelectionSideChat(quote: string): Promise<BtwTabPayload | null> {
+    const parentId = client.activeSessionId.value;
+    if (!parentId || !quote.trim() || destroyedContexts.has(parentId)) return null;
+    const existing = client.sideChatTargetsOfSession(parentId).find(t => t.quote === quote);
+    if (existing && selectionTab(parentId, existing.agentId)) return { parentId, ...existing };
+    const key = `${parentId}\0${quote}`;
+    const pending = openingSelections.get(key);
+    if (pending) return pending;
+    const workspace = client.activeWorkspaceId.value;
+    const opening: Promise<BtwTabPayload | null> = client
+      .openSideChatOn(parentId, undefined, { quote })
+      .then(({ target }) => {
+        if (!target || destroyedContexts.has(parentId) || openingSelections.get(key) !== opening) return null;
+        const live = client.sideChatTargetsOfSession(parentId);
+        if (!live.some(t => t.agentId === target.agentId)) return null;
+        const payload = { parentId, ...target, quote };
+        if (client.activeSessionId.value !== parentId) snapshotBtwFor(parentId, payload, workspace);
+        else if (panelVisible.value) createTab('btw', payload);
+        else addTabInBackground('btw', payload);
+        return payload;
+      });
+    openingSelections.set(key, opening);
+    try {
+      return await opening;
+    } finally {
+      if (openingSelections.get(key) === opening) openingSelections.delete(key);
+    }
+  }
+
+  async function openSideChatTab(input?: string | PromptEnvelopeContent | { draft: string }): Promise<{ sessionId: string | null; agentId: string | null; sent: boolean }> {
+    const draftOnly = typeof input === 'object' && 'draft' in input;
+    if (draftOnly && !client.activeSessionId.value) return { sessionId: null, agentId: null, sent: false };
+    const prompt = draftOnly ? undefined : input;
     const interactionAtCall = panelInteractionVersion.value;
     const workspaceAtCall = client.activeWorkspaceId.value;
     const present = (target: SideChatTarget, parentId: string): void => {
@@ -985,15 +1032,15 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     const parent = client.activeSessionId.value;
     if (!parent) return { sessionId: null, agentId: null, sent: false };
     const result = await client.openSideChatOn(parent, prompt);
-    if (result.target && !result.sent && typeof prompt === 'string' && prompt) {
-      sideChatDrafts.set(result.target.agentId, prompt);
-    }
+    const sent = !draftOnly && result.sent;
+    const draft = draftOnly ? input.draft : !sent && typeof prompt === 'string' ? prompt : undefined;
+    if (result.target && draft) sideChatDrafts.set(result.target.agentId, draft);
     if (result.target && client.activeSessionId.value !== parent) {
       snapshotBtwFor(parent, { parentId: parent, agentId: result.target.agentId, seq: result.target.seq }, workspaceAtCall);
-      return { sessionId: parent, agentId: result.target.agentId, sent: result.sent };
+      return { sessionId: parent, agentId: result.target.agentId, sent };
     }
     if (result.target) present(result.target, parent);
-    return { sessionId: parent, agentId: result.target?.agentId ?? null, sent: result.sent };
+    return { sessionId: parent, agentId: result.target?.agentId ?? null, sent };
   }
 
   function snapshotBtwFor(sessionId: string, payload: BtwTabPayload, workspaceId: string | null): void {
@@ -1155,7 +1202,10 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     for (const tab of snapshot.tabs) {
       if (tab.type !== 'btw') continue;
       const payload = tab.payload as BtwTabPayload;
-      client.restoreSideChatTarget?.(sessionId, { agentId: payload.agentId, seq: payload.seq });
+      if (payload.parentId !== sessionId) continue;
+      client.restoreSideChatTarget?.(sessionId, {
+        agentId: payload.agentId, seq: payload.seq, quote: payload.quote,
+      });
     }
     return snapshot;
   }
@@ -1207,7 +1257,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
           payload = { sessionId, subagentId: resolveAgentTarget(p.subagentId), shellTask: p.shellTask };
         } else if (entry.type === 'btw') {
           const p = payload as BtwTabPayload;
-          if (!liveSideTargets.some((target) => target.agentId === p.agentId)) return;
+          if (p.parentId !== sessionId || !liveSideTargets.some((target) => target.agentId === p.agentId)) return;
         }
         const keyOf = panelRegistry[entry.type].keyOf;
         const dedupKey = keyOf !== undefined && payload !== undefined ? `${entry.type}:${keyOf(payload)}` : null;
@@ -1353,6 +1403,9 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   function destroyContext(key: string): void {
     destroyedContexts.add(key);
+    for (const pending of openingSelections.keys()) {
+      if (pending.startsWith(`${key}\0`)) openingSelections.delete(pending);
+    }
     if (!persistenceLoaded.value) destroyedBeforeLoad.add(key);
     const tabs = new Map((snapshotBySession[key]?.tabs ?? []).map(tab => [tab.id, tab]));
     if (displayedContextKey === key) for (const tab of panelTabs.value) tabs.set(tab.id, tab);
@@ -1417,11 +1470,22 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     for (const key of keys) destroyContext(key);
   });
   restoreSnapshot(displayedContextKey);
+  if (workbench) {
+    watch([panelContextKey, persistenceLoaded], ([key, ready]) => {
+      if (!ready || key.startsWith(DRAFT_CONTEXT_PREFIX) || panelTabs.value.length > 0 || panelVisible.value) return;
+      withoutMotion(() => {
+        const tab = createTab('activity', {});
+        activeTabId.value = tab.id;
+        panelVisible.value = viewportWidth.value >= 860;
+      });
+    }, { immediate: true });
+  }
   const saveCurrent = (): void => captureSnapshot(displayedContextKey);
   watch([panelTabs, activeTabId, panelVisible, panelExpanded], saveCurrent, { flush: 'post' });
   if (typeof window !== 'undefined') window.addEventListener('pagehide', saveCurrent);
   if (getCurrentScope() !== undefined) onScopeDispose(() => {
     saveCurrent();
+    openingSelections.clear();
     stopContextListener();
     stopBtwListener();
     stopWorkspaceListener();
@@ -1509,6 +1573,8 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     openFilePreview,
     openFilesPanel,
     openSideChatTab,
+    prepareSelectionSideChat,
+    selectionTab,
     leaveChatView,
     bumpInteractionVersion,
   };

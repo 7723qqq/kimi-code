@@ -9,7 +9,11 @@ import { ILogService } from '#/_base/log/log';
 import { isAbortError } from '#/_base/utils/abort';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { compactionProtectedTailStart, isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
+import {
+  compactionProtectedTailStart,
+  currentWindowStart,
+  isRealUserInput,
+} from '#/agent/contextMemory/compactionHandoff';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -47,6 +51,8 @@ import {
   isLlmErrorMessage,
 } from '#/llm-adapter/contract/errors';
 import { onAbort } from '@moonshot-ai/core/utils/abort';
+import { isSessionTurnLimitError } from '@moonshot-ai/core/llm/policy/retry';
+import { boundedTurnTail, countModelTurns, modelTurnThreshold } from './turnBudget';
 import { toLlmMessage, type Message } from '#/llm-adapter/contract/message';
 import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
@@ -235,8 +241,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     this._register(
       this.loopService.registerLoopErrorHandler({
         id: 'full-compaction',
-        match: (context) => this.shouldRecoverFromContextOverflow(context.error),
-        handle: (context) => this.recoverFromContextOverflow(context),
+        match: (context) => isSessionTurnLimitError(context.error) ||
+          this.shouldRecoverFromContextOverflow(context.error),
+        handle: (context) => isSessionTurnLimitError(context.error)
+          ? this.recoverFromTurnLimit(context)
+          : this.recoverFromContextOverflow(context),
       }),
     );
     const barrier: LoopSuspensionBarrier = {
@@ -757,6 +766,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private resetForTurn(promptId?: string): void {
     this.compactionCountInTurn = 0;
+    this.retriedTurnLimit = false;
     this.lastCompactedTokenCount = null;
     this.consecutiveOverflowCompactions = 0;
     this.inFlightTurnStart = this.turnStartIndex(promptId);
@@ -770,6 +780,40 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       if (message?.role === 'user' && message.id === promptId) return index + 1;
     }
     return undefined;
+  }
+
+  private recoveringTurnLimit = false;
+  private retriedTurnLimit = false;
+  private readonly observedTurnLimits = new Map<string, number>();
+
+  private observeTurnLimit(model: ProfileModelContext, turns: number): void {
+    if (turns < 2) return;
+    const previous = this.observedTurnLimits.get(model.modelAlias) ?? Infinity;
+    this.observedTurnLimits.set(model.modelAlias, Math.min(previous, turns));
+    this.log.warn('compaction.sessionTurnLimit', { turns });
+  }
+
+  private turnLimit(model: ProfileModelContext): number | undefined {
+    const observed = this.observedTurnLimits.get(model.modelAlias);
+    if (observed === undefined) return model.maxModelTurns;
+    return Math.min(observed, model.maxModelTurns ?? Infinity);
+  }
+
+  private async recoverFromTurnLimit(context: LoopErrorContext): Promise<boolean> {
+    const before = countModelTurns(this.context.get());
+    if (context.signal.aborted || this.retriedTurnLimit || before === 0) return false;
+    this.observeTurnLimit(this.profile.resolveModelContext(), before);
+    this.retriedTurnLimit = true;
+    this.recoveringTurnLimit = true;
+    try {
+      await this.atApplyBoundary(async () => {
+        this.beginAutoCompaction();
+        await this.block(context.signal, context.turnId);
+      });
+      return countModelTurns(this.context.get()) < before && this.retryFailedDriver(context);
+    } finally {
+      this.recoveringTurnLimit = false;
+    }
   }
 
   private async recoverFromContextOverflow(context: LoopErrorContext): Promise<boolean> {
@@ -848,8 +892,15 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   private async afterStep(): Promise<void> {
+    this.retriedTurnLimit = false;
     if (!this.profile.hasModel()) {
       this.consecutiveOverflowCompactions = 0;
+      return;
+    }
+    const model = this.profile.resolveModelContext();
+    if (model.compactionTriggerMode === 'turns') {
+      this.consecutiveOverflowCompactions = 0;
+      this.checkAutoCompaction(false, model);
       return;
     }
     const usedTokens = latestAssistantUsageTotal(this.loopService.rawHistory() as unknown as Message[]) ?? 0;
@@ -859,13 +910,29 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       this.consecutiveOverflowCompactions = 0;
     }
     if (this.strategy.checkAfterStep) {
-      this.checkAutoCompaction(false);
+      this.checkAutoCompaction(false, model);
     }
   }
 
-  private checkAutoCompaction(throwOnLimit = true): boolean {
+  private turnThreshold(model: ProfileModelContext): number {
+    if (model.compactionTriggerMode === 'tokens') return Infinity;
+    if (model.compactionTriggerMode === 'turns') return model.compactionTriggerTurns ?? 80;
+    return modelTurnThreshold(this.turnLimit(model), model.compactTurnRatio);
+  }
+
+  private checkAutoCompaction(throwOnLimit = true, model = this.profile.resolveModelContext()): boolean {
     if (this._compacting) return true;
-    if (!this.profile.hasModel()) return false;
+    const threshold = this.turnThreshold(model);
+    if (Number.isFinite(threshold)) {
+      const history = this.context.get();
+      const start = model.compactionTriggerMode === 'turns' ? currentWindowStart(history) : 0;
+      const turns = countModelTurns(history, start);
+      if (turns >= threshold) {
+        this.log.info('compaction.turnBudgetReached', { turns, threshold });
+        return this.beginAutoCompaction(throwOnLimit);
+      }
+      if (model.compactionTriggerMode === 'turns') return false;
+    }
     const usedTokens = latestAssistantUsageTotal(this.loopService.rawHistory() as unknown as Message[]);
     if (usedTokens === undefined || usedTokens <= 0) return false;
     if (this.lastCompactedTokenCount !== null && usedTokens <= this.lastCompactedTokenCount) {
@@ -997,7 +1064,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const cut = planCompactionCut(originalHistory);
     const anchor = cut.anchorIndex >= 0 ? originalHistory[cut.anchorIndex]! : undefined;
     const historyToSummarize = cut.summaryPrefix;
-    const compactedCount = cut.compactedCount;
     const applyDeps = {
       context: this.context,
       todo: this.todo,
@@ -1045,6 +1111,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       );
 
       const maxAttempts = resolvedModel.compactionMaxAttempts ?? MAX_COMPACTION_RETRY_ATTEMPTS;
+      const turns = countModelTurns(originalHistory);
+      const turnLimit = this.turnLimit(resolvedModel);
+      const threshold = this.turnThreshold(resolvedModel);
+      const exhausted = this.recoveringTurnLimit || turns >= (turnLimit ?? Infinity);
+      const native = resolvedModel.compactionMode === 'responses';
       let droppedCount = 0;
       const generation = await generateCompactionSummary({
         state: generationState,
@@ -1069,15 +1140,30 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         setTrace: (trace) => {
           active.trace = trace;
         },
+      }, {
+        local: resolvedModel.compactionMode === 'local' || (exhausted && !native),
+        native,
+        exhausted,
+        turnBudgetReached: exhausted || turns >= threshold,
+        source: data.source,
+        hint: data.instruction,
+        onTurnLimit: () => { this.observeTurnLimit(resolvedModel, turns); },
+        onEdgeFailure: (reason) => { this.log.warn('compaction.localModelFailed', { reason }); },
       });
       const attempt = generation.attempt;
       droppedCount = generation.droppedCount;
 
       const applyGate = await this.acquireApplyBoundary(active, data.source, signal);
       try {
+        const includeUnmeasured = generation.localHandoff === true || exhausted || turns >= threshold;
+        const summaryCut = includeUnmeasured ? planCompactionCut(originalHistory, true) : cut;
+        const historyCut = capturedHistory === originalHistory
+          ? summaryCut
+          : planCompactionCut(capturedHistory, includeUnmeasured);
+        const compactedCount = compactionProtectedTailStart(capturedHistory, historyCut.compactedCount);
         const protectedTailStart = compactionProtectedTailStart(
-          this.context.get(),
-          originalHistory.length,
+          capturedHistory,
+          historyCut.compactedCount + (originalHistory.length - summaryCut.compactedCount),
         );
         const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
         const postCompactionBudget = Number.isFinite(budget) ? budget : undefined;
@@ -1086,7 +1172,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           applyDeps,
           {
             attemptSummary,
-            attemptSummaryOutputTokens: attempt.summaryOutputTokens,
+            attemptSummaryOutputTokens: native ? undefined : attempt.summaryOutputTokens,
             attemptUsage: attempt.usage,
             originalHistory,
             compactedCount,
@@ -1095,7 +1181,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             tokensBefore,
             droppedCount,
             requestOverheadTokens: this.requestTokens([]),
-            inFlightTurn: this.inFlightTurnOf(this.context.get()),
+            localHandoff: generation.localHandoff,
+            inFlightTurn: boundedTurnTail(
+              this.inFlightTurnOf(this.context.get()),
+              generation.localHandoff || exhausted ? 0 : Math.floor(threshold / 2),
+            ),
             maxSummaryTokens: resolveCompactionSummaryBudget(this.getEffectiveMaxContextTokens()),
             postCompactionBudget,
             protectedTailStart,
@@ -1135,7 +1225,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           summary: apply.summary,
           tokensBefore: apply.tokensBefore,
           tokensAfter,
-          compactedCount: apply.compactedCount,
+          compactedCount: summaryCut.compactedCount,
           droppedCount: apply.droppedCount,
         };
 

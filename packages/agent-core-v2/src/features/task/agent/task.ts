@@ -55,6 +55,7 @@ export interface AgentTaskIncrementalOutput {
 export interface RegisterAgentTaskOptions {
   readonly taskId?: string;
   readonly externalOutputFile?: string;
+  readonly maxExternalOutputBytes?: number;
   readonly detached?: boolean;
   readonly detachable?: boolean;
   readonly timeoutMs?: number;

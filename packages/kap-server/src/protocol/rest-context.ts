@@ -18,6 +18,7 @@ export const contextSummarySchema = z.object({
   agent_id: z.string().min(1),
   captured_at: z.number().int().nonnegative(),
   model: z.string().optional(),
+  response_model: z.string().optional(),
   tokens: contextTokensSchema,
   groups: z.array(contextGroupSchema),
 });
@@ -35,6 +36,10 @@ export const contextItemSummarySchema = z.object({
   preview: z.string(),
   tokens: z.number().int().nonnegative(),
   has_media: z.boolean(),
+  tool_call_id: z.string().optional(),
+  is_error: z.boolean().optional(),
+  duration_ms: z.number().optional(),
+  search_text: z.string().optional(),
 });
 export type ContextItemSummary = z.infer<typeof contextItemSummarySchema>;
 
@@ -56,7 +61,13 @@ export const contextItemPartSchema = z.object({
 });
 export type ContextItemPart = z.infer<typeof contextItemPartSchema>;
 
-export const contextItemDetailSchema = contextItemSummarySchema.omit({ preview: true }).extend({
+export const contextItemDetailSchema = contextItemSummarySchema.omit({
+  preview: true,
+  tool_call_id: true,
+  is_error: true,
+  duration_ms: true,
+  search_text: true,
+}).extend({
   parts: z.array(contextItemPartSchema),
   raw: z.unknown(),
 });

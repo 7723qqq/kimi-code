@@ -436,10 +436,8 @@ export function hostFixture(cwd: string, platform: string = process.platform): R
  *
  * Synthetic on purpose. The repository's own `AGENTS.md` is reference data that
  * changes with every documentation edit, which would move the source hash on
- * runs that changed nothing about the prompt, and it quotes `${agents_md}` while
- * explaining what is injected — a literal placeholder that the renderer's
- * unresolved-variable scan reports as a template defect. A stable fixture keeps
- * two runs comparable and keeps the warning meaningful.
+ * runs that changed nothing about the prompt. A stable, placeholder-free fixture
+ * keeps two runs comparable and the unresolved-variable warnings meaningful.
  */
 export const DEFAULT_FIXTURE_AGENTS_MD = [
   '# Project instructions (benchmark fixture)',

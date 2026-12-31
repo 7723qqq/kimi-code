@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   version: '0.0.25-preview.123.1.g12345678',
   setName: vi.fn(),
   initMainLogging: vi.fn(),
+  onStartupStep: vi.fn(),
+  enableMainCompileCache: vi.fn(),
+  pruneAfterStartup: vi.fn(),
   logLaunchBanner: vi.fn(),
   startCrashReporter: vi.fn(),
   importSettings: vi.fn(),
@@ -32,10 +35,14 @@ vi.mock('electron', () => ({
 }));
 vi.mock('../../../src/main/diagnostics/log', () => ({
   initMainLogging: mocks.initMainLogging,
+  onStartupStep: mocks.onStartupStep,
   logLaunchBanner: mocks.logLaunchBanner,
   log: { warn: vi.fn() },
 }));
 vi.mock('../../../src/main/diagnostics/crash-reporter', () => ({ startCrashReporter: mocks.startCrashReporter }));
+vi.mock('../../../src/main/app/compile-cache', () => ({
+  enableMainCompileCache: mocks.enableMainCompileCache.mockReturnValue({ pruneAfterStartup: mocks.pruneAfterStartup }),
+}));
 vi.mock('../../../src/main/release/stable-settings-import', () => ({ consumePendingStableImport: mocks.importSettings }));
 vi.mock('../../../src/main/system/shell-env', () => ({ startShellEnvProbe: vi.fn() }));
 vi.mock('../../../src/main/app/lifecycle', () => ({ main: mocks.main }));
@@ -67,6 +74,15 @@ describe('Preview distribution', () => {
     expect(mocks.setName).toHaveBeenCalledWith('Kimi Code Preview');
     expect(mocks.setName.mock.invocationCallOrder[0]).toBeLessThan(mocks.initMainLogging.mock.invocationCallOrder[0]!);
     expect(mocks.logLaunchBanner).toHaveBeenCalledOnce();
+    expect(mocks.enableMainCompileCache).toHaveBeenCalledExactlyOnceWith({
+      userDataDir: '/preview-user-data',
+      version: mocks.version,
+      packaged: true,
+      log: expect.any(Object),
+    });
+    expect(mocks.initMainLogging.mock.invocationCallOrder[0]).toBeLessThan(mocks.enableMainCompileCache.mock.invocationCallOrder[0]!);
+    expect(mocks.enableMainCompileCache.mock.invocationCallOrder[0]).toBeLessThan(mocks.startCrashReporter.mock.invocationCallOrder[0]!);
+    expect(mocks.pruneAfterStartup).toHaveBeenCalledExactlyOnceWith(mocks.onStartupStep);
     expect(mocks.setName.mock.invocationCallOrder[0]).toBeLessThan(mocks.startCrashReporter.mock.invocationCallOrder[0]!);
     expect(mocks.startCrashReporter.mock.invocationCallOrder[0]).toBeLessThan(mocks.main.mock.invocationCallOrder[0]!);
     expect(mocks.importSettings).not.toHaveBeenCalled();
@@ -115,7 +131,10 @@ describe('Preview distribution', () => {
     if (preview) {
       expect(config.win.artifactName).toBe('KimiCodePreview-${version}-${os}-${arch}.${ext}');
       expect(config.win.icon).toBe('build/icon-preview.ico');
-      expect(config.win.extraResources).toEqual([{ from: 'build/icon-preview.ico', to: 'build/icon.ico' }]);
+      expect(config.win.extraResources).toEqual([
+        { from: 'build/icon-preview.ico', to: 'build/icon.ico' },
+        { from: 'resources-stage/windows-bash', to: 'windows-bash' },
+      ]);
     }
     const channel = preview ? 'preview' : canary ? 'canary' : null;
     const linuxSuffix = channel === null ? '' : `.${channel}`;

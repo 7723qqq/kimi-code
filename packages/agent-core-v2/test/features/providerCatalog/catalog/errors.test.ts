@@ -198,6 +198,22 @@ describe('classifyApiError', () => {
     );
   });
 
+  it('preserves the reply limit code even when the gateway also mentions context length', () => {
+    const message = {
+      kind: 'status' as const,
+      code: 'session_turn_limit_exceeded',
+      statusCode: 400,
+      message: 'Context length exceeded: reached 100 model turns',
+      headers: null,
+      requestId: null,
+      retryAfterMs: null,
+      retryable: false,
+    };
+    const error = errorFromLlmMessage(message);
+    expect(classifyApiError(error)).toEqual({ kind: '4xx_client', statusCode: 400 });
+    expect(llmMessageFromError(error)).toMatchObject(message);
+  });
+
   it('falls back to other for unknown values', () => {
     expect(classifyApiError(new Error('boom')).kind).toBe('other');
     expect(classifyApiError('boom').kind).toBe('other');

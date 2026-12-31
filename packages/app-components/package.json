@@ -85,7 +85,9 @@
       "test/highlightedCodeCopy.test.ts",
       "test/toolCardState.test.ts",
       "test/waitForTool.test.ts",
-      "test/buttonCallSiteStyles.test.ts"
+      "test/buttonCallSiteStyles.test.ts",
+      "test/goalOptimizeDialog.test.ts",
+      "test/composerPromptOptimizeButton.test.ts"
     ]
   }
 }

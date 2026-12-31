@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import { useCanaryChannel } from '@moonshot-ai/app-client/composables';
@@ -26,6 +26,19 @@ const sidebarToggleTooltip = computed(() =>
   ),
 );
 const openMenu = ref<MenuId | null>(null);
+const menuExpanded = ref(false);
+const menuHost = ref<HTMLElement>();
+const menuToggle = ref<HTMLButtonElement>();
+function dismissMenu(event: Event): void {
+  if (event.target instanceof Node && !menuHost.value?.contains(event.target)) menuExpanded.value = false;
+}
+function toggleMenu(): void {
+  menuExpanded.value = !menuExpanded.value;
+  if (menuExpanded.value) {
+    menuAccessOrigin = menuToggle.value ?? null;
+    void nextTick(() => triggers.value.file?.focus());
+  }
+}
 const triggers = ref<Partial<Record<MenuId, HTMLButtonElement>>>({});
 const menus: MenuId[] = ['file', 'edit', 'view', 'help'];
 let popupRequest = 0;
@@ -52,6 +65,8 @@ async function popup(id: MenuId): Promise<void> {
   const button = triggers.value[id];
   const popupMenu = bridge()?.popupWindowsMenu;
   if (!button || !popupMenu) return;
+  menuExpanded.value = true;
+  await nextTick();
   const rect = button.getBoundingClientRect();
   const request = ++popupRequest;
   openMenu.value = id;
@@ -60,6 +75,7 @@ async function popup(id: MenuId): Promise<void> {
   } finally {
     if (request === popupRequest) {
       openMenu.value = null;
+      menuExpanded.value = false;
     }
   }
 }
@@ -79,6 +95,7 @@ function rememberMenuAccessOrigin(element: unknown = document.activeElement): vo
 }
 
 function restoreMenuAccessOrigin(): void {
+  menuExpanded.value = false;
   const origin = menuAccessOrigin;
   menuAccessOrigin = null;
   if (origin?.isConnected) origin.focus({ preventScroll: true });
@@ -144,15 +161,20 @@ function onWindowKeyup(event: KeyboardEvent): void {
     restoreMenuAccessOrigin();
   } else {
     rememberMenuAccessOrigin();
-    triggers.value.file?.focus();
+    menuExpanded.value = true;
+    void nextTick(() => triggers.value.file?.focus());
   }
 }
 
 onMounted(() => {
+  document.addEventListener('pointerdown', dismissMenu, true);
+  document.addEventListener('focusin', dismissMenu);
   window.addEventListener('keydown', onWindowKeydown);
   window.addEventListener('keyup', onWindowKeyup);
 });
 onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', dismissMenu, true);
+  document.removeEventListener('focusin', dismissMenu);
   window.removeEventListener('keydown', onWindowKeydown);
   window.removeEventListener('keyup', onWindowKeyup);
 });
@@ -160,11 +182,11 @@ onBeforeUnmount(() => {
 
 <template>
   <header class="custom-titlebar" :class="{ 'is-fullscreen': fullscreen }" aria-label="Kimi Code">
-    <div class="custom-titlebar-safe">
-      <div class="custom-titlebar-brand">
-        <BrandLogo :size="24" variant="theme" :canary="canary.isCanaryBuild.value" />
+    <div ref="menuHost" class="custom-titlebar-safe">
+      <button ref="menuToggle" class="custom-titlebar-brand" type="button" :aria-label="t('app.applicationMenu')" :title="t('app.applicationMenu')" :aria-expanded="menuExpanded" @click="toggleMenu">
+        <BrandLogo :size="32" variant="theme" :canary="canary.isCanaryBuild.value" />
         <span>Kimi Code</span>
-      </div>
+      </button>
       <IconButton
         class="custom-sidebar-toggle"
         size="sm"
@@ -175,8 +197,8 @@ onBeforeUnmount(() => {
       >
         <Icon :name="sidebarCollapsed ? 'panel-expand' : 'panel-collapse'" />
       </IconButton>
-      <HistoryNavButtons v-if="sessionMentions" class="custom-history-nav" @navigate="emit('navigate', $event)" />
-      <nav class="custom-menubar" :aria-label="t('app.applicationMenu')" @focusout="onMenuFocusout">
+      <nav v-show="menuExpanded" class="custom-menubar" :aria-label="t('app.applicationMenu')" @focusout="onMenuFocusout" @keydown.esc="restoreMenuAccessOrigin">
+        <HistoryNavButtons v-if="sessionMentions" class="custom-history-nav" @navigate="emit('navigate', $event)" />
         <button
           v-for="id in menus"
           :key="id"
@@ -192,9 +214,9 @@ onBeforeUnmount(() => {
         >
           {{ labels[id] }}
         </button>
+        <DebugMenu class="custom-update" />
+        <UpdateIndicator class="custom-update" />
       </nav>
-      <DebugMenu class="custom-update" />
-      <UpdateIndicator class="custom-update" />
     </div>
   </header>
 </template>
@@ -202,18 +224,19 @@ onBeforeUnmount(() => {
 <style scoped>
 .custom-titlebar {
   position: absolute;
-  inset: 0 0 auto;
-  z-index: var(--z-sticky);
-  height: var(--titlebar-height);
-  background: var(--color-sidebar-bg);
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  inset: 0 auto auto 0;
+  width: var(--brand-width);
+  z-index: var(--z-dropdown);
+  height: var(--panel-head-h);
+  background: transparent;
   -webkit-app-region: drag;
   user-select: none;
 }
 .custom-titlebar-safe {
-  width: env(titlebar-area-width, 100%);
-  height: env(titlebar-area-height, var(--titlebar-height));
-  margin-left: env(titlebar-area-x, 0px);
+  width: 100%;
+  height: 100%;
+  justify-content: space-between;
+  padding-right: var(--space-3);
   display: flex;
   align-items: center;
   min-width: 0;
@@ -231,13 +254,21 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   flex: none;
   color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  font: 650 19px/1.2 var(--font-ui);
+  letter-spacing: -0.65px;
+  cursor: pointer;
   -webkit-app-region: no-drag;
 }
-.custom-titlebar-brand :deep(.brand-logo) {
-  cursor: default;
-}
+.custom-titlebar-brand :deep(.brand-logo) { border: 0; transform: scale(1.1); }
+.custom-titlebar-brand :deep(.bl-tile) { visibility: hidden; }
+.custom-titlebar-brand:hover, .custom-titlebar-brand[aria-expanded='true'] { background: var(--dim); }
+.custom-titlebar-brand:focus-visible { outline: 2px solid var(--accent); }
+:global(.app:is(.left-drawer, .sidebar-collapsed) .custom-titlebar-brand span) { display: none; }
+:global(.app:is(.left-drawer, .sidebar-collapsed) .custom-titlebar-safe) { padding-inline: 6px; }
 .custom-sidebar-toggle {
   flex: none;
   margin-left: var(--space-2);
@@ -247,10 +278,20 @@ onBeforeUnmount(() => {
   flex: none;
 }
 .custom-menubar {
+  position: absolute;
+  left: 8px;
+  top: calc(100% - 4px);
   display: flex;
-  align-items: center;
-  height: 100%;
-  margin-left: var(--space-2);
+  align-items: stretch;
+  flex-direction: column;
+  width: min(210px, calc(100vw - 16px));
+  max-height: calc(100dvh - var(--panel-head-h) - 8px);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  padding: 6px;
+  box-shadow: var(--sheet);
   -webkit-app-region: no-drag;
 }
 .custom-update {

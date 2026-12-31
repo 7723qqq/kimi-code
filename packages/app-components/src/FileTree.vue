@@ -165,7 +165,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="file-tree" @contextmenu="openFileContextMenu($event, cwd)">
+  <div class="file-tree" data-testid="folders" @contextmenu="openFileContextMenu($event, cwd)">
     <TransitionGroup name="tree-collapse" tag="ul" class="tree-list">
       <li v-for="row in flatRows" :key="row.key" class="tree-node">
         <div

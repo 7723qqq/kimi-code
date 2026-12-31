@@ -241,16 +241,16 @@ defineExpose({
 .pu-meter {
   flex: none;
   width: 120px;
-  height: 5px;
-  border-radius: var(--radius-full);
-  background: var(--color-line);
+  height: 7px;
+  border-radius: 10px;
+  background: var(--soft);
   overflow: hidden;
 }
 .pu-meter i {
   display: block;
   height: 100%;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
+  border-radius: 10px;
+  background: var(--accent);
   transition: width var(--duration-base) var(--ease-out);
 }
 </style>

@@ -555,7 +555,7 @@ onBeforeUnmount(() => {
     <p v-if="hosts.hosts.length > 0" class="sm-scope-hint">{{ t('settings.secondaryModelHintLocalOnly') }}</p>
 
     <div class="settings-group">
-      <div class="row sm-candidates-row">
+      <div class="row sm-candidates-row" data-pf="secondaryModel">
         <span class="rlabel">
           {{ t('settings.secondaryModelCandidates') }}
           <span
@@ -729,7 +729,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="row sm-rule-row" :class="{ 'has-body': ruleEditing || Boolean(rule) }">
+      <div class="row sm-rule-row" data-pf="secondaryModelRule" :class="{ 'has-body': ruleEditing || Boolean(rule) }">
         <span class="rlabel">
           {{ t('settings.secondaryModelRuleLabel') }}
           <span class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>

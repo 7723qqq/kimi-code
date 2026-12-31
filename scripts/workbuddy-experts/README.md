@@ -44,13 +44,13 @@
 `workbuddy-agents-all/` 是数据源，默认不自动加载。
 
 - 平铺加载全部：在 `config.toml` 顶层加 `extra_agent_dirs = ["workbuddy-agents-all/agents"]`。会引入 439 个 Agent，主 Agent 选择成本明显上升，不建议日常使用。
-- 只想用某个专家的 `--agent` 快捷方式：把 `workbuddy-agents-all/agents/<name>.md` 复制到 `.agents/agents/workbuddy/`。
+- 按团队/专家启用：运行 `bun scripts/workbuddy-experts/enable-team.mjs <专家ID>`，只把对应的主理人和成员复制到 `.agents/agents/workbuddy/`。
 - 全量包包含原来的 13 个工程向 Agent；原来的平铺目录已移到 `.tmp/workbuddy-agents-starter-backup/`，需要时可恢复。
 
 ## 重新生成
 
 ```sh
-node scripts/workbuddy-experts/import-all.mjs
+bun scripts/workbuddy-experts/import-all.mjs
 ```
 
 生成全量包和两级路由 skill。源目录默认 `.tmp/workbuddy-all-experts`；小批量预设仍可用 `node scripts/workbuddy-experts/import.mjs`。

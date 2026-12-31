@@ -43,7 +43,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
   const statusLoadingBySession = ref<Record<string, boolean>>({});
   const statusRequestBySession = new Map<string, symbol>();
   const refreshErrorBySession = ref<Record<string, SessionInfoRefreshError>>({});
-  const observedContextBySession = ref<Record<string, true>>({});
+  const observedContextBySession = ref<Record<string, number>>({});
   const contextBySession = ref<Record<string, SessionContextInfoState>>({});
   const generationBySession = new Map<string, number>();
   const folderInFlightBySession = new Map<string, Promise<void>>();
@@ -333,7 +333,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
   }
 
   function isObservingContext(sessionId: string): boolean {
-    return observedContextBySession.value[sessionId] === true;
+    return (observedContextBySession.value[sessionId] ?? 0) > 0;
   }
 
   function observedContextSessionIds(): string[] {
@@ -341,7 +341,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
   }
 
   function markContextObserved(sessionId: string): void {
-    observedContextBySession.value[sessionId] = true;
+    observedContextBySession.value[sessionId] = 1;
     const previous = existingContextValue(sessionId);
     contextBySession.value[sessionId] = previous !== undefined
       ? { status: 'loading', value: previous }
@@ -367,7 +367,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
 
   function isContextLoadCurrent(sessionId: string, generation: number, options?: ReadRequestOptions): boolean {
     return contextGenerationBySession.get(sessionId) === generation &&
-      observedContextBySession.value[sessionId] === true &&
+      isObservingContext(sessionId) &&
       options?.signal?.aborted !== true;
   }
 
@@ -414,9 +414,11 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
   function observeContext(sessionId: string, options?: ReadRequestOptions): Promise<void> {
     if (!sessionId) return Promise.resolve();
     for (const observedId of Object.keys(observedContextBySession.value)) {
-      if (observedId !== sessionId) unobserveContext(observedId);
+      if (observedId !== sessionId) releaseContext(observedId);
     }
-    if (observedContextBySession.value[sessionId]) {
+    const observers = observedContextBySession.value[sessionId] ?? 0;
+    if (observers > 0) {
+      observedContextBySession.value[sessionId] = observers + 1;
       return contextInFlightBySession.get(sessionId) ?? Promise.resolve();
     }
     markContextObserved(sessionId);
@@ -430,6 +432,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
     const existing = contextInFlightBySession.get(sessionId);
     if (!existing) return reloadContext(sessionId, options);
     const reloadQueued = (): Promise<void> => {
+      if (contextQueuedRefreshBySession.get(sessionId) !== pending) return Promise.resolve();
       contextQueuedRefreshBySession.delete(sessionId);
       return reloadContext(sessionId, options);
     };
@@ -445,7 +448,17 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
   }
 
   function unobserveContext(sessionId: string): void {
+    const observers = observedContextBySession.value[sessionId] ?? 0;
+    if (observers > 1) {
+      observedContextBySession.value[sessionId] = observers - 1;
+    } else if (observers === 1) {
+      releaseContext(sessionId);
+    }
+  }
+
+  function releaseContext(sessionId: string): void {
     delete observedContextBySession.value[sessionId];
+    contextQueuedRefreshBySession.delete(sessionId);
     nextContextGeneration(sessionId);
     contextInFlightBySession.delete(sessionId);
   }
@@ -461,9 +474,8 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
 
   function $resetSession(sessionId: string): void {
     unobserve(sessionId);
-    unobserveContext(sessionId);
+    releaseContext(sessionId);
     folderQueuedRefreshBySession.delete(sessionId);
-    contextQueuedRefreshBySession.delete(sessionId);
     delete foldersBySession.value[sessionId];
     delete stateBySession.value[sessionId];
     delete pullRequestLoadingBySession.value[sessionId];

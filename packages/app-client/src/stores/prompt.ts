@@ -1,4 +1,4 @@
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, shallowRef, toRaw } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppMessage, AppQueuedInput, PendingCompaction } from '@moonshot-ai/app-core/api';
 import type { PromptEnvelope, QueuedPrompt } from '../client/types';
@@ -18,11 +18,29 @@ export function movedQueue(
   return [...rest.slice(0, index), moved, ...rest.slice(index)];
 }
 
+const legacyQueueIds = new WeakMap<object, string>();
+let legacyQueueSeq = 0;
+
+export function localQueueId(entry: { id?: string; text: string }): string {
+  if (entry.id) return entry.id;
+  const raw = toRaw(entry);
+  let id = legacyQueueIds.get(raw);
+  if (id === undefined) {
+    id = `local-${++legacyQueueSeq}`;
+    legacyQueueIds.set(raw, id);
+  }
+  return id;
+}
+
 const steerChainBySession = new Map<string, Promise<unknown>>();
 
 export function chainSteer<T>(sid: string, fn: () => Promise<T>): Promise<T> {
   const prev = steerChainBySession.get(sid) ?? Promise.resolve();
-  const run = prev.catch(() => undefined).then(fn);
+  const run = prev
+    .catch((error) => {
+      void error;
+    })
+    .then(fn);
   steerChainBySession.set(sid, run);
   return run;
 }
@@ -31,7 +49,33 @@ export function isCurrentSteerChain(sid: string, promise: Promise<unknown>): boo
   return steerChainBySession.get(sid) === promise;
 }
 
+const MAX_WITHDRAWN_PER_SESSION = 10;
+const MAX_WITHDRAWN_TOTAL = 50;
+
+type WithdrawnPrompt = { sessionId: string; id: string; prompt: QueuedPrompt; local: boolean };
+
 export const usePromptStore = defineStore('kimi.prompt', () => {
+  const withdrawn = shallowRef<readonly WithdrawnPrompt[]>([]);
+
+  function withdrawnForSession(sid: string): WithdrawnPrompt[] {
+    return withdrawn.value.filter((row) => row.sessionId === sid);
+  }
+
+  function clearWithdrawn(sid: string, id?: string): void {
+    withdrawn.value = withdrawn.value.filter((row) =>
+      row.sessionId !== sid || (id !== undefined && row.id !== id),
+    );
+  }
+
+  function rememberWithdrawal(sid: string, id: string, prompt: QueuedPrompt, local = false): void {
+    const previous = withdrawnForSession(sid).filter((row) => row.id !== id);
+    const oldest = previous.length >= MAX_WITHDRAWN_PER_SESSION ? previous[0] : undefined;
+    const kept = withdrawn.value.filter((row) =>
+      row !== oldest && (row.sessionId !== sid || row.id !== id),
+    );
+    withdrawn.value = [...kept, { sessionId: sid, id, prompt, local }].slice(-MAX_WITHDRAWN_TOTAL);
+  }
+
   const queueBySession = ref<Record<string, readonly AppQueuedInput[]>>({});
   const confirmedQueueBySession = new Map<string, readonly AppQueuedInput[]>();
   const queueSnapshotWaiters = new Map<string, Set<string>>();
@@ -57,25 +101,45 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
 
   const isStartingFirstPrompt = computed(() => startingFirstPromptWorkspaces.size > 0);
 
+  type QueueMove = { promptId: string; beforePromptId?: string };
+  const pendingMoves = new Map<string, Set<QueueMove>>();
+
   function showQueue(sid: string, inputs: readonly AppQueuedInput[]): void {
-    queueBySession.value = { ...queueBySession.value, [sid]: inputs };
+    let shown = inputs;
+    for (const move of pendingMoves.get(sid) ?? []) {
+      shown = movedQueue(shown, move.promptId, move.beforePromptId) ?? shown;
+    }
+    queueBySession.value = { ...queueBySession.value, [sid]: shown };
   }
 
-  function restoreConfirmedQueue(sid: string): void {
-    const confirmed = confirmedQueueBySession.get(sid);
-    if (confirmed !== undefined) showQueue(sid, confirmed);
-  }
-
-  function confirmQueueMove(sid: string, promptId: string, beforePromptId: string | undefined): void {
-    const moved = movedQueue(confirmedQueueBySession.get(sid) ?? [], promptId, beforePromptId);
-    if (moved !== undefined) confirmedQueueBySession.set(sid, moved);
+  function beginQueueMove(sid: string, promptId: string, beforePromptId?: string) {
+    const shown = queueBySession.value[sid] ?? [];
+    const next = movedQueue(shown, promptId, beforePromptId);
+    if (!next || next.every((entry, index) => entry === shown[index])) return;
+    const move = { promptId, beforePromptId };
+    const moves = pendingMoves.get(sid) ?? new Set<QueueMove>();
+    moves.add(move);
+    pendingMoves.set(sid, moves);
+    const confirmed = confirmedQueueBySession.get(sid) ?? shown;
+    confirmedQueueBySession.set(sid, confirmed);
+    showQueue(sid, confirmed);
+    return (accepted: boolean) => {
+      if (!pendingMoves.get(sid)?.delete(move)) return;
+      if (moves.size === 0) pendingMoves.delete(sid);
+      const latest = confirmedQueueBySession.get(sid) ?? [];
+      const updated = accepted ? movedQueue(latest, promptId, beforePromptId) ?? latest : latest;
+      confirmedQueueBySession.set(sid, updated);
+      showQueue(sid, updated);
+    };
   }
 
   function awaitQueueSnapshots(): void {
     queueSnapshotWaiters.clear();
     for (const [sid, messages] of Object.entries(optimisticMessagesBySession.value)) {
       const accepted = messages.flatMap((message) =>
-        message.metadata?.['kimiWeb.queued'] === true
+        message.metadata?.['kimiWeb.queued'] === true &&
+        message.metadata['kimiWeb.dequeued'] !== true &&
+        message.metadata['kimiWeb.steered'] !== true
           ? [message.metadata['kimiWeb.promptId'] as string]
           : [],
       );
@@ -91,14 +155,30 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     const withdrawn = queueSnapshotWaiters.get(sid);
     queueSnapshotWaiters.delete(sid);
     const previous = queueBySession.value[sid] ?? [];
-    if (inputs.length === 0) clearQueue(sid);
+    const listed = new Set<string>();
+    const unique = inputs.filter(({ promptId }) => {
+      if (listed.has(promptId)) return false;
+      listed.add(promptId);
+      return true;
+    });
+    if (unique.length === 0) clearQueue(sid);
     else {
-      confirmedQueueBySession.set(sid, inputs);
-      showQueue(sid, inputs);
+      const moves = pendingMoves.get(sid);
+      const head = moves?.values().next().value;
+      if (moves && head) {
+        const index = unique.findIndex((entry) => entry.promptId === head.promptId);
+        if (index >= 0 && unique[index + 1]?.promptId === head.beforePromptId) {
+          moves.delete(head);
+          if (moves.size === 0) pendingMoves.delete(sid);
+        }
+      }
+      confirmedQueueBySession.set(sid, unique);
+      showQueue(sid, unique);
     }
+    const local = queuedBySession.value[sid];
+    if (local?.some((entry) => listed.has(localQueueId(entry)))) setQueuedEntries(sid, local);
     const current = optimisticMessagesBySession.value[sid];
     if (current === undefined) return;
-    const listed = new Set(inputs.map((input) => input.promptId));
     const dequeued = new Set(
       previous.flatMap((input) => (listed.has(input.promptId) ? [] : [input.promptId])),
     );
@@ -117,19 +197,18 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
         }
         continue;
       }
-      if (listed.has(promptId) && message.metadata?.['kimiWeb.missingFromQueue'] === true) {
+      if (listed.has(promptId) && (
+        message.metadata?.['kimiWeb.missingFromQueue'] === true ||
+        message.metadata?.['kimiWeb.dequeued'] === true
+      )) {
         changed = true;
         remaining.push({
           ...message,
-          metadata: { ...message.metadata, 'kimiWeb.missingFromQueue': undefined },
+          metadata: { ...message.metadata, 'kimiWeb.missingFromQueue': undefined, 'kimiWeb.dequeued': undefined },
         });
         continue;
       }
-      if (
-        dequeued.has(promptId) &&
-        message.metadata?.['kimiWeb.queued'] === true &&
-        message.metadata?.['kimiWeb.dequeued'] !== true
-      ) {
+      if (dequeued.has(promptId) && message.metadata?.['kimiWeb.dequeued'] !== true) {
         changed = true;
         remaining.push({ ...message, metadata: { ...message.metadata, 'kimiWeb.dequeued': true } });
         continue;
@@ -140,18 +219,16 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   function dropQueueEntry(sid: string, promptId: string): void {
-    const confirmed = confirmedQueueBySession.get(sid);
-    if (confirmed !== undefined) {
-      confirmedQueueBySession.set(
-        sid,
-        confirmed.filter((entry) => entry.promptId !== promptId),
-      );
-    }
-    const shown = queueBySession.value[sid];
-    if (shown !== undefined) showQueue(sid, shown.filter((entry) => entry.promptId !== promptId));
+    const confirmed = confirmedQueueBySession.get(sid) ?? queueBySession.value[sid];
+    if (!confirmed) return;
+    const remaining = confirmed.filter((entry) => entry.promptId !== promptId);
+    confirmedQueueBySession.set(sid, remaining);
+    showQueue(sid, remaining);
   }
 
   function clearQueue(sid: string): void {
+    pendingMoves.delete(sid);
+    queueSnapshotWaiters.delete(sid);
     confirmedQueueBySession.delete(sid);
     if (queueBySession.value[sid] === undefined) return;
     const next = { ...queueBySession.value };
@@ -235,7 +312,14 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   function setQueuedEntries(sid: string, entries: QueuedPrompt[]): void {
-    queuedBySession.value = { ...queuedBySession.value, [sid]: entries };
+    const seen = new Set(queueBySession.value[sid]?.map((input) => input.promptId));
+    const unique = entries.filter((entry) => {
+      const id = localQueueId(entry);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    queuedBySession.value = { ...queuedBySession.value, [sid]: unique };
   }
 
   function dropQueueHead(sid: string): QueuedPrompt | undefined {
@@ -249,7 +333,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     const current = queuedBySession.value[sid] ?? [];
     const restored = [...current];
     restored.splice(Math.min(index, restored.length), 0, entry);
-    queuedBySession.value = { ...queuedBySession.value, [sid]: restored };
+    setQueuedEntries(sid, restored);
   }
 
   function queueFlushFailureFor(sid: string): { key: string; count: number } | undefined {
@@ -464,6 +548,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   function forgetPromptState(sid: string): void {
+    clearWithdrawn(sid);
     queueFlushFailures.delete(sid);
     compactFlushHeldSessions.delete(sid);
     unsettledCompactionSessions.delete(sid);
@@ -496,6 +581,10 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   return {
+    withdrawn,
+    withdrawnForSession,
+    rememberWithdrawal,
+    clearWithdrawn,
     queueBySession,
     pendingCompactionBySession,
     queuedBySession,
@@ -505,9 +594,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     draftEntry,
     draftEntryNonce,
     isStartingFirstPrompt,
-    showQueue,
-    restoreConfirmedQueue,
-    confirmQueueMove,
+    beginQueueMove,
     awaitQueueSnapshots,
     setQueue,
     dropQueueEntry,

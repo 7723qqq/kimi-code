@@ -8,11 +8,12 @@ import { agentDownloadLimit, agentDownloadLimitMessage, agentDownloadOverLimit }
 import { browserPageOrigin, installBrowserPageDialogs, refreshBrowserPageDialogControl, watchBrowserNavigationRequests, type BrowserNavigationPostData } from './browser-page-dialogs';
 import { setAutomaticDownloadPath } from './downloads';
 import { BROWSER_ZOOM_STEPS } from '../../shared/browser-zoom';
+import { browserLayoutZoom, browserPageZoom, deviceLayoutZoom, setBrowserLayoutZoom, setBrowserPageZoom } from './browser-device-zoom';
 import { BROWSER_PARTITION, browserAutoplayPolicy, browserSoundMuted, configureBrowserSitePermissions, onBrowserPermissionUserAnswer, recordBrowserSiteVisit } from './browser-sites';
 import type { BrowserAutoplayPolicy } from '../../shared/browser-autoplay';
 import { browserAddressKind, browserSearchUrl } from '../../shared/browser-search';
 import { installFileReadFallbackGuard } from './browser-file-read-guard';
-import { app, BaseWindow, BrowserWindow, clipboard, shell, dialog, nativeTheme, session, webContents, WebContentsView } from 'electron';
+import { app, BaseWindow, BrowserWindow, clipboard, shell, dialog, nativeTheme, screen, session, webContents, WebContentsView } from 'electron';
 import type { MainWindow } from '../window/main-window';
 import type { DownloadItem, NavigationEntry, Rectangle, Session, View, WebContents } from 'electron';
 import { existsSync } from 'node:fs';
@@ -31,6 +32,7 @@ import {
 } from '../../shared/browser';
 import {
   browserDeviceViewBounds,
+  DEFAULT_BROWSER_DEVICE_MODE,
   getBrowserDeviceProfile,
   type BrowserDeviceModeRequest,
   type BrowserDeviceProfile,
@@ -368,7 +370,7 @@ function syncCommittedState(entry: BrowserEntry): void {
     ...(visibleUrl === null ? {} : visibleUrl),
     title: view.webContents.getTitle().slice(0, BROWSER_STATE_TITLE_MAX),
     loading: view.webContents.isLoading(),
-    zoomFactor: view.webContents.getZoomFactor(),
+    zoomFactor: browserPageZoom(view.webContents),
     ...navigationState(entry),
   };
   publishState(entry);
@@ -441,6 +443,11 @@ function syncDeviceGeometry(entry: BrowserEntry): boolean {
 
 function deviceViewBounds(entry: BrowserEntry): BrowserBounds {
   return browserDeviceViewBounds(entry.bounds, entry.state.device);
+}
+
+function viewDensity(view: WebContentsView): number {
+  const owner = backgroundWindow?.contentView.children.includes(view) ? backgroundWindow : liveHost();
+  return owner === null ? 1 : screen.getDisplayMatching(owner.getBounds()).scaleFactor;
 }
 
 function hostWindowZoomFactor(): number {
@@ -644,7 +651,11 @@ function applyViewGeometry(entry: BrowserEntry, refreshDeviceMetrics = false): v
   }
   refreshBrowserControlSurface();
   if (deviceChanged) publishState(entry);
-  if ((deviceChanged || refreshDeviceMetrics) && entry.state.device !== undefined) {
+  const device = entry.state.device;
+  if (device && (deviceChanged || refreshDeviceMetrics || (
+    entry.appliedDeviceProfile === device.profileId &&
+    deviceLayoutZoom(device, viewDensity(view)) !== browserLayoutZoom(view.webContents)
+  ))) {
     void queueDeviceEmulation(entry, false).catch((error: unknown) => {
       log.warn(`[kimi-desktop] browser device metrics update failed: ${String(error)}`);
     });
@@ -1337,7 +1348,12 @@ function ensureBrowserView(entry: BrowserEntry): WebContentsView {
     },
   });
   view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#121212' : '#ffffff');
-  attachBrowserControlPage(entry.browserId, view.webContents, () => ({ visible: entry.displayed === true && entry.pageRenderable, bounds: browserViewDeviceBounds(entry), feedbackScale: entry.state.device ? 1 : view.webContents.getZoomFactor(), focusScale: entry.state.device ? entry.state.device.displayScale * hostWindowZoomFactor() : view.webContents.getZoomFactor() }));
+  attachBrowserControlPage(entry.browserId, view.webContents, () => ({
+    visible: entry.displayed === true && entry.pageRenderable,
+    bounds: browserViewDeviceBounds(entry),
+    feedbackScale: entry.state.device ? browserLayoutZoom(view.webContents) : view.webContents.getZoomFactor(),
+    focusScale: entry.state.device ? entry.state.device.displayScale * hostWindowZoomFactor() : view.webContents.getZoomFactor(),
+  }));
   view.webContents.setUserAgent(baseBrowserUserAgent());
   const defaultZoomFactor = entry.state.zoomFactor ?? getBrowserData().preferences.defaultZoomFactor;
   view.webContents.setZoomFactor(defaultZoomFactor);
@@ -1351,6 +1367,7 @@ function ensureBrowserView(entry: BrowserEntry): WebContentsView {
     onDebuggerDetach: () => {
       if (entry.view !== view) return;
       ++entry.deviceApplyRevision;
+      setBrowserLayoutZoom(view.webContents, 1);
       entry.appliedDeviceProfile = null;
       const { device: _device, ...stateWithoutDevice } = entry.state;
       entry.state = { ...stateWithoutDevice, emulateFocus: false };
@@ -1488,6 +1505,9 @@ function ensureBrowserView(entry: BrowserEntry): WebContentsView {
   view.webContents.on('did-navigate', () => {
     entry.deviceEmulationBlocked = false;
     entry.pageDeviceProfile = entry.appliedDeviceProfile;
+    if (entry.state.device?.mobile && browserLayoutZoom(view.webContents) !== 1) {
+      entry.deviceSyncPending = true;
+    }
     entry.unloadTarget = null;
     recordBrowserSiteVisit(view.webContents.getURL());
     syncBrowserTabSound(entry, view.webContents, view.webContents.getURL());
@@ -1628,6 +1648,18 @@ export function attachBrowserWindow(win: MainWindow): void {
     entry.displayed = null;
     applyViewGeometry(entry);
   }
+  let density = screen.getDisplayMatching(win.getBounds()).scaleFactor;
+  const refreshDeviceDensity = (): void => {
+    if (hostWindow !== win || win.isDestroyed()) return;
+    const next = screen.getDisplayMatching(win.getBounds()).scaleFactor;
+    if (density === next) return;
+    density = next;
+    for (const entry of browserEntries.values()) {
+      if (entry.state.device) applyViewGeometry(entry);
+    }
+  };
+  win.on('move', refreshDeviceDensity);
+  win.on('resize', refreshDeviceDensity);
   win.webContents.on('zoom-changed', () => {
     reapplyBrowserViewGeometry();
     setImmediate(() => {
@@ -1747,7 +1779,7 @@ function rebuildBrowserViewForAutoplay(entry: BrowserEntry, view: WebContentsVie
   const postData = autoplayPostData(entry.unloadTarget, url);
   if (entry.unloadTarget?.url === url && entry.unloadTarget.post === true && postData === undefined) return;
   const history = autoplayHistory(contents, url, append, postData, entry.unloadTarget?.kind);
-  const zoomFactor = contents.getZoomFactor();
+  const zoomFactor = browserPageZoom(contents);
   const rebuild = Symbol();
   autoplayRebuilds.set(contents, rebuild);
   appClosedViews.add(view);
@@ -1880,7 +1912,7 @@ export function cloneBrowser(sourceId: BrowserId, targetId: BrowserId): BrowserS
       ...source.state,
       device: source.state.device === undefined ? undefined : { ...source.state.device },
     };
-    view.webContents.setZoomFactor(sourceView.webContents.getZoomFactor());
+    view.webContents.setZoomFactor(browserPageZoom(sourceView.webContents));
     syncBrowserTabSound(target, view.webContents, url);
     beginNavigation(target);
     applyViewGeometry(target);
@@ -1931,7 +1963,7 @@ export function getBrowserPage(browserId: BrowserId): {
     generation: entry.generation,
     committed: entry.committedGeneration === entry.generation,
     visible: entry.requestedVisible && entry.pageRenderable && entry.hasVisibleBounds,
-    inputScale: entry.state.device ? entry.state.device.displayScale * hostWindowZoomFactor() : 1,
+    inputScale: entry.state.device ? entry.state.device.displayScale * hostWindowZoomFactor() / browserLayoutZoom(view.webContents) : 1,
     localFile: showsLocalFile(entry) && !agentLocalFilesEnabled(),
   };
 }
@@ -2249,11 +2281,11 @@ export function browserZoom(browserId: BrowserId, action: BrowserZoomAction): Br
   const entry = browserEntries.get(browserId);
   const view = entry === undefined ? null : liveView(entry);
   if (entry === undefined || view === null) return copyState(entry);
-  const current = view.webContents.getZoomFactor();
+  const current = browserPageZoom(view.webContents);
   let next = 1;
   if (action === 'in') next = BROWSER_ZOOM_STEPS.find((step) => step > current + 0.001) ?? BROWSER_ZOOM_STEPS.at(-1)!;
   else if (action === 'out') next = [...BROWSER_ZOOM_STEPS].reverse().find((step) => step < current - 0.001) ?? BROWSER_ZOOM_STEPS[0];
-  view.webContents.setZoomFactor(next);
+  setBrowserPageZoom(view.webContents, next);
   entry.state = { ...entry.state, zoomFactor: next };
   publishState(entry);
   return copyState(entry);
@@ -2263,7 +2295,7 @@ export function applyDefaultBrowserZoom(factor: number): void {
   pagePersistence?.setDefaultZoom(factor);
   for (const entry of browserEntries.values()) {
     const view = liveView(entry);
-    view?.webContents.setZoomFactor(factor);
+    if (view !== null) setBrowserPageZoom(view.webContents, factor);
     entry.state = { ...entry.state, zoomFactor: factor };
     publishState(entry);
   }
@@ -2448,12 +2480,20 @@ async function sendDeviceEmulation(entry: BrowserEntry, view: WebContentsView, d
   ensureBrowserDebugger(view.webContents, 'device');
   const send = deviceCommandSender(entry, view, guard);
   const profile = getBrowserDeviceProfile(device.profileId);
-  await send('Emulation.setDeviceMetricsOverride', {
-    width: device.width,
-    height: device.height,
-    deviceScaleFactor: device.deviceScaleFactor,
-    mobile: device.mobile,
-    scale: device.displayScale * hostWindowZoomFactor(),
+  const layout = deviceLayoutZoom(device, viewDensity(view));
+  // Chromium's mobile shortcut locks page zoom at 1. Enable the mobile layout
+  // features individually when the tab needs a denser layout grid.
+  const mobileLayout = device.mobile && layout !== 1;
+  const metrics = {
+    width: device.width * layout,
+    height: device.height * layout,
+    deviceScaleFactor: device.deviceScaleFactor / layout,
+    mobile: device.mobile && !mobileLayout,
+    viewportMeta: mobileLayout ? 'enable' : undefined,
+    textLayoutMode: mobileLayout ? 'mobile' : undefined,
+    scrollbarType: mobileLayout ? 'overlay' : undefined,
+    dontSetVisibleSize: true,
+    scale: device.displayScale * hostWindowZoomFactor() / layout,
     screenWidth: device.width,
     screenHeight: device.height,
     positionX: 0,
@@ -2462,7 +2502,14 @@ async function sendDeviceEmulation(entry: BrowserEntry, view: WebContentsView, d
       type: device.orientation === 'portrait' ? 'portraitPrimary' : 'landscapePrimary',
       angle: device.orientation === 'portrait' ? 0 : 90,
     },
-  });
+  };
+  // On navigation Blink resolves the new document's viewport against the enlarged
+  // grid. Re-enter mobile layout before applying zoom so innerWidth uses CSS pixels.
+  if (mobileLayout && includeCapabilities) {
+    await send('Emulation.setDeviceMetricsOverride', { ...metrics, mobile: true });
+  }
+  await send('Emulation.setDeviceMetricsOverride', metrics);
+  setBrowserLayoutZoom(view.webContents, layout);
   if (!includeCapabilities) return;
   await send('Emulation.setUserAgentOverride', {
     userAgent: deviceUserAgent(profile),
@@ -2501,6 +2548,7 @@ async function resetDeviceEmulation(entry: BrowserEntry, guard?: DeviceGuard): P
   if (view === null) return;
   const pageDebugger = view.webContents.debugger;
   if (!pageDebugger.isAttached()) {
+    setBrowserLayoutZoom(view.webContents, 1);
     releaseBrowserDebugger(view.webContents, 'device');
     await syncContentsUserAgent(view.webContents);
     entry.appliedDeviceProfile = null;
@@ -2512,6 +2560,7 @@ async function resetDeviceEmulation(entry: BrowserEntry, guard?: DeviceGuard): P
 async function sendDeviceEmulationReset(entry: BrowserEntry, view: WebContentsView, guard?: DeviceGuard): Promise<void> {
   const send = deviceCommandSender(entry, view, guard);
   await send('Emulation.clearDeviceMetricsOverride');
+  setBrowserLayoutZoom(view.webContents, 1);
   await send('Emulation.setTouchEmulationEnabled', { enabled: false });
   requireDeviceEmulationReady(entry, view);
   await setBrowserMouseTouchEmulation(view.webContents, false);
@@ -2649,14 +2698,7 @@ export async function toggleBrowserDeviceMode(browserId: BrowserId): Promise<Bro
   if (entry?.state.device !== undefined) {
     return updateBrowserDeviceMode(browserId, { enabled: false });
   }
-  return updateBrowserDeviceMode(browserId, {
-    enabled: true,
-    profileId: 'responsive',
-    orientation: 'portrait',
-    width: 393,
-    height: 852,
-    scaleMode: 'fit',
-  });
+  return updateBrowserDeviceMode(browserId, DEFAULT_BROWSER_DEVICE_MODE);
 }
 
 export function browserStopLoading(browserId: BrowserId): BrowserState {

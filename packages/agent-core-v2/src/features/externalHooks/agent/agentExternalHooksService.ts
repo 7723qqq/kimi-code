@@ -20,7 +20,7 @@ import {
   type CoreTurnEndResult,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
-import { PromptQueued } from '#/agent/prompt/promptEvents';
+import { PromptQueued, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
   IAgentTaskService,
@@ -93,6 +93,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   private readonly stopHookContinuationTurnIds = new Set<number>();
   private readonly stopHookAbortController = new AbortController();
   private stopHookQueue: Promise<void> = Promise.resolve();
+  private stopSource?: StepFacts;
 
   constructor(
     @IExternalHooksRunnerService private readonly runner: IExternalHooksRunnerService,
@@ -308,6 +309,9 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         await next();
       }),
     );
+    this._register(this.eventBus.subscribe(PromptSubmitted, () => {
+      this.stopSource = undefined;
+    }));
     this._register(
       this.eventBus.subscribe(PromptQueued, (e) => {
         this.fireAndForget(
@@ -345,6 +349,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private notifyTurnStarted({ turnId, origin, prompt }: CoreTurnStart): void {
+    this.stopSource = undefined;
     if (origin.kind === 'system_trigger' && origin.name === 'stop_hook') {
       this.stopHookContinuationTurnIds.add(turnId);
     }
@@ -568,8 +573,10 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     const loop = this.loop;
     if (loop === undefined || loop.snapshot().hasPendingRequests) return;
     const responseText = lastAssistantText(loop.history());
+    const revision = loop.historyRevision();
+    this.stopSource = facts;
     this.stopHookQueue = this.stopHookQueue
-      .then(() => this.runStop(facts, stopHookContinuation, responseText))
+      .then(() => this.runStop(facts, stopHookContinuation, responseText, revision))
       .catch((error: unknown) => {
         if (this.stopHookAbortController.signal.aborted) return;
         this.warnHookFailure({
@@ -597,6 +604,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     facts: StepFacts,
     stopHookContinuation: boolean,
     responseText: string | undefined,
+    revision: number,
   ): Promise<void> {
     const signal = this.stopHookAbortController.signal;
     signal.throwIfAborted();
@@ -621,9 +629,12 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     });
     signal.throwIfAborted();
     const reason = block?.reason;
-    if (reason === undefined) return;
-    if (stopHookContinuation) return;
-    this.loop?.notify({
+    const loop = this.loop;
+    if (reason === undefined || stopHookContinuation || loop === undefined) return;
+    if (this.stopSource !== facts || loop.historyRevision() !== revision) return;
+    const snapshot = loop.snapshot();
+    if (snapshot.state !== 'idle' || snapshot.hasPendingRequests || snapshot.paused || snapshot.queue.length > 0) return;
+    loop.notify({
       message: {
         role: 'user',
         content: [{ type: 'text', text: reason }],

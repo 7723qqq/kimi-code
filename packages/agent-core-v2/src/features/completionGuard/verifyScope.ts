@@ -120,7 +120,7 @@ function stripCdSegments(cmd: string): string {
 }
 
 function isNarrowTestCommand(cmd: string): boolean {
-  return /\bbun\s+test\b|\b(?:npx\s+|bunx\s+)?(?:vitest|jest)\b|\bpytest\b|\bgo\s+test\b/.test(
+  return /\bbun\s+test\b|\b(?:npx\s+|bunx\s+)?(?:vitest|jest)\b|\bpytest\b|\bgo\s+test\b|\bplaywright\s+test\b|\brun\s+(?:test|e2e)\b/.test(
     cmd,
   );
 }

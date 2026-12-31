@@ -177,6 +177,39 @@ describe('SessionEventWiring status snapshot fold', () => {
     expect(events[1]).not.toHaveProperty('model');
   });
 
+  it('refreshes the context after an assistant reply commits behind the usage notification', () => {
+    const main = new FakeAgentHandle(MAIN_AGENT_ID);
+    bindStatusServices(main, 'main-model');
+    let tokens = 315_000;
+    main.set(ISessionTokenCountingService, { statusSize: () => tokens });
+    const { sink, events } = collectingSink();
+    const wiring = new SessionEventWiring(makeSession([main]), sink);
+    const append = (source: 'partial' | 'llm') => {
+      main.bus.emit({
+        type: 'core.loop.event',
+        event: { type: 'message.appended', source, message: { role: 'assistant', content: [], toolCalls: [] } },
+      });
+    };
+    try {
+      main.bus.emit({ type: 'agent.status.updated', usage: USAGE });
+      tokens = 32_000;
+      main.bus.emit({ type: 'agent.status.updated', contextTokens: tokens });
+      main.bus.emit({ type: 'agent.status.updated', usage: USAGE });
+      tokens = 21_000;
+      append('partial');
+      expect(events).toHaveLength(3);
+      append('llm');
+      append('llm');
+      expect(events).toHaveLength(4);
+      expect(events.at(-1)).toMatchObject({
+        type: 'agent.status.updated', agentId: MAIN_AGENT_ID, sessionId: 's1', usage: USAGE,
+        contextTokens: 21_000, maxContextTokens: 128_000, contextUsage: 21 / 128,
+      });
+    } finally {
+      wiring.dispose();
+    }
+  });
+
   it('passes status events through unchanged when the agent services are incomplete', () => {
     const sub = new FakeAgentHandle('agent-1');
     // No profile/usage/context/wire services bound — nothing to fold in.

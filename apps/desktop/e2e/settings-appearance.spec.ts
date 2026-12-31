@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,34 +5,31 @@ import type { Page } from '@playwright/test';
 
 import { expect, test } from './fixtures/app';
 import { say } from './fixtures/model';
-import { closeSettings, luminance, menuItem, nativeThemeSource, openSettings } from './fixtures/settings';
-import { sidebarOf } from './fixtures/sessions';
+import { luminance, menuItem, nativeThemeSource, openSettings } from './fixtures/settings';
+import { sessionRowById } from './fixtures/sessions';
 
 const PROMPT = 'Describe the release checklist';
 const REPLY = 'The release checklist has five steps, starting with the changelog review.';
-const EN_TABS = ['General', 'Account', 'Agent & Sessions', 'Model Providers', 'Remote Control', 'Browser', 'Plugins', 'Hotkeys', 'About', 'Lab', 'Archived Sessions'];
-const ZH_TABS = ['通用', '账户', '智能体与会话', '模型供应商', '远程控制', '浏览器', '插件', '快捷键', '关于', '实验室', '已归档的会话'];
+const EN_TABS = [
+  'General', 'Account', 'Agent & Sessions', 'MCP', 'Model Providers', 'SSH', 'Remote Control',
+  'Terminal', 'Browser', 'Worktrees', 'Plugins', 'SuperAgent', 'Edge & Guard', 'Hotkeys',
+  'About', 'Lab', 'Archived Sessions',
+];
+const ZH_TABS = [
+  '通用', '账户', '智能体与会话', 'MCP', '模型供应商', 'SSH', '远程控制', '终端', '浏览器', '工作树',
+  '插件', 'SuperAgent', '本地模型与守卫', '快捷键', '关于', '实验室', '已归档的会话',
+];
 const DESKTOP_DIR = fileURLToPath(new URL('..', import.meta.url));
-const CORE_DIR = join(DESKTOP_DIR, '..', '..', 'kimi-code');
-
-const git = (args: string[]): string => execFileSync('git', args, { cwd: CORE_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-const expectedCoreRef = (): string => {
-  try {
-    const commit = git(['rev-parse', '--short', 'HEAD']);
-    let branch = '';
-    try {
-      branch = git(['symbolic-ref', '--short', 'HEAD']);
-    } catch {
-      branch = '';
-    }
-    return branch === '' ? commit : `${branch}@${commit}`;
-  } catch {
-    return '';
-  }
-};
 
 const appBackground = (window: Page): Promise<number> =>
-  window.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-bg')).then(luminance);
+  window.locator('.app').evaluate(element => {
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.fillStyle = getComputedStyle(element).backgroundColor;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, alpha] = ctx.getImageData(0, 0, 1, 1).data;
+    if (alpha !== 255) throw new Error('Expected an opaque app background');
+    return `rgb(${r}, ${g}, ${b})`;
+  }).then(luminance);
 const replyFontSize = (window: Page): Promise<number> =>
   window.getByRole('list').first().getByText(REPLY, { exact: true })
     .evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize));
@@ -56,7 +52,12 @@ test('appearance, font size and language apply app-wide and survive a relaunch',
     const tabs = dialog.getByRole('tablist', { name: 'Settings' }).getByRole('tab');
     await expect(tabs).toHaveText(EN_TABS);
     await expect(dialog.getByRole('tab', { name: 'General', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await expect(dialog.getByRole('heading', { name: 'Appearance' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Appearance & fonts' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'General' })).toBeVisible();
+    await expect(dialog.getByTestId('pfSave')).toBeDisabled();
+    await expect(dialog.getByTestId('pfSearch')).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByTestId('dialogTitle')).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByTestId('pfSave')).toBeInViewport({ ratio: 1 });
     await expect(dialog.getByRole('tab', { name: 'System', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(dialog.getByRole('tab', { name: 'English', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(dialog.getByRole('tablist', { name: 'Font size' }).getByRole('tab', { name: 'Normal', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -101,7 +102,14 @@ test('appearance, font size and language apply app-wide and survive a relaunch',
     await sizes.getByRole('tab', { name: 'Extra Large', exact: true }).click();
     await expect(sizes.getByRole('tab', { name: 'Extra Large', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect.poll(() => replyFontSize(window)).toBeGreaterThan(medium);
-    await closeSettings(window);
+    await dialog.getByTestId('pfCancel').click();
+    await window.getByRole('button', { name: 'Discard changes', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => replyFontSize(window)).toBe(medium);
+    await openSettings(window);
+    await sizes.getByRole('tab', { name: 'Extra Large', exact: true }).click();
+    await dialog.getByTestId('pfSave').click();
+    await expect(dialog).toBeHidden();
     await app.snapshot('font-xl');
   });
 
@@ -113,20 +121,22 @@ test('appearance, font size and language apply app-wide and survive a relaunch',
     await expect(dialog.getByRole('tablist', { name: '设置' }).getByRole('tab')).toHaveText(ZH_TABS);
     await expect(dialog.getByRole('tab', { name: '月之暗面', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect.poll(async () => (await menuItem(app.electron, 'open-settings'))?.label).toBe('设置…');
-    await closeSettings(window);
+    await dialog.getByTestId('pfSave').click();
+    await expect(dialog).toBeHidden();
     await expect(window.getByRole('button', { name: /^新建会话/ })).toBeVisible();
-    await expect(window.getByRole('combobox', { name: '消息输入框' })).toHaveAttribute('aria-placeholder', '输入消息…');
+    await expect(window.getByRole('combobox', { name: '消息输入框' })).toHaveAttribute('aria-placeholder', '输入 @ 引用文件，以 / 开头使用命令或技能');
     await app.snapshot('chinese-dark-xl');
   });
 
   await test.step('a relaunch keeps Chinese, Moon dark and the XL font', async () => {
+    const sessionId = await app.sessionId();
     await app.relaunch();
     const relaunched = app.window;
     await expect(relaunched.getByRole('button', { name: /^新建会话/ })).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => appBackground(relaunched)).toBeLessThan(0.2);
     await expect.poll(() => nativeThemeSource(app.electron)).toBe('dark');
     await expect.poll(async () => (await menuItem(app.electron, 'open-settings'))?.label).toBe('设置…');
-    await sidebarOf(app).getByText(PROMPT).click();
+    await sessionRowById(app, sessionId).click();
     await expect(relaunched.getByRole('list').first().getByText(REPLY, { exact: true })).toBeVisible();
     await expect.poll(() => replyFontSize(relaunched)).toBeGreaterThan(medium);
     const dialog = await openSettings(relaunched);
@@ -149,9 +159,10 @@ test('appearance, font size and language apply app-wide and survive a relaunch',
     await expect.poll(() => nativeThemeSource(app.electron)).toBe('system');
     await expect.poll(() => replyFontSize(window)).toBe(medium);
     await expect.poll(async () => (await menuItem(app.electron, 'open-settings'))?.label).toBe('Settings…');
-    await closeSettings(window);
+    await dialog.getByTestId('pfSave').click();
+    await expect(dialog).toBeHidden();
     await expect(window.getByRole('button', { name: /^New Session/ })).toBeVisible();
-    await expect(window.getByRole('combobox', { name: 'Message input' })).toHaveAttribute('aria-placeholder', 'Type a message…');
+    await expect(window.getByRole('combobox', { name: 'Message input' })).toHaveAttribute('aria-placeholder', 'Type @ to reference files, or start with / for commands and skills');
     await app.snapshot('english-defaults');
   });
 
@@ -161,8 +172,15 @@ test('appearance, font size and language apply app-wide and survive a relaunch',
     await expect(dialog.getByRole('heading', { name: 'Version & updates' })).toBeVisible();
     const appVersion = dialog.locator('.row', { hasText: 'App version' });
     await expect(appVersion.locator('.rvalue')).toHaveText(pkg.version);
-    const coreRef = dialog.locator('.row', { hasText: 'Built-in server version' });
-    await expect(coreRef.locator('.rvalue')).toHaveText(expectedCoreRef());
+    const version = await app.window.evaluate(async origin => {
+      const response = await fetch(`${origin}/api/v1/meta`);
+      const { data } = await response.json() as { data: { server_version: string } };
+      return data.server_version;
+    }, app.serverOrigin);
+    expect(version).toBeTruthy();
+    const server = dialog.locator('[data-pf="serverVersion"]');
+    await expect(server).toContainText('Server version');
+    await expect(server.locator('.rvalue')).toHaveText(version);
     await expect(dialog.getByRole('button', { name: 'Export log' })).toBeVisible();
     await app.snapshot('about');
   });

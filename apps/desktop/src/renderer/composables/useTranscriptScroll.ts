@@ -36,7 +36,9 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
   const loadingOlder = new Set<string>();
 
   const contentWrapStyle = computed(() => ({ paddingBottom: `${scroll.dockHeight.value + TRANSCRIPT_DOCK_FADE_PX}px` }));
-  const chatDockStyle = computed(() => ({ '--panes-scrollbar-width': `${scroll.scrollbarWidth.value}px` }));
+  const chatDockStyle = computed(() => ({
+    '--panes-scrollbar-width': mobile() ? `${scroll.scrollbarWidth.value}px` : '0px',
+  }));
 
   const turnQuestionIds = computed(() => {
     const result = new Map<string, string>();

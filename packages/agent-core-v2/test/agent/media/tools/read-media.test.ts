@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { Jimp } from 'jimp';
 
 import { stubImageLimits } from '../stubs';
-import { sniffImageDimensions } from '#/agent/media/file-type';
+import { MEDIA_SNIFF_BYTES, sniffImageDimensions } from '#/agent/media/file-type';
 import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import type { ISessionMediaStore, SessionMediaContent } from '#/agent/media/sessionMediaStore';
 import { MAX_IMAGE_DECODE_BYTES } from '#/agent/media/image-compress';
@@ -21,10 +21,20 @@ import type { IAgentProfileService } from '#/agent/profile/profile';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import type { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
 import { ReadInputSchema, type ReadInput } from '#/agent/tools/os/read/read';
 import { ReadTool } from '#/agent/tools/os/read/readTool';
-import type { MediaReadContext } from '#/agent/tools/read-media-file/readMediaFileTool';
-import { type VideoUploader } from '#/agent/tools/read-media-file/read-media-file';
+import {
+  executeMediaRead,
+  ReadMediaFileTool,
+  type MediaReadContext,
+} from '#/agent/tools/read-media-file/readMediaFileTool';
+import {
+  ReadMediaFileInputSchema,
+  type ReadMediaFileInput,
+  type VideoUploader,
+} from '#/agent/tools/read-media-file/read-media-file';
+import { environmentFileSource } from '#/agent/tools/fileReadSource';
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/llm-adapter/contract/capability';
@@ -281,8 +291,10 @@ function mediaContext(
   };
 }
 
-function makeReadTool(fs: IHostFileSystem, mediaCtx: MediaReadContext): ReadTool {
-  return new ReadTool(
+const mediaTools = new WeakMap<ReadTool, ReadMediaFileTool>();
+
+function makeReadTool(fs: IHostFileSystem, mediaCtx: MediaReadContext, merged = true): ReadTool {
+  const tool = new ReadTool(
     runtimeFor(fs),
     {
       workDir: WORKSPACE.workspaceDir,
@@ -297,7 +309,29 @@ function makeReadTool(fs: IHostFileSystem, mediaCtx: MediaReadContext): ReadTool
     } as unknown as IAgentProfileService,
     { isToolActive: () => true } as unknown as IAgentToolPolicyService,
     { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      _serviceBrand: undefined,
+      merged: () => merged,
+      registersMediaTool: () => !merged,
+    } as unknown as IAgentReadMediaModeService,
   );
+  mediaTools.set(
+    tool,
+    new ReadMediaFileTool(
+      runtimeFor(fs),
+      WORKSPACE,
+      { getMediaReadContext: () => mediaCtx } as IMediaReadContext,
+      mediaCtx.attachmentStore ?? testMediaStore(),
+    ),
+  );
+  return tool;
 }
 
 function makeTool(
@@ -323,8 +357,13 @@ function makeTool(
   );
 }
 
-async function execute(tool: ReadTool, args: ReadInput): Promise<ExecutableToolResult> {
-  const execution = await resolveExecutionForTest(tool, args);
+async function execute(
+  tool: ReadTool,
+  args: ReadInput | ReadMediaFileInput,
+): Promise<ExecutableToolResult> {
+  const target =
+    'region' in args || 'full_resolution' in args ? (mediaTools.get(tool) ?? tool) : tool;
+  const execution = await resolveExecutionForTest(target as ReadTool, args as ReadInput);
   if (!('execute' in execution)) {
     return execution;
   }
@@ -353,32 +392,34 @@ describe('Read tool media reads', () => {
 
     expect(tool.name).toBe('Read');
     expect(ReadInputSchema.safeParse({ path: '/workspace/sample.png' }).success).toBe(true);
+    expect(Object.keys(ReadInputSchema.shape)).not.toContain('region');
+    expect(Object.keys(ReadInputSchema.shape)).not.toContain('full_resolution');
+    expect(JSON.stringify(tool.parameters)).not.toContain('full_resolution');
     expect(
-      ReadInputSchema.safeParse({
+      ReadMediaFileInputSchema.safeParse({
         path: '/workspace/sample.png',
         region: { x: 0, y: 0, width: 10, height: 10 },
       }).success,
     ).toBe(true);
     expect(
-      ReadInputSchema.safeParse({
+      ReadMediaFileInputSchema.safeParse({
         path: '/workspace/sample.png',
         region: { x: -1, y: 0, width: 10, height: 10 },
       }).success,
     ).toBe(false);
     expect(
-      ReadInputSchema.safeParse({
+      ReadMediaFileInputSchema.safeParse({
         path: '/workspace/sample.png',
         region: { x: 0, y: 0, width: 0, height: 10 },
       }).success,
     ).toBe(false);
     expect(
-      ReadInputSchema.safeParse({
+      ReadMediaFileInputSchema.safeParse({
         path: '/workspace/sample.png',
         full_resolution: true,
       }).success,
     ).toBe(true);
     expect(tool.description).toContain('region');
-    expect(tool.description).toContain('pdf_in');
     expect(tool.description).not.toContain('ReadMediaFile');
 
     const execution = await resolveExecutionForTest(tool, { path: '/workspace/sample.png' });
@@ -388,7 +429,7 @@ describe('Read tool media reads', () => {
     expect(execution.accesses).toEqual(ToolAccesses.readFile('/workspace/sample.png'));
     expect(execution.approvalRule).toBe('Read(/workspace/sample.png)');
   };
-  it('exposes media parameters on the Read schema and scopes read access', testBody1);
+  it('keeps media parameters on the ReadMediaFile schema and scopes read access', testBody1);
 
   it('rejects line paging together with media files', async () => {
     const result = await execute(makeTool({ '/workspace/sample.png': { data: pngBuffer() } }), {
@@ -400,12 +441,20 @@ describe('Read tool media reads', () => {
   });
 
   it('rejects region and full_resolution together with text files', async () => {
-    const result = await execute(
-      makeTool({ '/workspace/note.txt': { data: Buffer.from('hello world') } }),
+    const source = environmentFileSource(
+      createTestFs({ '/workspace/note.txt': { data: Buffer.from('hello world') } }),
+      '/workspace/note.txt',
+    );
+    const head = await source.readHead(MEDIA_SNIFF_BYTES);
+    const result = await executeMediaRead(
+      mediaContext(capabilities()),
       { path: '/workspace/note.txt', region: { x: 0, y: 0, width: 1, height: 1 } },
+      source,
+      undefined,
+      head.bytes,
     );
     expect(result.isError).toBe(true);
-    expect(result.output).toContain('region and full_resolution apply only to image files');
+    expect(result.output).toContain('is a text file. Use Read without region or full_resolution');
   });
 
   it('rejects empty paths', async () => {

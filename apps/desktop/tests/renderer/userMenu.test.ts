@@ -173,6 +173,37 @@ afterEach(() => {
 });
 
 describe('UserMenu sign-in state', () => {
+  it('navigates submenus by keyboard and restores the trigger when a choice is made', async () => {
+    const { el } = mountUserMenu('en');
+    const menu = await openMenu(el);
+    const theme = menu.querySelector<HTMLButtonElement>('[data-account="theme"]')!;
+    expect(document.activeElement).toBe(menu.querySelector('[data-account="wsRefresh"]'));
+    theme.focus();
+    theme.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await nextTick();
+    await nextTick();
+    const light = document.activeElement as HTMLButtonElement;
+    expect(light.dataset['value']).toBe('light');
+    light.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const dark = document.activeElement as HTMLButtonElement;
+    expect(dark.dataset['value']).toBe('dark');
+    dark.click();
+    await nextTick();
+    expect(mockSetColorScheme).toHaveBeenCalledWith('dark');
+    expect(document.activeElement).toBe(el.querySelector('.user-menu-trigger'));
+    expect(document.activeElement?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('never switches a workspace the server marked non-switchable', async () => {
+    mockManagedWorkspaces.value = [personalWorkspace, { ...businessWorkspace, switchable: false }];
+    const { el } = mountUserMenu('en');
+    const menu = await openMenu(el);
+    const item = menu.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item').item(1);
+    expect(item.disabled).toBe(true);
+    item.click();
+    expect(mockSwitchManagedWorkspace).not.toHaveBeenCalled();
+  });
+
   it('stays open and offers sign in when the session expires while the menu is open', async () => {
     const onLogin = vi.fn();
     const { el } = mountUserMenu('en', { onLogin });
@@ -205,31 +236,26 @@ describe('UserMenu sign-in state', () => {
 });
 
 describe('UserMenu enterprise workspace behavior', () => {
-  it('hides the workspace section and retry button for pure personal users while loading, on error, and when loaded', async () => {
+  it('shows the workspace section with loading, error, and loaded states for pure personal users', async () => {
     mockManagedWorkspacesLoading.value = true;
     const { el } = mountUserMenu('zh');
     const menu = await openMenu(el);
 
-    expect(menu.querySelector('.user-menu-section-title')).toBeNull();
-    expect(menu.textContent).not.toContain('工作空间');
-    expect(menu.textContent).not.toContain('正在加载工作空间');
-    expect(menu.textContent).not.toContain('重试');
+    expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作区');
+    expect(menu.querySelector('.user-menu-ws-loading')).not.toBeNull();
 
     mockManagedWorkspacesLoading.value = false;
     mockManagedWorkspacesError.value = 'Network unavailable';
     await nextTick();
 
-    expect(menu.querySelector('.user-menu-section-title')).toBeNull();
-    expect(menu.textContent).not.toContain('暂时无法加载工作空间');
-    expect(menu.textContent).not.toContain('重试');
+    expect(menu.querySelector('.user-menu-ws-inline-state--error')).not.toBeNull();
+    expect(menu.textContent).toContain('重试');
 
     mockManagedWorkspacesError.value = null;
     mockManagedWorkspaces.value = [personalWorkspace];
     await nextTick();
 
-    expect(menu.querySelector('.user-menu-section-title')).toBeNull();
-    expect(menu.querySelectorAll('.user-menu-ws-item')).toHaveLength(0);
-    expect(menu.textContent).not.toContain('重试');
+    expect(menu.querySelectorAll('.user-menu-ws-item')).toHaveLength(1);
   });
 
   it('renders localized workspace heading, single-row trigger without workspace subtitle, and hides businessId', async () => {
@@ -255,7 +281,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     expect(trigger.textContent).not.toContain('个人空间');
 
     const menu = await openMenu(el);
-    expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作空间');
+    expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作区');
 
     const items = [...menu.querySelectorAll<HTMLElement>('.user-menu-ws-item')];
     expect(items).toHaveLength(2);
@@ -320,7 +346,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     {
       locale: 'zh' as const,
       fallback: '未设置',
-      moreLabel: '更多工作空间',
+      moreLabel: '更多工作区',
       toastTitle: '当前身份已切换为「未设置」，后续用量计入对应空间',
     },
     {
@@ -349,7 +375,19 @@ describe('UserMenu enterprise workspace behavior', () => {
         businessId: 'biz_blank',
         name: '   ',
       };
-      mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace, unnamed, blankNamed];
+      const deltaNamed: ManagedWorkspace = {
+        ...unnamed,
+        key: 'business:biz_delta',
+        businessId: 'biz_delta',
+        name: 'Delta Works',
+      };
+      mockManagedWorkspaces.value = [
+        personalWorkspace,
+        businessWorkspace,
+        unnamed,
+        deltaNamed,
+        blankNamed,
+      ];
       mockSwitchManagedWorkspace.mockResolvedValue({ ok: true });
 
       const { el } = mountUserMenu(locale);
@@ -377,10 +415,10 @@ describe('UserMenu enterprise workspace behavior', () => {
       await nextTick();
 
       const matches = [...submenu!.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')];
-      expect(matches).toHaveLength(1);
-      expect(matches[0]?.querySelector('.user-menu-ws-name')?.textContent).toBe(fallback);
+      expect(matches).toHaveLength(2);
+      expect(matches.map((row) => row.querySelector('.user-menu-ws-name')?.textContent)).toEqual([fallback, fallback]);
 
-      matches[0]!.click();
+      matches[1]!.click();
       await Promise.resolve();
       await nextTick();
 
@@ -408,7 +446,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     const { el } = mountUserMenu('zh');
     const menu = await openMenu(el);
 
-    expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作空间');
+    expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作区');
     expect(menu.textContent).toContain('暂时无法加载工作空间');
 
     const retryButton = [...menu.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -443,10 +481,22 @@ describe('UserMenu enterprise workspace behavior', () => {
       switchable: true,
       roles: ['ROLE_MEMBER'],
     };
+    const deltaBusinessWorkspace: ManagedWorkspace = {
+      kind: 'business',
+      key: 'business:biz_delta_994',
+      businessId: 'biz_delta_994',
+      name: 'Delta Works',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
     mockManagedWorkspaces.value = [
       personalWorkspace,
       businessWorkspace,
       secondBusinessWorkspace,
+      deltaBusinessWorkspace,
       overflowBusinessWorkspace,
     ];
 
@@ -469,7 +519,7 @@ describe('UserMenu enterprise workspace behavior', () => {
       const menu = await openMenu(el);
 
       const moreRow = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find((row) =>
-        row.textContent?.includes('更多工作空间'),
+        row.textContent?.includes('更多工作区'),
       );
       if (!moreRow) throw new Error('Expected overflow workspaces trigger row');
 
@@ -538,7 +588,7 @@ describe('UserMenu enterprise workspace behavior', () => {
       const { el } = mountUserMenu('zh');
       const menu = await openMenu(el);
 
-      expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作空间');
+      expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作区');
       expect(menu.textContent).not.toContain('退出登录');
       expect(menu.querySelector('[data-icon="log-out"]')).toBeNull();
 
@@ -633,10 +683,17 @@ describe('UserMenu enterprise workspace behavior', () => {
       switchable: true,
       roles: ['ROLE_MEMBER'],
     };
+    const deltaWorkspace: ManagedWorkspace = {
+      ...betaWorkspace,
+      key: 'business:biz_delta_994',
+      businessId: 'biz_delta_994',
+      name: 'Delta Works',
+    };
     mockManagedWorkspaces.value = [
       personalWorkspace,
       businessWorkspace,
       betaWorkspace,
+      deltaWorkspace,
       cobaltWorkspace,
     ];
     mockManagedWorkspacesError.value = 'Workspace service unavailable';
@@ -649,7 +706,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     expect(mockProbeManagedMembership).toHaveBeenCalledTimes(1);
 
     const moreRow = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find((row) =>
-      row.textContent?.includes('更多工作空间'),
+      row.textContent?.includes('更多工作区'),
     );
     if (!moreRow) throw new Error('Expected overflow workspaces trigger row');
     moreRow.click();

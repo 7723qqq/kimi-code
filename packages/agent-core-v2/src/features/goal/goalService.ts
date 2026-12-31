@@ -285,6 +285,7 @@ interface ResumeContinuation {
 
 interface GoalEffectState {
   pendingContinuation?: PendingContinuation;
+  checkin?: AbortController;
   liveTurnId?: number;
   readonly goalDrivenTurns: Map<number, string>;
   readonly countedGoalTurns: Set<number>;
@@ -463,9 +464,22 @@ async function editGoalObjective(
     );
   }
   const objective = validateObjective(context, input.objective);
-  if (objective === state.objective) return toSnapshot(context, state);
+  const criterionProvided = input.completionCriterion !== undefined;
+  const criterion = criterionProvided
+    ? normalizeCompletionCriterion(input.completionCriterion)
+    : state.completionCriterion;
+  if (objective === state.objective && criterion === state.completionCriterion) {
+    return toSnapshot(context, state);
+  }
   void context.runtime
-    .dispatch(new GoalUpdate({ agentId: context.runtime.agent.agentId, objective, actor }))
+    .dispatch(
+      new GoalUpdate({
+        agentId: context.runtime.agent.agentId,
+        objective,
+        ...(criterionProvided ? { completionCriterion: criterion ?? '' } : {}),
+        actor,
+      }),
+    )
     .catch(onUnexpectedError);
   context.effects.objectiveRevision += 1;
   resetContinuationDiagnostics(context);
@@ -547,7 +561,7 @@ async function resumeGoal(
   } else if (canLaunchContinuation(context)) {
     try {
       await context.runtime.get(IAgentLoopService).ready();
-      launchContinuationTurn(context, state.goalId);
+      if (canLaunchContinuation(context)) launchContinuationTurn(context, state.goalId);
     } catch (error) {
       await settleGoalAfterContinuationFailure(context, error, state.goalId);
       throw error;
@@ -578,7 +592,7 @@ async function continueAfterShell(context: GoalOperationContext): Promise<void> 
   if (blockIfBudgetReached(context, requireState(context)) !== null) return;
   try {
     await context.runtime.get(IAgentLoopService).ready();
-    launchContinuationTurn(context, goalId);
+    if (canLaunchContinuation(context)) launchContinuationTurn(context, goalId);
   } catch (error) {
     await settleGoalAfterContinuationFailure(context, error, goalId);
   }
@@ -751,6 +765,7 @@ function handleTurnLaunched(
   origin: PromptOrigin,
   promptId?: string,
 ): void {
+  cancelCheckin(context);
   context.effects.liveTurnId = turnId;
   context.effects.resumeAfterShell = undefined;
   context.effects.goalTurnTargets.delete(turnId);
@@ -921,7 +936,17 @@ async function handleTurnEnded(
   const state = context.runtime.getState().goal;
   if (state === null || state.status !== 'active' || state.goalId !== lifecycleGoalId) return;
   if (blockIfBudgetReached(context, state) !== null) return;
-  const verdict = await evaluateGoalCondition(context, state);
+  const revision = context.effects.objectiveRevision;
+  const checkin = new AbortController();
+  context.effects.checkin = checkin;
+  const verdict = await evaluateGoalCondition(context, state, checkin.signal);
+  if (context.effects.checkin !== checkin) return;
+  context.effects.checkin = undefined;
+  if (!isActiveGoal(context, lifecycleGoalId) || !canLaunchContinuation(context)) return;
+  if (revision !== context.effects.objectiveRevision) {
+    launchContinuationTurn(context, lifecycleGoalId);
+    return;
+  }
   if (verdict !== null) {
     if (verdict.impossible === true) {
       resetContinuationDiagnostics(context);
@@ -938,9 +963,16 @@ async function handleTurnEnded(
   launchContinuationTurn(context, lifecycleGoalId, stepCapped, verdict?.reason, diagnostics);
 }
 
+function cancelCheckin(context: GoalOperationContext): void {
+  const checkin = context.effects.checkin;
+  context.effects.checkin = undefined;
+  checkin?.abort();
+}
+
 async function evaluateGoalCondition(
   context: GoalOperationContext,
   state: GoalState,
+  signal: AbortSignal,
 ): Promise<JudgeVerdict | null> {
   let judge: IAgentGoalJudgeService;
   try {
@@ -952,10 +984,16 @@ async function evaluateGoalCondition(
   try {
     return await judge.evaluate(toSnapshot(context, state), {
       mode: 'checkin',
-      onPhase: (update) =>{  emitGoalJudgeChange(context, state, update); },
+      signal,
+      onPhase: (update) => {
+        const current = context.runtime.getState().goal;
+        if (!signal.aborted && current?.goalId === state.goalId && current.objective === state.objective) {
+          emitGoalJudgeChange(context, current, update);
+        }
+      },
     });
   } catch (error) {
-    warnJudgeUnavailable(context, state.goalId, error);
+    if (!signal.aborted) warnJudgeUnavailable(context, state.goalId, error);
     return null;
   }
 }
@@ -1129,7 +1167,7 @@ function canLaunchContinuation(context: GoalOperationContext): boolean {
   if (context.effects.liveTurnId !== undefined || context.effects.pendingContinuation !== undefined)
     return false;
   const status = context.runtime.get(IAgentLoopService).snapshot();
-  return status.state === 'idle' && !status.hasPendingRequests;
+  return status.state === 'idle' && !status.paused && !status.hasPendingRequests && status.queue.length === 0;
 }
 
 function isActiveGoal(context: GoalOperationContext, goalId: string): boolean {
@@ -1154,6 +1192,7 @@ function cancelPendingContinuation(
   preserveLiveContinuation = false,
   reason?: unknown,
 ): void {
+  cancelCheckin(context);
   const pending = context.effects.pendingContinuation;
   if (preserveLiveContinuation && pending?.turnId === context.effects.liveTurnId) return;
   context.effects.pendingContinuation = undefined;
@@ -1947,6 +1986,16 @@ export class AgentGoalService
               if (event.objective !== undefined && event.objective !== s.objective) {
                 s.objective = event.objective;
                 changed = true;
+              }
+              if (event.completionCriterion !== undefined) {
+                const nextCriterion =
+                  event.completionCriterion.trim().length === 0
+                    ? undefined
+                    : event.completionCriterion;
+                if (nextCriterion !== s.completionCriterion) {
+                  s.completionCriterion = nextCriterion;
+                  changed = true;
+                }
               }
               if (event.status !== undefined && event.status !== s.status) {
                 s.status = event.status;

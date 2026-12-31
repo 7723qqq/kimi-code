@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { tmpdir as osTmpdir } from 'node:os';
 
 import type {
   ExternalToolOutput,
@@ -33,6 +34,7 @@ import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution'
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
+import { LOCAL_ENVIRONMENT_ID, type EnvironmentLease } from '#/environment/environment';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
@@ -66,10 +68,8 @@ import bashDescriptionTemplate from './bash.md?raw';
 import { ProcessTask } from './process-task';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
-const MAX_OUTPUT_FILE_BYTES = 5 * 1024 * 1024 * 1024;
-const OUTPUT_FILE_SIZE_CHECK_MS = 5_000;
-
 const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
+const MAX_INLINE_SHELL_COMMAND_CHARS = 24_000;
 
 const BACKGROUND_GUIDANCE =
   'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Background commands run without a timeout by default; pass `timeout` on a run_in_background command to set a custom background limit. You are notified when it completes. Continue independent work; wait only if the next step needs its result. Use `TaskList` to check running tasks, `TaskOutput` to wait or read incremental output (`timeout: 0` for a snapshot), and `TaskStop` only to cancel.';
@@ -319,13 +319,14 @@ export class BashTool implements IBashTool {
     }
   }
 
-  private spawn(
+  private async spawn(
     processService: IHostProcessService,
+    lease: EnvironmentLease,
     view: EnvironmentWorkspaceView,
     cwd: string | undefined,
     command: string,
     outputFile?: string,
-  ): Promise<IHostProcess> {
+  ): Promise<{ readonly proc: IHostProcess; readonly cleanup?: () => void }> {
     const env = view.host;
     const effectiveCwd = view.resolve(cwd ?? view.workDir);
     const shellCwd = view.shellPathBridge?.toShellPath(effectiveCwd) ?? effectiveCwd;
@@ -338,12 +339,56 @@ export class BashTool implements IBashTool {
       KIMI_CODE_SESSION_ID: this.ctx.sessionId,
       KIMI_CODE_WORKSPACE_ID: this.ctx.workspaceId,
     };
-
-    return processService.spawn(env.shellPath, ['-c', shellCommand], {
+    const options = {
       cwd: effectiveCwd,
       env: noninteractiveEnv,
       outputFile,
-    });
+    };
+
+    if (shellCommand.length > MAX_INLINE_SHELL_COMMAND_CHARS) {
+      const fs = lease.environment.fs;
+      const tempRoot = this.scriptTempRoot(lease, view);
+      if (fs !== undefined && tempRoot !== undefined) {
+        const scriptPath = view.path.join(tempRoot, `bash-${randomBytes(8).toString('hex')}.sh`);
+        const shellScriptPath = view.shellPathBridge?.toShellPath(scriptPath) ?? scriptPath;
+        let written = false;
+        try {
+          await fs.mkdir(tempRoot, { recursive: true });
+          await fs.writeText(scriptPath, `${shellCommand}\n`);
+          written = true;
+        } catch (error) {
+          void error;
+        }
+        if (written) {
+          try {
+            const proc = await processService.spawn(env.shellPath, [shellScriptPath], options);
+            return {
+              proc,
+              cleanup: () => {
+                void fs.remove(scriptPath).catch((error) => {
+                  void error;
+                });
+              },
+            };
+          } catch (error) {
+            void fs.remove(scriptPath).catch((removeError) => {
+              void removeError;
+            });
+            throw error;
+          }
+        }
+      }
+    }
+
+    const proc = await processService.spawn(env.shellPath, ['-c', shellCommand], options);
+    return { proc };
+  }
+
+  private scriptTempRoot(lease: EnvironmentLease, view: EnvironmentWorkspaceView): string | undefined {
+    const tempDir =
+      view.host.tempDir ??
+      (lease.environment.identity.environmentId === LOCAL_ENVIRONMENT_ID ? osTmpdir() : undefined);
+    return tempDir === undefined ? undefined : view.path.join(tempDir, 'kimi-code', 'bash-scripts');
   }
 
   private async execution(
@@ -405,12 +450,25 @@ export class BashTool implements IBashTool {
     const builder = new ToolOutputAccumulator();
     if (stopState !== undefined) stopState.builder = builder;
     let proc: IHostProcess;
+    let scriptCleanup: (() => void) | undefined;
+    const runScriptCleanup = (): void => {
+      const cleanup = scriptCleanup;
+      scriptCleanup = undefined;
+      cleanup?.();
+    };
     try {
-      proc = lease.track(
-        await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile),
-        this.ctx.sessionId,
+      const spawned = await this.spawn(
+        lease.environment.process!,
+        lease,
+        view,
+        args.cwd,
+        command,
+        candidateOutputFile,
       );
+      scriptCleanup = spawned.cleanup;
+      proc = lease.track(spawned.proc, this.ctx.sessionId);
     } catch (error) {
+      runScriptCleanup();
       lease.dispose();
       return {
         isError: true,
@@ -453,7 +511,10 @@ export class BashTool implements IBashTool {
           command,
           description,
           onProcessOutput,
-          () =>{  lease.dispose(); },
+          () => {
+            runScriptCleanup();
+            lease.dispose();
+          },
           toolCallId,
         ),
         {
@@ -472,6 +533,7 @@ export class BashTool implements IBashTool {
     } catch (error) {
       collectForegroundOutput = false;
       await killSpawnedProcess(proc);
+      runScriptCleanup();
       lease.dispose();
       return {
         isError: true,
@@ -479,8 +541,6 @@ export class BashTool implements IBashTool {
       };
     }
 
-    let sizeHandle: ReturnType<typeof setInterval> | undefined;
-    let outputLimitTripped = false;
     const unsubExternal =
       externalOutputFile === undefined
         ? undefined
@@ -489,19 +549,6 @@ export class BashTool implements IBashTool {
             externalHandle?.emit(chunk.text, chunk.offset);
             builder.write(chunk.text);
           });
-    if (externalOutputFile !== undefined) {
-      sizeHandle = setInterval(() => {
-        void stat(externalOutputFile)
-          .then((info) => {
-            if (outputLimitTripped || proc.exitCode !== null || info.size <= MAX_OUTPUT_FILE_BYTES)
-              return;
-            outputLimitTripped = true;
-            void proc.kill('SIGTERM').catch(() => { return; });
-          })
-          .catch(() => { return; });
-      }, OUTPUT_FILE_SIZE_CHECK_MS);
-      sizeHandle.unref?.();
-    }
 
     if (!startsInBackground) onForegroundTaskStart?.(taskId);
 
@@ -547,7 +594,6 @@ export class BashTool implements IBashTool {
     } finally {
       collectForegroundOutput = false;
       unsubExternal?.dispose();
-      if (sizeHandle !== undefined) clearInterval(sizeHandle);
       if (stopState?.timer !== undefined) {
         clearTimeout(stopState.timer);
         stopState.timer = undefined;

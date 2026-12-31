@@ -38,7 +38,7 @@ const ANDROID_USER_AGENT =
 export const BROWSER_DEVICE_PROFILES = [
   {
     id: 'responsive',
-    width: 393,
+    width: 390,
     height: 852,
     deviceScaleFactor: 2,
     mobile: true,
@@ -238,6 +238,16 @@ export const BrowserDeviceModeRequestSchema = Type.Union([
   Type.Object({ ...Base, ...Responsive, ...Fixed }, { additionalProperties: false }),
 ], { description: 'Disable with {enabled:false}. Enabling requires profileId, orientation and scaleMode. Responsive requires width and height; presets forbid them. Fixed requires scale (0.01–1); fit forbids scale.' });
 export type BrowserDeviceModeRequest = Static<typeof BrowserDeviceModeRequestSchema>;
+
+const responsive = getBrowserDeviceProfile('responsive');
+export const DEFAULT_BROWSER_DEVICE_MODE = {
+  enabled: true,
+  profileId: 'responsive',
+  orientation: 'portrait',
+  width: responsive.width,
+  height: responsive.height,
+  scaleMode: 'fit',
+} as const satisfies BrowserDeviceModeRequest;
 
 const DeviceInput = Type.Object({
   enabled: Type.Boolean(), profileId: Type.Optional(Type.Unknown()), orientation: Type.Optional(Type.Unknown()),

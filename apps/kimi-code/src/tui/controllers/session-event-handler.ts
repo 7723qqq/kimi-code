@@ -1685,6 +1685,9 @@ export class SessionEventHandler {
     // /compact must still fire.
     if (this.host.lastCompactionTrigger === 'auto') this.host.autoCompactionSerial += 1;
     this.host.completedCompactionSerial += 1;
+    const contextTokens = event.result.tokensAfter;
+    const max = this.host.state.appState.maxContextTokens;
+    this.host.setAppState({ contextTokens, contextUsage: max > 0 ? contextTokens / max : 0 });
     this.host.streamingUI.endCompaction(
       event.result.tokensBefore,
       event.result.tokensAfter,

@@ -29,7 +29,7 @@ function rowState(key: string): Map<string, unknown> {
 
 <template>
   <template v-if="!enabled"><slot v-for="(item, index) in items" :key="itemKey(item, index)" :item="item" :index="index" /></template>
-  <div v-else class="block-list" role="list">
+  <div v-else class="block-list" data-testid="messages" role="list">
     <HistoryRow
       v-for="(item, index) in items"
       :key="keys[index]"

@@ -200,8 +200,18 @@ kapTest(
     );
     expect((snapshot?.['turns'] as { status: string }[] | undefined)?.at(-1)?.status).toBe('running');
 
-    const waiting = kap.rest.post<WaitWire>(`/api/v1/sessions/${sid}:wait`, { timeout_ms: 8_000 });
+    const immediate = await kap.rest.post<WaitWire>(`/api/v1/sessions/${sid}:wait`, { timeout_ms: 0 });
+    expect(immediate.timed_out).toBe(true);
+    expect(immediate.session.busy).toBe(true);
+
+    let settled = false;
+    const waiting = kap.rest.post<WaitWire>(`/api/v1/sessions/${sid}:wait`, { timeout_ms: 8_000 })
+      .then((result) => {
+        settled = true;
+        return result;
+      });
     await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(settled).toBe(false);
     await appendExternalTurnEnd(wirePath, baseTime);
     const waited = await waiting;
     expect(waited.timed_out).toBe(false);

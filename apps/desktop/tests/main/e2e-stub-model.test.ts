@@ -58,6 +58,17 @@ const settled = async (ready: () => boolean): Promise<void> => {
   for (let attempt = 0; attempt < 100 && !ready(); attempt += 1) await new Promise(resolve => setTimeout(resolve, 10));
 };
 
+describe('stub model usage', () => {
+  it('reports the scripted token counts and restores the default on the next step', async () => {
+    model = await startStubModel();
+    model.script({ ...say('first'), usage: { promptTokens: 30000, completionTokens: 400 } }, say('next'));
+    const first = await send(model);
+    expect(await first.text()).toContain('"usage":{"prompt_tokens":30000,"completion_tokens":400,"total_tokens":30400}');
+    const next = await send(model);
+    expect(await next.text()).toContain('"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}');
+  });
+});
+
 describe('stub model aborts', () => {
   it('skips a later hold when the client aborts before reaching it', async () => {
     model = await startStubModel();

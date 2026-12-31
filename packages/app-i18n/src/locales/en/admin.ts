@@ -18,6 +18,7 @@ export default {
   timeDaysAgo: '{n} days ago',
   query: 'Query',
   reset: 'Reset',
+  invalidDateRange: 'Use valid YYYY-MM-DD dates with start no later than end',
 
   colStatus: 'Status',
   colTitle: 'Title',

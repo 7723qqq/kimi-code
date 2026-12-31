@@ -50,7 +50,8 @@ withDefaults(defineProps<{
 }
 .ui-link:hover:not(:disabled) { color: var(--color-link-hover); }
 .ui-link--underline { text-decoration: underline; text-underline-offset: 2px; }
-.ui-link:focus-visible { outline: none; box-shadow: var(--p-focus-ring); border-radius: var(--radius-xs); }
+/* 基准 :11 全局焦点环：2px accent 描边 + 2px 外偏移。 */
+.ui-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-xs); }
 .ui-link:disabled { color: var(--color-text-quaternary); cursor: not-allowed; }
 .ui-link--muted { color: var(--color-text-muted); }
 .ui-link--muted:hover:not(:disabled) { color: var(--color-text); }

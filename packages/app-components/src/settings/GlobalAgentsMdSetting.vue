@@ -27,6 +27,7 @@ const loading = ref(false);
 const saving = ref(false);
 const loadError = ref('');
 const saveError = ref('');
+const emptySaveBlocked = ref(false);
 let operationGeneration = 0;
 let lineEnding = '\n';
 
@@ -70,6 +71,7 @@ function reset(): void {
   saving.value = false;
   loadError.value = '';
   saveError.value = '';
+  emptySaveBlocked.value = false;
 }
 
 async function load(): Promise<void> {
@@ -111,12 +113,18 @@ async function onBack(): Promise<void> {
 function onDraftChange(value: string): void {
   draft.value = value;
   saveError.value = '';
+  emptySaveBlocked.value = false;
 }
 
 async function onSave(): Promise<void> {
   if (!dirty.value || saving.value) return;
   const generation = operationGeneration;
   const content = draft.value;
+  if (content.trim() === '') {
+    emptySaveBlocked.value = true;
+    return;
+  }
+  emptySaveBlocked.value = false;
   saving.value = true;
   saveError.value = '';
   try {
@@ -150,14 +158,14 @@ defineExpose({ confirmDiscard, reset });
 </script>
 
 <template>
-  <section v-if="!open" class="global-agents-md-section">
-    <h3 class="global-agents-md-section-title">
+  <section v-if="!open" class="sec global-agents-md-section">
+    <h3 class="sec-title global-agents-md-section-title">
       {{ t('settings.customInstructionsSection') }}
     </h3>
-    <div class="global-agents-md-group">
+    <div class="settings-group global-agents-md-group">
       <button
         type="button"
-        class="global-agents-md-row"
+        class="row global-agents-md-row"
         data-settings-subpage-origin="globalAgentsMd"
         @click="openPage($event.currentTarget)"
       >
@@ -194,6 +202,7 @@ defineExpose({ confirmDiscard, reset });
       <Textarea
         :model-value="draft"
         class="global-agents-md-editor"
+        data-testid="pfAgentsMd"
         :rows="12"
         :aria-label="t('settings.globalAgentsMdTitle')"
         :placeholder="t('settings.globalAgentsMdPlaceholder')"
@@ -203,13 +212,16 @@ defineExpose({ confirmDiscard, reset });
         spellcheck="false"
         @update:model-value="onDraftChange"
       />
-      <div v-if="saveError" class="global-agents-md-save-error">
-        <p role="alert">{{ t('settings.globalAgentsMdSaveFailed') }}</p>
-        <p class="global-agents-md-error-detail">{{ saveError }}</p>
+      <div v-if="saveError || emptySaveBlocked" class="global-agents-md-save-error">
+        <p role="alert" data-testid="pfAgentsError">{{ t('settings.globalAgentsMdSaveFailed') }}</p>
+        <p v-if="saveError" class="global-agents-md-error-detail">{{ saveError }}</p>
+        <Button data-pf-retry variant="secondary" @click="onSave">
+          {{ t('settings.globalAgentsMdRetry') }}
+        </Button>
       </div>
       <div class="global-agents-md-footer">
         <span class="global-agents-md-status" role="status">{{ statusText }}</span>
-        <Button variant="primary" :disabled="!dirty || saving" @click="onSave">
+        <Button data-pf-sub-save variant="primary" :disabled="!dirty || saving" @click="onSave">
           {{ t('settings.globalAgentsMdSave') }}
         </Button>
       </div>
@@ -217,37 +229,11 @@ defineExpose({ confirmDiscard, reset });
   </SettingsSubpage>
 </template>
 
+<style scoped src="./settings-common.css"></style>
 <style scoped>
-.global-agents-md-section { padding: var(--space-4) 0; }
-.global-agents-md-section-title {
-  margin: 0 0 var(--space-3);
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0;
-}
-.global-agents-md-group {
-  overflow: hidden;
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-}
 .global-agents-md-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: 52px;
-  padding: var(--space-4);
-  border: none;
-  background: transparent;
   color: var(--color-text);
-  text-align: start;
-  cursor: pointer;
 }
-.global-agents-md-row:hover { background: var(--color-hover); }
-.global-agents-md-row:focus-visible { outline: none; box-shadow: inset var(--p-focus-ring); }
 .global-agents-md-hint {
   color: var(--color-text-faint);
   font-size: var(--text-xs);

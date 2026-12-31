@@ -191,6 +191,7 @@ Kimi Code CLI 随包内置了一组 Skill，直接以 `/<name>` 形式出现在�
 | `/import-from-cc-codex` | 从 Claude Code 和 Codex 导入 instructions、skills 和 MCP 设置 |
 | `/sub-skill` | 发现并将本地 skill 库存重组为分层子 skill 包。包含 `/sub-skill.review`（只读提案）和 `/sub-skill.consolidate`（执行重组） |
 | `/write-goal` | 帮助把粗略意图整理成规范的 `/goal` 目标——一份包含完成线、验证证据、边界与停止规则的完成契约。参见[目标模式](../guides/interaction.md#目标模式) |
+| `/code-graph` | 在 `run_code` 中查询工作区代码图谱（`graphify-out/graph.json`），用于架构、调用链与影响面分析，并说明如何建图与刷新 |
 
 所有内置 Skill 命令仅在空闲状态下可用。
 

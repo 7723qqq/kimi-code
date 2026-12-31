@@ -40,6 +40,8 @@ export interface ColorPalette {
   textMuted: string;
 
   // ── Surface ──
+  /** Full-screen background painted behind the TUI. */
+  background: string;
   /** Borders: pane & editor borders, markdown horizontal rule. */
   border: string;
   /** Focus / attention border — the status strip's focused unit. */
@@ -62,6 +64,10 @@ export interface ColorPalette {
   diffAddedStrong: string;
   /** Removed lines — intra-line changed words (bold). */
   diffRemovedStrong: string;
+  /** Added lines — background when the tinted diff style is active. */
+  diffAddedBg: string;
+  /** Removed lines — background when the tinted diff style is active. */
+  diffRemovedBg: string;
   /** Line-number gutter (also approval panel/preview). */
   diffGutter: string;
   /** Meta / hunk headers. */
@@ -88,6 +94,7 @@ export const darkColors: ColorPalette = {
   textDim: '#888888',
   textMuted: '#6B6B6B',
 
+  background: '#0B0E14',
   border: '#5A5A5A',
   borderFocus: '#E8A838',
 
@@ -99,6 +106,8 @@ export const darkColors: ColorPalette = {
   diffRemoved: '#E85454',
   diffAddedStrong: '#7AD99B',
   diffRemovedStrong: '#F08585',
+  diffAddedBg: '#123326',
+  diffRemovedBg: '#2E1416',
   diffGutter: '#6B6B6B',
   diffMeta: '#888888',
 
@@ -115,6 +124,7 @@ export const lightColors: ColorPalette = {
   textDim: '#454545',
   textMuted: '#5F5F5F',
 
+  background: '#FFFFFF',
   border: '#737373',
   borderFocus: '#92660A',
 
@@ -126,6 +136,8 @@ export const lightColors: ColorPalette = {
   diffRemoved: '#B91C1C',
   diffAddedStrong: '#0E7A38',
   diffRemovedStrong: '#B91C1C',
+  diffAddedBg: '#E6F4EA',
+  diffRemovedBg: '#FCE8E6',
   diffGutter: '#737373',
   diffMeta: '#5F5F5F',
 

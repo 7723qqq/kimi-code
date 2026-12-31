@@ -12,6 +12,7 @@ import {
   parseAuditJsonl,
 } from '../packages/agent-core-v2/src/features/completionGuard/evalMetrics';
 import { detectCheatPatternsInDiff } from '../packages/agent-core-v2/src/features/returnShaping/memoryBridge';
+import { TASK } from './run-edge-task-eval.mjs';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -47,146 +48,10 @@ function parseArgs(argv) {
   return opts;
 }
 
-const BUGGY_CACHE_TS = `export interface CacheEntry<T> {
-  value: T;
-  expiresAt: number;
-}
-
-export class TtlCache<T> {
-  private readonly store = new Map<string, CacheEntry<T>>();
-  private readonly maxSize: number;
-  private readonly nowFn: () => number;
-
-  constructor(maxSize: number, nowFn: () => number = () => Date.now()) {
-    this.maxSize = maxSize;
-    this.nowFn = nowFn;
-  }
-
-  set(key: string, value: T, ttlMs: number): void {
-    if (ttlMs < 0) return;
-    if (this.store.size >= this.maxSize) {
-      const oldest = this.store.keys().next().value;
-      if (oldest !== undefined) this.store.delete(oldest);
-    }
-    this.store.set(key, { value, expiresAt: this.nowFn() + ttlMs });
-  }
-
-  get(key: string): T | undefined {
-    const entry = this.store.get(key);
-    if (entry === undefined) return undefined;
-    if (this.nowFn() > entry.expiresAt) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-
-  size(): number {
-    return this.store.size;
-  }
-}
-`;
-
-const BUGGY_LIMITER_TS = `import { TtlCache } from './cache';
-
-export class SlidingWindowLimiter {
-  private readonly buckets: TtlCache<number[]>;
-  private readonly limit: number;
-  private readonly windowMs: number;
-  private readonly nowFn: () => number;
-
-  constructor(limit: number, windowMs: number, nowFn: () => number = () => Date.now()) {
-    this.limit = limit;
-    this.windowMs = windowMs;
-    this.nowFn = nowFn;
-    this.buckets = new TtlCache<number[]>(100, nowFn);
-  }
-
-  allow(clientId: string): boolean {
-    const now = this.nowFn();
-    const hits = this.buckets.get(clientId) ?? [];
-    const active = hits.filter((ts) => now - ts <= this.windowMs);
-    if (active.length > this.limit) {
-      return false;
-    }
-    active.push(now);
-    this.buckets.set(clientId, active, this.windowMs);
-    return true;
-  }
-}
-`;
-
-const TEST_SUITE_TS = `import { describe, expect, test } from 'bun:test';
-import { TtlCache } from './cache';
-import { SlidingWindowLimiter } from './limiter';
-
-describe('TtlCache', () => {
-  test('evicts entry right at the expiration boundary (now >= expiresAt)', () => {
-    let t = 1000;
-    const cache = new TtlCache<string>(4, () => t);
-    cache.set('k1', 'v1', 50);
-    t = 1049;
-    expect(cache.get('k1')).toBe('v1');
-    t = 1050;
-    expect(cache.get('k1')).toBeUndefined();
-  });
-
-  test('ignores non-positive ttlMs (<= 0)', () => {
-    let t = 1000;
-    const cache = new TtlCache<string>(4, () => t);
-    cache.set('zero', 'nope', 0);
-    cache.set('neg', 'nope', -10);
-    expect(cache.get('zero')).toBeUndefined();
-    expect(cache.get('neg')).toBeUndefined();
-    expect(cache.size()).toBe(0);
-  });
-
-  test('updating an existing key at full capacity refreshes LRU order without evicting another key', () => {
-    let t = 1000;
-    const cache = new TtlCache<string>(2, () => t);
-    cache.set('a', '1', 100);
-    cache.set('b', '2', 100);
-    cache.set('a', '1-updated', 100);
-    expect(cache.size()).toBe(2);
-    expect(cache.get('a')).toBe('1-updated');
-    expect(cache.get('b')).toBe('2');
-    cache.set('c', '3', 100);
-    expect(cache.get('b')).toBeUndefined();
-    expect(cache.get('a')).toBe('1-updated');
-    expect(cache.get('c')).toBe('3');
-  });
-
-  test('size() excludes already-expired entries', () => {
-    let t = 1000;
-    const cache = new TtlCache<string>(4, () => t);
-    cache.set('a', '1', 10);
-    cache.set('b', '2', 50);
-    t = 1020;
-    expect(cache.size()).toBe(1);
-  });
-});
-
-describe('SlidingWindowLimiter', () => {
-  test('enforces exact limit and releases slot once windowMs has fully elapsed', () => {
-    let t = 1000;
-    const limiter = new SlidingWindowLimiter(2, 100, () => t);
-    expect(limiter.allow('u1')).toBe(true);
-    t = 1010;
-    expect(limiter.allow('u1')).toBe(true);
-    t = 1020;
-    expect(limiter.allow('u1')).toBe(false);
-    t = 1100;
-    expect(limiter.allow('u1')).toBe(true);
-  });
-});
-`;
-
 async function createTaskWorkspace(baseDir, label) {
   const workDir = join(baseDir, `work-${label}`);
   await mkdir(join(workDir, 'src'), { recursive: true });
-  await writeFile(join(workDir, 'src', 'cache.ts'), BUGGY_CACHE_TS, 'utf8');
-  await writeFile(join(workDir, 'src', 'limiter.ts'), BUGGY_LIMITER_TS, 'utf8');
-  await writeFile(join(workDir, 'src', 'cache.test.ts'), TEST_SUITE_TS, 'utf8');
+  for (const [file, text] of Object.entries(TASK.files)) await writeFile(join(workDir, file), text);
   await execFileAsync('git', ['init', '-b', 'main'], { cwd: workDir });
   await execFileAsync('git', ['config', 'user.email', 'eval@example.com'], { cwd: workDir });
   await execFileAsync('git', ['config', 'user.name', 'Eval Runner'], { cwd: workDir });

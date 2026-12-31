@@ -53,6 +53,7 @@ function historyEntryFromContextWithOptions(
       const attributes = compactAttributes<AssistantMessageAttributes>({
         ...base,
         messageId: entry.providerMessageId,
+        responseModel: entry.responseModel,
         usage: entry.usage === undefined
           ? (entry.partial === true ? undefined : emptyUsage())
           : toPublicUsage(entry.usage),
@@ -135,6 +136,7 @@ export function contextFromHistoryEntry(
       id: attributes?.promptId ?? legacy.id,
       origin: attributes?.origin ?? legacy.origin,
       providerMessageId: attributes?.messageId ?? legacy.providerMessageId,
+      responseModel: entry.role === 'assistant' ? entry.attributes?.responseModel ?? legacy.responseModel : undefined,
       usage: attributes?.usage === undefined ? undefined : toPublicUsage(attributes.usage),
       isError: attributes?.isError ?? legacy.isError,
       partial: attributes?.partial ?? legacy.partial,

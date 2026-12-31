@@ -66,7 +66,7 @@ onUnmounted(() => { disposed = true; pending = undefined; stop(); observer?.disc
 <template>
   <div ref="root" class="resize-area" :class="{ dragging }">
     <div class="resize-frame" :style="frameStyle">
-      <button v-for="axis in ['width', 'height', 'both']" :key="axis" type="button" class="resize-handle" :class="`resize-${axis}`" :aria-label="t(`browser.device.resize${axis}`)" :title="t(`browser.device.resize${axis}`)" @pointerdown="start($event, axis)" @pointermove="move" @pointerup="stop" @pointercancel="stop" @lostpointercapture="stop" @keydown="keydown($event, axis)"><span /></button>
+      <button v-for="axis in ['width', 'height', 'both']" :key="axis" type="button" class="resize-handle" :class="`resize-${axis}`" :data-testid="axis === 'width' ? 'wbVpDrag' : undefined" :aria-label="t(`browser.device.resize${axis}`)" :title="t(`browser.device.resize${axis}`)" @pointerdown="start($event, axis)" @pointermove="move" @pointerup="stop" @pointercancel="stop" @lostpointercapture="stop" @keydown="keydown($event, axis)"><span /></button>
     </div>
   </div>
 </template>

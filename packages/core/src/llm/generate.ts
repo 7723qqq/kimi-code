@@ -2,6 +2,7 @@ import { resolveEndpoint } from '@moonshot-ai/core/llm/endpoint';
 import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
 import type { DecodeSink, LlmModule, ProtocolReply } from '@moonshot-ai/core/llm/protocol/protocol';
 import { createThinkingTagParser } from '@moonshot-ai/core/llm/thinking-tags';
+import { addUsage, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { resetLlmConnections, runWithLlmTransportScope } from '@moonshot-ai/core/llm/transport/headers-timeout';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import { passthroughKey, type LlmRequest } from '@moonshot-ai/core/llm/request';
@@ -29,6 +30,7 @@ export interface LlmGenerateControl {
   readonly onEvent?: (event: LlmGenerateEvent) => void;
   readonly onToolCallEnd?: (index?: number | string) => void;
   readonly onEncoded?: (request: unknown) => void;
+  readonly onResponseModel?: (model: string) => void;
 }
 
 function moduleOf(request: LlmRequest): LlmModule {
@@ -123,7 +125,7 @@ function createAttemptClock(): AttemptClock {
 }
 
 function createEventSink(
-  control: Pick<LlmGenerateControl, 'onEvent' | 'onToolCallEnd'>,
+  control: LlmGenerateControl,
   attemptClock: AttemptClock,
   parseThinkingTags: boolean,
 ): EventSink {
@@ -153,6 +155,7 @@ function createEventSink(
       log.debug({ ...event }, 'llm event');
       onEvent?.(event);
     },
+    onResponseModel: control.onResponseModel,
     onMessageId: (id) => {
       if (id === messageId) return;
       messageId = id;
@@ -207,7 +210,7 @@ export async function generate(
   control: LlmGenerateControl,
 ): Promise<LlmGenerateFailure | undefined> {
   const { base, options, stream = true } = request.protocol;
-  const { signal, onEvent, onToolCallEnd } = control;
+  const { signal, onEvent } = control;
   const attemptClock = createAttemptClock();
   const emitTiming = (): void => {
     const timing = attemptClock.timing();
@@ -246,13 +249,26 @@ export async function generate(
         clientFactory === undefined
           ? base.client(endpoint, options)
           : clientFactory(endpoint);
-      sink = createEventSink({ onEvent, onToolCallEnd }, attemptClock, request.model.responseFormat === undefined);
+      sink = createEventSink(control, attemptClock, request.model.responseFormat === undefined);
       attemptClock.sent();
+      let additionalUsage: TokenUsage | undefined;
+      const received = <T>(reply: ProtocolReply<T>): T => {
+        additionalUsage = reply.additionalUsage;
+        return receive(request, reply, onEvent);
+      };
       const chunks = stream
-        ? receive(request, await base.sendStream(client, encodedRequest, attempt.signal), onEvent)
-        : base.replay(receive(request, await base.send(client, encodedRequest, attempt.signal), onEvent));
+        ? received(await base.sendStream(client, encodedRequest, attempt.signal))
+        : base.replay(received(await base.send(client, encodedRequest, attempt.signal)));
       streamStarted = stream;
-      const decoder = base.decoder(module, sink);
+      const extra = additionalUsage;
+      let responseUsage: TokenUsage | undefined;
+      const decoder = base.decoder(module, extra === undefined ? sink : {
+        ...sink,
+        onUsage: (patch) => {
+          responseUsage = mergeUsagePatch(responseUsage, patch);
+          sink?.onUsage(addUsage(extra, responseUsage));
+        },
+      });
       for await (const chunk of chunks) {
         decoder.push(chunk);
         const failure = sink.failure();
@@ -263,6 +279,7 @@ export async function generate(
         }
       }
       decoder.end();
+      if (extra !== undefined && responseUsage === undefined) sink.onUsage({ ...extra, source: 'partial' });
       sink.flush();
       emitTiming();
       const settledFailure = sink.failure();

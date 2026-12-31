@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
-import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
+import { commitLevel, effectiveThinkingLevel, effortLabel, isThinkingOn, levelDeclaredBy, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { searchModelsForMenu } from '@moonshot-ai/app-client/lib';
 import { Icon, IconButton, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
@@ -23,11 +23,12 @@ import {
 type SubmenuState =
   | { kind: 'provider'; triggerKey: string }
   | { kind: 'effort'; triggerKey: string }
+  | { kind: 'info'; triggerKey: string }
   | { kind: 'search-effort'; triggerKey: string; model: AppModel };
 
 interface NavRow {
   key: string;
-  kind: 'model' | 'provider' | 'effort' | 'option';
+  kind: 'model' | 'provider' | 'effort' | 'thinking' | 'info' | 'option';
   model?: AppModel;
   option?: ModelSelectMenuOption;
   disabled?: boolean;
@@ -81,6 +82,11 @@ const effortValueLabel = computed(() => {
   if (currentAvailability.value === 'unsupported') return t('status.thinkingUnsupported');
   return effortLabel(currentSegments.value.includes(currentEffortValue.value) ? currentEffortValue.value : currentSegments.value[0] ?? 'off');
 });
+const thinkingToggleable = computed(
+  () => currentAvailability.value === 'toggle' && currentSegments.value.includes('off'),
+);
+const thinkingOn = computed(() => isThinkingOn(currentEffortValue.value));
+const modelInfoAvailable = computed(() => currentModel.value !== undefined);
 
 function providerLabel(providerId: string): string {
   return props.payload.providers.find((provider) => provider.id === providerId)?.label ?? providerDisplayName(providerId, t);
@@ -131,10 +137,22 @@ const navRows = computed<NavRow[]>(() => {
     rows.push({ key: 'action:provider', kind: 'provider', hasSubmenu: true });
   }
   rows.push({
+    key: 'action:thinking',
+    kind: 'thinking',
+    disabled: !thinkingToggleable.value,
+    hasSubmenu: false,
+  });
+  rows.push({
     key: 'action:effort',
     kind: 'effort',
     disabled: !effortExpandable.value,
     hasSubmenu: effortExpandable.value,
+  });
+  rows.push({
+    key: 'action:info',
+    kind: 'info',
+    disabled: !modelInfoAvailable.value,
+    hasSubmenu: modelInfoAvailable.value,
   });
   rows.push(...actionOptions.value.map(optionRow));
   return rows;
@@ -228,6 +246,10 @@ function onRowEnter(row: NavRow): void {
     submenuTimer = setTimeout(() => openSubmenu({ kind: 'effort', triggerKey: row.key }), 80);
     return;
   }
+  if (row.kind === 'info' && row.hasSubmenu) {
+    submenuTimer = setTimeout(() => openSubmenu({ kind: 'info', triggerKey: row.key }), 80);
+    return;
+  }
   if (row.model !== undefined && searching.value && row.hasSubmenu) {
     const model = row.model;
     submenuTimer = setTimeout(() => openSubmenu({ kind: 'search-effort', triggerKey: row.key, model }), 80);
@@ -254,6 +276,15 @@ function onRowClick(row: NavRow): void {
   if (row.kind === 'effort') {
     if (submenu.value?.kind === 'effort') closeSubmenu();
     else openSubmenu({ kind: 'effort', triggerKey: row.key });
+    return;
+  }
+  if (row.kind === 'thinking') {
+    toggleThinking();
+    return;
+  }
+  if (row.kind === 'info') {
+    if (submenu.value?.kind === 'info') closeSubmenu();
+    else openSubmenu({ kind: 'info', triggerKey: row.key });
     return;
   }
   if (row.option !== undefined) {
@@ -303,6 +334,13 @@ function chooseSubmenuEffort(segment: string): void {
   emit('action', { type: 'select-effort', effort: segment });
 }
 
+function toggleThinking(): void {
+  if (!thinkingToggleable.value) return;
+  const next = thinkingOn.value ? 'off' : commitLevel(currentModel.value, 'on');
+  if (!levelDeclaredBy(currentModel.value, next)) return;
+  emit('action', { type: 'select-effort', effort: next });
+}
+
 function moveActive(delta: number): void {
   const rows = navRows.value.filter((row) => !row.disabled);
   if (rows.length === 0) return;
@@ -315,6 +353,7 @@ function moveActive(delta: number): void {
   if (submenu.value !== null) {
     if (next.kind === 'provider') openSubmenu({ kind: 'provider', triggerKey: next.key });
     else if (next.kind === 'effort' && next.hasSubmenu) openSubmenu({ kind: 'effort', triggerKey: next.key });
+    else if (next.kind === 'info' && next.hasSubmenu) openSubmenu({ kind: 'info', triggerKey: next.key });
     else if (next.model !== undefined && searching.value && next.hasSubmenu) {
       openSubmenu({ kind: 'search-effort', triggerKey: next.key, model: next.model });
     } else closeSubmenu();
@@ -677,6 +716,21 @@ defineExpose({
           <Icon name="chevron-right" size="sm" class="mqm-trailing-icon" />
         </div>
         <div
+          :ref="setRowElement('action:thinking')"
+          class="mqm-row"
+          :class="{ 'is-active': activeKey === 'action:thinking', 'is-disabled': !thinkingToggleable }"
+          role="menuitemcheckbox"
+          :aria-checked="thinkingOn"
+          :aria-disabled="!thinkingToggleable"
+          data-row-key="action:thinking"
+          @mouseenter="onRowEnter({ key: 'action:thinking', kind: 'thinking', disabled: !thinkingToggleable, hasSubmenu: false })"
+          @mouseleave="onRowLeave"
+          @click="onRowClick({ key: 'action:thinking', kind: 'thinking', disabled: !thinkingToggleable, hasSubmenu: false })"
+        >
+          <span class="mqm-action-label">{{ t('status.deepThinking') }}</span>
+          <Icon v-if="thinkingOn" name="check" size="sm" class="mqm-trailing-icon" />
+        </div>
+        <div
           :ref="setRowElement('action:effort')"
           class="mqm-row"
           :class="{ 'is-active': activeKey === 'action:effort', 'is-disabled': !effortExpandable }"
@@ -692,6 +746,22 @@ defineExpose({
           <span class="mqm-action-label">{{ t('status.statusThinking') }}</span>
           <span class="mqm-action-value">{{ effortValueLabel }}</span>
           <Icon v-if="effortExpandable" name="chevron-right" size="sm" class="mqm-trailing-icon" />
+        </div>
+        <div
+          :ref="setRowElement('action:info')"
+          class="mqm-row"
+          :class="{ 'is-active': activeKey === 'action:info', 'is-disabled': !modelInfoAvailable }"
+          role="menuitem"
+          :aria-haspopup="modelInfoAvailable ? 'menu' : undefined"
+          :aria-expanded="modelInfoAvailable ? submenu?.kind === 'info' : undefined"
+          :aria-disabled="!modelInfoAvailable"
+          data-row-key="action:info"
+          @mouseenter="onRowEnter({ key: 'action:info', kind: 'info', disabled: !modelInfoAvailable, hasSubmenu: modelInfoAvailable })"
+          @mouseleave="onRowLeave"
+          @click="onRowClick({ key: 'action:info', kind: 'info', disabled: !modelInfoAvailable, hasSubmenu: modelInfoAvailable })"
+        >
+          <span class="mqm-action-label">{{ t('status.viewModelInfo') }}</span>
+          <Icon v-if="modelInfoAvailable" name="chevron-right" size="sm" class="mqm-trailing-icon" />
         </div>
         <ModelMenuOptionRow v-for="option in actionOptions" :key="option.id" :ref="setRowElement(`option:${option.id}`)" :option="option" variant="menu" v-bind="optionRowBindings(option)" />
       </div>
@@ -777,6 +847,12 @@ defineExpose({
             <span class="mqm-solo-name">{{ effortLabel(segment) }}</span>
             <Icon v-if="segment === currentEffortValue" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
+        </div>
+      </template>
+
+      <template v-else-if="submenu.kind === 'info' && currentModel !== undefined">
+        <div class="mqm-flyout-model-info">
+          <ModelCapabilityInfo :model="currentModel" :provider-name="providerLabel(currentModel.provider)" />
         </div>
       </template>
 

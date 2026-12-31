@@ -43,11 +43,13 @@ const settingsInitialTab = ref<
   | 'plugins'
   | 'hosts'
   | 'remoteControl'
+  | 'terminal'
   | 'browser'
   | 'worktrees'
   | 'account'
   | 'lab'
   | 'superagent'
+  | 'edgeGuard'
   | 'advanced'
   | 'shortcuts'
   | undefined

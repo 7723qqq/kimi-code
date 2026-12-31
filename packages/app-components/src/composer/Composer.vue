@@ -54,18 +54,20 @@ import {
   configStore,
   effortSwitchStore,
   hostsStore,
+  sessionInfoStore,
   sessionsStore,
   modelsStore,
 } from '@moonshot-ai/app-client/stores';
 import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
 import {
   adoptAttachment,
+  attachmentKindIconSvg,
   attachmentReferenceName,
   rebaseAttachmentMediaOrdinals,
   type AttachmentEntry,
   type AttachmentInventoryState,
 } from '@moonshot-ai/app-composer/features/attachment';
-import { startMentionSelectionSync } from '@moonshot-ai/app-composer/features/mention';
+import { mentionIconSvg, startMentionSelectionSync } from '@moonshot-ai/app-composer/features/mention';
 import {
   composerSnapshotDocument,
   docToText,
@@ -86,6 +88,7 @@ import {
   liveComposerEditorFor,
   registerLiveComposerEditor,
   type ComposerEditorApi,
+  type ComposerMentionRef,
 } from '@moonshot-ai/app-composer/runtime';
 import { useAppearance, useContextInspector } from '@moonshot-ai/app-core';
 import {
@@ -94,8 +97,6 @@ import {
 } from '@moonshot-ai/app-core/api';
 import type {
   AppModel,
-  ReadRequestOptions,
-  SessionContextSummary,
   ThinkingLevel,
 } from '@moonshot-ai/app-core/api';
 import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
@@ -474,6 +475,35 @@ const activeMediaEntries = computed(() =>
       (entry.kind === 'image' || entry.kind === 'video') && entry.purpose !== 'browser-screenshot',
   ),
 );
+const attachmentChipEntries = computed(() =>
+  activeAttachmentEntries.value.filter((entry) => entry.kind === 'file' || entry.kind === 'folder'),
+);
+
+const mentionChips = ref<ComposerMentionRef[]>([]);
+
+const MENTION_KIND_LABEL_KEYS = {
+  file: 'composer.mentionKindFile',
+  folder: 'composer.mentionKindFolder',
+  skill: 'composer.mentionKindSkill',
+  session: 'composer.mentionKindSession',
+} as const;
+
+function refreshMentionChips(): void {
+  mentionChips.value = editor?.getMentions() ?? [];
+}
+
+function removeChipAttachment(attId: string): void {
+  editor?.deactivateAttachment(attId);
+}
+
+function removeChipMention(pos: number): void {
+  editor?.removeMention(pos);
+}
+
+function mentionKindLabel(kind: ComposerMentionRef['kind']): string {
+  return t(MENTION_KIND_LABEL_KEYS[kind]);
+}
+
 function referenceNameForAttachment(entry: AttachmentEntry): string {
   return attachmentReferenceName(entry, {
     image: t('composer.attachmentImage'),
@@ -866,9 +896,11 @@ onMounted(() => {
       pendingDocumentSnapshot ?? loadRestorableDraftSnapshot(scopeId.value) ?? undefined,
     onChange: (value) => {
       text.value = value;
+      refreshMentionChips();
       if (!restoringInputHistory) handleInput();
     },
     onSnapshotChange: () => {
+      refreshMentionChips();
       if (inventoryReady && editorSessionScope === attachmentScope() && editor !== null)
         saveDraftSnapshot(scopeId.value, editor.getSnapshot());
     },
@@ -908,6 +940,7 @@ onMounted(() => {
     accept: acceptBrowserCapture,
   });
   handleInventoryChange(editor.getAttachmentInventory());
+  refreshMentionChips();
   editor.refreshAttachmentLabels();
   editor.setEditable(!starting.value);
   editorRef.value = editor;
@@ -3017,9 +3050,15 @@ const ctxCardRef = ref<MenuHandle | null>(null);
 const modelPillRef = ref<HTMLElement | null>(null);
 
 const { contextInspectorEnabled } = useContextInspector();
-const ctxSnapshot = shallowRef<SessionContextSummary | null>(null);
-const ctxLoading = ref(false);
-const ctxError = ref('');
+const contextSession = computed(() => contextInspectorEnabled.value && !isSideChat.value ? sessionId.value : undefined);
+const contextState = computed(() => contextSession.value ? sessionInfoStore().contextState(contextSession.value) : undefined);
+const ctxSnapshot = computed(() => contextState.value?.value ?? null);
+const ctxLoading = computed(() => contextState.value?.status === 'loading');
+const ctxError = computed(() => contextState.value?.status === 'error' ? contextState.value.message : '');
+const ctxUsage = computed(() => ({
+  used: ctxSnapshot.value?.tokens.used ?? status.value?.ctxUsed ?? 0,
+  max: ctxSnapshot.value?.tokens.max ?? status.value?.ctxMax ?? 0,
+}));
 const ctxCardLeft = ref('');
 const ctxCardMaxWidth = ref('');
 const ctxCardMaxHeight = ref('');
@@ -3034,7 +3073,6 @@ const ctxCardStyle = computed<Record<string, string>>(() => {
   if (ctxCardMaxHeight.value) style.maxHeight = ctxCardMaxHeight.value;
   return style;
 });
-let ctxFetchToken = 0;
 
 trackMenuSurface(addMenuOpen, addMenuRef);
 
@@ -3303,6 +3341,7 @@ const addItems = computed(() => {
     nameKey: string;
     descKey?: string;
     shortcutKeys?: string[];
+    checked?: boolean;
     action: () => void;
   }[] = [];
   if (hasUpload.value) {
@@ -3364,6 +3403,7 @@ const addItems = computed(() => {
       icon: 'sparkles',
       nameKey: 'status.swarmLabel',
       descKey: 'composer.addSwarmDesc',
+      checked: swarmOn.value,
       action: onAddSwarmMode,
     });
   }
@@ -3373,6 +3413,7 @@ const addItems = computed(() => {
       icon: 'tower',
       nameKey: 'status.towerLabel',
       descKey: 'composer.addTowerDesc',
+      checked: towerOn.value,
       action: onAddTowerMode,
     });
   }
@@ -3402,7 +3443,9 @@ function onAddMenuKeydown(e: KeyboardEvent): void {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
   e.preventDefault();
   const root = isMobile.value ? addSheetRef.value : addMenuRef.value;
-  const items = Array.from(root?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+  const items = Array.from(
+    root?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? [],
+  );
   if (items.length === 0) return;
   const index = items.indexOf(document.activeElement as HTMLElement);
   const next =
@@ -3472,12 +3515,12 @@ function onAddPlanMode(): void {
 
 function onAddSwarmMode(): void {
   closeAddMenu();
-  if (!swarmOn.value) void client.toggleSwarmMode();
+  void client.toggleSwarmMode();
 }
 
 function onAddTowerMode(): void {
   closeAddMenu();
-  if (!towerOn.value) void client.toggleTowerMode();
+  void client.toggleTowerMode();
 }
 
 function onDocClick(e: MouseEvent): void {
@@ -3498,9 +3541,9 @@ onUnmounted(() => {
 });
 
 const pct = computed(() => {
-  const max = status.value?.ctxMax ?? 0;
+  const { used, max } = ctxUsage.value;
   if (max <= 0) return 0;
-  return Math.min(100, Math.max(0, Math.ceil(((status.value?.ctxUsed ?? 0) / max) * 100)));
+  return Math.min(100, Math.max(0, Math.ceil((used / max) * 100)));
 });
 
 const ctxCardUsage = computed(() =>
@@ -3518,8 +3561,7 @@ const ctxCardUsage = computed(() =>
 );
 
 const ctxTooltip = computed(() => {
-  const usedRaw = status.value?.ctxUsed ?? 0;
-  const maxRaw = status.value?.ctxMax ?? 0;
+  const { used: usedRaw, max: maxRaw } = ctxUsage.value;
   const used = formatTokens(usedRaw);
   const max = formatTokens(maxRaw);
   if (contextInspectorEnabled.value && maxRaw > 0) {
@@ -3529,36 +3571,20 @@ const ctxTooltip = computed(() => {
   return t('status.ctxTooltip', { used, max, pct: pct.value });
 });
 
-async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
-  const sid = sessionId.value;
-  if (!ctxCardOpen.value || !sid) {
-    ctxLoading.value = false;
-    return;
-  }
-  if (ctxSnapshot.value && ctxSnapshot.value.session_id !== sid) {
-    ctxSnapshot.value = null;
-  }
-  const token = ++ctxFetchToken;
-  ctxLoading.value = true;
-  ctxError.value = '';
-  try {
-    const next = await getKimiWebApi().getSessionContextSummary(sid, undefined, options);
-    if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
-    ctxSnapshot.value = next;
-  } catch (error) {
-    if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
-    if (error instanceof Error && error.name === 'AbortError') return;
-    ctxError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    if (token === ctxFetchToken) ctxLoading.value = false;
-  }
-}
+watch(contextSession, (sid, previous, onCleanup) => {
+  if (previous) closeCtxCard();
+  if (!sid) return;
+  const info = sessionInfoStore();
+  void info.observeContext(sid);
+  onCleanup(() => info.unobserveContext(sid));
+}, { immediate: true });
 
-watch(sessionId, () => {
-  ctxSnapshot.value = null;
-  ctxError.value = '';
-  ctxLoading.value = false;
-  closeCtxCard();
+watch([ctxCardOpen, contextState], ([open]) => {
+  if (open) void nextTick(clampCtxCardToViewport);
+});
+watch(ctxCardOpen, (open) => {
+  const sid = contextSession.value;
+  if (open && sid && !ctxLoading.value) void sessionInfoStore().refreshContext(sid);
 });
 
 const canCompactContext = computed(() => {
@@ -3568,29 +3594,17 @@ const canCompactContext = computed(() => {
 });
 
 watch(
-  [ctxCardOpen, sessionId, () => status.value?.ctxUsed, () => running.value, compacting],
-  (
-    [open, sid, used, isRunning, isCompacting],
-    [wasOpen, prevSid, prevUsed, wasRunning, wasCompacting],
-  ) => {
-    if (!open) {
-      ctxLoading.value = false;
+  [contextSession, () => status.value?.ctxUsed, () => status.value?.ctxMax,
+    () => status.value?.modelId, () => client.sessionStats?.value?.stepCount, running, compacting],
+  ([sid, , , , , busy, compact], [prevSid, , , , , wasBusy, wasCompacting], onCleanup) => {
+    if (!sid || sid !== prevSid || compact) return;
+    const refresh = () => { void sessionInfoStore().refreshContext(sid, sessionObservationOptions(sid)); };
+    if (wasCompacting || (wasBusy && !busy)) {
+      refresh();
       return;
     }
-    if (
-      wasOpen &&
-      sid === prevSid &&
-      used === prevUsed &&
-      isRunning === wasRunning &&
-      isCompacting &&
-      !wasCompacting
-    ) {
-      return;
-    }
-    void (async () => {
-      await refreshCtxSnapshot(wasOpen ? sessionObservationOptions(sid ?? undefined) : undefined);
-      if (ctxCardOpen.value) await nextTick(clampCtxCardToViewport);
-    })();
+    const timer = setTimeout(refresh, 250);
+    onCleanup(() => clearTimeout(timer));
   },
 );
 
@@ -3981,7 +3995,7 @@ function toolbarCollapseTokens(): { valveFloor: number; expandMargin: number } {
 
 function rightClusterOverflows(right: HTMLElement): boolean {
   const boxLeft = right.getBoundingClientRect().left;
-  for (const el of right.querySelectorAll('.ctx-group, .model-pill, .stop, .send')) {
+  for (const el of right.querySelectorAll('.ctx-group, .model-pill, .optimize-btn, .stop, .send')) {
     const rect = el.getBoundingClientRect();
     if (rect.width > 0 && rect.left < boxLeft - 1) return true;
   }
@@ -4428,6 +4442,7 @@ watch(
 <template>
   <div
     class="composer"
+    :data-testid="isSideChat ? 'sideCompose' : 'compose'"
     :class="{ 'drag-over': isDragOver, expanded }"
     @dragover="handleDragOver"
     @dragleave="handleDragLeave"
@@ -4442,7 +4457,7 @@ watch(
       :index="previewIndex"
       @close="closeMediaAttachment"
     />
-    <SessionStatsBar v-if="!isSideChat" />
+    <SessionStatsBar v-if="!isSideChat" :usage="ctxUsage" />
     <div v-if="shellCommandText !== null" class="composer-shell-tip" role="status">
       <span class="composer-shell-tip-label">{{ t('composer.shellModeLabel') }}</span>
       <span class="composer-shell-tip-text">{{ t('composer.shellModeHint') }}</span>
@@ -4503,6 +4518,7 @@ watch(
     <div
       class="composer-card"
       :class="{
+        'side-chat-card': isSideChat,
         'labels-collapsed': toolbarLabelsCollapsed,
         'has-media': activeMediaEntries.length > 0,
         'shell-mode': shellCommandText !== null,
@@ -4516,6 +4532,61 @@ watch(
         @remove="removeMediaAttachment"
         @reorder="reorderMediaAttachment"
       />
+      <div
+        v-if="attachmentChipEntries.length > 0"
+        class="attach-row"
+        data-testid="attachRow"
+        role="group"
+        :aria-label="t('composer.attachRowLabel')"
+      >
+        <span v-for="entry in attachmentChipEntries" :key="entry.attId" class="attach-chip">
+          <span
+            class="attach-chip-icon"
+            aria-hidden="true"
+            v-html="attachmentKindIconSvg(entry.kind)"
+          />
+          <b>{{ entry.name }}</b>
+          <button
+            type="button"
+            class="attach-chip-x"
+            :aria-label="t('composer.attachmentChipRemove', { name: entry.name })"
+            @mousedown.prevent
+            @click="removeChipAttachment(entry.attId)"
+          >
+            <Icon name="close" size="sm" />
+          </button>
+        </span>
+      </div>
+      <div
+        v-if="mentionChips.length > 0"
+        class="attach-row"
+        data-testid="mentionRow"
+        role="group"
+        :aria-label="t('composer.mentionRowLabel')"
+      >
+        <span
+          v-for="chip in mentionChips"
+          :key="`${chip.pos}:${chip.kind}:${chip.path}`"
+          class="attach-chip mention-chip"
+        >
+          <span
+            class="attach-chip-icon"
+            aria-hidden="true"
+            v-html="mentionIconSvg(chip.kind, chip.path, chip.name)"
+          />
+          <b>{{ chip.name }}</b>
+          <small>{{ mentionKindLabel(chip.kind) }}</small>
+          <button
+            type="button"
+            class="attach-chip-x"
+            :aria-label="t('composer.mentionChipRemove', { name: chip.name })"
+            @mousedown.prevent
+            @click="removeChipMention(chip.pos)"
+          >
+            <Icon name="close" size="sm" />
+          </button>
+        </span>
+      </div>
       <div class="cin-wrap">
         <SlashMenu
           v-if="slashOpen && !isMobile"
@@ -4554,13 +4625,17 @@ watch(
                 <button
                   type="button"
                   class="am-row"
-                  role="menuitem"
+                  :role="item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
+                  :aria-checked="item.checked"
                   @mousedown.prevent
                   @click="selectAddItem(item)"
                 >
                   <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
                   <span class="am-name">{{ t(item.nameKey) }}</span>
                   <span v-if="item.descKey" class="am-desc">{{ t(item.descKey) }}</span>
+                  <span v-if="item.checked" class="am-check"
+                    ><Icon name="check" size="sm" aria-hidden="true"
+                  /></span>
                 </button>
                 <ComposerScreenshotShortcut
                   v-if="item.id === 'screenshot' && props.onConfigureScreenshotShortcut"
@@ -4589,6 +4664,7 @@ watch(
           <div
             ref="editorHostRef"
             class="ph"
+            :data-testid="isSideChat ? 'sideInput' : 'input'"
             :data-empty="text.length === 0"
             :data-wm="workMode ? 'true' : 'false'"
             @focusin="dismissMobilePrediction"
@@ -4620,6 +4696,7 @@ watch(
         type="file"
         multiple
         class="file-input-hidden"
+        data-testid="filePick"
         @change="handleFileInputChange"
       />
 
@@ -4644,6 +4721,7 @@ watch(
             v-else-if="!isSideChat"
             class="composer-attach"
             size="md"
+            data-testid="addBtn"
             :label="t('composer.addMenu')"
             :tooltip="t('composer.addMenu')"
             aria-haspopup="menu"
@@ -4658,6 +4736,7 @@ watch(
             <span
               ref="permPillRef"
               class="perm-pill"
+              data-testid="permBtn"
               :class="['perm-' + status.permission, { open: permDropdownOpen }]"
               role="button"
               tabindex="0"
@@ -4667,7 +4746,7 @@ watch(
               @keydown.space.prevent="togglePermDropdown"
             >
               <Icon class="perm-pill-icon" :name="permIcon" size="md" />
-              <span class="perm-pill-label">{{ permLabel }}</span>
+              <span class="perm-pill-label" data-testid="permLabel">{{ permLabel }}</span>
             </span>
           </Tooltip>
 
@@ -4705,6 +4784,7 @@ watch(
                     style="color: var(--color-accent)"
                 /></span>
               </MenuItem>
+              <p class="pd-foot">{{ t('composer.permUnrestrictedHint') }}</p>
             </Menu>
           </Transition>
 
@@ -4765,12 +4845,33 @@ watch(
           </template>
 
           <Tooltip
+            v-if="status && !isSideChat && !modelPillGone"
+            :text="t('commands.optimize.buttonTooltip')"
+            :keys="['Ctrl', 'G']"
+          >
+            <button
+              type="button"
+              class="opt-pill optimize-btn"
+              :class="{ 'is-busy': promptOptimizeBusy }"
+              data-testid="optBtn"
+              :aria-label="t('commands.optimize.buttonLabel')"
+              :disabled="promptOptimizeBusy"
+              @click="void optimizeCurrentDraft()"
+            >
+              <Spinner v-if="promptOptimizeBusy" size="sm" />
+              <Icon v-else name="sparkles" size="sm" />
+              <span class="label">{{ t('commands.optimize.buttonLabel') }}</span>
+            </button>
+          </Tooltip>
+
+          <Tooltip
             v-if="status && !isSideChat && hostSetupId"
             :text="modelPillCollapsed ? t('login.configureHostModelsAction') : null"
           >
             <button
               type="button"
               class="model-pill login-pill"
+              data-testid="modelBtn"
               :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
               :aria-label="modelPillCollapsed ? t('login.configureHostModelsAction') : undefined"
               @click.stop="openHostSetup"
@@ -4796,6 +4897,7 @@ watch(
               ref="modelPillRef"
               type="button"
               class="model-pill"
+              data-testid="modelBtn"
               :class="{
                 open: dropdownOpen,
                 'icon-only': modelPillCollapsed,
@@ -4808,8 +4910,8 @@ watch(
             >
               <Icon v-if="modelPillCollapsed" name="model" size="md" />
               <template v-else>
-                <span ref="mpNameRef" class="mp-name">{{ pillModelLabel }}</span>
-                <span v-if="pillThinkingSuffix" class="think-suffix">{{ pillThinkingSuffix }}</span>
+                <span ref="mpNameRef" class="mp-name" data-testid="modelName">{{ pillModelLabel }}</span>
+                <span v-if="pillThinkingSuffix" class="think-suffix" data-testid="modelEffort">{{ pillThinkingSuffix }}</span>
                 <Icon class="cv" name="chevron-down" size="sm" />
               </template>
             </button>
@@ -4826,6 +4928,7 @@ watch(
               ref="modelPillRef"
               type="button"
               class="model-pill"
+              data-testid="modelBtn"
               :class="{
                 open: dropdownOpen,
                 'icon-only': modelPillCollapsed,
@@ -4853,6 +4956,7 @@ watch(
               class="model-pill login-pill"
               :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
               :aria-label="modelPillCollapsed ? t('login.configureModelsAction') : undefined"
+              data-testid="modelBtn"
               @click.stop="emit('configureModel')"
             >
               <Icon v-if="modelPillCollapsed" name="bolt" size="md" />
@@ -4875,6 +4979,7 @@ watch(
               class="model-pill login-pill"
               :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
               :aria-label="modelPillCollapsed ? t('login.action') : undefined"
+              data-testid="modelBtn"
               @click.stop="emit('login')"
             >
               <Icon v-if="modelPillCollapsed" name="log-in" size="md" />
@@ -4900,6 +5005,7 @@ watch(
           <Tooltip :text="sendLabel">
             <button
               class="send"
+              data-testid="send"
               :class="{ 'is-starting': starting }"
               :aria-label="sendLabel"
               :disabled="starting || !canSend"
@@ -4949,6 +5055,8 @@ watch(
 
             <ContextSummaryBody
               :snapshot="ctxSnapshot"
+              :model-id="status.modelId"
+              @open-detail="closeCtxCard()"
               :ctx-used="status.ctxUsed"
               :ctx-max="status.ctxMax"
               :loop-control="client.config?.value?.loopControl"
@@ -5090,10 +5198,19 @@ watch(
       <BottomSheet :model-value="isMobile && addMenuOpen" @update:model-value="onAddSheetClose">
         <div ref="addSheetRef" class="msheet-add" role="menu" @keydown="onAddMenuKeydown">
           <div v-for="item in addItems" :key="item.id" class="am-entry">
-            <button type="button" class="am-row" role="menuitem" @click="selectAddItem(item)">
+            <button
+              type="button"
+              class="am-row"
+              :role="item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
+              :aria-checked="item.checked"
+              @click="selectAddItem(item)"
+            >
               <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
               <span class="am-name">{{ t(item.nameKey) }}</span>
               <span v-if="item.descKey" class="am-desc">{{ t(item.descKey) }}</span>
+              <span v-if="item.checked" class="am-check"
+                ><Icon name="check" size="sm" aria-hidden="true"
+              /></span>
             </button>
             <ComposerScreenshotShortcut
               v-if="item.id === 'screenshot' && props.onConfigureScreenshotShortcut"
@@ -5282,7 +5399,7 @@ watch(
 
 .composer-card {
   --composer-control-size: var(--space-8);
-  --composer-send-size: var(--composer-control-size);
+  --composer-send-size: 34px;
   --composer-control-inset: var(--space-2);
   --composer-valve-floor: 4em;
   --composer-valve-expand-margin: 3.4em;
@@ -5291,9 +5408,33 @@ watch(
   border-radius: var(--radius-composer);
   corner-shape: var(--corner-shape-composer);
   background: var(--color-composer-bg);
-  box-shadow: var(--shadow-input);
+  box-shadow: var(--shadow-lock);
   user-select: none;
   container-type: inline-size;
+}
+.side-chat-card {
+  --radius-composer: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border-color: var(--line);
+  box-shadow: none;
+}
+.side-chat-card > :not(.cin-wrap, .toolbar) { flex-basis: 100%; }
+.side-chat-card .cin-wrap {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0 10px 10px;
+}
+.side-chat-card .ph {
+  --ph-font-size: var(--text-base);
+  min-width: 0;
+  min-height: var(--ph-line-height);
+}
+.side-chat-card .toolbar {
+  gap: 4px;
+  padding: 6px 5px;
+  align-self: flex-end;
 }
 .composer-card::after {
   content: '';
@@ -5310,6 +5451,16 @@ watch(
 .composer-card:focus-within::after {
   opacity: 1;
 }
+/* 基准 .lock:focus-within 的 3px 光环（workbench.html:14）。 */
+.composer-card:focus-within {
+  box-shadow: 0 0 0 3px var(--highlight);
+}
+/* 基准 .lock.dragging：accent 虚线边 + highlight 底（复用真实拖拽态）。 */
+.composer.drag-over .composer-card {
+  border-color: var(--accent);
+  border-style: dashed;
+  background: var(--highlight);
+}
 
 .file-input-hidden {
   display: none;
@@ -5317,7 +5468,7 @@ watch(
 
 .cin-wrap {
   position: relative;
-  padding: 14px 16px 8px;
+  padding: 12px 16px 0;
 }
 .composer-card.has-media .cin-wrap {
   padding-top: var(--p-composer-media-inset);
@@ -5358,8 +5509,10 @@ watch(
 }
 
 .ph {
-  --ph-leading: 1.5;
-  --ph-line-height: calc(var(--content-font-size) * var(--ph-leading));
+  /* 基准 .lock textarea（workbench.html:14）：16px / 1.6 / min 48 / max 130。 */
+  --ph-font-size: var(--reading-size, 16px);
+  --ph-leading: 1.6;
+  --ph-line-height: calc(var(--ph-font-size) * var(--ph-leading));
   color: var(--color-text-quaternary);
   caret-color: var(--color-text);
   position: relative;
@@ -5367,15 +5520,15 @@ watch(
   border: none;
   outline: none;
   font-family: var(--font-ui);
-  font-size: var(--content-font-size);
+  font-size: var(--ph-font-size);
   text-autospace: normal;
   background: transparent;
-  min-height: 36px;
-  max-height: calc(var(--app-height, 100dvh) / 4);
+  min-height: 48px;
+  max-height: 130px;
   overflow-y: auto;
   scrollbar-width: none;
   line-height: var(--ph-leading);
-  margin-bottom: 6px;
+  margin-bottom: 0;
   user-select: text;
 }
 
@@ -5385,6 +5538,82 @@ watch(
 
 .ph:not([data-empty='true']) {
   color: var(--color-text);
+}
+
+.attach-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0 4px 6px;
+}
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  padding: 2px 4px 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+.attach-chip b {
+  max-width: 140px;
+  overflow: hidden;
+  color: var(--fg);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attach-chip-icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.attach-chip-icon :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+.attach-chip-x {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  min-height: 20px;
+  padding: 1px 3px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.attach-chip-x:hover {
+  background: var(--color-hover);
+  color: var(--fg);
+}
+.mention-chip {
+  border-color: color-mix(in oklch, var(--accent) 28%, var(--line));
+  background: var(--highlight);
+}
+.mention-chip small {
+  color: var(--accent);
+  font-size: 11px;
+}
+.pd-foot {
+  margin: 4px 7px 0;
+  padding-top: 6px;
+  border-top: var(--p-hairline) solid var(--color-line);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.am-check {
+  display: inline-flex;
+  flex: none;
+  margin-left: auto;
+  color: var(--color-accent);
 }
 
 .ph :deep(.ProseMirror) {
@@ -5749,7 +5978,7 @@ watch(
 .send {
   width: var(--composer-send-size);
   height: var(--composer-send-size);
-  border-radius: var(--radius-full);
+  border-radius: var(--r-send);
   background: var(--color-send-bg);
   color: var(--color-send-icon);
   border: none;
@@ -5808,9 +6037,9 @@ watch(
 .stop {
   width: var(--composer-send-size);
   height: var(--composer-send-size);
-  border-radius: var(--radius-full);
-  background: var(--color-subtle);
-  color: var(--color-stop-glyph);
+  border-radius: var(--r-send);
+  background: var(--color-send-bg);
+  color: var(--color-send-icon);
   border: none;
   box-shadow: var(--shadow-xs);
   padding: 0;
@@ -5825,8 +6054,8 @@ watch(
     transform 0.12s ease;
 }
 .stop:hover {
-  background: var(--color-danger);
-  color: var(--color-text-on-accent);
+  background: var(--color-action-danger-bg);
+  color: var(--color-action-danger-fg);
 }
 .stop:active {
   transform: scale(0.92);
@@ -5987,6 +6216,24 @@ watch(
 .tower-chip {
   flex: none;
   padding-left: var(--space-2);
+}
+/* 基准 .perm-pill（workbench.html:210-211）：muted / 12px / padding 4px 6px /
+   svg 15px / label 92px 省略；圆角继承基准 button 的 8px。 */
+.perm-pill {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: var(--radius-button);
+}
+.perm-pill-icon {
+  width: var(--p-ic-15);
+  height: var(--p-ic-15);
+}
+.perm-pill-label {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .swarm-ic,
 .swarm-x,
@@ -6159,7 +6406,7 @@ watch(
     transform var(--duration-fast) var(--ease-out);
 }
 .model-pill:active {
-  transform: scale(0.97);
+  transform: scale(0.98);
 }
 .model-pill:focus-visible {
   outline: none;
@@ -6175,8 +6422,11 @@ watch(
   min-width: 0;
 }
 .model-pill .think-suffix {
-  color: var(--color-accent);
-  font-weight: var(--weight-medium);
+  /* 基准 :212 #modelBtn .model-effort：11px / muted / margin-left 2px。 */
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: inherit;
+  margin-left: 2px;
   flex: none;
 }
 .model-pill .cv {
@@ -6207,6 +6457,42 @@ watch(
 }
 .model-pill.login-pill .mp-name {
   color: var(--color-accent);
+}
+
+/* 基准 .opt-pill（workbench.html:986-990）：999px / min-height 30 / 12px muted /
+   1px 线 / hover accent 边 / busy accent / disabled 50%。 */
+.opt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: var(--p-hairline) solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--bg);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.opt-pill :deep(svg) {
+  width: var(--p-ic-sm);
+  height: var(--p-ic-sm);
+}
+.opt-pill:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+.opt-pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.opt-pill.is-busy {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 .model-dropdown {
@@ -6335,6 +6621,7 @@ watch(
   }
   .composer-card {
     --composer-control-size: 36px;
+    --composer-send-size: 44px;
     --composer-mobile-input-size: 16px;
     max-width: 100%;
   }
@@ -6364,9 +6651,9 @@ watch(
   }
 
   .ph :deep(.wm-pill) {
-    height: calc(var(--composer-mobile-input-size) * 1.5);
-    line-height: calc(var(--composer-mobile-input-size) * 1.5);
-    padding-right: calc((var(--composer-mobile-input-size) * 1.5 - var(--wm-x-size)) / 2);
+    height: var(--ph-line-height);
+    line-height: var(--ph-line-height);
+    padding-right: calc((var(--ph-line-height) - var(--wm-x-size)) / 2);
   }
 
   .model-dropdown {
@@ -6375,7 +6662,9 @@ watch(
   }
 
   .ph {
-    font-size: var(--composer-mobile-input-size);
+    /* 基准 ≤640：.lock textarea{min-height:42px}。 */
+    --ph-font-size: var(--composer-mobile-input-size);
+    min-height: 42px;
   }
   .model-pill,
   .attach-btn {

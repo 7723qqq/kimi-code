@@ -15,6 +15,7 @@ import {
   useFontPrefs,
   useLocalFonts,
   type FontMode,
+  type FontPrefs,
   type FontTarget,
 } from '@moonshot-ai/app-core';
 import { bundledFontsOfKind, getBundledFont, isDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
@@ -43,7 +44,11 @@ import {
 } from './fontSettingsLabels';
 import FontSettingsPreview from './FontSettingsPreview.vue';
 
-const props = withDefaults(defineProps<{ target: FontTarget; sourcePanel?: 'settings' | 'mobile_settings' }>(), {
+const props = withDefaults(defineProps<{
+  target: FontTarget;
+  sourcePanel?: 'settings' | 'mobile_settings';
+  preview?: (target: FontTarget, patch: Partial<FontPrefs>) => void;
+}>(), {
   sourcePanel: 'settings',
 });
 const emit = defineEmits<{ back: [] }>();
@@ -51,7 +56,8 @@ const emit = defineEmits<{ back: [] }>();
 const { t, locale } = useI18n();
 const displayFamily = useFontFamilyLabel();
 const { fontMetadata, ensureFontMetadata } = useFontMetadata();
-const { fontPrefs, setFontPref } = useFontPrefs();
+const { fontPrefs, setFontPref: saveFontPref } = useFontPrefs();
+const setFontPref = props.preview ?? saveFontPref;
 const { localFontFamilies, localFontsState, ensureLocalFonts } = useLocalFonts();
 
 const MONO_TARGETS: readonly FontTarget[] = ['code', 'terminal'];
@@ -273,7 +279,9 @@ function setMode(value: string): void {
   } else {
     setFontPref(props.target, { mode: next });
   }
-  track('settings_changed', { key: `font-${props.target}`, value: next, source_panel: props.sourcePanel });
+  if (!props.preview) {
+    track('settings_changed', { key: `font-${props.target}`, value: next, source_panel: props.sourcePanel });
+  }
   draftText.value = '';
   comboOpen.value = false;
   activeIndex.value = -1;
@@ -396,7 +404,7 @@ function onSize(value: number | null): void {
   const previous = prefs.value.size;
   setFontPref(props.target, { size: value });
   const size = prefs.value.size;
-  if (size === previous) return;
+  if (props.preview || size === previous) return;
   track('settings_changed', {
     key: `font-${props.target}-size`,
     value: size === null ? 'default' : String(size),
@@ -421,6 +429,7 @@ function onSize(value: number | null): void {
         <span class="fs-control fs-control--narrow">
           <NumberInput
             :model-value="prefs.size"
+            data-testid="pfFontSize"
             :min="FONT_SIZE_MIN"
             :max="FONT_SIZE_MAX"
             :placeholder="13"
@@ -494,6 +503,7 @@ function onSize(value: number | null): void {
               <input
                 ref="tokenInputRef"
                 class="fs-token-input"
+                data-testid="pfFontAdd"
                 :value="draftText"
                 :placeholder="families.length === 0 ? t('settings.fontFamilyEmpty') : undefined"
                 :aria-label="t('settings.fontFamily')"

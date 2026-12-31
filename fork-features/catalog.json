@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "repository": "7723qqq/kimi-code",
   "upstream": "MoonshotAI/kimi-code",
-  "updatedAt": "2026-12-25",
+  "updatedAt": "2026-12-29",
   "baselineHead": "baf2a5725b",
   "features": [
     {
@@ -1229,40 +1229,57 @@
       "lastVerifiedCommit": "baf2a5725b"
     },
     {
-      "id": "code-runtime",
-      "name": "Code Runtime 隔离代码执行沙箱（run_code）",
+      "id": "code-graph",
+      "name": "Code Graph 隔离代码执行与图谱工具（run_code）",
       "category": "tools-and-runtime",
       "risk": "high",
       "status": "active",
-      "summary": "通过内存受限子进程（含 Windows Job Object 守卫）与隐藏 code-shim 子命令执行 run_code 工具，替代存在 resourceLimits 退化问题的 Worker 路径。",
+      "summary": "通过内存受限子进程（含 Windows Job Object 守卫）与隐藏 code-shim 子命令执行 run_code 工具，替代存在 resourceLimits 退化问题的 Worker 路径；工作区存在 graphify-out/graph.json 时，沙箱内提供只读 graphify 图谱查询对象（搜索/节点/邻居/路径/影响面/社区/god nodes），宿主经 worker 线程运行图谱引擎（主线程仅轻量 RPC），worker 内分块异步解析并以 mtime+size、256MB 字节预算 LRU 缓存，别名/源文件索引懒加载；同时内置 code-graph skill 指导模型何时与如何查图。",
       "guide": "guides/tools-and-runtime.md",
       "entryPoints": [
         "tool:run_code",
-        "cli-hidden:code-shim"
+        "cli-hidden:code-shim",
+        "graph:graphify-out/graph.json",
+        "skill:code-graph"
       ],
       "paths": [
-        "packages/agent-core-v2/src/features/codeRuntime/"
+        "packages/agent-core-v2/src/features/codeGraph/"
       ],
       "probes": [
-        "file:packages/agent-core-v2/src/features/codeRuntime/codeRuntimeFeature.ts",
-        "file:packages/agent-core-v2/src/features/codeRuntime/memoryGuard.ts",
-        "contains:packages/agent-core-v2/src/index.ts::#/features/codeRuntime/codeRuntimeFeature",
+        "file:packages/agent-core-v2/src/features/codeGraph/codeGraphFeature.ts",
+        "file:packages/agent-core-v2/src/features/codeGraph/memoryGuard.ts",
+        "file:packages/agent-core-v2/src/features/codeGraph/graphRuntime.ts",
+        "file:packages/agent-core-v2/src/features/codeGraph/graphEngineCore.ts",
+        "file:packages/agent-core-v2/src/features/codeGraph/skill/code-graph.md",
+        "file:packages/agent-core-v2/src/features/codeGraph/skill/codeGraphSkill.ts",
+        "contains:packages/agent-core-v2/src/features/codeGraph/graphRuntime.ts::new Worker(",
+        "contains:packages/agent-core-v2/src/features/codeGraph/graphEngineCore.ts::createGraphEngineCore",
+        "contains:packages/agent-core-v2/src/features/codeGraph/graphRuntime.ts::CODE_GRAPH_RELATIVE_PATH = 'graphify-out/graph.json'",
+        "contains:packages/agent-core-v2/src/features/codeGraph/codeShimSource.ts::graph-call",
+        "contains:packages/agent-core-v2/src/features/codeGraph/runCodeTool.ts::createCodeGraphRuntime",
+        "contains:packages/agent-core-v2/src/features/codeGraph/skill/code-graph.md::name: code-graph",
+        "contains:packages/agent-core-v2/src/features/skill/catalog/builtin/builtin.ts::CODE_GRAPH_SKILL",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/codeGraph/codeGraphFeature",
         "contains:apps/kimi-code/src/cli/commands.ts::CODE_SHIM_SUBCOMMAND"
       ],
       "tests": [
-        "cd packages/agent-core-v2 && bun test --isolate test/features/codeRuntime"
+        "cd packages/agent-core-v2 && bun test --isolate test/features/codeGraph"
       ],
       "conflictSurface": [
         "apps/kimi-code/src/cli/commands.ts",
-        "apps/kimi-code/src/cli/main.ts"
+        "apps/kimi-code/src/cli/main.ts",
+        "packages/agent-core-v2/src/features/skill/catalog/builtin/builtin.ts"
       ],
       "tags": [
         "sandbox",
         "run_code",
+        "graphify",
+        "knowledge-graph",
+        "builtin-skill",
         "windows"
       ],
-      "lastVerified": "2026-12-24",
-      "lastVerifiedCommit": "baf2a5725b"
+      "lastVerified": "2026-12-29",
+      "lastVerifiedCommit": "e5d3438e31"
     },
     {
       "id": "edge-coprocessor",

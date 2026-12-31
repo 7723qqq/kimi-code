@@ -93,12 +93,17 @@ const capParts = computed<CapPart[]>(() =>
     color var(--duration-base) var(--ease-out);
 }
 .ui-button:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring-strong);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 .ui-button:disabled {
-  cursor: not-allowed;
+  opacity: 0.5;
+  cursor: default;
   box-shadow: none;
+}
+.ui-button:not(:disabled):active {
+  transform: scale(0.98);
 }
 
 .ui-button--xs {
@@ -145,12 +150,12 @@ const capParts = computed<CapPart[]>(() =>
 .ui-button--lg .ui-button__icon { width: 20px; height: 20px; }
 
 .ui-button--primary {
-  background: var(--color-text);
-  color: var(--color-bg);
+  background: var(--color-action-bg);
+  color: var(--color-action-fg);
 }
 .ui-button--primary:not(:disabled):hover,
 .ui-button--primary:not(:disabled):active {
-  background: linear-gradient(var(--color-fill-on-inverted), var(--color-fill-on-inverted)), linear-gradient(var(--color-text), var(--color-text));
+  background: var(--color-action-bg-hover);
 }
 .ui-button--primary:disabled {
   background: var(--color-fill-3);
@@ -163,8 +168,8 @@ const capParts = computed<CapPart[]>(() =>
 }
 .ui-button--secondary:not(:disabled):hover,
 .ui-button--secondary:not(:disabled):active {
-  background-color: transparent;
-  background-image: linear-gradient(var(--color-fill-1), var(--color-fill-1)), linear-gradient(var(--color-fill-1), var(--color-fill-1));
+  background: var(--dim);
+  color: var(--fg);
 }
 .ui-button--secondary:disabled {
   background: var(--color-fill-1);
@@ -178,7 +183,8 @@ const capParts = computed<CapPart[]>(() =>
 }
 .ui-button--outline:not(:disabled):hover,
 .ui-button--outline:not(:disabled):active {
-  background: var(--color-fill-1);
+  background: var(--dim);
+  color: var(--fg);
 }
 .ui-button--outline:disabled {
   background: transparent;
@@ -187,12 +193,12 @@ const capParts = computed<CapPart[]>(() =>
 }
 
 .ui-button--primary.ui-button--danger {
-  background: var(--color-danger);
-  color: var(--color-text-on-accent, #ffffff);
+  background: var(--color-action-danger-bg);
+  color: var(--color-action-danger-fg);
 }
 .ui-button--primary.ui-button--danger:not(:disabled):hover,
 .ui-button--primary.ui-button--danger:not(:disabled):active {
-  background: linear-gradient(var(--color-fill-on-inverted), var(--color-fill-on-inverted)), linear-gradient(var(--color-danger), var(--color-danger));
+  background: linear-gradient(var(--color-fill-on-inverted), var(--color-fill-on-inverted)), var(--color-action-danger-bg);
 }
 .ui-button--primary.ui-button--danger:disabled {
   background: var(--color-fill-3);
@@ -205,8 +211,8 @@ const capParts = computed<CapPart[]>(() =>
 }
 .ui-button--secondary.ui-button--danger:not(:disabled):hover,
 .ui-button--secondary.ui-button--danger:not(:disabled):active {
-  background-color: transparent;
-  background-image: linear-gradient(var(--color-fill-1), var(--color-fill-1)), linear-gradient(var(--color-fill-1), var(--color-fill-1));
+  background: var(--dim);
+  color: var(--fg);
 }
 .ui-button--secondary.ui-button--danger:disabled {
   background: var(--color-fill-1);

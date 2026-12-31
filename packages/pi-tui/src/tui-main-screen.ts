@@ -3,7 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { CappedDebugLog } from "./debug-log.ts";
-import { deleteKittyImage, isImageLine } from "./terminal-image.ts";
+import { paintScreenLineBackground, screenBackgroundAnsi, screenForegroundAnsi } from "./screen-background.ts";
+import { deleteKittyImage, getTerminalColorMode, isImageLine } from "./terminal-image.ts";
 import { CURSOR_MARKER, SEGMENT_RESET, type TUI, TuiBase, type TuiStopOptions } from "./tui.ts";
 import { asciiVisibleWidth, normalizeTerminalOutput, sliceByColumn, visibleWidth } from "./utils.ts";
 
@@ -191,6 +192,10 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		this.previousViewportTop = 0;
 	}
 
+	protected override onScreenBackgroundChanged(): void {
+		this.previousRawLines = [];
+	}
+
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
 		if (options.preserveScreen || this.previousLines.length === 0) return;
 		this.terminal.write(" ");
@@ -313,6 +318,9 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		// re-normalizing the whole transcript.
 		const rawLines = newLines;
 		const reuseProcessed = !widthChanged && this.previousRawLines.length > 0;
+		const mode = getTerminalColorMode();
+		const backgroundAnsi = screenBackgroundAnsi(this.getScreenBackgroundColor(), mode);
+		const foregroundAnsi = screenForegroundAnsi(this.getScreenForegroundColor(), mode);
 		const processedLines: string[] = new Array(rawLines.length);
 		const lineImageIds: ReadonlyArray<number>[] = new Array(rawLines.length);
 		for (let i = 0; i < rawLines.length; i++) {
@@ -335,6 +343,9 @@ export class TuiMainScreen extends TuiBase implements TUI {
 				line = normalizeTerminalOutput(
 					this.resolveFakeCursors([line])[0]!.replaceAll(CURSOR_MARKER, ""),
 				) + SEGMENT_RESET;
+				if (backgroundAnsi.length > 0 || foregroundAnsi.length > 0) {
+					line = paintScreenLineBackground(line, width, backgroundAnsi, foregroundAnsi);
+				}
 			}
 			processedLines[i] = line;
 			lineImageIds[i] = imageIds;

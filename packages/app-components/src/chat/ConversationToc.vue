@@ -211,6 +211,11 @@ function openDirectory(): void {
   void revealDirectoryItem(hoveredId.value ?? props.activeTurnId, ++alignmentVersion);
 }
 
+function toggleDirectory(): void {
+  if (expanded.value) closeDirectory();
+  else openDirectory();
+}
+
 function highlightItem(id: string, event?: MouseEvent): void {
   if (event) {
     if (lastRailPointer?.x === event.clientX && lastRailPointer.y === event.clientY) return;
@@ -309,6 +314,8 @@ onBeforeUnmount(() => {
   observer?.disconnect();
   observer = null;
 });
+
+defineExpose({ toggleDirectory });
 </script>
 
 <template>

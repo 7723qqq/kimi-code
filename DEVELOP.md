@@ -20,7 +20,7 @@ This is a TypeScript monorepo built for agent-assisted development. This file is
 - **i18n / Multi-language support** — Complete Chinese-English bilingual support across TUI, CLI, and Web UI. All hardcoded English strings replaced with `t()` calls. Switch locale via the `/settings` dialog (aliased as `/config`), locale selector inside.
 - **Windows launchers** — `start-native.bat` runs the CLI via `bun run dev:cli` (which delegates to `apps/kimi-code/scripts/dev.mjs`, starting the local plugin-marketplace server first); `start-desktop.bat` builds the native CLI and launches the Electron desktop app in `apps/desktop` (merged from the code-app repository in #5079).
 - **Bun toolchain & packaging** — Bun is both the package manager (hoisted workspace, `bun.lock`) and the sole native-binary packaging engine (`bun build --compile` via `apps/kimi-code/scripts/native/build-bun.mjs`); the former pnpm workspace setup and the Node SEA build chain were retired. Install, build, lint, typecheck, the native build pipeline, and the test suites (`bun run test`) all run on Bun, and no CI job installs Node; the Nix build path (`flake.nix`, `nix-build.yml`) still requires Node. Self-update remains engine-aware for legacy SEA installs.
-- **DeepSeek Harness capability fusion** — Selected capabilities ported from [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) (MIT): subagent delegation-depth accounting (`session/agentLifecycle/subagentMetadata.ts`), the eval-mode code-runtime worker (`features/codeRuntime/codeWorkerSource.ts`), and the session-query record types (`features/sessionQuery/types.ts`). Ported modules carry a source note in their header; capability selection and comparison notes live in the session report.
+- **DeepSeek Harness capability fusion** — Selected capabilities ported from [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) (MIT): subagent delegation-depth accounting (`session/agentLifecycle/subagentMetadata.ts`), the eval-mode code shim (`features/codeGraph/codeShimSource.ts`), and the session-query record types (`features/sessionQuery/types.ts`). Ported modules carry a source note in their header; capability selection and comparison notes live in the session report.
 - **hello-world staged dev-run mode** — `/hello-world` runs a 7-stage development workflow (requirements→design→implement→test→review→docs→deliver) with evidence-driven stage gates; run artifacts land in `specs/<id>/` (see `docs/{zh,en}/guides/hello-world.md`).
 - **Operation Log** — Experimental jj-style operation history backed by isolated Git plumbing records foreground tool calls as immutable before/after repository views. `/operation` (`/op`) lists, undoes, redoes, and restores operations; `/undo` keeps turn semantics and delegates repository restoration to the same service. The `operation_log` flag is off by default.
 
@@ -415,7 +415,7 @@ not reported — the guard is the fix, and flagging it would punish it. Detect t
 by reading the file, not by counting occurrences: the guarded site in this
 repository mentions the option exactly once. The run_code tool is the other
 former consumer of `resourceLimits`; it now executes in a memory-capped
-subprocess instead of a Worker (agent-core-v2/src/features/codeRuntime/), so it
+subprocess instead of a Worker (agent-core-v2/src/features/codeGraph/), so it
 no longer appears here either.
 
 
@@ -568,7 +568,7 @@ GitHub Actions (`ci.yml`) runs on every PR and push to `main`. No job installs N
 6. **typecheck** — `bun run typecheck`, using the root-pinned `typescript` version and each workspace's own complete `typecheck` script
 7. **review** — `zig build` and `zig build test` in `tools/review` (Zig installed via
    `mlugg/setup-zig`), then the structural checks described under "Structural review" above
-8. **test-code-runtime-windows** — `bun test test/features/codeRuntime` in `packages/agent-core-v2` on `windows-latest`; it covers the Windows Job Object memory cap that no Ubuntu job exercises
+8. **test-code-graph-windows** — `bun test test/features/codeGraph` in `packages/agent-core-v2` on `windows-latest`; it covers the Windows Job Object memory cap that no Ubuntu job exercises
 
 `ci.yml` also carries a `test-windows` job (the full suite on Windows). It is parked with `if: false` while Windows tests are stabilized, so it is not part of the pre-merge pipeline.
 

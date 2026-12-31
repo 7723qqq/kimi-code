@@ -25,7 +25,18 @@ export function registerTerminalInstance(id: string, instance: TerminalInstance,
 }
 
 export function markTerminalInstanceMoving(id: string): void {
-  moving.add(id);
+  if (instances.has(id)) moving.add(id);
+}
+
+/** A close can interrupt a move between Vue unmount and the destination mounting. */
+export function discardTerminalInstance(id: string): void {
+  takePreparedTerminal(id)?.term.dispose();
+  moving.delete(id);
+  const entry = instances.get(id);
+  if (entry?.owner === null) {
+    instances.delete(id);
+    entry.instance.term.dispose();
+  }
 }
 
 export function adoptTerminalInstance(id: string, owner: symbol): TerminalInstance | null {

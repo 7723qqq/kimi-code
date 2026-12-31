@@ -51,6 +51,21 @@ export function taskStatusToken(status: BackgroundTaskStatus): TaskStatusToken {
   }
 }
 
+/** Single-cell status glyph used by task rows and detail headers. */
+export function taskStatusGlyph(status: BackgroundTaskStatus): string {
+  switch (status) {
+    case 'running':
+      return '●';
+    case 'completed':
+      return '✓';
+    case 'failed':
+    case 'timed_out':
+    case 'killed':
+    case 'lost':
+      return '✗';
+  }
+}
+
 /** Localized label for a task status. */
 export function taskStatusLabel(status: BackgroundTaskStatus): string {
   switch (status) {
@@ -148,11 +163,12 @@ export function taskDetailSections(
   const what: string[] = [];
   const headline =
     task.kind === 'process' ? singleLine(task.command) : singleLine(task.description);
+  const statusTag = `${currentTheme.fg('textMuted', t('tui.dialogs.tasksBrowser.labelStatus'))}: ${currentTheme.boldFg(taskStatusToken(task.status), `${taskStatusGlyph(task.status)} ${taskStatusLabel(task.status)}`)}`;
   what.push(
-    currentTheme.fg(
+    `${currentTheme.fg(
       'text',
       headline.length > 0 ? headline : t('tui.dialogs.tasksBrowser.noDescription'),
-    ),
+    )} ${currentTheme.fg('textMuted', '·')} ${statusTag}`,
   );
   const tags: string[] = [];
   if (task.kind === 'agent') {
@@ -234,7 +250,10 @@ export function compactTaskDetailLines(
     'text',
     headline.length > 0 ? headline : t('tui.dialogs.tasksBrowser.noDescription'),
   );
-  lines.push(whatTags.length > 0 ? `${whatText} · ${whatTags.join(' · ')}` : whatText);
+  const statusTag = `${currentTheme.fg('textMuted', t('tui.dialogs.tasksBrowser.labelStatus'))}: ${currentTheme.fg(taskStatusToken(task.status), `${taskStatusGlyph(task.status)} ${taskStatusLabel(task.status)}`)}`;
+  lines.push(
+    [`${whatText} ${currentTheme.fg('textMuted', '·')} ${statusTag}`, ...whatTags].join(' · '),
+  );
 
   const metaParts: string[] = [];
   if (context.cwd !== undefined && context.cwd.length > 0) {
@@ -310,13 +329,13 @@ function sectionLabel(
 ): string {
   switch (key) {
     case 'sectionWhat':
-      return currentTheme.boldFg('textStrong', t('tui.dialogs.tasksBrowser.sectionWhat'));
+      return currentTheme.boldFg('primary', t('tui.dialogs.tasksBrowser.sectionWhat'));
     case 'sectionWhere':
-      return currentTheme.boldFg('textStrong', t('tui.dialogs.tasksBrowser.sectionWhere'));
+      return currentTheme.boldFg('primary', t('tui.dialogs.tasksBrowser.sectionWhere'));
     case 'sectionOutcome':
-      return currentTheme.boldFg('textStrong', t('tui.dialogs.tasksBrowser.sectionOutcome'));
+      return currentTheme.boldFg('primary', t('tui.dialogs.tasksBrowser.sectionOutcome'));
     case 'sectionRaw':
-      return currentTheme.boldFg('textStrong', t('tui.dialogs.tasksBrowser.sectionRaw'));
+      return currentTheme.boldFg('primary', t('tui.dialogs.tasksBrowser.sectionRaw'));
   }
 }
 

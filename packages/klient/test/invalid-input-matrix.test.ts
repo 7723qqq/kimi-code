@@ -535,7 +535,7 @@ describe('video blocks', () => {
     }
   }, 60_000);
 
-  it('kimi (composed): ReadMediaFile on a video uploads via the files API (uploadVideo trait)', async () => {
+  it('kimi (composed): Read on a video uploads via the files API (uploadVideo trait)', async () => {
     const ctx = await newCase('kimi', 'kimi-video-upload');
     await writeFile(join(ctx.workDir, 'clip.mp4'), Buffer.from(MP4_FTYP_HEX, 'hex'));
     ctx.lane.script(call('Read', { path: 'clip.mp4' }), say('OK'));
@@ -554,7 +554,7 @@ describe('video blocks', () => {
     expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
-  it('kimi (composed): cancelling ReadMediaFile aborts the in-flight video upload', async () => {
+  it('kimi (composed): cancelling Read aborts the in-flight video upload', async () => {
     const ctx = await newCase('kimi', 'kimi-video-upload-cancel');
     await writeFile(
       join(ctx.workDir, 'clip.mp4'),

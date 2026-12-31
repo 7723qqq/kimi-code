@@ -8,7 +8,7 @@
 | 指标 | 数值 |
 | --- | ---: |
 | 登记独有功能总数 | 68 |
-| 可执行验证探针总数 | 372 |
+| 可执行验证探针总数 | 383 |
 | 风险分级（critical / high / medium / low） | 14 / 38 / 14 / 2 |
 | 状态分布 | active: 52 · experimental: 10 · retained-deviation: 6 |
 | 权威数据源 | `fork-features/catalog.json` |
@@ -99,7 +99,7 @@
 | --- | --- | --- | --- | --- | ---: | --- |
 | `bun-toolchain` | Bun ≥ 1.5 唯一工具链与单文件打包引擎 | P0 critical | active | `bun.lock`, `bunfig.toml`, `apps/kimi-code/scripts/native/build-bun.mjs` | 7 | 全仓使用 Bun 作为包管理、运行时、测试 runner 与原生单文件打包引擎（build-bun.mjs），彻底退役 pnpm、Node SEA 与 vitest 根配置。 |
 | `cli-auto-update-optout` | 自动更新环境变量全局禁用开关 | P2 medium | active | `env:KIMI_CODE_NO_AUTO_UPDATE`, `env:KIMI_CLI_NO_AUTO_UPDATE` | 5 | 通过 KIMI_CODE_NO_AUTO_UPDATE（或旧别名 KIMI_CLI_NO_AUTO_UPDATE）完全关闭自动检查、后台下载、提示与启动时换包（迁自 kimi-cli）。 |
-| `code-runtime` | Code Runtime 隔离代码执行沙箱（run_code） | P1 high | active | `tool:run_code`, `cli-hidden:code-shim` | 4 | 通过内存受限子进程（含 Windows Job Object 守卫）与隐藏 code-shim 子命令执行 run_code 工具，替代存在 resourceLimits 退化问题的 Worker 路径。 |
+| `code-graph` | Code Graph 隔离代码执行与图谱工具（run_code） | P1 high | active | `tool:run_code`, `cli-hidden:code-shim`, `graph:graphify-out/graph.json` | 15 | 通过内存受限子进程（含 Windows Job Object 守卫）与隐藏 code-shim 子命令执行 run_code 工具，替代存在 resourceLimits 退化问题的 Worker 路径；工作区存在 graphify-out/graph.json 时，沙箱内提供只读 graphify 图谱查询对象（搜索/节点/邻居/路径/影响面/社区/god nodes），宿主经 worker 线程运行图谱引擎（主线程仅轻量 RPC），worker 内分块异步解析并以 mtime+size、256MB 字节预算 LRU 缓存，别名/源文件索引懒加载；同时内置 code-graph skill 指导模型何时与如何查图。 |
 | `edge-coprocessor` | Edge Co-Processor 本地小模型异构协处理器（NPU/GPU/CUDA） | P1 high | experimental | `cli:kimi edge start\|stop\|status`, `tui:/edge`, `env:KIMI_CODE_EDGE_LLM_ENABLED` | 30 | 基于 Intel NPU（bge-small-zh / bge-reranker-base / mode-a-4head-v6）与 Spark-X2.6-4B GPU（HTTP Sidecar、进程内 N-API kimi_edge_native.node 与独立 rust/spark-cuda）提供 Mode A 校准决策、Mode B 有界短生成、WinRT OCR VisionDigest 与空闲显存回收，并接入 associativeMemory、microCompaction、contextProjector、completionGuard、draftReview、promptOptimizer、guardian、sessionTitle、toolSelect 与 knowledgeLearner。 |
 | `github-tools` | 内置 GitHub REST 工具套件（38 项工具） | P1 high | active | `tool:GitHubGetRepo`, `tool:GitHubCreatePR`, `tool:GitHubMergePR` | 5 | 内置 38 个 GitHub 操作工具（仓库、分支、提交、树、Issue、PR、Review、Actions 工作流、Check Runs、Release、代码搜索等），支持代理与 configSection。 |
 | `lsp-tool` | LSP 语言服务器查询工具 | P1 high | experimental | flag:`lsp`, `flag:lsp`, `tool:lsp` | 4 | 通过 [lsp] 配置连接 stdio 语言服务器，为模型提供 go-to-definition、find-references、implementation 与 hover 查询（lsp 工具）。 |

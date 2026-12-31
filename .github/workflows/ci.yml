@@ -158,10 +158,10 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run test --timeout=30000
 
-  # The code-runtime memory cap is enforced through a Windows Job Object, a
-  # path no Ubuntu job exercises. Runs only the codeRuntime suite so it stays
+  # The code graph memory cap is enforced through a Windows Job Object, a
+  # path no Ubuntu job exercises. Runs only the codeGraph suite so it stays
   # green independently of the disabled full Windows suite above.
-  test-code-runtime-windows:
+  test-code-graph-windows:
     runs-on: windows-latest
     timeout-minutes: 10
 
@@ -179,7 +179,7 @@ jobs:
 
       - run: bun install --frozen-lockfile
       - working-directory: packages/agent-core-v2
-        run: bun test test/features/codeRuntime --timeout 60000
+        run: bun test test/features/codeGraph --timeout 60000
 
   lint:
     runs-on: ubuntu-latest

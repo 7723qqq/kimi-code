@@ -48,7 +48,7 @@ defineEmits<{ click: [event: MouseEvent] }>();
 }
 button.ui-pill { cursor: pointer; }
 button.ui-pill:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text-strong); }
-button.ui-pill:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+button.ui-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.ui-pill:disabled { opacity: 0.5; cursor: not-allowed; }
 .ui-pill.is-active { background: var(--color-accent-soft); color: var(--color-link); }
 .ui-pill :deep(svg) { width: var(--p-ic-sm); height: var(--p-ic-sm); flex: none; color: var(--color-text-faint); }

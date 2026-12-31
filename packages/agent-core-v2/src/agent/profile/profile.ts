@@ -101,7 +101,12 @@ export interface ProfileModelContext {
   readonly alwaysThinking: boolean | undefined;
   readonly thinkingLevel: ThinkingEffort;
   readonly reservedContextSize: number | undefined;
+  readonly compactionTriggerMode?: 'tokens' | 'turns';
+  readonly compactionTriggerTurns?: number;
   readonly compactionTriggerRatio: number | undefined;
+  readonly maxModelTurns?: number;
+  readonly compactTurnRatio?: number;
+  readonly compactionMode?: 'summary' | 'responses' | 'local';
   readonly compactionMaxAttempts: number | undefined;
 }
 

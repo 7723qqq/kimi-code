@@ -7,6 +7,7 @@ import { Icon, Input } from '@moonshot-ai/app-ui';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type { BrowserHistoryEntry } from '../../../shared/browser-data';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
+import { BROWSER_STATE_URL_MAX } from '../../../shared/browser';
 import { registerBrowserOverlayMenu, type BrowserOverlayMenuRegistration } from '../../lib/browserOverlayMenu';
 import { browserSuggestionDisplayDifference, browserSuggestionVisibleChars, clipBrowserSuggestionDisplay, distinguishBrowserSuggestionUrls, groupBrowserHistorySuggestions, matchBrowserHistorySuggestions, type BrowserAddressSuggestion, type BrowserAddressSuggestionGroup, type BrowserSuggestionClip } from '../../lib/browserAddressSuggestions';
 import { browserQueryTerms, findBrowserCommonRange, findBrowserTextMatches, foldBrowserText, type BrowserTextRange } from '../../lib/browserTextHighlight';
@@ -70,9 +71,27 @@ function boundedQueryTerms(): string {
   return browserQueryTerms(foldBrowserText(suggestionQuery)).join(' ').slice(0, 1024);
 }
 
+function suggestionDay(visitedAt: number): number {
+  const day = new Date(visitedAt);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime();
+}
+
+function suggestionDayLabel(visitedAt: number): string {
+  if (!Number.isFinite(visitedAt)) return '—';
+  const day = suggestionDay(visitedAt);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  if (day === today.getTime()) return t('browser.records.today');
+  today.setDate(today.getDate() - 1);
+  if (day === today.getTime()) return t('browser.records.yesterday');
+  return new Date(visitedAt).toLocaleDateString(undefined, { dateStyle: 'long' });
+}
+
 const registration: BrowserOverlayMenuRegistration = {
   id: `browser.address.${randomUUID()}`,
   width: 360,
+  maxHeight: 230,
   placement: 'bottom-start',
   preserveFocus: true,
   onClose: ({ reason }) => {
@@ -85,15 +104,23 @@ const registration: BrowserOverlayMenuRegistration = {
     const visible = browserSuggestionVisibleChars(registration.width ?? 360);
     const terms = boundedQueryTerms();
     const descriptions = distinguishBrowserSuggestionUrls(suggestions.map((suggestion) => suggestion.url), visible, terms);
-    return suggestions.map((suggestion, index) => {
+    const grouped = suggestionQuery === '' && new Set(suggestions.map((suggestion) => suggestionDay(suggestion.entry.visitedAt))).size > 1;
+    let lastDay = '';
+    return suggestions.flatMap((suggestion, index) => {
       const { entry } = suggestion;
       const title = suggestion.title || entry.title || suggestion.url;
       const label = clipBrowserSuggestionDisplay(title, Math.min(256, visible), terms);
       const description = clipBrowserSuggestionDisplay(descriptions[index]!, Math.min(1024, visible), terms, browserSuggestionDisplayDifference(descriptions, index), 1024);
-      return {
-        kind: 'item' as const, id: suggestionId(suggestion), label: label.display, description: description.display, favicon: entry.favicon, icon: 'history', selected: selected === index,
-        labelRanges: emphasisRanges(title, label, terms), descriptionRanges: emphasisRanges(descriptions[index]!, description, terms),
-      };
+      const day = grouped ? String(suggestionDay(entry.visitedAt)) : '';
+      const header = day === lastDay ? [] : [{ kind: 'section' as const, id: `section-${day}`, label: suggestionDayLabel(entry.visitedAt) }];
+      lastDay = day;
+      return [
+        ...header,
+        {
+          kind: 'item' as const, id: suggestionId(suggestion), label: label.display, description: description.display, favicon: entry.favicon, icon: 'history', selected: selected === index,
+          labelRanges: emphasisRanges(title, label, terms), descriptionRanges: emphasisRanges(descriptions[index]!, description, terms),
+        },
+      ];
     });
   },
   highlightQuery: () => boundedQueryTerms(),
@@ -269,7 +296,7 @@ defineExpose({ focus: focusProgrammatic, select: () => input.value?.select() });
 <template>
   <div ref="root" class="browser-address" :class="{ 'is-focused': focused }" @mousedown="onMouseDown">
     <slot name="site"><Icon name="globe" size="sm" /></slot>
-    <Input ref="input" :model-value="modelValue" embedded size="sm" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="menu.open.value" :aria-label="t('browser.addressAria')" :placeholder="t('browser.addressPlaceholder')" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="update" @focus="onFocus" @blur="onBlur" @keydown="onKeydown" />
+    <Input ref="input" :model-value="modelValue" embedded size="sm" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="menu.open.value" :aria-label="t('browser.addressAria')" :placeholder="t('browser.addressPlaceholder')" :maxlength="BROWSER_STATE_URL_MAX" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="update" @focus="onFocus" @blur="onBlur" @keydown="onKeydown" />
   </div>
 </template>
 
@@ -281,7 +308,7 @@ defineExpose({ focus: focusProgrammatic, select: () => input.value?.select() });
   min-width: 0;
   padding-inline: var(--space-1) var(--space-3);
   border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
+  border-radius: 10px;
   background: var(--color-surface-sunken);
   color: var(--color-text-muted);
 }
@@ -289,5 +316,10 @@ defineExpose({ focus: focusProgrammatic, select: () => input.value?.select() });
   background: var(--color-bg);
   border-color: var(--color-accent);
   box-shadow: var(--p-focus-ring);
+}
+@media (pointer: coarse) {
+  .browser-address :deep(input) {
+    font-size: 16px;
+  }
 }
 </style>

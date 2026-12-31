@@ -48,7 +48,7 @@ export class BackgroundAgentStatusComponent implements Component {
             }),
           )
         : '';
-    return currentTheme.fg(tone, sanitizeShellOutput(this.data.headline)) + detail;
+    return currentTheme.boldFg(tone, sanitizeShellOutput(this.data.headline)) + detail;
   }
 
   render(width: number): string[] {

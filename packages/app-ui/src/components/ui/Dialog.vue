@@ -174,6 +174,7 @@ onBeforeUnmount(() => {
       <div
         ref="panel"
         class="ui-dialog"
+        data-testid="dialog"
         :class="[`ui-dialog--${size}`, panelClass, { 'ui-dialog--flush': !padded, 'ui-dialog--fixed-height': height === 'fixed', 'ui-dialog--grouped': level === 'grouped' }]"
         :style="panelStyle"
         role="dialog"
@@ -185,7 +186,7 @@ onBeforeUnmount(() => {
         <div v-if="title || $slots.head" class="ui-dialog__head">
           <slot name="head">
             <div class="ui-dialog__titles">
-              <div v-if="title" class="ui-dialog__title">{{ title }}</div>
+              <div v-if="title" class="ui-dialog__title" data-testid="dialogTitle">{{ title }}</div>
               <div v-if="description" class="ui-dialog__desc">{{ description }}</div>
             </div>
           </slot>
@@ -193,7 +194,7 @@ onBeforeUnmount(() => {
             <Icon name="close" size="md" />
           </IconButton>
         </div>
-        <div class="ui-dialog__body"><slot /></div>
+        <div class="ui-dialog__body" data-testid="body"><slot /></div>
         <div v-if="$slots.foot" class="ui-dialog__foot"><slot name="foot" /></div>
       </div>
     </div>
@@ -218,21 +219,23 @@ onBeforeUnmount(() => {
   to { opacity: 1; }
 }
 .ui-dialog {
-  max-height: calc(100vh - var(--space-8) * 2);
+  /* 基准对话框档（workbench.html:16）：默认 540px、圆角 18px、max-height 88dvh。 */
+  max-height: min(88dvh, calc(100vh - var(--space-8) * 2));
   display: flex;
   flex-direction: column;
   background: var(--color-surface-raised);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-xl);
+  box-shadow: var(--sheet);
   outline: none;
   overflow: hidden;
   animation: kimi-card-in var(--duration-slow) var(--ease-out);
 }
 .ui-dialog--sm { width: min(360px, 100%); }
-.ui-dialog--md { width: min(440px, 100%); }
+.ui-dialog--md { width: min(540px, 100%); }
 .ui-dialog--lg { width: min(640px, 100%); }
-.ui-dialog--xl { width: min(880px, 100%); }
+/* 基准 dialog.wide：min(900px, 95vw)。 */
+.ui-dialog--xl { width: min(900px, 95vw); }
 .ui-dialog--fixed-height { height: min(680px, calc(100vh - var(--space-8) * 2)); }
 .ui-dialog--grouped { background: var(--color-bg); }
 .ui-dialog--flush .ui-dialog__body { padding: 0; }
@@ -240,11 +243,19 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
-  padding: 20px var(--dialog-pad-x) 14px;
+  /* 基准粘性头：13px 20px / 16px / 下边框 / sticky + 不透明底。 */
+  padding: 13px 20px;
+  border-bottom: var(--p-hairline) solid var(--color-line);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-surface-raised);
+  flex: none;
 }
+.ui-dialog--grouped .ui-dialog__head { background: var(--color-bg); }
 .ui-dialog__titles { flex: 1; min-width: 0; }
 .ui-dialog__title {
-  font-size: var(--text-lg);
+  font-size: 16px;
   font-weight: 500;
   color: var(--color-text);
   line-height: var(--leading-tight);
@@ -252,7 +263,8 @@ onBeforeUnmount(() => {
 }
 .ui-dialog__desc { margin-top: 4px; font-size: var(--text-base); color: var(--color-text-muted); }
 .ui-dialog__close { flex: none; margin-top: -2px; }
-.ui-dialog__body { flex: 1; min-height: 0; padding: 4px var(--dialog-pad-x) 18px; color: var(--color-text); overflow: auto; }
+/* 基准 #body：18px 22px 22px（≤640 14px）。 */
+.ui-dialog__body { flex: 1; min-height: 0; padding: 18px 22px 22px; color: var(--color-text); overflow: auto; }
 .ui-dialog__foot {
   display: flex;
   align-items: center;
@@ -285,6 +297,9 @@ onBeforeUnmount(() => {
   .ui-dialog--fixed-height {
     height: calc(var(--app-height, 100dvh) * 0.86);
   }
+  /* 基准 ≤640：#body{padding:14px} */
+  .ui-dialog__body { padding: 14px; }
+  .ui-dialog__head { padding: 13px 14px; }
 }
 @keyframes ui-dialog-sheet-up {
   from { transform: translateY(101%); }

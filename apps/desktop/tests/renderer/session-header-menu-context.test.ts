@@ -103,8 +103,8 @@ it('groups session actions and keeps copy items open', () => {
     if (item.kind !== 'item') throw new Error('expected item');
     return item.id.slice(item.id.indexOf(':') + 1);
   });
-  expect(itemIds).toEqual(['rename', 'pin', 'fork', 'copy-all', 'copy-summary', 'copy-id', 'copy-link', 'export', 'reload', 'archive']);
-  expect(items.filter(item => item.kind === 'separator')).toHaveLength(2);
+  expect(itemIds).toEqual(['rename', 'pin', 'fork', 'copy-all', 'copy-summary', 'copy-id', 'copy-link', 'export', 'reload', 'archive', 'delete']);
+  expect(items.filter(item => item.kind === 'separator')).toHaveLength(3);
   for (const item of items) {
     if (item.kind !== 'item') continue;
     const action = item.id.slice(item.id.indexOf(':') + 1);

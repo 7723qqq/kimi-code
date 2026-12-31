@@ -47,6 +47,7 @@ import { IModelCatalog, type Model } from "#/llm-adapter/model/catalog";
 import type { InitializedLlmRequestPart } from "@moonshot-ai/core/llm/requester";
 import { type ModelOverrides } from "#/llm-adapter/model/model.types";
 import type { ModelsSection } from "#/features/providerCatalog/catalog/model/model";
+import type { ProvidersSection } from "#/llm-adapter/provider/provider";
 import { ManagedPolicyErrors } from "#/app/managedPolicy/errors";
 import { EnvironmentWorkspaceView } from "#/environment/environmentWorkspaceView";
 import { ISessionContext } from "#/session/sessionContext/sessionContext";
@@ -785,13 +786,20 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (modelAlias === undefined) throw new Error2(ErrorCodes.MODEL_NOT_CONFIGURED, 'Model not set');
     const model = this.assertModelAllowed(modelAlias);
     const loopControl = this.config.get<LoopControl>('loopControl');
+    const provider = this.config.get<ProvidersSection>('providers')?.[model.providerName];
     return {
+      maxModelTurns: provider?.maxModelTurns,
+      compactTurnRatio: provider?.compactTurnRatio,
+      compactionMode: provider?.compactionMode === 'responses' && model.protocol !== 'openai_responses'
+        ? 'summary' : provider?.compactionMode,
       modelAlias,
       model: toLlmModelSpec(model),
       maxOutputSize: model.maxOutputSize,
       alwaysThinking: model.alwaysThinking || undefined,
       thinkingLevel: this.resolveThinkingState(model).effective,
       reservedContextSize: loopControl?.reservedContextSize,
+      compactionTriggerMode: loopControl?.compactionTriggerMode,
+      compactionTriggerTurns: loopControl?.compactionTriggerTurns,
       compactionTriggerRatio: loopControl?.compactionTriggerRatio,
       compactionMaxAttempts: loopControl?.compactionMaxAttempts,
     };

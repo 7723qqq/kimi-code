@@ -418,10 +418,10 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
 export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
   const installed = installedKimiCliEntry();
   const root = installed === undefined ? repoPath('apps', 'kimi-code') : dirname(dirname(installed));
-  const assets = join(root, 'web-dist', 'index.html');
+  const assets = join(root, 'dist-web', 'index.html');
   if (!existsSync(assets)) {
     if (installed !== undefined) throw new Error(`Installed CLI is missing ${assets}`);
-    throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
+    throw new Error(`${assets} does not exist; build the web assets first with "bun run sync:web".`);
   }
   const ownPorts = workerWebPorts(test.info().parallelIndex);
   const wanted = reopen === undefined ? undefined : launchPort(reopen, ownPorts);

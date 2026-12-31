@@ -198,6 +198,8 @@ export default {
   },
   optimize: {
     desc: '使用提示词优化器润色草稿：/optimize [文本]',
+    buttonLabel: '优化提示词',
+    buttonTooltip: '用提示词优化器润色输入框里的草稿',
     running: '正在优化提示词…',
     done: '提示词优化完成。',
     empty: '请先输入草稿内容或在 /optimize 后填写文本。',
@@ -232,6 +234,7 @@ export default {
   },
   cron: { desc: '管理当前会话的定时 Cron 任务' },
   superagent: { desc: '打开 SuperAgent 自动值守控制台' },
+  edge: { desc: '打开本地模型运行状态与守卫设置' },
   tasks: { desc: '浏览运行中和已完成的后台任务与子智能体' },
   workflow: {
     desc: "运行或管理工作流：/workflow [list{'|'}status <运行ID>{'|'}cancel <运行ID>{'|'}<名称> [参数...]]",
@@ -307,9 +310,9 @@ export default {
     done: '已退出登录。',
   },
   copy: {
-    desc: '复制最新一条助手回复到剪贴板',
-    done: '已复制最新助手回复。',
-    empty: '当前还没有可复制的助手回复。',
+    desc: '复制全部对话到剪贴板',
+    done: '已复制全部对话。',
+    empty: '当前还没有可复制的对话。',
     failed: '复制失败。',
   },
   help: { desc: '查看全部斜杠命令与快捷键说明' },

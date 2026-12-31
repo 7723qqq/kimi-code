@@ -1,4 +1,5 @@
 import { summarizeUnparsedErrorBody } from '@moonshot-ai/core/llm/protocol/errors';
+import { SESSION_TURN_LIMIT_EXCEEDED } from '@moonshot-ai/core/llm/policy/retry';
 import {
   headersToRecord,
   parseRetryAfterMs,
@@ -248,6 +249,9 @@ export function toLlmStatusErrorMessage(input: LlmStatusErrorInput): LlmRemoteEr
     retryable: input.retryable,
     ...(input.code !== undefined ? { code: input.code } : {}),
   };
+  if (input.statusCode === 400 && input.code === SESSION_TURN_LIMIT_EXCEEDED) {
+    return { kind: 'status', message: input.message, ...info, retryable: false };
+  }
   if (input.statusCode === 429) {
     return { kind: 'rate_limit', message: input.message, ...info };
   }

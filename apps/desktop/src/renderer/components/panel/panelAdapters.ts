@@ -29,8 +29,8 @@ export interface PanelAdapterClient {
   activeWorkspaceId: Ref<string | null>;
   status: Ref<{ cwd: string }>;
   turns: Ref<ChatTurn[]>;
-  changes: Ref<{ path: string; status: string }[]>;
-  gitInfo: Ref<{ branch: string; ahead: number; behind: number } | null>;
+  changes?: Ref<{ path: string; status: string }[]>;
+  gitInfo?: Ref<{ branch: string; ahead: number; behind: number } | null>;
   fileDiff: Ref<DiffViewLine[]>;
   fileDiffTexts: Ref<DiffFullTexts | null>;
   fileDiffEmptyFile: Ref<boolean>;
@@ -138,10 +138,10 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
       const { root: panelRoot, roots } = workspacesStore().activePanelRoots;
       const status = root === undefined || sessionId === null ? undefined : filesStore().gitStatusForRoot(sessionId, root);
       const changes = root === undefined
-        ? client.changes.value
+        ? (client.changes?.value ?? [])
         : Object.entries(status?.entries ?? {}).map(([path, state]) => ({ path, status: state })).sort((a, b) => a.path.localeCompare(b.path));
       const gitInfo = root === undefined
-        ? client.gitInfo.value
+        ? (client.gitInfo?.value ?? null)
         : status === undefined ? null : { branch: status.branch, ahead: status.ahead, behind: status.behind };
       return {
         mode: panel.detailDiffMode.value,
@@ -159,6 +159,9 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
         onOpen: (path: string) => void panel.selectDiffFile(path, root),
         onOpenFile: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
+        onOpenInEditor: (path: string) => {
+          filePreview.openPathInEditor(root === undefined ? path : resolveLocalPath(root, path));
+        },
         onBack: () => {
           panel.detailDiffMode.value = 'list';
           panel.detailDiffPath.value = null;
@@ -228,9 +231,21 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onOpenMedia: ctx.onOpenMedia,
       };
     }
+    case 'context':
+      return { sessionId: client.activeSessionId.value ?? '', selection: tab.payload };
+    case 'activity':
+      return {
+        onOpenAgent: (id: string) => {
+          panel.openAgentPanel(id);
+        },
+        onOpenFile: (path: string) => {
+          panel.openFilePreview({ path });
+        },
+      };
     case 'inspector':
       return {};
-    default:
+    case 'term':
+    case 'browser':
       return null;
   }
 }

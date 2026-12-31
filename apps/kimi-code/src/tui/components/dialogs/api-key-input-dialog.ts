@@ -54,8 +54,9 @@ export class ApiKeyInputDialogComponent extends Container implements Focusable {
   private readonly mask: boolean;
   private readonly emptyHint: string;
   private readonly trimValue: boolean;
+  private readonly validate?: (value: string) => string | undefined;
   private done = false;
-  private emptyHinted = false;
+  private validationHint: string | undefined;
   /** Where the last render put the input line, in the dialog's own frame. */
   private inputFrame: InputFrame = { row: -1, column: 0 };
   private readonly mouse = new DialogMouse(() => this.focused);
@@ -64,7 +65,14 @@ export class ApiKeyInputDialogComponent extends Container implements Focusable {
     platformName: string,
     subtitleLines: readonly string[],
     onDone: (result: ApiKeyInputResult) => void,
-    options?: { title?: string; mask?: boolean; emptyHint?: string; trimValue?: boolean },
+    options?: {
+      title?: string;
+      mask?: boolean;
+      emptyHint?: string;
+      trimValue?: boolean;
+      initialValue?: string;
+      validate?: (value: string) => string | undefined;
+    },
   ) {
     super();
     this.onDone = onDone;
@@ -73,6 +81,11 @@ export class ApiKeyInputDialogComponent extends Container implements Focusable {
     this.mask = options?.mask ?? true;
     this.emptyHint = options?.emptyHint ?? t('tui.dialogs.apiKeyInput.emptyHint');
     this.trimValue = options?.trimValue ?? true;
+    this.validate = options?.validate;
+    if (options?.initialValue !== undefined) {
+      this.input.setValue(options.initialValue);
+      this.input.setCursor(options.initialValue.length);
+    }
     this.input.onSubmit = (value) => {
       this.submit(value);
     };
@@ -88,9 +101,7 @@ export class ApiKeyInputDialogComponent extends Container implements Focusable {
       this.cancel();
       return;
     }
-    if (this.emptyHinted) {
-      this.emptyHinted = false;
-    }
+    this.validationHint = undefined;
     this.input.handleInput(data);
   }
 
@@ -120,7 +131,7 @@ export class ApiKeyInputDialogComponent extends Container implements Focusable {
 
     const border = (s: string): string => currentTheme.fg('primary', s);
     const titleStyled = currentTheme.boldFg('textStrong', this.title);
-    const subtitleSource = this.emptyHinted ? [this.emptyHint] : this.subtitleLines;
+    const subtitleSource = this.validationHint ? [this.validationHint] : this.subtitleLines;
     const subtitleLines = subtitleSource.map((line) =>
       truncateToWidth(currentTheme.fg('textDim', line), innerWidth, '…'),
     );
@@ -163,10 +174,8 @@ export class ApiKeyInputDialogComponent extends Container implements Focusable {
   private submit(value: string): void {
     if (this.done) return;
     const trimmed = value.trim();
-    if (trimmed.length === 0) {
-      this.emptyHinted = true;
-      return;
-    }
+    this.validationHint = trimmed.length === 0 ? this.emptyHint : this.validate?.(trimmed);
+    if (this.validationHint !== undefined) return;
     this.done = true;
     this.onDone({ kind: 'ok', value: this.trimValue ? trimmed : value });
   }

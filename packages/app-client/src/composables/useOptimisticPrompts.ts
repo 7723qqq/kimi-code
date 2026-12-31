@@ -17,10 +17,10 @@ function isAwaitingServerQueue(message: AppMessage): boolean {
   );
 }
 
-function isUnlaunchedAcceptedSteer(message: AppMessage): boolean {
+function isPendingSteer(message: AppMessage): boolean {
   return (
     message.metadata?.['kimiWeb.steered'] === true &&
-    message.metadata?.['kimiWeb.steerPhase'] === 'accepted'
+    (message.metadata?.['kimiWeb.steerPhase'] === 'accepted' || message.metadata?.['kimiWeb.queueSteer'] === true)
   );
 }
 
@@ -98,7 +98,7 @@ export function useOptimisticPrompts() {
     const remaining = current.filter((message) => {
       const promptId = promptIdOf(message);
       if (promptId === undefined) return false;
-      if (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message)) {
+      if (queued.has(promptId) || isAwaitingServerQueue(message) || isPendingSteer(message)) {
         return true;
       }
       return findPromptTurn(turns, promptId) !== undefined;
@@ -115,7 +115,7 @@ export function useOptimisticPrompts() {
       const promptId = promptIdOf(message);
       return (
         promptId !== undefined &&
-        (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message))
+        (queued.has(promptId) || isAwaitingServerQueue(message) || isPendingSteer(message))
       );
     });
     promptStore().setOptimisticMessages(sid, retained);

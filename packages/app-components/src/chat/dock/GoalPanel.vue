@@ -16,6 +16,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:editing': [value: boolean];
+  optimize: [];
 }>();
 
 const { t } = useI18n();
@@ -114,6 +115,7 @@ function onKeydown(e: KeyboardEvent): void {
           {{ t('status.goalEditTooLong', { count: trimmedLength, max: GOAL_OBJECTIVE_MAX_LENGTH }) }}
         </span>
         <div class="goal-editor-actions">
+          <Button variant="secondary" :disabled="saving" @click="emit('optimize')">{{ t('status.goalOptimize') }}</Button>
           <Button variant="secondary" :disabled="saving" @click="cancel">{{ t('status.goalEditDiscard') }}</Button>
           <Button :disabled="!canSave" :loading="saving" @click="save">{{ t('status.goalEditSave') }}</Button>
         </div>

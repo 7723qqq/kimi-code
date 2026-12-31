@@ -17,7 +17,12 @@ import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { unboundedResult } from '@moonshot-ai/core/tool/result-limit';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { PathSecurityError } from '#/tool/path-access';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+import type {
+  ExecutableToolContext,
+  ExecutableToolResult,
+  RunnableToolExecution,
+  ToolExecution,
+} from '#test/harness/legacyTypes';
 
 
 import { stubBootstrap } from '../../../../app/bootstrap/stubs';
@@ -214,6 +219,27 @@ function isPromiseLike(
   value: ToolExecution | Promise<ToolExecution>,
 ): value is Promise<ToolExecution> {
   return typeof (value as Promise<ToolExecution>).then === 'function';
+}
+
+async function runnableExecution(
+  resolved: ToolExecution | Promise<ToolExecution>,
+): Promise<RunnableToolExecution> {
+  const execution = isPromiseLike(resolved) ? await resolved : resolved;
+  if (!('execute' in execution)) throw new Error('expected runnable Read execution');
+  return execution;
+}
+
+function abortingLines(
+  controller: AbortController,
+  onLine: () => void,
+): () => Iterable<string> {
+  return function* () {
+    for (let index = 0; index < 100_000; index += 1) {
+      onLine();
+      yield `line ${String(index)}\n`;
+      if (index === 300) controller.abort(new Error('cancelled'));
+    }
+  };
 }
 
 async function execute(tool: ReadTool, args: ReadInput): Promise<ExecutableToolResult> {
@@ -1337,6 +1363,36 @@ describe('ReadTool', () => {
     expect(output.split('\n').every((entry) => entry.replace(/^\d+\t/, '') === line)).toBe(true);
     expect(result.truncated).toBe(true);
     expect(result.note).toContain('Next Read:');
+  });
+
+  it('stops scanning a large file once the signal aborts', async () => {
+    const controller = new AbortController();
+    let yielded = 0;
+    const { fs, readLines, stat } = createSpiedFs('');
+    stat.mockImplementation(() =>
+      Promise.resolve({ isFile: true, isDirectory: false, size: 1024 * 1024 }),
+    );
+    readLines.mockImplementation(
+      abortingLines(controller, () => {
+        yielded += 1;
+      }),
+    );
+    const tool = createReadTool(fs, createTestEnv(), PERMISSIVE_WORKSPACE);
+    const resolved = resolveExecutionForTest(tool, {
+      path: '/tmp/huge.log',
+      line_offset: 1,
+      n_lines: 10,
+    });
+    const execution = await runnableExecution(resolved);
+
+    await expect(
+      execution.execute({
+        turnId: 0,
+        toolCallId: 'call_read',
+        signal: controller.signal,
+      } as ExecutableToolContext),
+    ).rejects.toThrow('cancelled');
+    expect(yielded).toBeLessThan(1000);
   });
 
   it('reads through bounded byte preflight and streams line iteration without full readText', async () => {

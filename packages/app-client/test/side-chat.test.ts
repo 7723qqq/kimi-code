@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInitialState, DaemonApiError, SERVER_AUTH_UNAUTHORIZED_CODE } from '@moonshot-ai/app-core/api';
 import type { KimiEventConnection, KimiWebApi, PromptSubmission, PromptSubmitResult } from '@moonshot-ai/app-core/api';
+import { draftStorageKey } from '@moonshot-ai/app-core/lib';
 import type { ConversationItem, ConversationTurn, ToolCallItem, UserMessageItem } from '@moonshot-ai/app-core/conversation';
 import { useSideChat, type UseSideChatDeps } from '../src/client/useSideChat';
 import { createSideChatCloseGuard } from '../src/panel/sideChatCloseGuard';
 import { createConversationPool } from '../src/composables/useConversations';
-import { sideChatDrafts } from '../src/client/sideChatDrafts';
+import { selectionDraftScope, sideChatDrafts } from '../src/client/sideChatDrafts';
 import { modelsStore } from '../src/stores/models';
 import { permissionsStore } from '../src/stores/permissions';
 import { agentStatesStore } from '../src/stores/agentStates';
@@ -197,6 +198,44 @@ beforeEach(() => {
 });
 
 describe('useSideChat — sendSideChatPromptOn', () => {
+  it('sends the selected excerpt only with the first accepted question on its own BTW agent', async () => {
+    const { state, sideChat, deliver } = createSideChat();
+    state.swarmModeBySession['sess_1'] = true;
+    const quote = 'first line\nsecond line';
+    const opened = await sideChat.openSideChatOn('sess_1', undefined, { quote });
+    expect(opened.target?.quote).toBe(quote);
+    expect(apiMock.submitPrompt).not.toHaveBeenCalled();
+    apiMock.submitPrompt.mockRejectedValueOnce(new Error('offline'));
+    expect(await sideChat.sendSideChatPromptOn('sess_1', 'agent_btw_1', 'why?')).toBe(false);
+    expect(await sideChat.sendSideChatPromptOn('sess_1', 'agent_btw_1', 'why?')).toBe(true);
+    const first = '> first line\n> second line\n\nwhy?';
+    expect(apiMock.submitPrompt).toHaveBeenLastCalledWith('sess_1', expect.objectContaining({
+      agentId: 'agent_btw_1', swarmMode: false, content: [{ type: 'text', text: first }],
+    }));
+    deliver('agent_btw_1', [sideTurn(0, sentPromptId(1), first)]);
+    expect(await sideChat.sendSideChatPromptOn('sess_1', 'agent_btw_1', 'how?')).toBe(true);
+    expect(apiMock.submitPrompt).toHaveBeenLastCalledWith('sess_1', expect.objectContaining({
+      agentId: 'agent_btw_1', content: [{ type: 'text', text: 'how?' }],
+    }));
+  });
+
+  it('rejects main, missing and ended agents even if the chat gate was still opening', async () => {
+    let allow!: (value: 'ok') => void;
+    const { sideChat } = createSideChat(undefined, {
+      ensureSideChatReady: () => new Promise(resolve => { allow = resolve; }),
+    });
+    apiMock.startBtw.mockResolvedValueOnce({ agentId: 'main' });
+    expect((await sideChat.openSideChatOn('sess_1', 'never')).target).toBeNull();
+    await sideChat.openSideChatOn('sess_1', undefined, { quote: 'excerpt' });
+    expect(await sideChat.sendSideChatPromptOn('sess_1', 'main', 'never')).toBe(false);
+    expect(await sideChat.sendSideChatPromptOn('other', 'agent_btw_1', 'never')).toBe(false);
+    const pending = sideChat.sendSideChatPromptOn('sess_1', 'agent_btw_1', 'never');
+    sideChat.handleAgentEnded('sess_1', 'agent_btw_1');
+    allow('ok');
+    expect(await pending).toBe(false);
+    expect(apiMock.submitPrompt).not.toHaveBeenCalled();
+  });
+
   it('keeps main-agent-only plan overrides out of side-chat prompts', async () => {
     permissionsStore().pickInSession('sess_1', 'auto');
     const { sideChat, pushOperationFailure } = createSideChat();
@@ -878,6 +917,29 @@ describe('useSideChat — session teardown', () => {
       { agentId: 'agent_btw_2', seq: 1 },
     ]);
     expect(userTexts(sideChat.sideChatTurnsOf('agent_btw_2'))).toEqual(['keep me']);
+  });
+
+  it('clears only the originating quote draft when two sessions use the same agent id', async () => {
+    const first = draftStorageKey(selectionDraftScope('sess_1', 'agent_btw_1'));
+    const second = draftStorageKey(selectionDraftScope('sess_2', 'agent_btw_1'));
+    const drafts = new Map([[first, 'one'], [second, 'two']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => drafts.get(key) ?? null,
+      removeItem: (key: string) => drafts.delete(key),
+      setItem: (key: string, value: string) => drafts.set(key, value),
+    });
+    try {
+      const { sideChat } = createSideChat();
+      await sideChat.openSideChatOn('sess_1', undefined, { quote: 'same excerpt' });
+      await sideChat.openSideChatOn('sess_2', undefined, { quote: 'same excerpt' });
+      sideChat.clearSideChatForSession('sess_1');
+      expect(drafts.has(first)).toBe(false);
+      expect(drafts.get(second)).toBe('two');
+      sideChat.handleAgentEnded('sess_2', 'agent_btw_1');
+      expect(drafts.has(second)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('isolates same-numbered side agents by the active session', async () => {

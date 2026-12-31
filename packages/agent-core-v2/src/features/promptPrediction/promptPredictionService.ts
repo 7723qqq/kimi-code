@@ -19,6 +19,8 @@ import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ASSOCIATIVE_MEMORY_PREFETCH_FLAG_ID } from '#/features/associativeMemory/flag';
+import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
 import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
 import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
 import {
@@ -118,6 +120,21 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
   }
 
   private activeHandle: IAgentScopeHandle | undefined;
+  private prefetch: AbortController | undefined;
+
+  private async prefetchMemory(scope: PredictionScope, text: string): Promise<void> {
+    try {
+      if (!this.flags.enabled(ASSOCIATIVE_MEMORY_PREFETCH_FLAG_ID)) return;
+      if (getInProcessEdgeNativeRuntime() === undefined) return;
+      const memory = optionalService(scope.handle, IAssociativeMemoryService);
+      if (memory === undefined) return;
+      this.prefetch?.abort();
+      this.prefetch = new AbortController();
+      await memory.prefetchCue(text, this.prefetch.signal);
+    } catch {
+      this.log.debug('prompt prediction memory prefetch unavailable');
+    }
+  }
 
   async predict(input: PromptPredictionInput): Promise<string | null> {
     if (!this.flags.enabled(PROMPT_PREDICTION_FLAG_ID) || this.active !== undefined) return null;
@@ -166,6 +183,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         }
         active.predictionChars = edgePrediction.text.length;
         active.outcome = 'generated';
+        void this.prefetchMemory(scope, edgePrediction.text);
         return edgePrediction.text;
       }
       let requestId: string | undefined;
@@ -216,6 +234,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         return null;
       }
       active.outcome = 'generated';
+      void this.prefetchMemory(scope, prediction.text);
       return prediction.text;
     } catch {
       active.outcome = active.deadline.timedOut()
@@ -293,6 +312,10 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
   }
 
   private abortActive(reason: PromptPredictionCancelReason): void {
+    if (reason !== 'activity_turn_started') {
+      this.prefetch?.abort();
+      this.prefetch = undefined;
+    }
     const active = this.active;
     if (active === undefined || active.controller.signal.aborted) return;
     if (active.outcome !== 'generated') active.outcome = 'cancelled';

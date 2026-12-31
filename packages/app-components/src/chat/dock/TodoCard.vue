@@ -5,13 +5,19 @@ import { Icon, Spinner } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{
   todos: TodoView[];
+  compact?: boolean;
 }>();
 
 const { t } = useI18n();
+const stateLabels = {
+  done: 'tasks.stateDone',
+  in_progress: 'status.runningShort',
+  pending: 'tasks.gridPending',
+} as const;
 </script>
 
 <template>
-  <div class="todo-card">
+  <div class="todo-card" :class="{ compact }">
     <div v-if="props.todos.length === 0" class="tc-empty">
       <Icon name="check-list" size="lg" class="tc-empty-ico" />
       <span>{{ t('tasks.emptyTodo') }}</span>
@@ -23,6 +29,7 @@ const { t } = useI18n();
         <Icon v-else-if="td.status === 'done'" name="circle-check" size="md" />
       </span>
       <span class="tc-name">{{ td.title }}</span>
+      <span v-if="compact" class="tc-status">{{ t(stateLabels[td.status]) }}</span>
     </div>
   </div>
 </template>
@@ -71,8 +78,23 @@ const { t } = useI18n();
 }
 .tc-empty-ico { width: var(--p-empty-ico); height: var(--p-empty-ico); color: var(--color-line-strong); }
 
+.todo-card.compact {
+  gap: 4px;
+  font-size: 11px;
+}
+.compact .tc-row { min-height: 17px; gap: 6px; }
+.compact .tc-glyph { width: 12px; height: 12px; }
+.compact .tc-glyph :deep(svg) { width: 12px; height: 12px; }
+.compact .tc-status { flex: none; color: var(--muted); }
+.compact .s-in_progress .tc-status { color: var(--accent); }
+.compact .s-done .tc-status { color: var(--sea); }
+.compact .tc-empty { flex-direction: row; padding: 4px 0; font-size: inherit; color: var(--muted); }
+.compact .tc-empty-ico { width: 14px; height: 14px; }
+
 @media (max-width: 640px) {
   .todo-card { font-size: var(--text-lg); }
   .tc-row { padding: var(--space-2) var(--space-3); }
+  .todo-card.compact { font-size: 13px; }
+  .compact .tc-row { padding: 2px 0; }
 }
 </style>

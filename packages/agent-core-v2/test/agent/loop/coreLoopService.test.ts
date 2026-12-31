@@ -2037,7 +2037,7 @@ describe('core LoopService upstream sync coverage', () => {
     expect(preview.systemPrompt).toBe(loop.getSystemPrompt());
     expect(preview.tools).toBe(loop.baselineTools());
     expect(preview.tools.find((tool) => tool.name === 'DeferredPreview')?.deferred).toBe(true);
-    expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(true);
+    expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(false);
     expect(preview.messages[0]).toMatchObject({
       role: 'user',
       content: [{ type: 'text', text: 'run it' }],

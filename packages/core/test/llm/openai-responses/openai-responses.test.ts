@@ -55,6 +55,71 @@ describe('OpenAI Responses transport fixtures', () => {
   runTransportFixtures(openAIResponsesProtocol, openAIResponsesTransportFixtures);
 });
 
+describe('Responses native compaction', () => {
+  function nextReply(replies: Response[]): Response {
+    const reply = replies.shift();
+    if (reply === undefined) throw new Error('Unexpected Responses request');
+    return reply;
+  }
+
+  function summaryResponse(stream: boolean, response: Record<string, unknown>): Response {
+    return stream ? sseResponse(replay(response)) : Response.json(response);
+  }
+
+  it.each([
+    [openAIResponsesRequester, true],
+    [openAIResponsesRequester, false],
+    [openAIResponsesBetaRequester, true],
+    [openAIResponsesBetaRequester, false],
+  ] as const)(
+    'uses the full compact window in order, followed by only the summary instruction',
+    async (preset, stream) => {
+      const requests: { path: string; body: unknown }[] = [];
+      const output = [
+        { type: 'message', role: 'user', content: 'question' },
+        { type: 'compaction', encrypted_content: 'opaque' },
+      ];
+      const response = {
+        id: 'resp_ok', status: 'completed', usage: { input_tokens: 25, output_tokens: 5 },
+        output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Portable summary' }] }],
+      };
+      const replies = [
+        Response.json({
+          object: 'response.compaction', output,
+          usage: { input_tokens: 200, output_tokens: 20, input_tokens_details: { cached_tokens: 80 } },
+        }),
+        summaryResponse(stream, response),
+      ];
+      const requester = createRequester().with(preset).with({
+        protocol: { name: 'openai_responses', stream, options: { compactBeforeSummary: 'preferred' } },
+        model: testModule().model,
+        endpoint: {
+          baseUrl: 'https://gateway.example.test/v1',
+          credentials: { resolve: () => ({ apiKey: 'test-key' }) },
+          fetch: async (input, init) => {
+            const { request, body } = await requestJson(input, init);
+            requests.push({ path: new URL(request.url).pathname, body });
+            return nextReply(replies);
+          },
+        },
+        content: { messages: [createUserMessage('question'), createUserMessage('summarize')] },
+        policy: { retry: { maxAttemptsPerStep: 1 } },
+      });
+      const outcome = await requester.generate({}, { signal: new AbortController().signal });
+      expect(outcome.type).toBe('done');
+      expect(outcome).toMatchObject({ usage: { inputOther: 145, inputCacheRead: 80, output: 25 } });
+      expect(requests.map((call) => call.path)).toEqual(['/v1/responses/compact', '/v1/responses']);
+      expect(requests[0]?.body).toEqual({
+        model: testModule().model.spec.name,
+        input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'question' }] }],
+      });
+      expect(requests[1]?.body).toMatchObject({
+        input: [...output, { role: 'user', content: [{ text: 'summarize' }] }],
+      });
+    },
+  );
+});
+
 describe('OpenAI Responses Beta protocol & GPT-6 capability', () => {
   const gpt6Module: LlmModule<OpenAIResponsesOptions> = {
     model: {

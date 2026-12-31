@@ -410,7 +410,7 @@ onUnmounted(() => {
   background: var(--color-menu-bg);
   -webkit-backdrop-filter: var(--p-menu-backdrop);
   backdrop-filter: var(--p-menu-backdrop);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--sheet);
 }
 .ui-select__group {
   padding: var(--space-2) var(--space-2) var(--space-1);

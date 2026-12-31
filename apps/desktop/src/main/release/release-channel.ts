@@ -36,6 +36,6 @@ export function isCanaryChannelEnabled(version: string, isPackaged: boolean): bo
   return !isPackaged || isCanaryVersion(version);
 }
 
-export function isScreenshotShortcutEnabled(version: string): boolean {
-  return !isCanaryVersion(version) && !isPreviewVersion(version);
+export function isScreenshotShortcutEnabled(version: string, isPackaged: boolean): boolean {
+  return isPackaged && !isCanaryVersion(version) && !isPreviewVersion(version);
 }

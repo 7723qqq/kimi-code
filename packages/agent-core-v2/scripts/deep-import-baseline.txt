@@ -58,8 +58,9 @@
 # These cases prove remote git never falls back to the local cwd; they need the same
 # FakeEnvironment fixture boundary already used by fs/prompts/rpc/sessions/workspaceFs.
 
-apps/kimi-code/src/cli/commands.ts features/codeRuntime/codeShimSource
-apps/kimi-code/src/cli/main.ts features/codeRuntime/codeShimSource
+apps/kimi-code/src/cli/commands.ts features/codeGraph/codeShimSource
+apps/kimi-code/src/cli/main.ts features/codeGraph/codeShimSource
+apps/kimi-code/test/cli/code-shim.test.ts features/codeGraph/codeShimSource
 apps/kimi-code/src/cli/v2/run-v2-print.ts features/mcp/app/mcpConfig/configLoader
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/allSections
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/deprecations

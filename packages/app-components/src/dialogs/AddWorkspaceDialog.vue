@@ -503,6 +503,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
             ref="pathField"
             :model-value="pathEditing || currentPath === '' ? pathInput : currentPath"
             size="sm"
+            data-testid="navPath"
             :placeholder="t('workspace.pathPlaceholder')"
             :aria-label="t('workspace.pathLabel')"
             :disabled="creatingFolder"
@@ -566,6 +567,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
               ref="newFolderInputRef"
               :model-value="newFolderName"
               size="sm"
+              data-testid="navName"
               :placeholder="t('workspace.newFolderPlaceholder')"
               :disabled="creatingFolder"
               :error="createError.length > 0"
@@ -654,7 +656,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
         </span>
       </Banner>
 
-      <Banner v-if="error" class="add-error" variant="danger" role="alert">{{ error }}</Banner>
+      <Banner v-if="error" class="add-error" data-testid="navError" variant="danger" role="alert">{{ error }}</Banner>
 
       <div class="actions">
         <Button v-if="!embedded" variant="secondary" :disabled="creatingFolder" @click="emit('close')">{{ t('workspace.cancel') }}</Button>
@@ -662,6 +664,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
           <Button
             class="aw-submit"
             variant="primary"
+            data-testid="navConfirm"
             :disabled="primaryDisabled"
             @click="submitPrimary"
           >{{ primaryLabel }}</Button>

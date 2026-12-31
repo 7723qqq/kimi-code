@@ -1,4 +1,4 @@
-import { CODE_SHIM_SUBCOMMAND } from '@moonshot-ai/agent-core-v2/features/codeRuntime/codeShimSource';
+import { CODE_SHIM_SUBCOMMAND } from '@moonshot-ai/agent-core-v2/features/codeGraph/codeShimSource';
 import { KIMI_NODE_FALLBACK_SUBCOMMAND } from '@moonshot-ai/kimi-code-sdk/runtime';
 import { Command, InvalidArgumentError, Option } from 'commander';
 
@@ -7,13 +7,12 @@ import { t } from '#/i18n';
 import { registerMigrateCommand, type MigrateCommandOptions } from '#/migration/command';
 import { registerImportSessionsCommand } from '#/session-import/command';
 
+import { EXEC_SERVER_COMMAND } from './exec-server';
 import type { CLIOptions } from './options';
-import type { InstallIntent, UpdateChannel } from './update/types';
 import { registerAcpCommand } from './sub/acp';
 import { registerAppCommand } from './sub/app';
 import { registerDoctorCommand } from './sub/doctor-command';
 import { registerEdgeCommand } from './sub/edge';
-import { EXEC_SERVER_COMMAND } from './exec-server';
 import { registerExportCommand } from './sub/export';
 import { registerForkCommand } from './sub/fork';
 import { registerInstallDesktopCommand } from './sub/install-desktop';
@@ -21,11 +20,12 @@ import { registerLoginCommand } from './sub/login';
 import { registerProviderCommand } from './sub/provider-command';
 import { registerSessionCommand } from './sub/session';
 import { registerShellsCommand } from './sub/shells';
-import { registerSuperAgentCommand } from './sub/superagent';
-import { registerSnapshotCommand } from './v2/snapshot';
 import { registerSpecInstallCheckCommand } from './sub/spec-install-check';
+import { registerSuperAgentCommand } from './sub/superagent';
 import { registerVisCommand } from './sub/vis';
 import { registerWebCommand } from './sub/web';
+import type { InstallIntent, UpdateChannel } from './update/types';
+import { registerSnapshotCommand } from './v2/snapshot';
 
 export type MainCommandHandler = (opts: CLIOptions) => void;
 export type MigrateCommandHandler = (options: MigrateCommandOptions) => void;
@@ -122,7 +122,10 @@ export function createProgram(
     .addOption(new Option('--yes').hideHelp().default(false))
     .addOption(new Option('--auto-approve').hideHelp().default(false))
     .addOption(
-      new Option('--environment <id>', 'Bind the new session to the configured environment <id>.').hideHelp(),
+      new Option(
+        '--environment <id>',
+        'Bind the new session to the configured environment <id>.',
+      ).hideHelp(),
     )
     .addOption(
       new Option(
@@ -175,14 +178,19 @@ export function createProgram(
     .option('--manual', t('cli.optionDescriptions.updateDownloadManual'))
     .option('--switch-channel', t('cli.optionDescriptions.updateDownloadSwitchChannel'))
     .option('--channel <channel>', t('cli.optionDescriptions.updateDownloadChannel'))
-    .action((targetVersion: string, options: { manual?: boolean; switchChannel?: boolean; channel?: UpdateChannel }) => {
-      onUpdateDownload(
-        targetVersion,
-        options.manual === true,
-        options.switchChannel === true ? 'switch-channel' : 'upgrade',
-        options.channel ?? 'latest',
-      );
-    });
+    .action(
+      (
+        targetVersion: string,
+        options: { manual?: boolean; switchChannel?: boolean; channel?: UpdateChannel },
+      ) => {
+        onUpdateDownload(
+          targetVersion,
+          options.manual === true,
+          options.switchChannel === true ? 'switch-channel' : 'upgrade',
+          options.channel ?? 'latest',
+        );
+      },
+    );
 
   program
     .command(KIMI_NODE_FALLBACK_SUBCOMMAND, { hidden: true })

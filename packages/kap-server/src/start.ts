@@ -4,9 +4,7 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import {
-  activateEdgeRuntimeForHost,
   bootstrap,
-  stopBuiltInEdgeRuntimeForHost,
   drainQueryStoreDisposals,
   drainSessionMetadataWrites,
   drainSessionIndexMirror,
@@ -80,6 +78,7 @@ import { createTokenStore } from './services/auth/tokenStore';
 import { startConfigChangedPublisher } from './services/config/configChangedPublisher';
 import { ConversationService } from './services/conversation/conversationService';
 import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatalogRefreshScheduler';
+import { serverEdgeRuntime } from './services/edgeRuntime';
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
 import {
   createServerLogger,
@@ -180,7 +179,102 @@ const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 58627;
 const FEISHU_EVENTS_URL = `/api/v1${FEISHU_EVENTS_PATH}`;
 
+const SERVER_CLEANUP_PHASES = [
+  'scheduling',
+  'rpc',
+  'connections',
+  'workers',
+  'http',
+  'broadcaster',
+  'subscriptions',
+  'sessions',
+  'telemetry',
+  'metadata',
+  'mirror',
+  'mcp',
+  'providers',
+  'scope',
+  'retirements',
+  'storage',
+  'edge',
+  'registration',
+  'handlers',
+] as const;
+
+type ServerCleanupPhase = (typeof SERVER_CLEANUP_PHASES)[number];
+type ServerCleanup = () => void | Promise<unknown>;
+
+class ServerLifetime {
+  private readonly cleanups = new Map<ServerCleanupPhase, ServerCleanup[]>();
+  private readonly phases = new Map<ServerCleanupPhase, Promise<void>>();
+  private readonly startup = Promise.withResolvers<void>();
+  private closing: Promise<void> | undefined;
+
+  get isClosing(): boolean {
+    return this.closing !== undefined;
+  }
+
+  finishStartup(): void {
+    this.startup.resolve();
+  }
+
+  defer(phase: ServerCleanupPhase, cleanup: ServerCleanup): void {
+    const steps = this.cleanups.get(phase) ?? [];
+    steps.push(cleanup);
+    this.cleanups.set(phase, steps);
+  }
+
+  closePhase(phase: ServerCleanupPhase): Promise<void> {
+    let closing = this.phases.get(phase);
+    if (closing === undefined) {
+      closing = Promise.resolve().then(() => runServerCleanups(this.cleanups.get(phase) ?? []));
+      this.phases.set(phase, closing);
+    }
+    return closing;
+  }
+
+  close(): Promise<void> {
+    this.closing ??= this.startup.promise.then(() =>
+      runServerCleanups(SERVER_CLEANUP_PHASES.map((phase) => () => this.closePhase(phase))),
+    );
+    return this.closing;
+  }
+}
+
+async function runServerCleanups(cleanups: readonly ServerCleanup[]): Promise<void> {
+  const errors: unknown[] = [];
+  for (const cleanup of cleanups) {
+    try {
+      await cleanup();
+    } catch (error) {
+      if (!errors.includes(error)) errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, 'Server cleanup failed');
+}
+
 export async function startServer(opts: ServerStartOptions): Promise<RunningServer> {
+  const lifetime = new ServerLifetime();
+  try {
+    return await startServerWithLifetime(opts, lifetime).finally(() => lifetime.finishStartup());
+  } catch (error) {
+    try {
+      await lifetime.close();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Server startup and cleanup failed', {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
+async function startServerWithLifetime(
+  opts: ServerStartOptions,
+  lifetime: ServerLifetime,
+): Promise<RunningServer> {
+  const close = (): Promise<void> => lifetime.close();
   const host = opts.host ?? DEFAULT_HOST;
   const port = opts.port ?? DEFAULT_PORT;
   const homeDir = resolveKimiHome(opts.homeDir);
@@ -207,8 +301,15 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const onUncaughtException = (err: unknown): void => {
     logger.error({ err: err instanceof Error ? err : new Error(String(err)) }, 'uncaughtException');
   };
+  lifetime.defer('handlers', () => {
+    process.off('unhandledRejection', onUnhandledRejection);
+  });
+  lifetime.defer('handlers', () => {
+    process.off('uncaughtException', onUncaughtException);
+  });
   const authFailureLimiter =
     exposureClass === 'loopback' ? undefined : createAuthFailureLimiter({ logger });
+  lifetime.defer('subscriptions', () => authFailureLimiter?.dispose());
 
   const configPath = resolveConfigPath({ homeDir, configPath: opts.configPath });
   let authTokenService: IAuthTokenService;
@@ -237,9 +338,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
             serverVersion,
             product: opts.hostIdentity.productName,
           });
-  const logging = resolveLoggingConfig({ homeDir, env: process.env });
+  lifetime.defer('registration', () => registration.release());
   const hostEnv = opts.env ?? process.env;
-  const edgeActivation = await activateEdgeRuntimeForHost(hostEnv);
+  const edgeEnv = { ...hostEnv, KIMI_CODE_HOME: homeDir };
+  const logging = resolveLoggingConfig({ homeDir, env: hostEnv });
+  const edgeRuntime = await serverEdgeRuntime.acquire(edgeEnv);
+  lifetime.defer('edge', () => edgeRuntime.close());
   let boundPort = port;
   const localOriginHost = host.includes(':') ? `[${host}]` : host;
   const { app: core } = bootstrap(
@@ -266,24 +370,34 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
   );
+  lifetime.defer('scope', () => core.dispose());
+  lifetime.defer('scope', () => core.instantiation.disposeAsync());
+  lifetime.defer('metadata', drainSessionMetadataWrites);
+  lifetime.defer('storage', drainSessionIndexMirror);
+  lifetime.defer('storage', drainQueryStoreDisposals);
+  lifetime.defer('storage', drainSessionMetadataWrites);
+  lifetime.defer('storage', drainLogCloses);
   const featureManager = core.accessor.get(IFeatureManager);
   for (const feature of opts.features ?? []) featureManager.provideUnit(feature);
   const environments = core.accessor.get(IEnvironmentService);
-  const legacyAcpBindingSubscription = core.accessor
-    .get(ISessionManager)
-    .onDidCreateSession?.((event) => {
-      const main = event.handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-      if (main === undefined) return;
-      const binding = main.accessor.get(IAgentEnvironmentBindingService);
-      const current = binding.current;
-      if (
-        current.environmentId !== `acp:${event.sessionId}` ||
-        environments.current(current.environmentId) !== undefined
-      ) {
-        return;
-      }
-      binding.bind('local', current.cwd ?? event.handle.accessor.get(ISessionContext).cwd);
-    });
+  const sessionManager = core.accessor.get(ISessionManager);
+  lifetime.defer('sessions', () =>
+    runServerCleanups(sessionManager.list().map((session) => () => sessionManager.close(session.id))),
+  );
+  const legacyAcpBindingSubscription = sessionManager.onDidCreateSession?.((event) => {
+    const main = event.handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+    if (main === undefined) return;
+    const binding = main.accessor.get(IAgentEnvironmentBindingService);
+    const current = binding.current;
+    if (
+      current.environmentId !== `acp:${event.sessionId}` ||
+      environments.current(current.environmentId) !== undefined
+    ) {
+      return;
+    }
+    binding.bind('local', current.cwd ?? event.handle.accessor.get(ISessionContext).cwd);
+  });
+  lifetime.defer('subscriptions', () => legacyAcpBindingSubscription?.dispose());
 
   const readManagedOAuth = (): { key?: string; oauthHost?: string } | undefined =>
     core.accessor
@@ -305,6 +419,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       },
     },
   });
+  lifetime.defer('workers', () => remoteControlManager.close());
   const remoteControlDevices = new RemoteControlDeviceClient({
     homeDir,
     configuredOAuthKey: () => readManagedOAuth()?.key,
@@ -315,6 +430,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   if (opts.telemetry === true) {
     try {
       telemetry = await initializeServerTelemetry(core, homeDir);
+      lifetime.defer('telemetry', () => shutdownServerTelemetry(telemetry));
     } catch (error) {
       logger.warn(
         { err: error instanceof Error ? error.message : String(error) },
@@ -339,12 +455,15 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     core.accessor.get(IProviderDiscoveryService),
     core.accessor.get(IConfigService),
     logger,
+    hostEnv,
   );
+  lifetime.defer('scheduling', () => modelCatalogRefreshScheduler.dispose());
   const sessionIdleReaper = new SessionIdleReaper(
     core.accessor.get(ISessionManager),
     logger,
     idleReclaimMs,
   );
+  lifetime.defer('scheduling', () => sessionIdleReaper.close());
 
   try {
     await core.accessor.get(IProjectService).list();
@@ -380,8 +499,19 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     logController: new LogController({ disableRequestLogging: true }),
     genReqId: (req) => resolveRequestId(req.headers),
   }) as unknown as FastifyInstance;
+  lifetime.defer('http', () => app.close());
+  lifetime.defer('http', async () => {
+    if (!app.server.listening) return;
+    await new Promise<void>((resolve, reject) => {
+      app.server.close((error) => {
+        if (error === undefined || ('code' in error && error.code === 'ERR_SERVER_NOT_RUNNING')) resolve();
+        else reject(error);
+      });
+    });
+  });
   app.server.requestTimeout = 0;
   const httpConnections = trackHttpConnections(app.server);
+  lifetime.defer('connections', () => httpConnections.closeWhenIdle());
   registerRequestLogging(app);
   app.setValidatorCompiler(() => () => true);
   app.setSerializerCompiler(() => (data) => JSON.stringify(data));
@@ -419,82 +549,32 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   let rpcServer: { close(): Promise<void> } | undefined;
   let superAgentService: ISuperAgentService | undefined;
   let superAgentStart: Promise<void> | undefined;
+  lifetime.defer('rpc', () => rpcServer?.close());
+  lifetime.defer('workers', () => superAgentStart);
+  lifetime.defer('workers', () => superAgentService?.stop());
+  lifetime.defer('providers', () => remoteEnvironmentProvider?.dispose());
   const sessionIndexMirror = core.accessor.get(ISessionIndexMirror);
+  lifetime.defer('mirror', () => sessionIndexMirror.drain());
   const mcpOAuth = core.accessor.get(IMcpOAuthService);
+  lifetime.defer('mcp', () => mcpOAuth.shutdown());
   const appendLogStore = core.accessor.get(IAppendLogStore);
-  const close = async (): Promise<void> => {
-    await rpcServer?.close();
-    configChangedPublisher.close();
-    await remoteControlManager.close();
-    await worktrees.close();
-    await app.close();
-    conversations.dispose();
-    if (superAgentService !== undefined) {
-      try {
-        await superAgentStart;
-        await superAgentService.stop();
-      } catch (error) {
-        logger.warn(
-          { err: error instanceof Error ? error.message : String(error) },
-          'superagent shutdown failed; continuing server cleanup',
-        );
-      }
-    }
-    sessionRating.dispose();
-    configWarningSubscription.dispose();
-    pluginChangeSubscription.dispose();
-    capabilityInstallSubscription.dispose();
-    authFailureLimiter?.dispose();
-    modelCatalogRefreshScheduler.dispose();
+  lifetime.defer('retirements', () => appendLogStore.drainRetirements());
+
+  const connectionRegistry = new ConnectionRegistry();
+  lifetime.defer('connections', () => connectionRegistry.closeAll('server shutting down'));
+  let notifyHosts = (): void => {};
+  let hostNotifyTimer: ReturnType<typeof setTimeout> | undefined;
+  lifetime.defer('scheduling', () => {
     if (hostNotifyTimer !== undefined) {
       clearTimeout(hostNotifyTimer);
       hostNotifyTimer = undefined;
     }
-    await managedIdleExit?.close();
-    hostBridges.close();
-    await sessionIdleReaper.close();
-    try {
-      await shutdownServerTelemetry(telemetry);
-    } catch (error) {
-      logger.warn(
-        { err: error instanceof Error ? error.message : String(error) },
-        'telemetry shutdown failed; continuing server cleanup',
-      );
-    }
-    try {
-      await drainSessionMetadataWrites();
-      await sessionIndexMirror.drain();
-      await mcpOAuth.shutdown();
-      legacyAcpBindingSubscription?.dispose();
-      await remoteEnvironmentProvider?.dispose();
-      core.dispose();
-      await core.instantiation.disposeAsync();
-      await appendLogStore.drainRetirements();
-      await drainSessionIndexMirror();
-      await drainQueryStoreDisposals();
-      await drainSessionMetadataWrites();
-      await drainLogCloses();
-      if (edgeActivation.builtInNativeActive) {
-        await stopBuiltInEdgeRuntimeForHost().catch(() => { return; });
-      }
-    } finally {
-      try {
-        await registration.release();
-      } finally {
-        process.off('unhandledRejection', onUnhandledRejection);
-        process.off('uncaughtException', onUncaughtException);
-      }
-    }
-  };
-
-  const connectionRegistry = new ConnectionRegistry();
-  let notifyHosts = (): void => {};
-  let hostNotifyTimer: ReturnType<typeof setTimeout> | undefined;
+  });
   const hostBridges = new HostBridgeManager(core, () =>{  notifyHosts(); });
+  lifetime.defer('subscriptions', () => hostBridges.close());
   const requestClose = (): void => {
     void close().catch((error: unknown) =>{  logger.error({ err: error }, 'server close failed'); });
   };
-  const sessionManager = core.accessor.get(ISessionManager);
   const drainIdleSessions = async (): Promise<boolean> => {
     if (connectionRegistry.size() > 0) return false;
     await closeIdleSessions(sessionManager, 0);
@@ -509,9 +589,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           opts.managedIdleExitMs ?? DEFAULT_MANAGED_IDLE_EXIT_MS,
           requestClose,
         );
+  lifetime.defer('scheduling', () => managedIdleExit?.close());
   const transcriptService = new TranscriptService({ homeDir, core, logger });
   const conversations = new ConversationService(core);
+  lifetime.defer('subscriptions', () => conversations.dispose());
   const worktrees = new SessionWorktreeService(core, { logger, dispatchHeld: heldPromptDispatcher(core) });
+  lifetime.defer('workers', () => worktrees.close());
   try {
     await worktrees.recoverInterrupted();
   } catch (error) {
@@ -521,6 +604,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     );
   }
   const sessionRating = createServerSessionRating(core, logger);
+  lifetime.defer('subscriptions', () => sessionRating.dispose());
   const broadcaster = new SessionEventBroadcaster({
     core,
     logger,
@@ -528,7 +612,9 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     conversations,
     worktrees,
   });
+  lifetime.defer('broadcaster', () => broadcaster.close());
   notifyHosts = () => {
+    if (lifetime.isClosing) return;
     if (hostNotifyTimer !== undefined) clearTimeout(hostNotifyTimer);
     hostNotifyTimer = setTimeout(() => {
       hostNotifyTimer = undefined;
@@ -554,12 +640,15 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       .get(IEventService)
       .publish(new ConfigWarning({ payload: { warnings: toConfigWarningItems(diagnostics) } }));
   });
+  lifetime.defer('subscriptions', () => configWarningSubscription.dispose());
   const configChangedPublisher = startConfigChangedPublisher(core);
+  lifetime.defer('scheduling', () => configChangedPublisher.close());
 
   const pluginService = core.accessor.get(IPluginService);
   const pluginChangeSubscription = pluginService.onDidReload(() => {
     core.accessor.get(IEventService).publish(new PluginChanged({ payload: {} }));
   });
+  lifetime.defer('subscriptions', () => pluginChangeSubscription.dispose());
   const capabilityService = core.accessor.get(ICapabilityService);
   const capabilityInstallSubscription = capabilityService.onDidChangeInstall((change) => {
     core.accessor.get(IEventService).publish(
@@ -568,6 +657,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       }),
     );
   });
+  lifetime.defer('subscriptions', () => capabilityInstallSubscription.dispose());
 
   async function registerOpenApi(): Promise<void> {
     const { default: swagger } = await import('@fastify/swagger');
@@ -607,16 +697,15 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     });
   }
 
-  try {
-    remoteEnvironmentProvider = await environments.addProvider(
-      new RemoteEnvironmentProviderFactory({
-        clientVersion: serverVersion,
-      }),
-    );
+  remoteEnvironmentProvider = await environments.addProvider(
+    new RemoteEnvironmentProviderFactory({
+      clientVersion: serverVersion,
+    }),
+  );
 
-    await registerOpenApi();
+  await registerOpenApi();
 
-    await registerApiV1Routes(app, core, {
+  await registerApiV1Routes(app, core, {
     serverVersion,
     hostIdentity: opts.hostIdentity,
     enableShutdown,
@@ -647,23 +736,24 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     dangerousBypassAuth: opts.disableAuth === true,
     managedHost: opts.managedBy === 'ensure-daemon',
     webTitle: opts.webTitle,
-    });
-  } catch (error) {
-    await registration.release();
-    core.dispose();
-    await core.instantiation.disposeAsync();
-    throw error;
-  }
+  });
 
   const wssV1 = registerWsV1(core, {
     registry: connectionRegistry,
     broadcaster,
     logger,
   });
+  lifetime.defer('connections', () => { wssV1.close(); });
   const wssSuperagent = registerWsSuperagent(core, {
     logger,
     registry: connectionRegistry,
     intervalMs: opts.superagentWs?.intervalMs,
+  });
+  lifetime.defer('connections', async () => {
+    await runServerCleanups([
+      ...Array.from(wssSuperagent.clients, (client) => () => client.terminate()),
+      () => { wssSuperagent.close(); },
+    ]);
   });
 
   const handleUpgrade = async (
@@ -766,16 +856,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     );
   });
 
-  app.addHook('preClose', async () => {
-    connectionRegistry.closeAll('server shutting down');
-    wssV1.close();
-    for (const client of wssSuperagent.clients) client.terminate();
-    wssSuperagent.close();
-    httpConnections.closeWhenIdle();
-  });
-  app.addHook('onClose', async () => {
-    await broadcaster.close();
-  });
+  app.addHook('preClose', () => lifetime.closePhase('connections'));
+  app.addHook('onClose', () => lifetime.closePhase('broadcaster'));
 
   registerHostProxyRoutes(app, hostBridges, opts.clientKind);
   app.get('/asyncapi.json', async (_req, reply) => {
@@ -789,59 +871,54 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     return reply.type('application/json').send(openApiDocument);
   });
 
-  try {
-    if (opts.webAssetsDir !== undefined) {
-      registerWebAssetRoutes(app, opts.webAssetsDir);
-    }
-    if (opts.socketPath !== undefined) {
-      await app.ready();
-      rpcServer = await startUnixRpcServer(opts.socketPath, {
-        app,
-        wssV1,
-        wssSuperagent,
-      });
-      boundPort = 0;
-    } else {
-      await listenWithPortRetry({
-        listen: (h, p) => app.listen({ host: h, port: p }),
-        host,
-        port,
-        logger,
-      });
-      const address = app.server.address();
-      boundPort = typeof address === 'object' && address !== null ? address.port : port;
-      await registration.update({ port: boundPort });
-    }
-  } catch (error) {
+  if (opts.webAssetsDir !== undefined) {
+    registerWebAssetRoutes(app, opts.webAssetsDir);
+  }
+  if (opts.socketPath !== undefined) {
+    await app.ready();
+    rpcServer = await startUnixRpcServer(opts.socketPath, {
+      app,
+      wssV1,
+      wssSuperagent,
+    });
+    boundPort = 0;
+  } else {
+    await listenWithPortRetry({
+      listen: (h, p) => app.listen({ host: h, port: p }),
+      host,
+      port,
+      logger,
+    });
+    const address = app.server.address();
+    boundPort = typeof address === 'object' && address !== null ? address.port : port;
+    await registration.update({ port: boundPort });
+  }
+
+  if (!lifetime.isClosing) {
+    void modelCatalogRefreshScheduler.start().catch((error) => {
+      logger.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        'provider-model catalog auto-refresh failed to start',
+      );
+    });
+    sessionIdleReaper.start();
+    managedIdleExit?.start();
+
     try {
-      await close();
-    } catch {}
-    throw error;
-  }
+      superAgentService = resolveSuperAgentService(core);
+    } catch (error) {
+      logger.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        'superagent service resolution failed; continuing without superagent',
+      );
+    }
+    if (superAgentService !== undefined) {
+      superAgentStart = startSuperAgentInBackground(superAgentService, logger);
+    }
 
-  void modelCatalogRefreshScheduler.start().catch((error) => {
-    logger.warn(
-      { err: error instanceof Error ? error.message : String(error) },
-      'provider-model catalog auto-refresh failed to start',
-    );
-  });
-  sessionIdleReaper.start();
-  managedIdleExit?.start();
-
-  try {
-    superAgentService = resolveSuperAgentService(core);
-  } catch (error) {
-    logger.warn(
-      { err: error instanceof Error ? error.message : String(error) },
-      'superagent service resolution failed; continuing without superagent',
-    );
+    process.on('unhandledRejection', onUnhandledRejection);
+    process.on('uncaughtException', onUncaughtException);
   }
-  if (superAgentService !== undefined) {
-    superAgentStart = startSuperAgentInBackground(superAgentService, logger);
-  }
-
-  process.on('unhandledRejection', onUnhandledRejection);
-  process.on('uncaughtException', onUncaughtException);
 
   return {
     app,

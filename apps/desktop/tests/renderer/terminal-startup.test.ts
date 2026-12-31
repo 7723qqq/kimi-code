@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { effectScope, nextTick, ref } from 'vue';
+import { createApp, effectScope, h, nextTick, ref } from 'vue';
+import { useTerminalDock, RIGHT_TOOLBAR_HEIGHT } from '../../src/renderer/components/terminal/terminalDock';
 import { prepareTerminal, useTerminalArea } from '../../src/renderer/composables/terminalStartup';
 import { createNativeTerminalStore, useNativeTerminal, type NativeTerminalBridge } from '../../src/renderer/composables/useNativeTerminal';
 
@@ -133,6 +134,54 @@ it('waits for a nonzero, settled viewport and fits the display before the native
     scope.stop();
     store.destroySession(store.currentKey.value);
   }
+});
+
+it('registers the side panel before its first terminal tab exists and subtracts both insets', async () => {
+  const bridge = fixture();
+  vi.stubGlobal('kimiDesktop', bridge);
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const root = document.createElement('div');
+  const body = document.createElement('div');
+  body.className = 'pt-body';
+  Object.defineProperties(body, { clientWidth: { value: 450 }, clientHeight: { value: 640 } });
+  const footer = document.createElement('div');
+  footer.className = 'pfc-host';
+  Object.defineProperty(footer, 'offsetHeight', { value: 36 });
+  root.append(body, footer);
+  type DockOptions = Parameters<typeof useTerminalDock>[0];
+  const app = createApp({
+    setup() {
+      useTerminalDock({
+        panel: { panelTabs: ref([]), activeTab: ref(null) } as unknown as DockOptions['panel'],
+        root: () => root, moving: () => false, mobile: () => false, rightVisible: () => false,
+        openSettings: vi.fn<DockOptions['openSettings']>(),
+        openRight: vi.fn<DockOptions['openRight']>(),
+      });
+      return () => h('div');
+    },
+  });
+  const store = createNativeTerminalStore(bridge, undefined, prepareTerminal);
+  app.mount(document.createElement('div'));
+  try {
+    const { tab, error } = await store.newPanelTab('/work');
+    expect(error).toBeNull();
+    expect(tab?.id).toBe('1');
+    expect(xterm.open.mock.calls[0]?.[0].style.width).toBe('450px');
+    expect(xterm.open.mock.calls[0]?.[0].style.height).toBe(`${640 - RIGHT_TOOLBAR_HEIGHT - 36}px`);
+    expect(bridge.createNativeTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: '/work', cols: 134, rows: 16 });
+  } finally {
+    store.destroySession(store.currentKey.value);
+    app.unmount();
+  }
+});
+
+it('reports a missing host instead of hanging before terminal-create', async () => {
+  const bridge = fixture();
+  const store = createNativeTerminalStore(bridge, undefined, prepareTerminal);
+  const result = await store.newPanelTab('/work');
+  expect(result.error).toContain('Missing terminal layout host: panelTabs');
+  expect(bridge.createNativeTerminal).not.toHaveBeenCalled();
 });
 
 it('uses the available side panel height and releases the fitted terminal when the shell fails', async () => {

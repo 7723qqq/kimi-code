@@ -8,7 +8,7 @@ const props = withDefaults(
     size?: IconSize;
     label?: string;
   }>(),
-  { size: 'md' },
+  { size: 'base' },
 );
 
 const resolve = inject(IconResolverKey, () => undefined);

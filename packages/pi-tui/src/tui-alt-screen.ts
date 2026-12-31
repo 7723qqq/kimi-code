@@ -43,11 +43,13 @@ import {
 	getCapabilities,
 	getKittyImagePlacement,
 	getKittyImagePlacementRows,
+	getTerminalColorMode,
 	type ImageProtocol,
 	isImageLine,
 	setCapabilities,
 	type TerminalCapabilities,
 } from "./terminal-image.ts";
+import { paintScreenLineBackground, screenBackgroundAnsi, screenForegroundAnsi } from "./screen-background.ts";
 import {
 	type Component,
 	Container,
@@ -2026,9 +2028,16 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		height: number,
 	): { lines: string[]; cursor: { row: number; col: number } | null } {
 		const cursor = this.extractCursorPosition(screen, height);
+		const mode = getTerminalColorMode();
+		const backgroundAnsi = screenBackgroundAnsi(this.getScreenBackgroundColor(), mode);
+		const foregroundAnsi = screenForegroundAnsi(this.getScreenForegroundColor(), mode);
 		const lines = this.applyLineResets(screen).map((line) => {
-			if (isImageLine(line) || visibleWidth(line) <= width) return line;
-			return sliceByColumn(line, 0, width, true) + SEGMENT_RESET;
+			let resolved = line;
+			if (!isImageLine(line) && visibleWidth(line) > width) {
+				resolved = sliceByColumn(line, 0, width, true) + SEGMENT_RESET;
+			}
+			if (isImageLine(resolved)) return resolved;
+			return paintScreenLineBackground(resolved, width, backgroundAnsi, foregroundAnsi);
 		});
 		return { lines, cursor };
 	}

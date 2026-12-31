@@ -1001,6 +1001,198 @@
         ],
         "type": "object"
       },
+      "ErrorGoalOptimizerBusy": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40956
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorGoalOptimizerDisabled": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40957
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorGoalOptimizerEmptyObjective": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40958
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorGoalOptimizerInputTooLong": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40959
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorGoalOptimizerInvalidOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40960
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorGoalOptimizerTimeout": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40961
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorGoalStatusInvalid": {
         "additionalProperties": false,
         "properties": {
@@ -4315,12 +4507,18 @@
         "items": {
           "additionalProperties": false,
           "properties": {
+            "duration_ms": {
+              "type": "number"
+            },
             "has_media": {
               "type": "boolean"
             },
             "id": {
               "minLength": 1,
               "type": "string"
+            },
+            "is_error": {
+              "type": "boolean"
             },
             "name": {
               "type": "string"
@@ -4330,6 +4528,9 @@
             },
             "role": {
               "minLength": 1,
+              "type": "string"
+            },
+            "search_text": {
               "type": "string"
             },
             "segment": {
@@ -4349,6 +4550,9 @@
               "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
+            },
+            "tool_call_id": {
+              "type": "string"
             }
           },
           "required": [
@@ -4403,6 +4607,9 @@
             "type": "array"
           },
           "model": {
+            "type": "string"
+          },
+          "response_model": {
             "type": "string"
           },
           "session_id": {
@@ -5038,6 +5245,12 @@
         "minItems": 1,
         "type": "array"
       },
+      "GetSessionsPromptsResponseOkActiveSkills": {
+        "items": {
+          "$ref": "#/components/schemas/SessionWorktreeHeldPromptSkill"
+        },
+        "type": "array"
+      },
       "GetSessionsPromptsResponseOkQueuedItem": {
         "additionalProperties": false,
         "properties": {
@@ -5052,6 +5265,9 @@
           "prompt_id": {
             "minLength": 1,
             "type": "string"
+          },
+          "skills": {
+            "$ref": "#/components/schemas/GetSessionsPromptsResponseOkActiveSkills"
           },
           "status": {
             "enum": [
@@ -9062,6 +9278,24 @@
             "$ref": "#/components/schemas/ErrorTurnNotContinuable"
           },
           {
+            "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
+          },
+          {
             "$ref": "#/components/schemas/ErrorSessionInitFailed"
           }
         ]
@@ -10612,10 +10846,7 @@
                     "$ref": "#/components/schemas/SessionWorktreeHeldPromptSkill"
                   },
                   "skills": {
-                    "items": {
-                      "$ref": "#/components/schemas/SessionWorktreeHeldPromptSkill"
-                    },
-                    "type": "array"
+                    "$ref": "#/components/schemas/GetSessionsPromptsResponseOkActiveSkills"
                   }
                 },
                 "required": [
@@ -22623,6 +22854,18 @@
             }
           },
           {
+            "in": "query",
+            "name": "include_search_text",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "session_id",
             "required": true,
@@ -23962,6 +24205,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "completion_criterion": {
+                    "type": "string"
+                  },
                   "objective": {
                     "type": "string"
                   }
@@ -26033,6 +26279,9 @@
                                   "minLength": 1,
                                   "type": "string"
                                 },
+                                "skills": {
+                                  "$ref": "#/components/schemas/GetSessionsPromptsResponseOkActiveSkills"
+                                },
                                 "status": {
                                   "enum": [
                                     "running",
@@ -26342,6 +26591,9 @@
                             "prompt_id": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "skills": {
+                              "$ref": "#/components/schemas/GetSessionsPromptsResponseOkActiveSkills"
                             },
                             "status": {
                               "enum": [
@@ -29996,6 +30248,24 @@
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
                     }
                   ]
@@ -30112,6 +30382,24 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
@@ -30261,6 +30549,24 @@
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
                     }
                   ]
@@ -30389,6 +30695,24 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
@@ -30549,6 +30873,24 @@
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
                     }
                   ]
@@ -30677,6 +31019,24 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
@@ -30844,6 +31204,24 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
@@ -31032,6 +31410,24 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
@@ -31280,6 +31676,24 @@
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
                     }
                   ]
@@ -31501,6 +31915,24 @@
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"
                     }
                   ]
@@ -31652,6 +32084,24 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorTurnNotContinuable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerDisabled"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerEmptyObjective"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInputTooLong"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerInvalidOutput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorGoalOptimizerTimeout"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionInitFailed"

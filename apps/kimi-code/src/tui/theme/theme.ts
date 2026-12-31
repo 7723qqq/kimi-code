@@ -16,6 +16,7 @@ import { SGR_FAINT, SGR_NORMAL_INTENSITY, SGR_SEQUENCE } from '#/tui/constant/te
 import type { ColorPalette, ResolvedTheme } from './colors';
 import { darkColors, lightColors } from './colors';
 import { mixColors } from './color-mix';
+import type { DiffStyle } from './diff-style';
 import { deriveHoverBackground } from './hover-color';
 
 export type ColorToken = keyof ColorPalette;
@@ -28,6 +29,7 @@ export class Theme {
   private _palette: ColorPalette;
   private _resolved: ResolvedTheme;
   private _terminalBackground: string | undefined;
+  private _diffStyle: DiffStyle = 'plain';
 
   constructor(palette: ColorPalette, resolved: ResolvedTheme = 'dark') {
     this._palette = palette;
@@ -41,6 +43,14 @@ export class Theme {
   /** Whether the active palette belongs to the light built-in family. */
   get isLight(): boolean {
     return this._resolved === 'light';
+  }
+
+  get diffStyle(): DiffStyle {
+    return this._diffStyle;
+  }
+
+  setDiffStyle(style: DiffStyle): void {
+    this._diffStyle = style;
   }
 
   /**

@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { FONT_FOLLOWS, useFontPrefs, type FontTarget } from '@moonshot-ai/app-core';
+import {
+  effectiveFontPrefs,
+  FONT_FOLLOWS,
+  systemFontKeyword,
+  useFontPrefs,
+  type FontTarget,
+} from '@moonshot-ai/app-core';
 import { Icon } from '@moonshot-ai/app-ui';
 import { FONT_HINT_KEYS, FONT_TITLE_KEYS, useFontFamilyLabel } from './fontSettingsLabels';
 
-const props = defineProps<{ target: FontTarget }>();
+const props = defineProps<{ target: FontTarget; baseSize?: number }>();
 const emit = defineEmits<{ open: [target: FontTarget, origin: HTMLElement] }>();
 
 const { t } = useI18n();
@@ -38,6 +44,14 @@ function summaryTextWidth(text: string, el: HTMLElement): number {
 }
 
 const summaryText = computed(() => {
+  if (props.baseSize !== undefined) {
+    const { mode, families, size } = effectiveFontPrefs(fontPrefs.value, props.target);
+    const modeLabel = mode === 'same' ? followLabel.value
+      : mode === 'kimi' ? t('settings.fontKimiDefault')
+      : mode === 'system' ? t('settings.fontSystemDefault') : t('settings.fontModeCustom');
+    const stack = families.length > 0 ? families : [systemFontKeyword(props.target)];
+    return [modeLabel, `${size ?? props.baseSize} px`, stack.map(displayFamily).join(', ')].join(' · ');
+  }
   const suffix = prefs.value.size !== null ? ` · ${prefs.value.size}px` : '';
   const mode = prefs.value.mode;
   if (mode === 'same') return followLabel.value + suffix;
@@ -71,15 +85,28 @@ function onClick(): void {
 </script>
 
 <template>
-  <button ref="rowRef" type="button" class="fs-row" :data-settings-subpage-origin="target" @click="onClick">
+  <button
+    ref="rowRef"
+    type="button"
+    class="fs-row"
+    :class="{ 'fs-row--detailed': baseSize !== undefined }"
+    :data-settings-subpage-origin="target"
+    :data-pf="`${target}Font`"
+    @click="onClick"
+  >
     <span class="fs-label">
       {{ t(FONT_TITLE_KEYS[target]) }}
-      <span class="fs-hint">{{ t(FONT_HINT_KEYS[target]) }}</span>
+      <span class="fs-hint">
+        {{ t(FONT_HINT_KEYS[target]) }}<template v-if="baseSize !== undefined"> · {{ summaryText }}</template>
+      </span>
     </span>
-    <span ref="summaryRef" class="fs-summary">
+    <span v-if="baseSize === undefined" ref="summaryRef" class="fs-summary">
       <span class="fs-summary-fonts">{{ summaryText }}</span>
     </span>
-    <span class="fs-chev"><Icon name="chevron-right" size="sm" /></span>
+    <span class="fs-chev">
+      <template v-if="baseSize !== undefined">{{ t('settings.fontSettings') }}</template>
+      <Icon name="chevron-right" size="sm" />
+    </span>
   </button>
 </template>
 
@@ -98,6 +125,41 @@ function onClick(): void {
   text-align: left;
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out);
+}
+.fs-row--detailed {
+  min-height: 57px;
+  padding: 13px 0;
+  border-top-width: var(--p-hairline);
+}
+.fs-row--detailed .fs-label {
+  gap: 3px;
+  min-width: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+}
+.fs-row--detailed .fs-hint {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.fs-row--detailed .fs-chev {
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 9px;
+  border: var(--p-hairline) solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: var(--text-sm);
+  color: var(--fg);
+}
+.fs-row--detailed:hover .fs-chev { border-color: var(--muted); }
+@media (max-width: 720px) {
+  .fs-row--detailed .fs-hint { white-space: normal; overflow-wrap: anywhere; }
+  .fs-row--detailed .fs-chev { min-height: 44px; }
 }
 .fs-row:first-child { border-top: none; }
 .fs-row:hover { background: var(--color-hover); }

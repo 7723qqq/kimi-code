@@ -155,6 +155,7 @@ const dockStyle = computed(() =>
     <div
       v-if="group.items.length > 0"
       class="app-toasts"
+      data-testid="toast"
       :data-position="group.position"
       :style="dockStyle"
       aria-live="polite"

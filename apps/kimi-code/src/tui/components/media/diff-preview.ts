@@ -15,6 +15,8 @@ export type DiffLineKind = 'context' | 'add' | 'delete';
 interface DiffStyles {
   add: (s: string) => string;
   del: (s: string) => string;
+  addBg: (s: string) => string;
+  delBg: (s: string) => string;
   addBold: (s: string) => string;
   delBold: (s: string) => string;
   gutter: (s: string) => string;
@@ -23,9 +25,12 @@ interface DiffStyles {
 
 function makeDiffStyles(): DiffStyles {
   const palette = currentTheme.palette;
+  const tinted = currentTheme.diffStyle === 'tinted';
   return {
     add: (s) => chalk.hex(palette.diffAdded)(s),
     del: (s) => chalk.hex(palette.diffRemoved)(s),
+    addBg: (s) => (tinted ? chalk.bgHex(palette.diffAddedBg)(s) : s),
+    delBg: (s) => (tinted ? chalk.bgHex(palette.diffRemovedBg)(s) : s),
     addBold: (s) => chalk.bold.hex(palette.diffAddedStrong)(s),
     delBold: (s) => chalk.bold.hex(palette.diffRemovedStrong)(s),
     gutter: (s) => chalk.hex(palette.diffGutter)(s),
@@ -233,8 +238,8 @@ function buildClusters(
 
 function formatDiffRow(line: DiffLine, s: DiffStyles): string {
   const gutter = s.gutter(String(line.lineNum).padStart(4) + ' ');
-  if (line.kind === 'add') return gutter + s.add('+ ' + line.code);
-  if (line.kind === 'delete') return gutter + s.del('- ' + line.code);
+  if (line.kind === 'add') return s.addBg(gutter + s.add('+ ' + line.code));
+  if (line.kind === 'delete') return s.delBg(gutter + s.del('- ' + line.code));
   return gutter + '  ' + line.code;
 }
 

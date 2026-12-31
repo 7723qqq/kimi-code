@@ -37,8 +37,8 @@ describe('app-ui focus outline normalization', () => {
       '[role="checkbox"]',
       '[role="radio"]',
     ]);
-    expect(match![2]).toContain('outline: 2px solid var(--color-accent-bd);');
-    expect(match![2]).toContain('outline-offset: 1px;');
+    expect(match![2]).toContain('outline: 2px solid var(--accent);');
+    expect(match![2]).toContain('outline-offset: 2px;');
   });
 
   it('prevents composite sub-controls and menu options from double-ringing', () => {

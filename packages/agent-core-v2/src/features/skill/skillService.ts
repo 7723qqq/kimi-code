@@ -130,7 +130,10 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       attachments: input.attachments,
       clientMetadata: input.clientMetadata,
     };
+    await this.loop.ready();
+    options.signal?.throwIfAborted();
     await this.recordActivation(origin);
+    options.signal?.throwIfAborted();
     const running = this.loop.snapshot().state === 'running';
     const { id, acceptedAs } = running
       ? this.loop.submit(
@@ -181,6 +184,8 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     await this.catalog.ready;
     signal?.throwIfAborted();
     const prepared = input.skills.map((skill) => this.prepareBundled(skill));
+    await this.loop.ready();
+    signal?.throwIfAborted();
     for (const activation of prepared) {
       void this.recordActivation(activation.origin).catch(onUnexpectedError);
     }

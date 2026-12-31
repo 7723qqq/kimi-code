@@ -241,7 +241,7 @@ export class ConversationFeed implements IDisposable {
     if (index === -1) throw new Error2(ErrorCodes.TURN_NOT_FOUND, `turn not found: ${turnId}`);
     const removed = turns.slice(index).map((turn) => turn.turn_id);
     const gone = new Set(removed);
-    const anchors = this.state.anchors.filter((anchor) => gone.has(anchor.turnId)).length;
+    const anchors = this.state.anchors.filter((anchor) => anchor.undoable && gone.has(anchor.turnId)).length;
     if (!opensWithUserInput(turns[index]!) || anchors === 0) {
       throw new Error2(
         ErrorCodes.SESSION_UNDO_UNAVAILABLE,

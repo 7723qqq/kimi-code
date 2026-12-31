@@ -14,6 +14,7 @@ import type { DockPillKey } from '@moonshot-ai/app-client/lib';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { tasksStore } from '@moonshot-ai/app-client/stores';
 import { Composer } from '@moonshot-ai/app-components';
+import { GoalOptimizeDialog } from '@moonshot-ai/app-components';
 import { GoalPanel } from '@moonshot-ai/app-components';
 import { PlanPanel } from '@moonshot-ai/app-components';
 import { QuestionCard } from '@moonshot-ai/app-components';
@@ -27,7 +28,7 @@ import { formatDuration } from '@moonshot-ai/app-components';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { useAppearance } from '@moonshot-ai/app-core';
-import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent } from '@moonshot-ai/app-ui';
 import { storeToRefs } from 'pinia';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -131,6 +132,7 @@ const { cancelTask } = useTaskActions();
 const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goal = client.goal;
 const goalEditing = ref(false);
+const goalOptimizeOpen = ref(false);
 watch(
   () => props.dockPanel,
   (panel) => {
@@ -189,6 +191,24 @@ async function onGoalCancel(): Promise<void> {
   if (confirmed) client.controlGoal('cancel');
 }
 
+function openGoalOptimize(): void {
+  if (!goal.value || goal.value.status === 'complete') return;
+  goalOptimizeOpen.value = true;
+}
+
+async function applyGoalOptimize(payload: {
+  objective: string;
+  completionCriterion?: string;
+}): Promise<void> {
+  const ok = await client.editGoalObjective(payload.objective, payload.completionCriterion);
+  if (!ok) {
+    client.notify({ severity: 'error', title: t('status.goalOptimizeApplyFailed') });
+    return;
+  }
+  goalOptimizeOpen.value = false;
+  goalEditing.value = false;
+}
+
 const todoAllDone = computed(
   () => (props.todos?.length ?? 0) > 0 && props.todoDoneCount === (props.todos?.length ?? 0),
 );
@@ -199,19 +219,50 @@ const bashPanelLabelKey = computed(() =>
 );
 
 const goalPillLabel = computed(() => `${t('status.goalLabel')} ${goalStatusLabel.value}`.trim());
-const bashPillLabel = computed(() =>
-  props.bashRunning > 0
-    ? `${t(bashPanelLabelKey.value)} ${props.bashRunning} ${t('tasks.running')}`
-    : t(bashPanelLabelKey.value),
+
+function taskPill(title: string, tasks: TaskItem[], running: number) {
+  const counts = { done: 0, cancelled: 0, fail: 0, run: running };
+  for (const { state } of tasks) {
+    if (state !== 'run') counts[state]++;
+  }
+  const description = [
+    counts.done && t('tasks.countDone', { count: counts.done }),
+    counts.cancelled && t('tasks.countStopped', { count: counts.cancelled }),
+    counts.fail && t('tasks.countFailed', { count: counts.fail }),
+  ].filter(Boolean).join(' · ');
+  return {
+    label: running ? `${title} ${t('tasks.countRunning', { count: running })}` : title,
+    description,
+    indicators: Object.entries(counts)
+      .filter(([, count]) => count > 0)
+      .map(([status, count]) => ({ status, count })),
+  };
+}
+
+const bashPill = computed(() =>
+  taskPill(t(bashPanelLabelKey.value), props.bashTasks, props.bashRunning),
 );
-const subagentPillLabel = computed(() =>
-  props.subagentRunning > 0
-    ? `${t('tasks.dockSubagent')} ${props.subagentRunning} ${t('tasks.running')}`
-    : t('tasks.dockSubagent'),
+const subagentPill = computed(() =>
+  taskPill(t('tasks.dockSubagent'), props.subagentTasks, props.subagentRunning),
 );
-const todosPillLabel = computed(
-  () => `${t('tasks.todoProgressTitle')} ${props.todoDoneCount}/${props.todos?.length ?? 0}`,
+const todoInProgress = computed(() =>
+  (props.todos ?? []).filter((todo) => todo.status === 'in_progress').length,
 );
+const todosPill = computed(() => {
+  const total = props.todos?.length ?? 0;
+  const progress = `${props.todoDoneCount}/${total}`;
+  const pending = total - props.todoDoneCount - todoInProgress.value;
+  const status = todoAllDone.value ? 'done' : todoInProgress.value ? 'in_progress' : 'pending';
+  return {
+    label: `${t('tasks.todoProgressTitle')} ${progress}`,
+    description: [
+      props.todoDoneCount && t('tasks.countDone', { count: props.todoDoneCount }),
+      todoInProgress.value && t('tasks.countInProgress', { count: todoInProgress.value }),
+      pending && t('tasks.countPending', { count: pending }),
+    ].filter(Boolean).join(' · '),
+    indicators: [{ status, count: progress }],
+  };
+});
 const latestPlan = computed(() => Object.values(props.sessionPlans ?? {}).at(-1));
 const planReviewLabel = computed(() => {
   const state = latestPlan.value?.review?.state;
@@ -378,9 +429,9 @@ watch(
 );
 
 watch(
-  () => props.pendingQuestion,
-  (q) => {
-    if (q && props.dockPanel) emit('close-dock-panel');
+  [() => props.pendingQuestion?.questionId, () => props.pendingApproval?.approvalId],
+  () => {
+    if (hasPendingCard.value && props.dockPanel) emit('close-dock-panel');
   },
 );
 
@@ -399,7 +450,7 @@ const pillPriority = computed<Record<DockPillKey, number>>(() => ({
   plan: planMode.value ? LIVE_PILL_PRIORITY : 0,
   bash: dockTasksPillPriority(props.bashTasks),
   subagent: dockTasksPillPriority(props.subagentTasks),
-  todos: (props.todos ?? []).some((todo) => todo.status === 'in_progress') ? LIVE_PILL_PRIORITY : 0,
+  todos: todoInProgress.value > 0 ? LIVE_PILL_PRIORITY : 0,
 }));
 
 const visiblePillKeys = computed<DockPillKey[]>(() => {
@@ -417,20 +468,20 @@ let pillCollapsedAt: Partial<Record<DockPillKey, number>> = {};
 
 function measurePillCollapse(): void {
   const bar = workbarRef.value;
-  const dock = dockRef.value;
-  if (!bar || !dock) return;
+  if (!bar) return;
+  const style = getComputedStyle(bar);
+  const available =
+    bar.getBoundingClientRect().width -
+    (Number.parseFloat(style.paddingLeft) || 0) -
+    (Number.parseFloat(style.paddingRight) || 0);
+  if (available <= 0) return;
   const collapsedSet = new Set(collapsedPills.value);
   for (const el of bar.querySelectorAll<HTMLElement>('[data-pill]')) {
     const key = el.dataset.pill as DockPillKey;
     const entry = (pillWidths[key] ??= { expanded: 0, collapsed: 0 });
-    if (collapsedSet.has(key)) entry.collapsed = el.offsetWidth;
-    else entry.expanded = el.offsetWidth;
+    const size = collapsedSet.has(key) ? 'collapsed' : 'expanded';
+    entry[size] = el.getBoundingClientRect().width;
   }
-  const style = getComputedStyle(bar);
-  const available =
-    bar.clientWidth -
-    (Number.parseFloat(style.paddingLeft) || 0) -
-    (Number.parseFloat(style.paddingRight) || 0);
   const plan = planDockPillCollapse({
     pills: visiblePillKeys.value.map((key) => ({
       key,
@@ -442,7 +493,7 @@ function measurePillCollapse(): void {
     gap: Number.parseFloat(style.columnGap) || 0,
     collapsed: collapsedPills.value,
     collapsedAt: pillCollapsedAt,
-    dockWidth: dock.offsetWidth,
+    dockWidth: available,
   });
   pillCollapsedAt = plan.collapsedAt;
   const next = plan.collapsed;
@@ -465,9 +516,13 @@ function resetPillCollapse(): void {
 watch(
   [
     goalPillLabel,
-    bashPillLabel,
-    subagentPillLabel,
-    todosPillLabel,
+    () => bashPill.value.label,
+    () => bashPill.value.description,
+    () => subagentPill.value.label,
+    () => subagentPill.value.description,
+    () => todosPill.value.label,
+    () => todosPill.value.description,
+    locale,
     fontScale,
     () => visiblePillKeys.value.map((key) => `${key}:${pillPriority.value[key]}`).join('|'),
   ],
@@ -486,6 +541,14 @@ onMounted(() => {
   if (typeof ResizeObserver !== 'function' || !dockRef.value) return;
   dockResizeObserver = new ResizeObserver(onDockResize);
   dockResizeObserver.observe(dockRef.value);
+  watch(
+    workbarRef,
+    (bar, previous) => {
+      if (previous) dockResizeObserver?.unobserve(previous);
+      if (bar) dockResizeObserver?.observe(bar);
+    },
+    { immediate: true },
+  );
   onDockResize();
 });
 
@@ -580,6 +643,15 @@ defineExpose({
                   <Icon name="pencil" size="md" />
                 </IconButton>
                 <IconButton
+                  v-if="goal.status !== 'complete' && !goalEditing"
+                  size="sm"
+                  :label="t('status.goalOptimize')"
+                  :tooltip="t('status.goalOptimizeTooltip')"
+                  @click.stop="openGoalOptimize"
+                >
+                  <Icon name="sparkles" size="md" />
+                </IconButton>
+                <IconButton
                   v-if="goal.status === 'active'"
                   size="sm"
                   :label="t('status.goalPause')"
@@ -671,13 +743,32 @@ defineExpose({
             v-else-if="dockPanel === 'goal' && goal"
             v-model:editing="goalEditing"
             :goal="goal"
+            @optimize="openGoalOptimize"
           />
           <PlanPanel v-else-if="dockPanel === 'plan'" :plan="latestPlan" :plan-mode-on="planMode" />
         </div>
       </div>
     </Transition>
 
-    <div v-if="hasDockWork || planMode || latestPlan" ref="workbarRef" class="dock-workbar">
+    <GoalOptimizeDialog
+      v-if="goalOptimizeOpen && goal"
+      :open="goalOptimizeOpen"
+      :objective="goal.objective"
+      :completion-criterion="goal.completionCriterion"
+      @update:open="goalOptimizeOpen = $event"
+      @accept="applyGoalOptimize"
+    />
+
+    <slot name="queue" />
+    <div
+      v-if="hasDockWork || planMode || latestPlan"
+      ref="workbarRef"
+      class="dock-workbar"
+      role="group"
+      :aria-label="t('tasks.workbar')"
+      :aria-disabled="!!pendingQuestion"
+      :inert="!!pendingQuestion"
+    >
       <WorkPill
         v-if="goal"
         icon="target"
@@ -713,48 +804,35 @@ defineExpose({
       <WorkPill
         v-if="bashTasks.length > 0"
         icon="terminal"
-        :label="bashPillLabel"
+        v-bind="bashPill"
         :active="dockPanel === 'bash'"
         :class="{ 'pill-collapsed': collapsedPills.includes('bash') }"
         data-pill="bash"
         @click="onPillClick('bash', $event)"
       >
         {{ t(bashPanelLabelKey) }}
-        <template #meta>
-          <span v-if="bashRunning > 0" class="dw-running"
-            ><StatusDot status="running" />{{ bashRunning }}</span
-          >
-        </template>
       </WorkPill>
       <WorkPill
         v-if="subagentTasks.length > 0"
         icon="sparkles"
-        :label="subagentPillLabel"
+        v-bind="subagentPill"
         :active="dockPanel === 'subagent'"
         :class="{ 'pill-collapsed': collapsedPills.includes('subagent') }"
         data-pill="subagent"
         @click="onPillClick('subagent', $event)"
       >
-        {{ t('tasks.dockSubagent') }}
-        <template #meta>
-          <span v-if="subagentRunning > 0" class="dw-running"
-            ><StatusDot status="running" />{{ subagentRunning }}</span
-          >
-        </template>
+        {{ t('tasks.dockAgentShort') }}
       </WorkPill>
       <WorkPill
         v-if="(todos?.length ?? 0) > 0"
         :icon="todoAllDone ? 'check-list' : 'list'"
-        :label="todosPillLabel"
+        v-bind="todosPill"
         :active="dockPanel === 'todos'"
         :class="{ 'pill-collapsed': collapsedPills.includes('todos') }"
         data-pill="todos"
         @click="onPillClick('todos', $event)"
       >
         {{ t('tasks.todoProgressTitle') }}
-        <template #meta>
-          <span class="dw-count">{{ todoDoneCount }}/{{ todos?.length ?? 0 }}</span>
-        </template>
       </WorkPill>
     </div>
     <Teleport :to="pfcHost" :disabled="!panelExpanded || pfcHost === null">
@@ -763,6 +841,7 @@ defineExpose({
           v-if="pendingQuestion"
           :key="pendingQuestion.questionId"
           class="dock-question"
+          data-testid="dockPrompt"
           :question="pendingQuestion"
           :busy-kind="questionBusyKind"
           @answer="(qid, resp) => emit('answer', qid, resp)"
@@ -774,6 +853,7 @@ defineExpose({
           v-if="!pendingQuestion && pendingApproval"
           :key="pendingApproval.approvalId"
           class="dock-approval"
+          data-testid="dockPrompt"
           :block="pendingApproval.block"
           :agent-name="pendingApproval.agentName"
           :request-id="pendingApproval.approvalId"
@@ -835,8 +915,8 @@ defineExpose({
   z-index: var(--z-dropdown);
 }
 .chat-dock.align-center {
-  --dock-inline-left: calc(16px + var(--transcript-gutter, 0px));
-  --dock-inline-right: calc(16px + var(--transcript-gutter, 0px));
+  --dock-inline-left: var(--transcript-gutter, 16px);
+  --dock-inline-right: var(--transcript-gutter, 16px);
   max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));
   margin-left: auto;
   margin-right: auto;
@@ -878,13 +958,14 @@ defineExpose({
   position: absolute;
   left: calc(var(--dock-inline-left) + var(--space-1));
   right: calc(var(--dock-inline-right) + var(--space-1) + var(--panes-scrollbar-width, 0px));
-  bottom: 100%;
+  bottom: calc(100% + var(--space-1));
   background: var(--color-dock-panel-bg);
   -webkit-backdrop-filter: var(--p-menu-backdrop);
   backdrop-filter: var(--p-menu-backdrop);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-2xl);
-  max-height: min(300px, 50vh);
+  max-height: min(300px, 50vh, calc(var(--app-height, 100dvh) - var(--dock-card-top-clearance, 72px) - var(--chat-dock-height, 0px) - var(--space-1)));
+  box-shadow: var(--shadow-input);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -976,63 +1057,21 @@ defineExpose({
 .dock-workbar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  padding: var(--space-1) calc(var(--dock-inline-right) + var(--space-4)) 0
-    calc(var(--dock-inline-left) + var(--space-4));
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-inline: var(--dock-inline-left) var(--dock-inline-right);
+  padding: var(--space-1);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: var(--space-1);
+  scrollbar-width: thin;
 }
 .dock-workbar ~ :deep(.composer) {
   padding-top: var(--space-1);
 }
 .dock-workbar ~ :deep(.composer:has(.composer-tip)) {
   padding-top: var(--space-2);
-}
-.dock-workbar :deep(.ui-pill) {
-  position: relative;
-  gap: var(--space-1-5);
-  height: auto;
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  border-radius: var(--radius-dock-pill);
-  background: var(--color-hover);
-  -webkit-backdrop-filter: var(--p-menu-backdrop);
-  backdrop-filter: var(--p-menu-backdrop);
-  color: var(--color-text);
-  font-size: var(--text-base);
-  font-weight: var(--weight-regular);
-  line-height: round(calc(var(--text-base) * 1.42), 1px);
-}
-.dock-workbar :deep(.ui-pill svg) {
-  width: var(--p-ic-dock);
-  height: var(--p-ic-dock);
-  color: inherit;
-}
-.dock-workbar :deep(.ui-pill)::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--color-hover);
-  opacity: 0;
-  transition: opacity var(--duration-base) var(--ease-out);
-  pointer-events: none;
-}
-.dock-workbar :deep(.ui-pill:hover:not(:disabled))::after,
-.dock-workbar :deep(.ui-pill.is-active)::after {
-  opacity: 1;
-}
-.chat-dock .dock-workbar :deep(.ui-pill.pill-collapsed) > span {
-  display: none;
-}
-
-.dock-workbar .dw-count {
-  color: var(--color-text-muted);
-}
-.dock-workbar .dw-running {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--color-text);
 }
 .dock-workbar .dw-goal-status--active {
   color: var(--color-success);
@@ -1053,6 +1092,9 @@ defineExpose({
   display: flex;
   flex-direction: column;
   max-height: calc(var(--app-height, 100dvh) - var(--dock-card-top-clearance));
+}
+.chat-dock.has-approval:has(> .dock-work-panel) {
+  max-height: calc(var(--app-height, 100dvh) - var(--dock-card-top-clearance) - min(160px, 28vh));
 }
 .chat-dock.has-approval > .dock-workbar,
 .chat-dock.has-question > .dock-workbar {
@@ -1081,7 +1123,15 @@ defineExpose({
   }
 }
 .chat-dock:not(.align-mobile) :deep(.composer) {
-  padding-bottom: 14px;
+  padding-bottom: calc(17px + var(--safe-bottom, 0px));
+}
+@media (min-width: 641px) {
+  .chat-dock.align-center :deep(.composer-card > .toolbar) {
+    padding: 7px 12px 8px;
+  }
+}
+@media (max-width: 640px) {
+  .chat-dock:not(.align-mobile) :deep(.composer) { padding-bottom: calc(9px + var(--safe-bottom, 0px)); }
 }
 
 .dock-panel-enter-active {

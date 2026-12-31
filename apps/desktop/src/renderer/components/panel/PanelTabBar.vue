@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { browserApprovalBrowserIds } from '../../lib/browserPageDialogs';
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type TermTabPayload } from '@moonshot-ai/app-client/panel';
 import { useIsMobile, usePanelTabDrag, type PanelTab } from '@moonshot-ai/app-client/composables';
 import { PanelContextMenu, PanelTabLabel } from '@moonshot-ai/app-components';
 import { panelLauncherItems } from '../../lib/panelLauncher';
+import { panelQuickActionItems, type PanelQuickAction } from './panelQuickActions';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
 import { browserTabMenuItems, isBrowserTabAction, type BrowserTabAction } from '../../lib/browserTabMenu';
 import { focusAfterTabClose, focusClosedPanelToggle } from './tabCloseFocus';
@@ -28,6 +29,7 @@ const props = defineProps<{
   canForkBrowser: boolean;
   browserStates: Record<string, { url: string; muted?: boolean }>;
   canOpenBtw: boolean;
+  canOpenBottomTerm?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -43,11 +45,12 @@ const emit = defineEmits<{
   closeOthers: [id: string];
   closeToRight: [id: string];
   closeAll: [];
+  quick: [action: PanelQuickAction];
   toggleExpanded: [];
   hide: [];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const isMobile = useIsMobile();
 
 const pendingBrowserIds = computed(() => new Set(browserApprovalBrowserIds.value));
@@ -110,7 +113,10 @@ function onFaviconError(tabId: string, event: Event): void {
   if (source !== null) brokenFaviconUrls.value = new Set([...brokenFaviconUrls.value, `${tabId}:${source}`]);
 }
 
-const tabsEl = ref<HTMLElement | null>(null);
+const viewId = useId();
+const viewsEl = ref<HTMLElement | null>(null);
+const stripEl = ref<HTMLElement | null>(null);
+const tabsEl = computed(() => inlineTabs.value ? viewsEl.value : stripEl.value);
 const rootEl = ref<HTMLElement | null>(null);
 const externalDropLeft = useTabBarDropTarget(rightPanelDropTargets, rootEl, tabsEl, () => props.visible);
 const terminalStore = useNativeTerminal();
@@ -145,15 +151,9 @@ watch(
   },
 );
 
-const tabEls = new Map<string, HTMLElement>();
-function setTabRef(id: string): (el: unknown) => void {
-  return (el: unknown) => {
-    if (el instanceof HTMLElement) {
-      tabEls.set(id, el);
-    } else {
-      tabEls.delete(id);
-    }
-  };
+function tabElement(id: string): HTMLElement | undefined {
+  const buttons = tabsEl.value?.querySelectorAll<HTMLElement>('.ptb-tab-main');
+  return [...(buttons ?? [])].find(button => button.dataset['tabId'] === id);
 }
 
 const enteringTabIds = ref<ReadonlySet<string>>(new Set());
@@ -163,7 +163,7 @@ watch(
     if (id === null || id === undefined) return;
     enteringTabIds.value = new Set([...enteringTabIds.value, id]);
     await nextTick();
-    tabEls.get(id)?.closest('.ptb-tab')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    tabElement(id)?.closest('.ptb-tab')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   },
 );
 function onTabAnimationEnd(id: string, event: AnimationEvent): void {
@@ -181,12 +181,12 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
     if (!tab) return;
     event.preventDefault();
     emit('move', tab.id, index + (event.key === 'ArrowLeft' ? -1 : 1));
-    void nextTick(() => tabEls.get(tab.id)?.focus());
+    void nextTick(() => tabElement(tab.id)?.focus());
     return;
   }
   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
     const tab = tabs[index];
-    const rect = tab && tabEls.get(tab.id)?.getBoundingClientRect();
+    const rect = tab && tabElement(tab.id)?.getBoundingClientRect();
     if (tab && rect) {
       event.preventDefault();
       openContextMenu(tab, rect.x, rect.bottom, true);
@@ -203,7 +203,7 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   const next = tabs[target];
   if (next === undefined || target === index) return;
   emit('activate', next.id);
-  tabEls.get(next.id)?.focus();
+  tabElement(next.id)?.focus();
 }
 
 const contextMenu = usePanelTabContextMenu({
@@ -214,7 +214,7 @@ const contextMenu = usePanelTabContextMenu({
     move: tabId !== null && isMovableTerminal(tabId) ? 'bottom' : undefined,
   }),
   select: selectContextAction,
-  trigger: (tabId) => tabEls.get(tabId),
+  trigger: (tabId) => tabElement(tabId),
 });
 const contextMenuRef = contextMenu.menuRef;
 function selectContextAction(action: string, id: string): void {
@@ -246,16 +246,35 @@ const addOverlayMenu = registerBrowserOverlayMenu({
   placement: 'bottom-end',
 
   offset: 4,
-  items: () =>
-    addItems.value.map((item) => ({
-      kind: 'item',
-      id: item.type,
+  items: () => [
+    { kind: 'section', id: 'panels', label: t('panel.launcherPanels') },
+    ...addItems.value.map((item) => {
+      const description = launcherStatus(item.type);
+      return {
+        kind: 'item' as const,
+        id: item.type,
+        label: item.label,
+        icon: item.icon,
+        shortcut: item.keys,
+        disabled: item.disabled,
+        ...(description === undefined ? {} : { description }),
+      };
+    }),
+    { kind: 'separator' },
+    { kind: 'section', id: 'quick', label: t('panel.launcherQuickActions') },
+    ...quickItems.value.map((item) => ({
+      kind: 'item' as const,
+      id: item.action,
       label: item.label,
       icon: item.icon,
-      shortcut: item.keys,
       disabled: item.disabled,
     })),
+  ],
   onSelect: (itemId) => {
+    if (isQuickAction(itemId)) {
+      pickQuick(itemId);
+      return;
+    }
     const item = addItems.value.find((candidate) => candidate.type === itemId);
     if (item !== undefined) pickAdd(item.type);
   },
@@ -294,7 +313,7 @@ function openBrowserTabMenu(
   if (tab.type !== 'browser' || !browserTabOverlayMenu.available) return;
   closeAddMenu();
   browserContextTabId = tab.id;
-  const focusReturn = tabEls.get(tab.id);
+  const focusReturn = tabElement(tab.id);
   browserTabOverlayMenu.showAt(
     { x: Math.max(0, point.x), y: Math.max(0, point.y), width: 0, height: 0 },
     {
@@ -418,6 +437,11 @@ function pickAdd(type: PanelLauncherType): void {
   emit('add', type);
 }
 
+function pickQuick(action: PanelQuickAction): void {
+  closeAddMenu({ refocus: true });
+  emit('quick', action);
+}
+
 function onCloseTab(id: string): void {
   emit('close', id);
   focusAfterTabClose();
@@ -428,13 +452,16 @@ function onHide(): void {
   void nextTick(focusClosedPanelToggle);
 }
 
-const openSingletonTypes = computed(
-  () => new Set(props.tabs.filter((tab) => panelRegistry[tab.type].policy === 'singleton').map((tab) => tab.type)),
-);
+function launcherStatus(type: PanelLauncherType): string | undefined {
+  const active = props.tabs.find((tab) => tab.id === props.activeTabId);
+  if (active?.type === type) return t('panel.launcherViewing');
+  return props.tabs.some((tab) => tab.type === type) ? t('panel.launcherOpened') : undefined;
+}
 
 const addItems = computed(() =>
   panelLauncherItems(
     {
+      activity: props.canOpenDiff,
       diff: props.canOpenDiff,
       files: props.canOpenFiles,
       browser: props.canOpenBrowser,
@@ -444,15 +471,96 @@ const addItems = computed(() =>
     t,
   ),
 );
-const addMenuItems = computed(() =>
-  addItems.value.filter((item) => panelRegistry[item.type].policy !== 'singleton' || !openSingletonTypes.value.has(item.type)),
+const lastActiveByType = ref(new Map<PanelTab['type'], string>());
+watch(() => props.activeTabId, id => {
+  const active = props.tabs.find(tab => tab.id === id);
+  if (active) lastActiveByType.value.set(active.type, active.id);
+}, { immediate: true });
+const workspaceViews = computed(() => addItems.value
+  .filter(item => item.type !== 'inspector')
+  .map(({ type, icon, label, keys, disabled }) => {
+    const tab = props.tabs.find(candidate => candidate.type === type && candidate.id === lastActiveByType.value.get(type))
+      ?? props.tabs.findLast(candidate => candidate.type === type);
+    return { type, icon, label, keys, disabled, tab, current: tab !== undefined && tab.id === props.activeTabId };
+  }));
+const inlineTabs = computed(() => {
+  const types = new Set(props.tabs.map(tab => tab.type));
+  return types.size === props.tabs.length && props.tabs.every(tab =>
+    (panelRegistry[tab.type].policy === 'singleton' || tab.type === 'btw') &&
+    workspaceViews.value.some(view => view.tab?.id === tab.id),
+  );
+});
+const orderedViews = computed(() => {
+  const views = workspaceViews.value;
+  const occupied = props.tabs.map(tab => views.find(view => view.tab?.id === tab.id));
+  let next = 0;
+  return views.map(slot => {
+    const view = inlineTabs.value && slot.tab ? occupied[next++] ?? slot : slot;
+    const { type, icon, label, disabled, tab, current } = view;
+    return { type, icon, label, disabled, tab, current, inline: inlineTabs.value ? tab : undefined };
+  });
+});
+function onViewContextMenu(event: MouseEvent, tab?: PanelTab): void {
+  if (!tab) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openContextMenu(tab, event.clientX, event.clientY);
+}
+function onViewKeydown(event: KeyboardEvent, tab: PanelTab): void {
+  if (event.isComposing) return;
+  if (event.key === 'Delete') {
+    event.preventDefault();
+    onCloseTab(tab.id);
+    return;
+  }
+  onTabKeydown(event, props.tabs.findIndex(item => item.id === tab.id));
+}
+const quickItems = computed(() =>
+  panelQuickActionItems(t, {
+    canOpenBrowser: props.canOpenBrowser,
+    canOpenBottomTerm: props.canOpenBottomTerm === true,
+  }),
 );
+function isQuickAction(id: string): id is PanelQuickAction {
+  return quickItems.value.some((item) => item.action === id);
+}
 </script>
 
 <template>
   <div ref="rootEl" class="panel-tab-bar" :class="{ 'is-drop-target': externalDropLeft !== null }">
     <PanelContextMenu ref="contextMenuRef" :items="contextMenu.items.value" @select="contextMenu.select" />
-    <div ref="tabsEl" class="ptb-tabs" :class="{ 'is-reordering': drag.draggingId.value !== null }" role="tablist">
+    <nav ref="viewsEl" class="workspace-views" data-testid="workspaceTabs" :lang="locale"
+      :aria-label="t('panel.launcherPanels')">
+      <template v-if="inlineTabs">
+        <span v-if="tabs.length" role="tablist" class="workspace-tablist" :aria-label="t('panel.launcherPanels')"
+          :aria-owns="tabs.map(tab => viewId + '-' + tab.type).join(' ')" />
+        <span v-if="drag.indicatorLeft.value !== null" class="ptb-drop-indicator" :style="{ left: `${drag.indicatorLeft.value}px` }" aria-hidden="true" />
+        <span v-if="externalDropLeft !== null" class="ptb-drop-indicator" :style="{ left: `${externalDropLeft}px` }" aria-hidden="true" />
+      </template>
+      <div v-for="view in orderedViews" :key="view.type" class="workspace-view"
+        :class="{ 'ptb-tab': view.inline, on: view.current, 'is-dragging': view.inline?.id === drag.draggingId.value }"
+        :data-panel-tab-id="view.inline?.id"
+        :style="view.inline?.id === drag.draggingId.value && view.inline ? drag.styleFor(view.inline.id) : undefined"
+        @contextmenu="onViewContextMenu($event, view.inline)">
+        <button type="button" :data-view="view.type" :aria-pressed="view.inline ? undefined : view.current"
+          :id="view.inline ? viewId + '-' + view.type : undefined" :tabindex="view.inline && !view.current ? -1 : 0"
+          :title="view.label" :aria-label="view.label" :disabled="!view.tab && view.disabled"
+          :role="view.inline ? 'tab' : undefined" :aria-selected="view.inline ? view.current : undefined"
+          :class="{ opened: view.tab && !view.current, 'ptb-tab-main': view.inline }"
+          :data-tab-id="view.inline?.id" :aria-keyshortcuts="view.inline ? 'Alt+ArrowLeft Alt+ArrowRight Delete' : undefined"
+          @pointerdown="view.inline && drag.onPointerDown($event, view.inline.id)"
+          @dragstart.prevent @keydown="view.inline && onViewKeydown($event, view.inline)"
+          @click="view.tab ? activateFromClick(view.tab.id) : emit('add', view.type)">
+          <Icon :name="view.icon" size="sm" />
+          <span>{{ view.type === 'btw' ? t('sideChat.shortTitle') : view.label }}</span>
+        </button>
+        <button v-if="view.inline" class="workspace-close" type="button" :aria-label="t('panel.closeTab')"
+          :tabindex="view.current ? 0 : -1" @click="onCloseTab(view.inline.id)">
+          <Icon name="close" size="sm" />
+        </button>
+      </div>
+    </nav>
+    <div v-if="!inlineTabs" ref="stripEl" class="ptb-tabs" data-testid="openPanelTabs" :class="{ 'is-reordering': drag.draggingId.value !== null }" role="tablist">
       <span v-if="drag.indicatorLeft.value !== null" class="ptb-drop-indicator" :style="{ left: `${drag.indicatorLeft.value}px` }" aria-hidden="true" />
       <span v-if="externalDropLeft !== null" class="ptb-drop-indicator" :style="{ left: `${externalDropLeft}px` }" aria-hidden="true" />
       <div
@@ -467,7 +575,6 @@ const addMenuItems = computed(() =>
       >
         <Tooltip :text="drag.draggingId.value === null ? tabTooltipText(tab) : null">
         <button
-          :ref="setTabRef(tab.id)"
           type="button"
           class="ptb-tab-main"
           :data-tab-id="tab.id"
@@ -563,8 +670,9 @@ const addMenuItems = computed(() =>
       @keydown="onMenuKeydown"
       @focusout="onMenuFocusLeave"
     >
+      <div class="ptb-menu-head">{{ t('panel.launcherPanels') }}</div>
       <MenuItem
-        v-for="item in addMenuItems"
+        v-for="item in addItems"
         :key="item.type"
         :disabled="item.disabled"
         :size="isMobile ? 'lg' : 'md'"
@@ -572,7 +680,19 @@ const addMenuItems = computed(() =>
       >
         <Icon :name="item.icon" />
         {{ item.label }}
+        <span v-if="launcherStatus(item.type)" class="ptb-status">{{ launcherStatus(item.type) }}</span>
         <Kbd v-if="item.keys.length > 0" class="ptb-kbd" :keys="item.keys" />
+      </MenuItem>
+      <div class="ptb-menu-head">{{ t('panel.launcherQuickActions') }}</div>
+      <MenuItem
+        v-for="item in quickItems"
+        :key="item.action"
+        :disabled="item.disabled"
+        :size="isMobile ? 'lg' : 'md'"
+        @click="pickQuick(item.action)"
+      >
+        <Icon :name="item.icon" />
+        {{ item.label }}
       </MenuItem>
     </Menu>
   </div>
@@ -588,13 +708,119 @@ const addMenuItems = computed(() =>
 
 .panel-tab-bar {
   position: relative;
-  height: var(--panel-head-h);
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-05);
   padding: 0 var(--space-4) 0 var(--space-2);
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  box-shadow: inset 0 -1px var(--line);
+  container: panel-header / inline-size;
+}
+.workspace-views {
+  position: relative;
+  grid-area: 1 / 1;
+  height: var(--panel-head-h);
+  min-width: 0;
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  container: panel-views / inline-size;
+  -webkit-app-region: no-drag;
+}
+.workspace-views .workspace-view {
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  padding: 0;
+  min-width: 0;
+  max-width: none;
+  height: 100%;
+  border-radius: 0;
+  background: none;
+}
+.workspace-views .workspace-view.is-dragging {
+  z-index: 1;
+  background: var(--side);
+  opacity: .85;
+}
+.workspace-views [data-view] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
+  gap: 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font: 500 13px var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.workspace-views button:disabled { opacity: .45; cursor: default; }
+.workspace-views button:not(:disabled):hover { background: var(--dim); color: var(--fg); }
+.workspace-tablist { position: absolute; }
+.workspace-views button:is([aria-pressed='true'], [aria-selected='true']) {
+  color: var(--accent);
+  background: linear-gradient(0deg, var(--highlight), transparent 70%);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.workspace-views button.opened::after { content: ''; position: absolute; top: 11px; right: 6px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+.workspace-views button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workspace-close {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  right: 0;
+  top: 1px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+.workspace-view:hover .workspace-close, .workspace-close:focus-visible { opacity: 1; pointer-events: auto; }
+.workspace-view:is(:hover, :has(.workspace-close:focus-visible)) .opened::after { display: none; }
+@container panel-views (width < 510px) {
+  .workspace-views .workspace-view { flex: 1 1 0; min-width: max-content; }
+  .workspace-views [data-view] :deep(svg) { display: none; }
+}
+@container panel-views (width < 370px) {
+  .workspace-views:not(:lang(zh)) [data-view] > span { display: none; }
+  .workspace-views:not(:lang(zh)) [data-view] :deep(svg) { display: block; }
+}
+@container panel-views (width < 230px) {
+  .workspace-views [data-view] { padding-inline: 2px; }
+}
+@container panel-views (width < 202px) {
+  .workspace-views .workspace-view { flex: 1 1 0; min-width: 20px; }
+  .workspace-views [data-view] { padding: 0; }
+  .workspace-views [data-view] > span { display: none; }
+  .workspace-views [data-view] :deep(svg) { display: block; }
+}
+.ptb-tail { grid-area: 1 / 2; }
+@media (min-width: 860px) {
+  @container panel-header (width < 287px) {
+    .panel-tab-bar .ptb-tail { flex-direction: column; padding-left: 0; }
+    .ptb-tail :deep(.ui-icon-button) { width: 28px; height: 28px; }
+  }
+}
+.panel-tab-bar .ptb-tabs {
+  grid-area: 2 / 1 / 3 / -1;
+  height: 36px;
+  padding-bottom: 4px;
+  margin-right: calc(-1 * var(--caption-reserve, 0px));
 }
 .panel-tab-bar.is-drop-target {
   background: var(--color-hover);
@@ -635,6 +861,9 @@ const addMenuItems = computed(() =>
   background: var(--color-hover);
   color: var(--color-text-muted);
   transition: background var(--duration-fast) var(--ease-out);
+}
+.ptb-tab-main:not(:disabled):active {
+  transform: none;
 }
 .ptb-tab:hover {
   background: var(--color-selected);
@@ -782,6 +1011,16 @@ const addMenuItems = computed(() =>
 .ptb-kbd {
   margin-left: auto;
   padding-left: var(--space-4);
+}
+.ptb-menu-head {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.ptb-status {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--color-text-faint);
 }
 @media (hover: none), (max-width: 640px) {
   .ptb-x,

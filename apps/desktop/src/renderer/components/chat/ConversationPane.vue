@@ -14,6 +14,7 @@ import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
 import ChatHeader from './ChatHeader.vue';
+import BrandLogo from '../onboarding/BrandLogo.vue';
 import ViewToggles from './ViewToggles.vue';
 import { Composer } from '@moonshot-ai/app-components';
 import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
@@ -32,6 +33,7 @@ import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, Spinner, Tooltip, menu
 import {
   closestRegion,
   filterWorkspaces,
+  hasDesktopBridge,
   isEditableTarget,
   isFindKeyEvent,
   isMacosDesktop,
@@ -71,6 +73,8 @@ const props = defineProps<{
   pendingQuestionActions?: Record<string, 'answer' | 'dismiss'>;
   pendingApprovalActions?: Record<string, true>;
   queued?: QueuedPromptView[];
+  insertQueued?: (id: string) => Promise<void>;
+  restoreWithdrawn?: (sid: string, id: string) => Promise<void>;
   working?: boolean;
   mobile?: boolean;
   loadingMoreError?: boolean;
@@ -80,14 +84,16 @@ const props = defineProps<{
   mainView?: MainView;
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
+  thinkingEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
+  closeTab: [id: string];
+  projectInfo: [];
   submit: [payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; editText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[]; forceQueue?: boolean }];
   steer: [payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }];
   command: [payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean }];
   interrupt: [];
-  steerQueued: [index: number];
   login: [];
   configureModel: [];
   openMedia: [payload: OpenMediaRequest];
@@ -279,7 +285,18 @@ function gateSubmit(): boolean {
 }
 
 
-const isEmptyDraft = computed(() => turns.value.length === 0 && !sessionLoading.value);
+const withdrawnEdits = ref(new Map<string, QueuedPromptView>());
+const pendingEdit = computed(() => withdrawnEdits.value.get(props.sessionId ?? ''));
+const withdrawn = computed(() => {
+  if (!props.sessionId || props.sessionId !== client.activeSessionId.value) return [];
+  return (client.withdrawn?.value ?? []).map(({ sessionId, id, text, attachmentCount }) => ({
+    sessionId, id, text, attachmentCount,
+    canRestore: client.canRestoreWithdrawn(sessionId, id),
+  }));
+});
+const isEmptyDraft = computed(() =>
+  turns.value.length === 0 && !sessionLoading.value && !props.queued?.length && !pendingEdit.value && withdrawn.value.length === 0,
+);
 const showTrustDialog = computed(
   () => trustDenied.value && (trustGateOpen.value || (isEmptyDraft.value && !trustRejected.value)),
 );
@@ -299,7 +316,27 @@ const {
   conversationWidth,
   activeSessionId,
   rightPanelOpen,
+  floatingOnly: hasDesktopBridge(),
   eligible: sessionInfoEligible,
+});
+
+function dismissFloatingInfo(event: Event): void {
+  if (!sessionInfoVisible.value || sessionInfoMode.value !== 'floating' || event.defaultPrevented) return;
+  if (event.target instanceof Element && event.target.closest('.ui-dialog__overlay, [role="menu"], [role="listbox"]')) return;
+  if (event instanceof KeyboardEvent) {
+    if (event.key !== 'Escape' || anyOverlayOpen.value) return;
+    event.preventDefault();
+    void nextTick(() => document.querySelector<HTMLElement>('.ch-session-info')?.focus());
+  } else if (event.target instanceof Element && event.target.closest('.session-info, .ch-session-info')) return;
+  toggleSessionInfo();
+}
+onMounted(() => {
+  document.addEventListener('pointerdown', dismissFloatingInfo);
+  window.addEventListener('keydown', dismissFloatingInfo);
+});
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', dismissFloatingInfo);
+  window.removeEventListener('keydown', dismissFloatingInfo);
 });
 
 function onRejectTrust(): void {
@@ -556,7 +593,6 @@ const hasDockWork = computed(() =>
 const dockPanel = ref<'bash' | 'subagent' | 'todos' | 'goal' | 'plan' | null>(null);
 
 function toggleDockPanel(panel: 'bash' | 'subagent' | 'todos' | 'goal' | 'plan'): void {
-  if (pendingQuestion.value) return;
   dockPanel.value = dockPanel.value === panel ? null : panel;
 }
 
@@ -565,7 +601,7 @@ function closeDockPanel(): void {
 }
 
 function focusGoal(): void {
-  if (goal.value && !pendingQuestion.value) dockPanel.value = 'goal';
+  if (goal.value && !pendingQuestion.value && !pendingApproval.value) dockPanel.value = 'goal';
 }
 
 watch(
@@ -599,6 +635,15 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
     })),
 );
 
+const tocRef = ref<{ toggleDirectory: () => void } | null>(null);
+const tocAvailable = computed(
+  () => !props.mobile && !sessionLoading.value && conversationTocItems.value.length > 2,
+);
+
+function toggleToc(): void {
+  tocRef.value?.toggleDirectory();
+}
+
 const sessionInfoAnimated = useSessionInfoMotion({
   shown: sessionInfoVisible,
   mode: sessionInfoMode,
@@ -620,6 +665,8 @@ const questionBusyKind = computed<'answer' | 'dismiss' | undefined>(() => {
 const pendingApproval = computed(() =>
   approvals.value.length > 0 ? approvals.value[0] : undefined,
 );
+
+watch(() => props.sessionId, closeDockPanel);
 
 const approvalBusy = computed<boolean>(() => {
   const a = pendingApproval.value;
@@ -798,6 +845,21 @@ function handleComposerCommand(payload: { cmd: string; attachments: PromptAttach
   emit('command', payload);
 }
 
+function closeSessionInfo(): void {
+  if (!sessionInfoVisible.value) return;
+  toggleSessionInfo();
+  document.querySelector<HTMLElement>('.ch-session-info')?.focus({ preventScroll: true });
+}
+
+function closeFloatingInfo(): void {
+  if (sessionInfoMode.value === 'floating') closeSessionInfo();
+}
+
+function compactFromSessionInfo(): void {
+  closeFloatingInfo();
+  handleComposerCommand({ cmd: '/compact', attachments: [], preserveDraft: true });
+}
+
 function handleEditMessage(payload: {
   text: string;
   attachments?: TurnAttachment[];
@@ -808,16 +870,64 @@ function handleEditMessage(payload: {
   emit('editMessage', { ...payload, text: reviveQuoteBlockLinks(payload.text) });
 }
 
-function handleEditQueued(index: number): void {
-  const item = props.queued?.[index];
-  if (!item) return;
-  const text = item.editText ?? item.text ?? '';
-  const loaded = loadComposerForEdit(text, item.attachments, undefined, parseComposerSnapshot(item.snapshot) ?? undefined);
-  if (loaded) client.unqueue(index);
+const queueHost = ref<HTMLElement | null>(null);
+const queueActions = ref(new Set<string>());
+const queueBusy = computed(() => queueActions.value.has(props.sessionId ?? ''));
+
+function restoreQueueEdit(): void {
+  const sid = props.sessionId;
+  const item = pendingEdit.value;
+  if (!sid || !item || client.activeSessionId.value !== sid) return;
+  if (!hasInsertableComposer() || !isComposerEmpty()) {
+    client.notify({ severity: 'warning', title: t('composer.queueDraftBusy') });
+    return;
+  }
+  const snapshot = parseComposerSnapshot(item.snapshot) ?? undefined;
+  if (loadComposerForEdit(item.editText ?? item.text, item.attachments, undefined, snapshot)) {
+    withdrawnEdits.value.delete(sid);
+  }
 }
 
-function handleReorderQueue(payload: { from: number; to: number }): void {
-  void client.reorderQueue(payload.from, payload.to);
+async function handleQueueAction(id: string, action: 'edit' | 'remove' | 'insert'): Promise<void> {
+  const sid = props.sessionId;
+  const item = props.queued?.find((entry) => entry.id === id);
+  if (!sid || sid !== client.activeSessionId.value || queueBusy.value || !item || item.source === 'sending') return;
+  if (action === 'edit' && (pendingEdit.value || !hasInsertableComposer() || !isComposerEmpty())) {
+    client.notify({ severity: 'warning', title: t('composer.queueDraftBusy') });
+    return;
+  }
+  queueActions.value.add(sid);
+  try {
+    if (action === 'insert') {
+      await props.insertQueued?.(id);
+      return;
+    }
+    if (action === 'remove') {
+      await client.unqueue(id);
+      return;
+    }
+    if (!(await client.unqueue(id, 'edit'))) return;
+    withdrawnEdits.value.set(sid, item);
+    await nextTick();
+    if (sid === props.sessionId && sid === client.activeSessionId.value) restoreQueueEdit();
+  } finally {
+    queueActions.value.delete(sid);
+  }
+}
+
+async function restoreQueueTail(sid: string, id: string): Promise<void> {
+  if (sid !== props.sessionId || queueBusy.value || !client.canRestoreWithdrawn(sid, id) || !gateSubmit()) return;
+  queueActions.value.add(sid);
+  try {
+    await props.restoreWithdrawn?.(sid, id);
+  } finally {
+    queueActions.value.delete(sid);
+  }
+}
+
+function insertQueueHead(): void {
+  const head = props.queued?.[0];
+  if (head) void handleQueueAction(head.id, 'insert');
 }
 
 function handleQuestionAnswer(qid: string, resp: QuestionResponse): void {
@@ -974,25 +1084,34 @@ function notifyUndone(): void {
   toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('conversation.undone'), duration: 3000 });
 }
 
+function copyConversation(onCopied: (ok: boolean) => void): boolean {
+  const pane = chatPaneRef.value;
+  if (pane === null) return false;
+  pane.copyConversation(onCopied);
+  return true;
+}
+
 const showEmptyToggles = computed(
-  () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
+  () => !props.mobile && isEmptyDraft.value,
 );
 
-defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, copyConversation, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
   <section class="con" :class="{ mobile }">
     <ChatHeader
-      v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
+      v-if="!mobile && !isEmptyDraft"
       :session-info-enabled="sessionInfoVisible"
       :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
       :debug-context-active="showDebugContext"
+      :toc-enabled="tocAvailable"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
       @toggle-session-info="toggleSessionInfo"
       @toggle-debug-context="toggleDebugContext"
+      @toggle-toc="toggleToc"
     />
     <div
       v-else-if="!mobile"
@@ -1002,6 +1121,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
     <ViewToggles v-if="showEmptyToggles" class="empty-toggles" />
 
     <ConversationToc
+      ref="tocRef"
       :items="conversationTocItems"
       :session-id="sessionId"
       :active-turn-id="activeTurnId"
@@ -1028,7 +1148,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
         @touchmove.passive="onPanesTouchMove"
       >
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
-          <template v-if="turns.length === 0 && !sessionLoading">
+          <template v-if="isEmptyDraft">
             <div class="empty-spacer" />
             <WorkspaceHome
               v-if="showWorkspaceHome"
@@ -1149,7 +1269,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
               :on-configure-screenshot-shortcut="configureScreenshotShortcut"
               @submit="handleComposerSubmit"
               @steer="handleComposerSteer"
-              @steer-queued="emit('steerQueued', $event)"
+              @steer-queued="insertQueueHead"
               @command="handleComposerCommand"
               @interrupt="handleInterrupt"
               @focus-goal="focusGoal"
@@ -1175,6 +1295,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
               :fork-enabled="sessionId !== undefined"
               :fork-pending="forkPending"
               :turns="turns"
+              workbench
               :window-history="true"
               :history-state="historyState"
               :render-all-history="transcriptSearchOpen || historySelection"
@@ -1203,10 +1324,11 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
               @edit-message="handleEditMessage"
               @quote-action="emit('quoteAction', $event)"
               @load-older-messages="handleLoadOlderMessages"
-              @edit-queued="handleEditQueued"
-              @reorder-queue="handleReorderQueue"
-              @steer-queued="emit('steerQueued', $event)"
+              :queue-host="queueHost"
+              :queue-busy="queueBusy"
+              @queue-action="handleQueueAction"
             >
+              <template #assistant-mark><BrandLogo :size="29" variant="theme" aria-hidden="true" /></template>
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
                 <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
@@ -1219,10 +1341,10 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
         </div>
       </div>
       <ChatDock
-        v-if="!(turns.length === 0 && !sessionLoading)"
+        v-if="!isEmptyDraft"
         :ref="bindChatDock"
         :interrupt-armed="escInterruptArmed"
-        :style="chatDockStyle"
+        :style="[chatDockStyle, { '--chat-dock-height': `${dockHeight}px` }]"
         :session-plans="sessionPlans"
         :dock-panel="dockPanel"
         :bash-tasks="bashTasks"
@@ -1251,14 +1373,41 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
         @answer="handleQuestionAnswer"
         @approval="handleApproval"
         @submit="handleComposerSubmit"
-              @steer="handleComposerSteer"
-        @steer-queued="emit('steerQueued', $event)"
+        @steer="handleComposerSteer"
+        @steer-queued="insertQueueHead"
         @command="handleComposerCommand"
         @interrupt="handleInterrupt"
         @focus-goal="focusGoal"
         @login="emit('login')"
         @configure-model="emit('configureModel')"
       >
+        <template #queue>
+          <div ref="queueHost" class="queue-host">
+            <button v-if="pendingEdit" type="button" class="restore-edit" @click="restoreQueueEdit">
+              <Icon name="pencil" size="sm" />{{ t('composer.queueRestore') }}
+            </button>
+            <section v-if="sessionId && withdrawn.length" class="withdrawn-queue" :aria-label="t('composer.queueWithdrawn')">
+              <div class="withdrawn-list">
+                <div v-for="row in withdrawn" :key="row.id" class="withdrawn-row">
+                  <span class="withdrawn-label">{{ t('composer.queueWithdrawn') }}</span>
+                  <span class="withdrawn-text" :title="row.text">
+                    {{ row.text || t('composer.queuedAttachments', { n: row.attachmentCount }) }}
+                  </span>
+                  <button
+                    type="button"
+                    :disabled="queueBusy || !row.canRestore"
+                    :title="row.canRestore ? t('composer.queueRestoreTail') : t('composer.queueRestoreIdle')"
+                    @click="restoreQueueTail(row.sessionId, row.id)"
+                  >{{ t('composer.queueRestoreTail') }}</button>
+                </div>
+              </div>
+              <button
+                type="button" :disabled="queueBusy" :title="t('composer.queueClearWithdrawn')"
+                :aria-label="t('composer.queueClearWithdrawn')" @click="client.clearWithdrawn(sessionId)"
+              ><Icon name="close" size="sm" /></button>
+            </section>
+          </div>
+        </template>
         <template #notice>
           <div v-if="externalOwner" class="external-sync-notice" role="status">
             <Icon class="external-sync-notice__icon" name="refresh" size="sm" />
@@ -1283,7 +1432,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
         </template>
       </ChatDock>
       <JumpToBottomPill
-        :show="showPill && turns.length > 0"
+        :show="showPill && turns.length > 0 && !dockPanel"
         :style="{ bottom: `${dockHeight + 12}px` }"
         :label="t('conversation.newMessages')"
         :aria-label="t('conversation.jumpToLatestAria')"
@@ -1305,12 +1454,22 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
         :compact-phase="compactPhase"
         :tabs="panelTabs ?? []"
         :available="availableTabs ?? []"
+        :attributes="{
+          permission: status.permission,
+          thinking: Boolean(thinkingEnabled),
+          planMode: Boolean(planMode),
+          queued: queued?.length ?? 0,
+          goal: goal?.objective,
+        }"
+        @close="closeSessionInfo"
+        @close-tab="id => emit('closeTab', id)"
+        @project-info="closeFloatingInfo(); emit('projectInfo')"
         @open-pr="(url) => emit('openPr', url)"
-        @open-diff="(root) => emit('openDiff', root)"
-        @activate="(id) => emit('activateTab', id)"
-        @open="(type) => emit('openTab', type)"
+        @open-diff="root => { closeFloatingInfo(); emit('openDiff', root); }"
+        @activate="id => { closeFloatingInfo(); emit('activateTab', id); }"
+        @open="type => { closeFloatingInfo(); emit('openTab', type); }"
         @show-tabs="emit('showTabs')"
-        @compact="handleComposerCommand({ cmd: '/compact', attachments: [], preserveDraft: true })"
+        @compact="compactFromSessionInfo"
       />
       </Transition>
     </div>
@@ -1344,8 +1503,9 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
 
 <style scoped>
 .con {
-  --read-max: 760px;
-  --transcript-gutter: 36px;
+  --read-max: 748px;
+  --transcript-gutter: var(--pad);
+  --chat-inline: 0px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1359,7 +1519,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
   top: 0;
   left: 0;
   right: 0;
-  height: var(--panel-head-h, 48px);
+  height: var(--panel-head-h, 60px);
 }
 .empty-drag.macos-desktop {
   -webkit-app-region: drag;
@@ -1367,7 +1527,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
 
 .empty-toggles {
   position: absolute;
-  top: calc((var(--panel-head-h, 48px) - var(--icon-button-sm)) / 2);
+  top: calc((var(--panel-head-h, 60px) - var(--icon-button-sm)) / 2);
   right: calc(var(--space-4) + var(--icon-button-sm) + var(--space-2));
   z-index: var(--z-sticky);
   -webkit-app-region: no-drag;
@@ -1386,7 +1546,15 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
 }
 .con:not(.mobile) .panes.is-transcript {
   padding-inline: var(--transcript-gutter);
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--fg) 18%, transparent) transparent;
 }
+.con :deep(.byline .brand-logo) {
+  border: 0;
+  transform: scale(1.18);
+}
+.con :deep(.byline .bl-tile) { visibility: hidden; }
 
 .panes::-webkit-scrollbar {
   width: var(--space-2);
@@ -1457,7 +1625,9 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
 .content-wrap.align-left { margin-left: 0; margin-right: auto; }
 .content-wrap.align-mobile { max-width: none; }
 @media (max-width: 640px) {
+  .con:not(.mobile) .panes.is-transcript { scrollbar-gutter: auto; }
   .con.mobile {
+    --chat-inline: max(16px, var(--safe-left), var(--safe-right));
     min-width: 0;
     overflow: hidden;
   }
@@ -1538,6 +1708,63 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
   flex: 0 1 auto;
   min-width: 0;
   margin: 0 var(--space-3) 4px var(--space-2);
+}
+.queue-host:not(:empty) {
+  flex: none;
+  padding: 0 var(--dock-inline-right) 4px var(--dock-inline-left);
+}
+.withdrawn-queue, .withdrawn-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.withdrawn-queue {
+  padding: 3px 6px;
+  margin-bottom: 4px;
+  border: var(--p-hairline) dashed var(--color-line);
+  border-radius: var(--radius-2xl);
+  background: var(--color-dock-panel-bg);
+}
+.withdrawn-list {
+  max-height: 68px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.withdrawn-list, .withdrawn-text { flex: 1; min-width: 0; }
+.withdrawn-row { min-height: 34px; padding-inline-start: 9px; }
+.withdrawn-text { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.withdrawn-queue button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  border: none;
+  border-radius: var(--radius-md);
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.withdrawn-row button { color: var(--color-accent); }
+.withdrawn-queue button:hover:not(:disabled) { background: var(--color-hover); }
+.withdrawn-queue button:disabled { opacity: 0.55; cursor: default; }
+@media (max-width: 520px) {
+  .withdrawn-label { display: none; }
+}
+.restore-edit {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-accent);
+  background: var(--color-bg);
+  border: none;
+  cursor: pointer;
 }
 .dock-host-notice {
   margin: 0 calc(var(--dock-inline-right, 16px) + var(--space-2)) var(--space-1) calc(var(--dock-inline-left, 16px) + var(--space-4));

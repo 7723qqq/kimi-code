@@ -85,6 +85,8 @@ const ROUTES = {
   clearPlan: 'session',
   initSession: 'session',
   optimizePrompt: 'session',
+  optimizeGoal: 'session',
+  editSessionGoal: 'session',
   undoSession: 'session',
   listSessionOperations: 'session',
   undoSessionOperation: 'session',

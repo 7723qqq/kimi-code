@@ -54,6 +54,9 @@ const mocks = vi.hoisted(() => {
     windowOpenHandler: ((details: { url: string; disposition?: string }) => { action: 'deny' }) | null = null;
     history = { canBack: false, canForward: false };
     zoomFactor = 1;
+    zoomMode: 'default' | 'isolated' = 'default';
+    getZoomMode() { return this.zoomMode; }
+    setZoomMode(mode: 'default' | 'isolated') { this.zoomMode = mode; }
     setAudioMuted = vi.fn();
     debuggerListeners = new Map<string, Array<(...args: unknown[]) => void>>();
     debugger = {
@@ -238,6 +241,7 @@ const mocks = vi.hoisted(() => {
       removeChildView: (view: unknown) => { this.contentView.children = this.contentView.children.filter(child => child !== view); },
     };
     constructor(readonly options: unknown) { FakeBaseWindow.instances.push(this); }
+    getBounds() { return { scaleFactor: 1 }; }
     getContentSize(): [number, number] { return [1280, 720]; }
     setContentSize = vi.fn();
     isDestroyed(): boolean { return this.destroyed; }
@@ -316,6 +320,7 @@ vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => '/tmp') },
   dialog: { showSaveDialog: mocks.showSaveDialog, showSaveDialogSync: mocks.showSaveDialogSync, showMessageBoxSync: mocks.showMessageBoxSync, showMessageBox: mocks.showMessageBox, showErrorBox: mocks.showErrorBox },
   nativeTheme: { shouldUseDarkColors: false },
+  screen: { getDisplayMatching: (bounds: { scaleFactor: number }) => ({ scaleFactor: bounds.scaleFactor }) },
   session: { fromPartition: mocks.fromPartition },
   WebContentsView: mocks.FakeWebContentsView,
   BaseWindow: mocks.FakeBaseWindow,
@@ -458,6 +463,8 @@ function createHost() {
     visible: true,
     isFocused() { return this.focused; },
     isVisible() { return this.visible; },
+    scaleFactor: 1,
+    getBounds() { return { scaleFactor: this.scaleFactor }; },
     handlers,
     webContents: {
       handlers: new Map<string, ((...args: unknown[]) => void)[]>(),
@@ -3759,7 +3766,7 @@ describe('browser-view lifecycle', () => {
     await expect(toggleBrowserDeviceMode(browserId)).resolves.toMatchObject({
       device: {
         profileId: 'responsive',
-        width: 393,
+        width: 390,
         height: 852,
         deviceScaleFactor: 2,
         displayScale: 0.61,
@@ -3769,7 +3776,7 @@ describe('browser-view lifecycle', () => {
     expect(view.webContents.debugger.sendCommand).toHaveBeenCalledWith(
       'Emulation.setDeviceMetricsOverride',
       expect.objectContaining({
-        width: 393,
+        width: 390,
         height: 852,
         deviceScaleFactor: 2,
         mobile: true,
@@ -3797,7 +3804,7 @@ describe('browser-view lifecycle', () => {
       'Emulation.setEmitTouchEventsForMouse',
       { enabled: true, configuration: 'mobile' },
     );
-    expect(view.bounds).toEqual({ x: 500, y: 80, width: 240, height: 520 });
+    expect(view.bounds).toEqual({ x: 501, y: 80, width: 238, height: 520 });
 
     await expect(
       updateBrowserDeviceMode(browserId, {
@@ -4950,6 +4957,47 @@ describe('browser-view host zoom geometry', () => {
     host.webContents.zoomFactor = 0.8;
     setBrowserVisible('zoom-page', false);
     expect(page.bounds).toMatchObject({ x: 0, y: 0, width: 640, height: 480 });
+  });
+
+  it('keeps the CSS viewport, DPR and input aligned at 125% host density and restores page zoom', async () => {
+    host.scaleFactor = 1.25;
+    const { webContents } = await openPage();
+    browserZoom('zoom-page', 'in');
+    const state = await updateBrowserDeviceMode('zoom-page', {
+      enabled: true, profileId: 'iphone-16', orientation: 'portrait', scaleMode: 'fit',
+    });
+    expect(state.device).toMatchObject({ width: 393, height: 852, deviceScaleFactor: 3, mobile: true, touch: true });
+    const zoom = webContents.getZoomFactor();
+    const scale = 0.7;
+    expect(state.device?.displayScale).toBe(scale);
+    expect(webContents.getZoomMode()).toBe('isolated');
+    expect(webContents.debugger.sendCommand).toHaveBeenCalledWith('Emulation.setDeviceMetricsOverride', expect.objectContaining({
+      width: 393 * zoom, height: 852 * zoom, deviceScaleFactor: 3 / zoom,
+      screenWidth: 393, screenHeight: 852, scale: scale / zoom,
+      viewportMeta: 'enable', textLayoutMode: 'mobile', scrollbarType: 'overlay',
+    }));
+    expect(Number.isInteger(393 * zoom * host.scaleFactor)).toBe(true);
+    expect(getBrowserPage('zoom-page')?.inputScale).toBe(scale / zoom);
+    expect(getBrowserState('zoom-page').zoomFactor).toBe(1.1);
+    await updateBrowserDeviceMode('zoom-page', { enabled: false });
+    expect(webContents.getZoomFactor()).toBe(1.1);
+    expect(webContents.getZoomMode()).toBe('default');
+  });
+
+  it('recomputes device layout on a display change and resets it on debugger detach', async () => {
+    const { webContents } = await openPage();
+    await updateBrowserDeviceMode('zoom-page', {
+      enabled: true, profileId: 'responsive', width: 852, height: 393, orientation: 'landscape', scaleMode: 'fit',
+    });
+    expect(webContents.getZoomMode()).toBe('default');
+    host.scaleFactor = 1.25;
+    host.emit('move');
+    await vi.waitFor(() => expect(webContents.getZoomMode()).toBe('isolated'));
+    expect(getBrowserState('zoom-page').device).toMatchObject({ width: 852, height: 393 });
+    webContents.debugger.detach();
+    expect(webContents.getZoomMode()).toBe('default');
+    expect(webContents.getZoomFactor()).toBe(1);
+    expect(getBrowserState('zoom-page').device).toBeUndefined();
   });
 
   it('scales device emulation output and input by the host zoom and re-sends metrics on zoom changes', async () => {

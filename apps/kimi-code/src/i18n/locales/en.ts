@@ -273,6 +273,19 @@ export default {
       'Retry, or shorten the draft so the rewrite fits the limit.',
     promptOptimizerTimeout: 'Prompt rewrite timed out',
     promptOptimizerTimeoutAction: 'Try again; if it keeps timing out, shorten the draft.',
+    // goal_optimizer.*
+    goalOptimizerBusy: 'A goal improvement is already in progress',
+    goalOptimizerBusyAction: 'Wait for the current improvement to finish before starting another.',
+    goalOptimizerDisabled: 'Goal optimizer is disabled',
+    goalOptimizerDisabledAction: 'Turn on the prompt_optimizer experimental flag to use it.',
+    goalOptimizerEmptyObjective: 'Goal objective is empty',
+    goalOptimizerEmptyObjectiveAction: 'Write a goal objective first, then improve it.',
+    goalOptimizerInputTooLong: 'Goal objective is too long',
+    goalOptimizerInputTooLongAction: 'Shorten the objective, then improve it again.',
+    goalOptimizerInvalidOutput: 'Goal optimizer returned an unusable answer',
+    goalOptimizerInvalidOutputAction: 'Retry the improvement.',
+    goalOptimizerTimeout: 'Goal improvement timed out',
+    goalOptimizerTimeoutAction: 'Try again, or raise the optimizer timeout in settings.',
     // spec.*
     specModeInvalid: 'Invalid spec mode',
     specModeInvalidAction: 'Exit spec mode before entering it again.',
@@ -1879,6 +1892,20 @@ export default {
         light: 'Light',
         custom: 'Custom: {{name}}',
       },
+      themeSettings: {
+        title: 'Theme',
+        theme: 'UI theme',
+        themeDesc: 'Current: {{current}}.',
+        diffStyle: 'File-change colors',
+        diffStyleDesc: 'Current: {{current}}.',
+      },
+      diffStyleSelector: {
+        title: 'File-change colors',
+        plain: 'Text only',
+        plainDesc: 'Keep red/green text without a background color.',
+        tinted: 'Soft background',
+        tintedDesc: 'Add a soft green/red background to + / - lines.',
+      },
       settingsSelector: {
         title: 'Settings',
         model: 'Model',
@@ -1886,7 +1913,7 @@ export default {
         permission: 'Permission',
         permissionDesc: 'Choose how tool actions are approved.',
         theme: 'Theme',
-        themeDesc: 'Change the terminal UI theme.',
+        themeDesc: 'Theme and file-change colors.',
         tuiMode: 'TUI mode',
         tuiModeDesc: 'Choose the regular or fullscreen layout.',
         toolCallDensity: 'Tool call density',
@@ -1920,12 +1947,25 @@ export default {
         githubTokenDesc: 'Set the GitHub personal access token for built-in GitHub tools.',
         advisor: 'Advisor model',
         advisorDesc: 'Configure or toggle the second-opinion reviewer model (/advisor).',
+        compaction: 'Model compaction',
+        compactionDesc: 'Choose a context usage percentage or a number of model replies.',
         edgeGuard: 'Edge & Guard',
         edgeGuardDesc: 'Submenu: local 4B runtime, completion guard, return shaping, and copilot tools.',
         completionGuard: 'Completion guard',
         completionGuardDesc: 'Prevent premature stops, inject host verification, and track unverified edits.',
         promptOptimizer: 'Prompt optimizer',
         promptOptimizerDesc: 'Thinking effort and time budget for the Ctrl+P rewrite.',
+      },
+      compactionSettings: {
+        tokens: 'By tokens',
+        turns: 'By turns',
+        ratioLabel: 'Context usage (%)',
+        ratioHint: 'Compact at the selected usage percentage or when reserved space is reached.',
+        ratioError: 'Enter a percentage from 50 to 99.',
+        turnsLabel: 'Turn threshold',
+        turnsHint: 'Each model reply counts once, including tool calls. Compaction resets the count.',
+        turnsError: 'Enter a positive whole number.',
+        saved: 'Model compaction settings saved.',
       },
       edgeGuard: {
         title: 'Edge & Guard',
@@ -2231,11 +2271,6 @@ export default {
             title: 'Tool approval review',
             description:
               'In Ask When Needed and Never Ask modes, use a model to review agent tool calls. May use your Kimi Code subscription quota.',
-          },
-          read_media_merged: {
-            title: 'Merged Read tool',
-            description:
-              'Give the model a single Read tool for text, images, and videos instead of a separate ReadMediaFile tool.',
           },
           tui_dom: {
             title: 'New fullscreen renderer',
@@ -2601,6 +2636,8 @@ export default {
         sectionRaw: 'Raw',
         labelType: 'type',
         labelModel: 'model',
+        labelStatus: 'status',
+        summary: '{{running}} running · {{finished}} finished',
         labelPid: 'pid',
         labelAgentId: 'agent id',
         labelEffort: 'effort',
@@ -3495,6 +3532,7 @@ export default {
         'Ignored KIMI_CODE_TUI_ANIMATION_FPS={{value}}: expected a whole number from 1 to {{max}}.',
       invalidWheelScrollLines:
         '[tui.toml] ignoring invalid wheel_scroll_lines value: {{value}} (expected "auto" or a positive integer)',
+      invalidDiffStyle: '[tui.toml] ignoring unknown diff_style value: {{value}} (expected "plain" or "tinted")',
 
       // tool-renderers/media.ts
       mediaUploaded: 'uploaded',
@@ -4141,6 +4179,8 @@ export default {
       configThemeLoadFailed: 'Theme "{{theme}}" could not be loaded.',
       configThemeSaveFailed: 'Failed to save theme: {{error}}',
       configThemeSet: 'Theme set to "{{theme}}"{{detail}}.',
+      configDiffStyleSet: 'File-change colors set to "{{style}}".',
+      configDiffStyleSaveFailed: 'Failed to save file-change colors: {{error}}',
       configAutoUpdateAlready: 'Automatic updates already {{state}}.',
       configAutoUpdateSaveFailed: 'Failed to save automatic update setting: {{error}}',
       configAutoUpdateSet: 'Automatic updates {{state}}.',

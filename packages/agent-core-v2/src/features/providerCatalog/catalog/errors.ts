@@ -1,5 +1,6 @@
 import { Error2, type Error2Options } from '#/_base/errors/errors';
 import { isAbortError } from '@moonshot-ai/core/llm/protocol/errors';
+import { isSessionTurnLimitError } from '@moonshot-ai/core/llm/policy/retry';
 import {
   isContextOverflowStatusError,
   isImageFormatStatusError,
@@ -417,7 +418,7 @@ export function classifyApiError(error: unknown): ApiErrorClassification {
   }
   if (error instanceof APIProviderRateLimitError) return { kind: 'rate_limit', statusCode };
   if (error instanceof APIStatusError) {
-    if (error.statusCode !== undefined && isContextOverflowStatusError(error.statusCode, error.message)) {
+    if (error.statusCode !== undefined && !isSessionTurnLimitError(error) && isContextOverflowStatusError(error.statusCode, error.message)) {
       return { kind: 'context_overflow', statusCode };
     }
     if (error.statusCode === 429) return { kind: 'rate_limit', statusCode };
@@ -685,7 +686,7 @@ export function llmMessageFromError(error: unknown): LlmRemoteErrorMessage | und
           ? 'auth'
           : statusCode === 529
             ? 'overloaded'
-            : statusCode !== undefined && isContextOverflowStatusError(statusCode, error.message)
+            : statusCode !== undefined && !isSessionTurnLimitError(error) && isContextOverflowStatusError(statusCode, error.message)
               ? 'context_overflow'
               : statusCode !== undefined && isRequestTooLargeStatusError(statusCode, error.message)
                 ? 'request_too_large'
@@ -697,6 +698,7 @@ export function llmMessageFromError(error: unknown): LlmRemoteErrorMessage | und
     return {
       kind,
       message: error.message,
+      code: error.providerErrorCode,
       statusCode,
       requestId: error.requestId,
       retryAfterMs: error.retryAfterMs,

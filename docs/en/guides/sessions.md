@@ -67,7 +67,19 @@ You can manage sessions without leaving the terminal. The following slash comman
 
 ## Context compression
 
-As a conversation grows, Kimi Code CLI automatically compresses the message history when the context approaches the window limit, freeing up token space. You can also trigger compression manually at any time:
+Open `/settings` → **Model compaction** in Kimi Code CLI, or **Settings → Agent & Sessions → Model compaction** on desktop. Choose one automatic trigger:
+
+- **By tokens**: set a context usage percentage (`50%` to `99%`, default `85%`). Compaction starts when usage reaches that percentage or enters the reserved space.
+- **By turns**: enter a positive integer (default `80`). Each model reply counts once, including replies that call tools. A single prompt can lead to several replies. The count resets after successful compaction.
+
+Switching modes preserves both thresholds. For example, to compact every `30` model replies, set these fields in [`[loop_control]`](../configuration/config-files.md#loop-control) in `config.toml`:
+
+```toml
+compaction_trigger_mode = "turns"
+compaction_trigger_turns = 30
+```
+
+You can also compress the context manually in either mode:
 
 ```sh
 /compact
@@ -80,6 +92,17 @@ You can pass a hint to tell the model what to prioritize when compressing:
 ```
 
 Typing `/compact` while the agent is running joins the message queue and runs when its turn comes; a duplicate `/compact` is refused while one is already queued; if the context was auto-compacted while it waited, the queued command is skipped.
+
+If you leave `compaction_trigger_mode` unset, Kimi Code CLI also honors an early compression threshold configured for a specific provider. For a provider that allows `100` replies per window, add these lines to its existing [`[providers.<name>]`](../configuration/config-files.md#providers) table to compress after `80` replies:
+
+```toml
+max_model_turns = 100
+compact_turn_ratio = 0.8
+```
+
+When a provider returns `session_turn_limit_exceeded` and there are replies to compress, Kimi Code CLI rebuilds the context. By default, it assembles recent conversation excerpts, tool call statuses, and to-dos locally. A manual `/compact` can also finish locally if the summary request hits the same error. Automatic recovery retries the current step once if the reply count drops. If the provider still rejects the new window, use `/new` to start a new session.
+
+After compression, the context display immediately estimates the new window size. Session totals for turns, time, and input and output tokens continue to accumulate.
 
 ## Forking a session
 

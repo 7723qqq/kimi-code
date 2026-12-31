@@ -1,12 +1,14 @@
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+
+import type { Page } from '@playwright/test';
 
 import { expect, test } from './fixtures/app';
 import { cardOutput, gatedLoop, gateFile, readyFile, toolCard } from './fixtures/bash-card';
 import { captureClipboardWrites } from './fixtures/clipboard';
 import { bash, messageProblems, say, textOf } from './fixtures/model';
-import { sidebarOf } from './fixtures/sessions';
+import { sessionRowById } from './fixtures/sessions';
 
 test.use({ permissionMode: 'yolo' });
 
@@ -16,13 +18,20 @@ const MOVED = 'Moved it to the background.';
 const FINISHED = 'The long job finished.';
 const FULL_OUTPUT = 'bg-line-1\nbg-line-2\nbg-line-3\nbg-done';
 
+async function expectCompletedBash(page: Page): Promise<void> {
+  const pill = page.getByRole('button', { name: 'Bash', exact: true });
+  await expect(pill).toHaveAttribute('aria-description', '1 done');
+  await expect(pill.locator('.kw-dot--ok')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Bash \d+ running$/ })).toHaveCount(0);
+  await expect(pill.locator('.kw-dot--running')).toHaveCount(0);
+}
+
 test('a running command moved to the background finishes and its output stays viewable', async ({ app, model }) => {
   const window = app.window;
   const transcript = window.getByRole('list').first();
   const card = toolCard(transcript, LONG);
   const clipboardWrites = await captureClipboardWrites(app);
   let taskId = '';
-  let outputLog = '';
 
   await test.step('the model starts a long command that waits in the foreground', async () => {
     model.script(bash(LONG, { description: 'Long job' }), say(MOVED), say(FINISHED));
@@ -61,20 +70,19 @@ test('a running command moved to the background finishes and its output stays vi
     await expect(detail.getByRole('tab', { name: 'Long job' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  await test.step('when the job ends the model is notified and the job leaves the dock', async () => {
+  await test.step('when the job ends the model is notified and the pill shows completion', async () => {
     await writeFile(join(app.workspace, gateFile('bg')), '');
     const notified = await model.waitForRequest(2);
     const notice = notified.userTextsSinceReply.join('\n');
     expect(notice).toContain(`source_id="${taskId}"`);
     expect(notice).toContain('type="task.completed"');
     expect(notice).toContain('Long job completed.');
-    outputLog = /<output-file path="([^"]+)"/.exec(notice)?.[1] ?? '';
-    expect(outputLog).not.toBe('');
-    expect((await readFile(outputLog, 'utf8')).trimEnd()).toBe(FULL_OUTPUT);
+    const output = /<output-preview [^>]*truncated="false">\nComplete task output:\n([\s\S]*?)\n<\/output-preview>/.exec(notice)?.[1];
+    expect(output?.trimEnd()).toBe(FULL_OUTPUT);
     expect(messageProblems(notified.messages)).toEqual([]);
     await expect(transcript.getByText(FINISHED, { exact: true })).toBeVisible();
     await expect(transcript.getByRole('status').filter({ hasText: 'From background (Bash)' })).toContainText('Completed');
-    await expect(window.getByRole('button', { name: /^Bash( \d+ running)?$/ })).toHaveCount(0);
+    await expectCompletedBash(window);
     expect(model.requests()).toHaveLength(3);
     await app.snapshot('dock-done');
   });
@@ -98,13 +106,13 @@ test('a running command moved to the background finishes and its output stays vi
   });
 
   await test.step('after a relaunch the session keeps the hand-off, the notice and the finished task', async () => {
-    const sessionUrl = window.url();
+    const sessionId = await app.sessionId();
     await app.relaunch();
     const restored = app.window;
-    const sidebar = sidebarOf(app);
-    await expect(sidebar.getByText(PROMPT)).toBeVisible({ timeout: 30_000 });
-    if (restored.url() !== sessionUrl) await sidebar.getByText(PROMPT).click();
-    await expect.poll(() => restored.url()).toBe(sessionUrl);
+    const row = sessionRowById(app, sessionId);
+    await expect(row).toBeVisible({ timeout: 30_000 });
+    if (!restored.url().includes(`/sessions/${sessionId}`)) await row.click();
+    expect(await app.sessionId()).toBe(sessionId);
     const list = restored.getByRole('list').first();
     await expect(list.getByText(FINISHED, { exact: true })).toBeVisible();
     await expect(list.getByRole('status').filter({ hasText: 'From background (Bash)' })).toContainText('Completed');
@@ -114,7 +122,7 @@ test('a running command moved to the background finishes and its output stays vi
     await expect(detail.getByRole('tab', { name: 'Long job' })).toHaveAttribute('aria-selected', 'true');
     for (const line of FULL_OUTPUT.split('\n')) await expect(detail.getByText(line, { exact: true })).toBeVisible();
     await expect(detail.getByText('Waiting for output…')).toBeHidden();
-    await expect(restored.getByRole('button', { name: /^Bash( \d+ running)?$/ })).toHaveCount(0);
+    await expectCompletedBash(restored);
     await app.snapshot('restored');
     expect(model.requests()).toHaveLength(3);
   });

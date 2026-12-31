@@ -150,6 +150,9 @@ import type {
   AppSpecStatus,
   AppTowerStatus,
   AppGoalQueueMoveDirection,
+  AppGoal,
+  AppGoalOptimizeAnswer,
+  AppGoalOptimizeResult,
   AppLocale,
   AppUpcomingGoal,
   AppSuperAgentEvaluation,
@@ -1082,6 +1085,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       roles?: readonly string[];
       offset?: number;
       limit?: number;
+      includeSearchText?: boolean;
     },
     options?: ReadRequestOptions,
   ): Promise<SessionContextItemsResponse> {
@@ -1092,6 +1096,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
         role: query?.roles?.length ? query.roles : query?.role,
         offset: query?.offset !== undefined ? String(query.offset) : undefined,
         limit: query?.limit !== undefined ? String(query.limit) : undefined,
+        include_search_text: query?.includeSearchText ? 'true' : undefined,
       },
       options,
     );
@@ -3063,6 +3068,88 @@ export class DaemonKimiWebApi implements KimiWebApi {
       body,
       { signal: opts?.signal, timeoutMs: Math.max(serverTimeoutMs + 30_000, 30_000) },
     );
+  }
+
+  async optimizeGoal(
+    sessionId: string,
+    input: {
+      objective: string;
+      completionCriterion?: string;
+      answers?: AppGoalOptimizeAnswer[];
+      timeoutMs?: number;
+      thinking?: string;
+    },
+    opts?: { signal?: AbortSignal },
+  ): Promise<AppGoalOptimizeResult> {
+    const body: Record<string, unknown> = { objective: input.objective };
+    if (input.completionCriterion !== undefined) {
+      body['completion_criterion'] = input.completionCriterion;
+    }
+    if (input.answers !== undefined) {
+      body['answers'] = input.answers.map((answer) => ({
+        question_id: answer.questionId,
+        answers: answer.answers,
+      }));
+    }
+    if (input.timeoutMs !== undefined) body['timeout_ms'] = input.timeoutMs;
+    if (input.thinking !== undefined) body['thinking'] = input.thinking;
+    const serverTimeoutMs = input.timeoutMs ?? 90_000;
+    const data = await this.http.post<
+      | {
+          kind: 'questions';
+          questions: Array<{
+            id: string;
+            question: string;
+            header?: string;
+            multi_select?: boolean;
+            allow_other?: boolean;
+            options: Array<{ id: string; label: string; description?: string }>;
+          }>;
+        }
+      | { kind: 'result'; objective: string; completion_criterion?: string }
+    >(`/sessions/${encodeURIComponent(sessionId)}:optimize-goal`, body, {
+      signal: opts?.signal,
+      timeoutMs: Math.max(serverTimeoutMs + 30_000, 30_000),
+    });
+    if (data.kind === 'questions') {
+      return {
+        kind: 'questions',
+        questions: data.questions.map((question) => ({
+          id: question.id,
+          question: question.question,
+          ...(question.header === undefined ? {} : { header: question.header }),
+          ...(question.multi_select === undefined ? {} : { multiSelect: question.multi_select }),
+          ...(question.allow_other === undefined ? {} : { allowOther: question.allow_other }),
+          options: question.options.map((option) => ({
+            id: option.id,
+            label: option.label,
+            ...(option.description === undefined ? {} : { description: option.description }),
+          })),
+        })),
+      };
+    }
+    return {
+      kind: 'result',
+      objective: data.objective,
+      ...(data.completion_criterion === undefined
+        ? {}
+        : { completionCriterion: data.completion_criterion }),
+    };
+  }
+
+  async editSessionGoal(
+    sessionId: string,
+    input: { objective: string; completionCriterion?: string },
+  ): Promise<AppGoal | null> {
+    const body: Record<string, unknown> = { objective: input.objective };
+    if (input.completionCriterion !== undefined) {
+      body['completion_criterion'] = input.completionCriterion;
+    }
+    const data = await this.http.patch<unknown>(
+      `/sessions/${encodeURIComponent(sessionId)}/goal`,
+      body,
+    );
+    return toAppGoal(data);
   }
 
   async runShellCommand(

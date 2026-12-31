@@ -18,6 +18,7 @@ const props = defineProps<{
   cwd: string;
   root?: string;
   selectedPath: string | null;
+  actionsTarget?: HTMLElement | null;
 }>();
 
 const emit = defineEmits<{
@@ -50,6 +51,26 @@ const expanded = computed(() => {
 });
 const anyLoading = computed(() => Object.values(treeState.value?.loading ?? {}).some(Boolean));
 const rootFailed = computed(() => treeState.value?.failed[treeBase.value] === true);
+
+const expandedStorePaths = computed(() =>
+  Object.entries(treeState.value?.expanded ?? {})
+    .filter(([, on]) => on)
+    .map(([path]) => path),
+);
+const expandableStorePaths = computed(() => {
+  const state = treeState.value;
+  if (state === undefined) return [];
+  return Object.keys(state.children).filter(
+    (path) => path !== treeBase.value && state.failed[path] !== true,
+  );
+});
+const anyExpanded = computed(() => expandedStorePaths.value.length > 0);
+const canFoldAll = computed(() => anyExpanded.value || expandableStorePaths.value.length > 0);
+
+function foldAll(): void {
+  const paths = anyExpanded.value ? expandedStorePaths.value : expandableStorePaths.value;
+  for (const path of paths) void toggleFileTreeDir(treeKey.value, path, workspaceScope.value);
+}
 
 function toStorePath(path: string): string {
   return treeBase.value === '.' || path === treeBase.value ? path : `${treeBase.value}/${path}`;
@@ -162,19 +183,34 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="file-tree-sidebar">
+  <div class="file-tree-sidebar" data-testid="fileTree">
     <div class="fts-head">
-      <Input v-model="query" size="sm" :placeholder="t('fileTree.searchPlaceholder')" />
-      <IconButton
-        size="sm"
-        :label="t('fileTree.refresh')"
-        :tooltip="t('fileTree.refresh')"
-        :disabled="anyLoading"
-        @click="refresh"
-      >
-        <Spinner v-if="anyLoading" size="xs" />
-        <Icon v-else name="refresh" size="md" />
-      </IconButton>
+      <label class="fts-search">
+        <Icon v-if="actionsTarget" class="fts-search-icon" name="search" size="md" aria-hidden="true" />
+        <Input v-model="query" size="sm" data-testid="treeQuery" :aria-label="t('fileTree.searchPlaceholder')" :placeholder="t('fileTree.searchPlaceholder')" />
+      </label>
+      <Teleport :to="actionsTarget ?? 'body'" :disabled="!actionsTarget">
+        <Button
+          class="fts-fold"
+          variant="secondary"
+          size="xs"
+          :disabled="!canFoldAll"
+          @click="foldAll"
+        >
+          {{ anyExpanded ? t('fileTree.collapseAll') : t('fileTree.expandAll') }}
+        </Button>
+        <IconButton
+          size="sm"
+          data-testid="treeRefresh"
+          :label="t('fileTree.refresh')"
+          :tooltip="t('fileTree.refresh')"
+          :disabled="anyLoading"
+          @click="refresh"
+        >
+          <Spinner v-if="anyLoading" size="xs" />
+          <Icon v-else name="refresh" size="md" />
+        </IconButton>
+      </Teleport>
     </div>
     <div v-if="rootFailed && !searchActive" class="fts-error">
       <span>{{ t('fileTree.loadError') }}</span>
@@ -228,6 +264,25 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-1-5);
   padding: var(--space-2);
+  flex: none;
+}
+
+.fts-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+
+.fts-search-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.fts-fold {
   flex: none;
 }
 

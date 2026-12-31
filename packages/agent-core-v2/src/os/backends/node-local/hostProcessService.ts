@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { BufferedReadable } from '#/_base/execEnv/bufferedReadable';
+import { nativeOwnedSpawn } from './nativeProcessOwnership';
 import { HostTimersService } from '#/os/backends/node-local/hostTimersService';
 import {
   HostProcessError,
@@ -397,12 +398,16 @@ export class HostProcessService implements IHostProcessService {
         await mkdir(dirname(options.outputFile), { recursive: true, mode: 0o700 });
         outputHandle = await open(options.outputFile, 'w', 0o600);
       }
+      const ownedSpawn = nativeOwnedSpawn([resolved.command, ...resolved.args], resolved.options.detached, resolved.options.env);
+      if (ownedSpawn.cmd.length !== resolved.args.length + 1 && Bun.which(resolved.command, { cwd: resolved.options.cwd, PATH: resolved.options.env?.['PATH'] }) === null) {
+        throw Object.assign(new Error(`Command not found: ${resolved.command}`), { code: 'ENOENT' });
+      }
       proc = Bun.spawn({
-        cmd: [resolved.command, ...resolved.args],
         stdin: 'pipe',
         stdout: outputHandle !== undefined ? outputHandle.fd : 'pipe',
         stderr: outputHandle !== undefined ? outputHandle.fd : 'pipe',
         ...resolved.options,
+        ...ownedSpawn,
       });
     } catch (error) {
       const err = error as NodeJS.ErrnoException;

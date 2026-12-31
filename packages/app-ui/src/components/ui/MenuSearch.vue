@@ -10,6 +10,7 @@ defineProps<{
   divider?: boolean;
   activeDescendant?: string;
   controls?: string;
+  inputTestId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -46,6 +47,7 @@ function onKeydown(event: KeyboardEvent): void {
       class="ui-menu-search__input"
       type="text"
       autocomplete="off"
+      :data-testid="inputTestId"
       :value="modelValue"
       :placeholder="placeholder"
       :aria-label="ariaLabel ?? placeholder"

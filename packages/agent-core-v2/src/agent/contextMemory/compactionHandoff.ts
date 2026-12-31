@@ -160,12 +160,12 @@ export function buildContextCompactionShape(
       message.role !== 'tool' ||
       (message.toolCallId !== undefined && retainedCallIds.has(message.toolCallId)),
   );
-  let effectiveSuffix = validSuffix;
+  const effectiveSuffix = validSuffix.map(withoutWindowUsage);
   let appliedAnchorInputTokens: number | undefined;
   if (input.anchorInputTokens !== undefined) {
-    const anchor = refreshRetainedAnchor(suffix[0], input.anchorInputTokens);
+    const anchor = refreshRetainedAnchor(validSuffix[0], input.anchorInputTokens);
     if (anchor !== undefined) {
-      effectiveSuffix = [anchor, ...suffix.slice(1)];
+      effectiveSuffix[0] = anchor;
       appliedAnchorInputTokens = input.anchorInputTokens;
     }
   }
@@ -179,7 +179,8 @@ export function buildContextCompactionShape(
   const placedSummary = postSummary.length === 0
     ? summaryMessage
     : { ...summaryMessage, compactionRetainedAfter: postSummary.length };
-  const messages = [...retained.beforeSummary, ...inFlightTurn, placedSummary, ...postSummary];
+  const retainedTurn = inFlightTurn.map(withoutWindowUsage);
+  const messages = [...retained.beforeSummary, ...retainedTurn, placedSummary, ...postSummary];
   const tokensAfter = input.tokensAfter ?? projectCompactedTokens(messages, estimate);
 
   return {
@@ -196,9 +197,28 @@ export function buildContextCompactionShape(
     postCompactionBudget: input.postCompactionBudget,
     protectedTailStart: input.protectedTailStart,
     retentionStrategy: input.retentionStrategy,
-    ...(inFlightTurn.length === 0 ? {} : { inFlightTurn }),
+    ...(retainedTurn.length === 0 ? {} : { inFlightTurn: retainedTurn }),
     messages,
   };
+}
+
+function withoutWindowUsage(message: ContextMessage): ContextMessage {
+  if (message.role !== 'assistant') return message;
+  if (message.usage === undefined && message.attributes?.['usage'] === undefined) return message;
+  const { usage: _usage, attributes, ...rest } = message;
+  if (attributes === undefined) return rest;
+  const { usage: _attributeUsage, ...retained } = attributes;
+  return { ...rest, attributes: retained };
+}
+
+export function currentWindowStart(history: readonly ContextMessage[]): number {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const message = history[i];
+    if (message?.origin?.kind !== 'compaction_summary') continue;
+    const retained = Math.max(0, message.compactionRetainedAfter ?? 0);
+    return Math.min(i + 1 + retained, history.length);
+  }
+  return 0;
 }
 
 export function compactionProtectedTailStart(

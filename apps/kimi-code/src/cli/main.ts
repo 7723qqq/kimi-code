@@ -351,7 +351,7 @@ async function bootstrap(): Promise<void> {
         );
     },
     () => {
-      void import('@moonshot-ai/agent-core-v2/features/codeRuntime/codeShimSource')
+      void import('@moonshot-ai/agent-core-v2/features/codeGraph/codeShimSource')
         .then(({ runCodeShimMain }) => runCodeShimMain())
         .catch(async (error: unknown) => {
           await logStartupFailure('run code shim', error);

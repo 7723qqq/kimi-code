@@ -154,6 +154,12 @@ function buildSchemaContext(tops) {
   return { context, entries };
 }
 
+// TypeBox repeats these private bindings at every field check. Keep isolated schemas
+// namespaced, and use compact, unique names for the shared validator graph.
+function checkName(name, prefix) {
+  return prefix ? `${prefix}${name}` : `c${name.slice('check_'.length)}`;
+}
+
 function rewriteCheck(func, identifier, externals, prefix) {
   const source = ts.createSourceFile('validator.mjs', func, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const edits = [];
@@ -163,7 +169,14 @@ function rewriteCheck(func, identifier, externals, prefix) {
       edits.push({ start: node.getStart(source), end: node.end, text: externals[Number(node.argumentExpression.text)] });
       return;
     }
-    if (prefix && ts.isIdentifier(node) && /^check_\d+$/.test(node.text)) edits.push({ start: node.getStart(source), end: node.end, text: `${prefix}${node.text}` });
+    if (ts.isIdentifier(node) && /^check_\d+$/.test(node.text)) {
+      const parent = node.parent;
+      // A schema may itself contain a property called check_1. Never rewrite a field name.
+      if (!(ts.isPropertyAccessExpression(parent) && parent.name === node) &&
+          !(ts.isPropertyAssignment(parent) && parent.name === node)) {
+        edits.push({ start: node.getStart(source), end: node.end, text: checkName(node.text, prefix) });
+      }
+    }
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -210,7 +223,7 @@ export function browserValidatorModule(tops) {
       if (prefix || !isEntry) functions.push(`${code};`);
     }
     if (root === null) throw new Error('Browser AOT entry function is missing');
-    return { entry: `${prefix}${entry}`, root };
+    return { entry: checkName(entry, prefix), root };
   };
   const checks = tops.map(() => null);
   if (entries.some(entry => entry !== null)) {

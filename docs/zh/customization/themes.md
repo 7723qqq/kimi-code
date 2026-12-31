@@ -14,6 +14,7 @@ Kimi Code CLI 可以使用内置配色，也可以使用自定义 JSON 主题文
 | `textStrong` | `#F5F5F5` | `#1A1A1A` | 加粗强调文字。输入类对话框、状态消息 |
 | `textDim` | `#888888` | `#454545` | 次级、变暗文字。思考、提示、已完成 todo、Markdown 引用、footer 状态栏 |
 | `textMuted` | `#6B6B6B` | `#5F5F5F` | 最浅文字。计数、滚动信息、Markdown 链接 URL、代码块边框 |
+| `background` | `#0B0E14` | `#FFFFFF` | TUI 的整屏背景色 |
 | `border` | `#5A5A5A` | `#737373` | 面板与编辑器的普通边框、Markdown 分隔线 |
 | `borderFocus` | `#E8A838` | `#92660A` | 聚焦/注意边框，用于状态条中当前聚焦的区域（待处理的审批或更新框） |
 | `success` | `#4EC87E` | `#0E7A38` | 成功态。`✓`、已启用、完成 |
@@ -23,6 +24,8 @@ Kimi Code CLI 可以使用内置配色，也可以使用自定义 JSON 主题文
 | `diffRemoved` | `#E85454` | `#B91C1C` | diff 删除行 |
 | `diffAddedStrong` | `#7AD99B` | `#0E7A38` | diff 行内改动的新增词（加粗高亮） |
 | `diffRemovedStrong` | `#F08585` | `#B91C1C` | diff 行内改动的删除词（加粗高亮） |
+| `diffAddedBg` | `#123326` | `#E6F4EA` | 柔和底色模式下新增 diff 行的背景色 |
+| `diffRemovedBg` | `#2E1416` | `#FCE8E6` | 柔和底色模式下删除 diff 行的背景色 |
 | `diffGutter` | `#6B6B6B` | `#737373` | diff 行号槽 |
 | `diffMeta` | `#888888` | `#5F5F5F` | diff 元信息 / hunk 头 |
 | `roleUser` | `#FFCB6B` | `#9A4A00` | 用户消息的子弹头与文字、技能激活名 |
@@ -82,7 +85,9 @@ Kimi Code CLI 可以使用内置配色，也可以使用自定义 JSON 主题文
 
 ## 选用主题
 
-两种方式：
+`/theme` 菜单（以及 `/config` → 主题）会打开一个二级菜单，包含 **界面主题**（配色方案）和 **文件修改配色**（`tinted` 给 `+`/`-` diff 行加柔和绿/红底色，`plain` 只用文字颜色）。该选择保存在 `tui.toml` 的 `diff_style` 中。
+
+配色方案有两种选择方式：
 
 1. **`/theme` 命令**（推荐）：打开主题选择器，自定义主题会以 `Custom: <文件名>` 出现。选择器每次打开都会重新扫描主题目录，新加的主题文件无需重启就能看到。
 2. **[`tui.toml`](../configuration/config-files.md#tuitoml)**：把 `theme` 设成你的主题名：

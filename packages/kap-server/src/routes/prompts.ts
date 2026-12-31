@@ -711,7 +711,7 @@ export function projectPromptSnapshot(prompt: {
   readonly createdAt: string;
   readonly state: PromptState;
   readonly message: ContextMessage;
-}) {
+}): PromptItem {
   const status: PromptItem['status'] =
     prompt.state === 'running' || prompt.state === 'steered'
       ? 'running'
@@ -729,6 +729,14 @@ export function projectPromptSnapshot(prompt: {
     status,
     content: projectPromptContentParts(content),
     created_at: prompt.createdAt,
+    skills:
+      bundled.length === 0
+        ? undefined
+        : bundled.map((activation) => ({
+            name: activation.skillName,
+            path: activation.skillPath,
+            args: activation.skillArgs,
+          })),
     metadata:
       origin?.kind === 'user' || origin?.kind === 'skill_activation'
         ? origin.clientMetadata?.[0]
@@ -749,6 +757,7 @@ interface SubmissionOutcome {
   readonly promptId: string;
   readonly userMessageId: string;
   readonly content: PromptItem['content'];
+  readonly skills?: PromptItem['skills'];
   readonly createdAt: string;
   readonly metadata?: Record<string, unknown>;
   readonly acceptedAs: 'turn' | 'steer' | 'queue';
@@ -763,6 +772,7 @@ function projectSubmissionAck(outcome: SubmissionOutcome): PromptSubmitResult {
     prompt_id: outcome.promptId,
     user_message_id: outcome.userMessageId,
     content: outcome.content,
+    skills: outcome.skills,
     created_at: outcome.createdAt,
     ...(outcome.metadata !== undefined ? { metadata: outcome.metadata } : {}),
     ...(outcome.acceptedAs === 'queue' ? { status: 'queued' as const } : {}),
@@ -780,6 +790,7 @@ function projectAbortedSubmission(
     prompt_id: promptId,
     user_message_id: promptId,
     content: projectPromptContentParts(contentToCoreParts(body.content)),
+    skills: body.skills,
     created_at: new Date().toISOString(),
     ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
   };
@@ -793,6 +804,7 @@ function projectLegacyPromptItem(outcome: SubmissionOutcome, status: PromptStatu
     user_message_id: outcome.userMessageId,
     status,
     content: outcome.content,
+    skills: outcome.skills,
     created_at: outcome.createdAt,
     ...(outcome.metadata !== undefined ? { metadata: outcome.metadata } : {}),
   };
@@ -1097,6 +1109,7 @@ async function performPromptSubmission(
           promptId: result.prompt_id,
           userMessageId: result.prompt_id,
           content: projectPromptContentParts(parts),
+          skills: body.skills,
           createdAt: result.created_at.length > 0 ? result.created_at : new Date().toISOString(),
           ...(clientMetadata?.[0] !== undefined ? { metadata: clientMetadata[0] } : {}),
           acceptedAs: result.steered ? 'steer' : result.state === 'queued' ? 'queue' : 'turn',

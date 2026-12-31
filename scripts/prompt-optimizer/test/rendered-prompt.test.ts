@@ -43,6 +43,17 @@ async function codeOf(run: () => Promise<unknown>): Promise<string> {
 }
 
 describe('full profile', () => {
+  test('renders the repository instructions verbatim without variable warnings', async () => {
+    const agentsMd = await Bun.file(new URL('../../../AGENTS.md', import.meta.url)).text();
+    const rendered = await renderProfile({
+      profile: 'full',
+      model: FULL_MODEL,
+      fixture: { ...fixture, agentsMd },
+    });
+    expect(rendered.system).toContain(agentsMd);
+    expect(rendered.warnings).toEqual([]);
+  });
+
   test('renders every template variable and leaves no placeholder behind', async () => {
     const rendered = await renderProfile({ profile: 'full', model: FULL_MODEL, fixture });
     expect(rendered.system).not.toContain('${');
@@ -273,10 +284,7 @@ describe('the reportable fingerprint', () => {
 });
 
 describe('the default benchmark fixture', () => {
-  // Regression guard: the repository's own AGENTS.md explains the injection by
-  // quoting `${agents_md}`, which the renderer's unresolved-variable scan then
-  // reports — so benchmarking that file marked every run as unavailable before
-  // the prompt had been measured at all.
+  // Literal placeholders in project instructions once invalidated every benchmark run.
   test('renders the one profile with no warning and no placeholder', async () => {
     const rendered = await renderProfile({
       profile: 'full',

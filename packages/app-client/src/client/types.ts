@@ -1,6 +1,7 @@
 
 import type {
   AppConfig,
+  AppQueuedInput,
   AppSession,
   GitStatusEntry,
   KimiClientState,
@@ -59,6 +60,7 @@ export interface QueuedPrompt extends PromptEnvelope {
   instruction?: string;
   enqueuedAt?: number;
   compactRetries?: number;
+  replay?: Pick<AppQueuedInput, 'content' | 'clientMetadata'>;
 }
 
 export type ManagedMembership = 'member' | 'free' | null;

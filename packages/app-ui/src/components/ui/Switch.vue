@@ -63,7 +63,7 @@ button.ui-switch { cursor: pointer; }
 .ui-switch.is-on { background: var(--color-accent); }
 .ui-switch.is-disabled { opacity: 0.4; }
 button.ui-switch:disabled { cursor: not-allowed; }
-button.ui-switch:focus-visible { outline: none; box-shadow: var(--p-focus-ring-switch); }
+button.ui-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ui-switch__thumb {
   position: absolute;
   top: 50%;

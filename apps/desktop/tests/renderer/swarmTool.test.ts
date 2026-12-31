@@ -54,6 +54,13 @@ async function renderSwarm(
   return renderToString(app);
 }
 
+function expectCancelledDisclosure(html: string): void {
+  const status = html.match(/<span\b[^>]*\brole="status"[^>]*>/)?.[0];
+  expect(status).toContain('aria-label="cancelled"');
+  const classes = status?.match(/class="([^"]+)"/)?.[1]?.split(/\s+/);
+  expect(classes).toEqual(expect.arrayContaining(['tl-status', 'cancelled']));
+}
+
 describe('swarm tool row', () => {
   it('keeps queued and suspended members distinct from running members', async () => {
     const html = await renderSwarm(swarmTool({ description: 'd' }), [
@@ -70,8 +77,7 @@ describe('swarm tool row', () => {
     const html = await renderSwarm(
       swarmTool({ description: 'd' }, { status: 'cancelled', output: [] }),
     );
-    expect(html).toContain('class="cancelled tl-status"');
-    expect(html).toContain('aria-label="cancelled"');
+    expectCancelledDisclosure(html);
   });
 
   it('treats an aborted-only result as cancelled instead of ok', async () => {
@@ -86,7 +92,7 @@ describe('swarm tool row', () => {
         },
       ),
     );
-    expect(html).toContain('class="cancelled tl-status"');
+    expectCancelledDisclosure(html);
   });
 
   it('counts resumed agents in the initial progress total', async () => {

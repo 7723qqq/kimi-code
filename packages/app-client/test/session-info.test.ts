@@ -439,6 +439,22 @@ describe('sessionInfoStore', () => {
     expect(getSessionContextSummary).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps context live while either the activity or session panel is observing it', async () => {
+    const getSessionContextSummary = vi.fn<(...args: never[]) => unknown>().mockResolvedValue({
+      session_id: 's1', agent_id: 'main', captured_at: 1, tokens: { used: 12 }, groups: [],
+    });
+    initClientApi(createFakeKimiWebApi({ getSessionContextSummary } as never));
+    const store = sessionInfoStore();
+    await Promise.all([store.observeContext('s1'), useSessionInfo().observeContext('s1')]);
+    expect(getSessionContextSummary).toHaveBeenCalledTimes(1);
+    store.unobserveContext('s1');
+    await store.refreshContext('s1');
+    expect(getSessionContextSummary).toHaveBeenCalledTimes(2);
+    store.unobserveContext('s1');
+    await store.refreshContext('s1');
+    expect(getSessionContextSummary).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the last summary but reports the error when a context refresh fails', async () => {
     const summary = {
       session_id: 's1',

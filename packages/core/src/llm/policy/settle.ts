@@ -160,6 +160,7 @@ export async function settleLlmRequest(
   let headers: Record<string, string> | undefined;
   let finish: FinishInfo | undefined;
   let messageId: string | undefined;
+  let responseModel: string | undefined;
   let requestId: string | undefined;
   let timing: LlmTiming | undefined;
   let failure: { error: LlmErrorMessage; rawError?: unknown } | undefined;
@@ -258,6 +259,7 @@ export async function settleLlmRequest(
     createAssistantMessage(message.content, message.toolCalls, {
       source,
       model: { provider: request.model.spec.provider, model: request.model.spec.name },
+      responseModel,
       usage: settledUsage ?? completeTokenUsage(request, message, usage),
       headers,
       finish,
@@ -299,6 +301,10 @@ export async function settleLlmRequest(
     const result = await generate(request, {
       signal,
       onEvent: handle,
+      onResponseModel: (model) => {
+        const name = model.trim();
+        if (name) responseModel = name;
+      },
       onEncoded: control.onEncoded,
       onToolCallEnd: (index) => {
         const toolCall = inner.toolCallEnd(index);

@@ -198,6 +198,65 @@ describe('AssociativeMemoryService', () => {
     expect((await h.service.stats()).suppressed).toBeGreaterThan(0);
   });
 
+  it('removes corrected facts from active structures and preserves history across rebuilds', async () => {
+    const h = build();
+    const oldText = 'the cache ttl is 30 seconds';
+    const newText = 'the cache ttl is 60 seconds';
+    const original = await h.service.writeNote(`${oldText}\n\ncache checksum enabled`);
+    const [id, sibling] = original.atomIds;
+    await h.service.writeNote('cache ttl controls response freshness');
+    const query = { cue: 'cache ttl', limit: 8, maxTokens: undefined, includeHistory: false };
+    for (let i = 0; i < 3; i += 1) await h.service.recall({ ...query, reinforce: true });
+    expect((await h.service.list({})).concepts.some((c) => c.atomIds.includes(id!))).toBe(true);
+    expect((await h.service.reconsolidate(id, newText)).superseded).toBe(true);
+    await h.service.pin(sibling!);
+    expect((await h.service.replay()).replayed).toBe(0);
+    h.setNow(5 * 365 * 24 * 60 * 60 * 1000);
+    await h.service.recall({ ...query, includeHistory: true, reinforce: true });
+    expect((await h.service.list({})).concepts.some((c) => c.atomIds.includes(id!))).toBe(false);
+    await h.service.rebuild('project');
+    h.service.dispose();
+    const { service } = build();
+    const active = await service.recall(query);
+    expect(active.items.map((item) => item.text)).toContain(newText);
+    expect(active.items.map((item) => item.text)).not.toContain(oldText);
+    const listed = await service.list({});
+    expect(listed.atoms.find((atom) => atom.id === sibling)?.pinned).toBe(true);
+    expect(listed.atoms.some((atom) => atom.id === id)).toBe(false);
+    const history = await service.recall({ ...query, includeHistory: true });
+    const past = history.items.find((item) => item.id === id);
+    expect(past?.text).toBe(oldText);
+    expect(past?.validUntil).toBe(1_000);
+    expect(past?.conflictGroup).toBeDefined();
+    expect(history.items.find((item) => item.text === newText)?.conflictGroup).toBe(past?.conflictGroup);
+    const signal = await service.signalBlock('cache ttl');
+    expect(signal).not.toContain(oldText);
+    expect(signal).not.toContain(newText);
+    expect((await service.reconsolidate(id, 'the cache ttl is 90 seconds')).atomIds).toEqual([]);
+  });
+
+  it('keeps deletions, pins and corrections scoped to their original store', async () => {
+    const { service } = build();
+    const text = 'the cache ttl is 30 seconds';
+    const updated = 'the cache ttl is 60 seconds';
+    const project = await service.writeNote(text);
+    const global = await service.writeNote(text, 'global');
+    expect((await service.reconsolidate(global.atomIds[0], updated, 'project')).atomIds).toEqual([]);
+    await service.pin(project.atomIds[0]!);
+    expect((await service.reconsolidate(project.atomIds[0], updated)).atomIds).toEqual([]);
+    const correction = await service.reconsolidate(global.atomIds[0], updated, 'global');
+    expect(correction.superseded).toBe(true);
+    await service.forget(correction.atomIds[0]!);
+    expect((await service.reconsolidate(correction.atomIds[0], text)).atomIds).toEqual([]);
+    await service.rebuild('global');
+    const query = { cue: 'cache ttl', limit: 8, maxTokens: undefined, includeHistory: false };
+    expect((await service.recall({ ...query, scope: 'global' })).items).toEqual([]);
+    const history = await service.recall({ ...query, scope: 'global', includeHistory: true });
+    expect(history.items.map((item) => item.text)).toEqual([text]);
+    const live = await service.recall({ ...query, scope: 'project' });
+    expect(live.items.map((item) => item.id)).toEqual([...project.atomIds]);
+  });
+
   it('reconsolidates the most recent recall when no id is given', async () => {
     const h = build();
     await h.service.writeNote('the cache ttl is 30 seconds');

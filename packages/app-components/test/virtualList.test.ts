@@ -17,13 +17,19 @@ function list(): HTMLElement {
   return scroller.querySelector<HTMLElement>('.virtual-list')!;
 }
 
+function elementHeight(el: Element): number {
+  if (el.classList.contains('virtual-probe')) return 0;
+  if (el.classList.contains('virtual-space')) return parseFloat((el as HTMLElement).style.height);
+  return el.classList.contains('tall') ? 3 * SIZE : SIZE;
+}
+
 function offsetInList(el: Element): number {
   let top = 0;
   let previous: Element | null = null;
   for (const child of list().children) {
     if (child.classList.contains('row') && previous?.classList.contains('row')) top += GAP;
     if (child === el) return top;
-    top += child.classList.contains('virtual-space') ? parseFloat((child as HTMLElement).style.height) : SIZE;
+    top += elementHeight(child);
     previous = child;
   }
   return top;
@@ -31,7 +37,7 @@ function offsetInList(el: Element): number {
 
 function listHeight(): number {
   const last = list().lastElementChild;
-  return last ? offsetInList(last) + (last.classList.contains('virtual-space') ? parseFloat((last as HTMLElement).style.height) : SIZE) : 0;
+  return last ? offsetInList(last) + elementHeight(last) : 0;
 }
 
 function rect(top: number, height: number): DOMRect {
@@ -41,7 +47,7 @@ function rect(top: number, height: number): DOMRect {
 function rectOf(el: Element): DOMRect {
   if (el === scroller) return rect(0, VIEWPORT);
   if (el === list()) return rect(-rawTop, listHeight());
-  if (el.parentElement === list()) return rect(-rawTop + offsetInList(el), el.classList.contains('row') ? SIZE : parseFloat((el as HTMLElement).style.height));
+  if (el.parentElement === list()) return rect(-rawTop + offsetInList(el), elementHeight(el));
   return rect(0, 0);
 }
 
@@ -162,6 +168,60 @@ describe('VirtualList', () => {
     expect(rows().length).toBeLessThan(40);
     await scrollTo(100 * (SIZE + GAP));
     expect(rows()).toContain('k100');
+  });
+
+  it('measures uneven rows, retains offscreen heights, and anchors when wrapping changes', async () => {
+    app?.unmount();
+    const items = Array.from({ length: 30000 }, (_, i) => i);
+    const wrapped = ref(false);
+    const measured = ref<{ scrollToIndex(index: number): void }>();
+    app = createApp({
+      render: () => h(VirtualList<number>, {
+        ref: measured,
+        items,
+        itemKey: (n: number) => String(n),
+        itemSize: SIZE,
+        measureKey: wrapped.value ? 'wrap' : 'plain',
+        scrollRoot: '.scroll-root',
+      }, {
+        default: ({ index }: { index: number }) => h('div', {
+          class: { measured: true, tall: wrapped.value && index % 4 === 0 },
+          'data-index': index,
+        }),
+      }),
+    });
+    app.mount(scroller);
+    const at = (index: number) => {
+      const el = scroller.querySelector(`[data-index="${index}"]`);
+      if (!el) throw new Error(`Row ${index} not mounted`);
+      return rectOf(el);
+    };
+    const settle = async () => {
+      await nextTick();
+      await nextTick();
+    };
+    await settle();
+    await scrollTo(8000 * SIZE + 9);
+    expect(at(8000).top).toBe(-9);
+    wrapped.value = true;
+    await settle();
+    expect(at(8000).top).toBe(-9);
+    expect(at(8001).top).toBe(3 * SIZE - 9);
+    expect(at(8002).top).toBe(4 * SIZE - 9);
+    expect(scroller.querySelectorAll('.measured').length).toBeLessThan(60);
+    const anchored = rawTop;
+    expect(anchored).toBeGreaterThan(8000 * SIZE + 9);
+    measured.value?.scrollToIndex(24001);
+    await settle();
+    expect(at(24001).top).toBe((VIEWPORT - SIZE) / 2);
+    expect(scroller.querySelector('[data-index="8000"]')).toBeNull();
+    await scrollTo(anchored);
+    await settle();
+    expect(at(8000).top).toBe(-9);
+    wrapped.value = false;
+    await settle();
+    expect(rawTop).toBe(8000 * SIZE + 9);
+    expect(listHeight()).toBe(items.length * SIZE);
   });
 
   it('renders every row without spacers when disabled', async () => {

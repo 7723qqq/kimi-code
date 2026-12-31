@@ -415,6 +415,8 @@ extra_skill_dirs = []
 # max_attempts_per_step: integer
 # max_ralph_iterations: integer
 # reserved_context_size: integer
+# compaction_trigger_mode: "tokens" | "turns"
+# compaction_trigger_turns: integer
 # compaction_trigger_ratio: number
 # compaction_max_attempts: integer
 
@@ -625,6 +627,10 @@ timeout_ms = 180000
   # env: record<string, string>
   # registry: string
   # tool_message_conversion: "extract_text" | "keep_parts"
+  # max_model_turns: integer
+  # compact_turn_ratio: number
+  # compaction_mode: "summary" | "responses" | "local"
+  # compaction_metadata: boolean
 
 # ##########################################################################
 # read

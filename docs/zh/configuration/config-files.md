@@ -156,6 +156,10 @@ timeout = 5
 | `oauth` | `table` | 否 | OAuth 凭据引用（`storage`、`key`，以及可选的 `oauth_host`），由登录流程自动注入，通常无需手写 |
 | `env` | `table<string, string>` | 否 | 供应商凭证的备用来源，见 `env` 子表 |
 | `custom_headers` | `table<string, string>` | 否 | 每次请求附加的自定义 HTTP 头 |
+| `max_model_turns` | `integer` | 否 | 单个上下文窗口允许的模型回复次数，取正整数。含工具调用的回复也计一次。默认不预设上限 |
+| `compact_turn_ratio` | `number` | 否 | 达到回复次数上限的多少比例时提前压缩。大于 `0` 且小于 `1`，默认 `0.8`。例如上限为 `100` 时，已有 `80` 次回复就会在下次请求前压缩 |
+| `compaction_mode` | `string` | 否 | `summary`（默认）请求模型生成摘要；`local` 在本机整理交接记录；`responses` 在 `openai_responses` 协议下先请求 `/responses/compact`，再用返回的新窗口请求文本摘要，两次请求都可能计费。其他协议使用 `summary` |
+| `compaction_metadata` | `boolean` | 否 | 默认 `false`。对支持此约定的 `openai_responses` 供应商发送 `x-codex-window-id` 和 `x-codex-turn-metadata` 请求头，标明客户端为 `kimi-code`。压缩生效或清空上下文后更新窗口标识 |
 | `tool_message_conversion` | `string` | 否 | 发送给供应商的工具结果格式。`extract_text` 发送纯文本；`keep_parts` 发送结构化内容块。默认情况下，`openai_responses` 用纯文本发送仅含文字的结果，用结构化内容块发送含媒体的结果。如果供应商拒绝结构化格式，Kimi Code CLI 会改用纯文本重试，并在工具结果中注明媒体已省略。`openai` 默认发送纯文本。 |
 | `registry` | `string` | 否 | 该供应商导入自哪个 [`provider_registries`](#provider-registries) 条目，由 api.json 导入写入。设置后供应商从这个源读取凭证，自身的 `api_key`、`api_key_env` 只是供旧版本读取的副本，会被忽略；不能设置 `oauth` |
 
@@ -421,8 +425,10 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 | `max_steps_per_turn` | `integer` | — | 单轮最大步数；不设或设为 `0` 则无上限 |
 | `max_attempts_per_step` | `integer` | `10` | 单步失败后的最大总尝试次数（含首次尝试） |
 | `max_ralph_iterations` | `integer` | — | schema 接受该键，但 v2 引擎不消费它；`-1` 表示无上限 |
-| `reserved_context_size` | `integer` | — | 预留给模型输出的 token 数；上下文窗口剩余量低于此值时触发自动压缩 |
-| `compaction_trigger_ratio` | `number` | `0.85` | 触发自动压缩的上下文窗口占比，取值必须在 `0.5` 到 `0.99` 之间 |
+| `compaction_trigger_mode` | `string` | — | `tokens` 仅按上下文占用触发；`turns` 仅按模型回复次数触发。省略时沿用原有的 token 阈值和供应商已配置的轮次限制 |
+| `compaction_trigger_turns` | `integer` | `80` | `turns` 模式下每隔多少次模型回复压缩一次。填正整数。调用工具的回复也计一轮，压缩成功后重新计数 |
+| `reserved_context_size` | `integer` | `50000` | 预留给模型输出的 token 数。按 token 压缩时，剩余空间达到该值也会触发压缩；设为 `0` 关闭预留阈值 |
+| `compaction_trigger_ratio` | `number` | `0.85` | 按 token 压缩时的上下文占用比例，取值为 `0.5` 到 `0.99` |
 | `compaction_max_attempts` | `integer` | `5` | 压缩请求失败后的最大总尝试次数（含首次尝试） |
 
 `max_steps_per_turn` 可被环境变量 `KIMI_LOOP_MAX_STEPS_PER_TURN` 覆盖，`max_attempts_per_step` 可被 `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP` 覆盖，优先级均高于配置文件。旧的 `KIMI_LOOP_MAX_RETRIES_PER_STEP` 已废弃，但在新变量未设置时仍生效（启动时会给出警告）。
@@ -431,11 +437,11 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 
 ## `token_counting`
 
-`token_counting` 决定对外上报的上下文 token 计数，即上下文大小显示所基于的值。内部逻辑（自动压缩触发、预算、超限退避）始终同时使用供应商实测与估算，不受本配置影响。
+`token_counting` 决定显示和上报的上下文 token 数。它不影响自动压缩的触发方式、上下文预算或超限恢复。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `strategy` | `"measured+estimated" \| "measured" \| "estimated"` | `"measured+estimated"` | 上下文 token 计数策略：`measured+estimated` 为实测加估算兜底，`measured` 仅实测（请求完成后更新），`estimated` 纯估算（供应商不上报用量时用） |
+| `strategy` | `"measured+estimated" \| "measured" \| "estimated"` | `"measured+estimated"` | 上下文 token 计数策略：`measured+estimated` 为实测加估算兜底，`measured` 使用实测值（压缩后暂用新窗口估算值，直到供应商上报新用量），`estimated` 纯估算（供应商不上报用量时用） |
 
 `strategy` 可被环境变量 `KIMI_TOKEN_COUNTING_STRATEGY` 覆盖，优先级高于 `config.toml`。
 
@@ -1062,6 +1068,7 @@ defaultCwd = "/workspace"
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `theme` | `string` | `auto` | 配色主题：`auto`（跟随终端）、`dark`、`light`，或[自定义主题](../customization/themes.md)的名字 |
+| `diff_style` | `string` | `tinted` | 文件修改 `+`/`-` 的配色：`tinted` 加柔和绿/红底色，`plain` 只用文字颜色 |
 | `locale` | `string` | 自动探测 | 终端界面语言：`en` 或 `zh`，用 `/settings` 对话框即可切换并写入。未设置时，若 `KIMI_LANG` 或系统的 `LANG` / `LC_ALL` / `LC_MESSAGES` 表明是中文则取 `zh`，否则取 `en`；显式设置可固定为某一种语言 |
 | `tui_mode` | `string` | `fullscreen` | 界面布局：`regular` 渲染进终端滚动缓冲区；`fullscreen` 接管鼠标，支持滚轮翻会话记录与面板、拖选复制、点击选中列表行与标签，以及在问题对话框中点选选项；`textual`（实验性）以独立 sidecar 进程运行 Rust textual-rs 前端，pi-tui 完全不启动、终端由 sidecar 独占，需先在 `apps/kimi-code/rust` 执行一次 `cargo build`；切换后需重启生效 |
 | `copy_on_select` | `boolean` | `true` | 仅全屏模式：选中文本即复制；也可以按 `Ctrl-C` 复制 |
@@ -1091,6 +1098,7 @@ model、cwd、git 分支、permission 模式、plan 模式、spec 模式、swarm
 ```toml
 # ~/.kimi-code/tui.toml
 theme = "auto" # "auto" | "dark" | "light" | 自定义主题名
+# diff_style = "tinted" # "plain" | "tinted"
 # tui_mode = "fullscreen" # "fullscreen" | "regular" | "textual"（"textual" 为实验性）
 copy_on_select = true # 仅全屏模式：false 表示按 Ctrl-C 才复制
 wheel_scroll_lines = "auto" # 仅全屏模式："auto" 或每次滚轮事件滚动的行数（如 1、2、3、5、10）

@@ -29,6 +29,7 @@ import {
   ISessionLegacyService,
   ISessionRunGate,
   ISessionPromptOptimizerService,
+  ISessionGoalOptimizerService,
   ISessionPromptPredictionService,
   ISessionTitleService,
   IEventService,
@@ -108,6 +109,8 @@ import {
   moveSessionRequestSchema,
   optimizePromptSessionRequestSchema,
   optimizePromptSessionResponseSchema,
+  optimizeGoalSessionRequestSchema,
+  optimizeGoalSessionResponseSchema,
   shellCommandSessionRequestSchema,
   shellCommandSessionResponseSchema,
   cancelShellCommandSessionRequestSchema,
@@ -245,6 +248,18 @@ const sessionActionRequestSchema = z.preprocess(
       page_size: z.number().int().min(1).max(100).optional(),
       text: z.string().optional(),
       recent_turns: z.array(z.string()).optional(),
+      objective: z.string().optional(),
+      completion_criterion: z.string().optional(),
+      answers: z
+        .array(
+          z
+            .object({
+              question_id: z.string(),
+              answers: z.array(z.string()),
+            })
+            .strict(),
+        )
+        .optional(),
       command: z.string().min(1).optional(),
       command_id: z.string().min(1).optional(),
       enabled: z.boolean().optional(),
@@ -693,6 +708,7 @@ export function registerSessionsRoutes(
           sessionContinueResponseSchema,
           startBtwSessionResponseSchema,
           optimizePromptSessionResponseSchema,
+          optimizeGoalSessionResponseSchema,
           shellCommandSessionResponseSchema,
           cancelShellCommandSessionResponseSchema,
           superAgentModeSessionResponseSchema,
@@ -724,6 +740,12 @@ export function registerSessionsRoutes(
         [ErrorCode.PROMPT_OPTIMIZER_NO_OUTPUT]: {},
         [ErrorCode.PROMPT_OPTIMIZER_OUTPUT_TOO_LONG]: {},
         [ErrorCode.PROMPT_OPTIMIZER_TIMEOUT]: {},
+        [ErrorCode.GOAL_OPTIMIZER_BUSY]: {},
+        [ErrorCode.GOAL_OPTIMIZER_DISABLED]: {},
+        [ErrorCode.GOAL_OPTIMIZER_EMPTY_OBJECTIVE]: {},
+        [ErrorCode.GOAL_OPTIMIZER_INPUT_TOO_LONG]: {},
+        [ErrorCode.GOAL_OPTIMIZER_INVALID_OUTPUT]: {},
+        [ErrorCode.GOAL_OPTIMIZER_TIMEOUT]: {},
       },
       description: 'Run a session action',
       tags: ['sessions'],
@@ -940,7 +962,12 @@ export function registerSessionsRoutes(
         const agent = await ensureMainAgent(session);
         const goal = await agent.accessor
           .get(IAgentGoalService)
-          .editGoalObjective({ objective: req.body.objective });
+          .editGoalObjective({
+            objective: req.body.objective,
+            ...(req.body.completion_criterion === undefined
+              ? {}
+              : { completionCriterion: req.body.completion_criterion }),
+          });
         reply.send(
           okEnvelope(
             goal === null ? null : { ...goal, status: projectGoalStatus(goal.status) },
@@ -1249,6 +1276,7 @@ type SessionAction =
   | 'continue'
   | 'btw'
   | 'optimize'
+  | 'optimize-goal'
   | 'shell'
   | 'cancel-shell'
   | 'superagent-mode'
@@ -1295,6 +1323,10 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
   continue: { handle: continueSessionAction },
   btw: { handle: btwSessionAction },
   optimize: { body: optimizePromptSessionRequestSchema, handle: optimizePromptSessionAction },
+  'optimize-goal': {
+    body: optimizeGoalSessionRequestSchema,
+    handle: optimizeGoalSessionAction,
+  },
   shell: { body: shellCommandSessionRequestSchema, handle: shellCommandSessionAction },
   'cancel-shell': {
     body: cancelShellCommandSessionRequestSchema,
@@ -1564,11 +1596,15 @@ async function waitSessionAction(
     watchedSession === undefined
       ? undefined
       : watchSessionStopPoint(watchedSession, id, () => onStopPoint());
-  const atStopPoint = (pendingInteractions: readonly PendingInteraction[]): boolean =>
-    stopPoint === undefined || stopPoint.reached() || pendingInteractions.length > 0;
+  const atStopPoint = (
+    session: Session,
+    pendingInteractions: readonly PendingInteraction[],
+  ): boolean =>
+    pendingInteractions.length > 0 ||
+    (stopPoint?.reached() ?? (!session.busy || session.pending_interaction !== 'none'));
   try {
     const initial = await readWaitSnapshot(core, id);
-    if (atStopPoint(initial.pendingInteractions)) {
+    if (atStopPoint(initial.session, initial.pendingInteractions)) {
       await persistSessionWrites(initial.live);
       reply.send(
         okEnvelope(
@@ -1648,13 +1684,13 @@ async function waitSessionAction(
         if (deleteSub !== undefined) disposables.push(deleteSub);
         const timer = setTimeout(() => finish('timeout'), timeoutMs);
         disposables.push(toDisposable(() => clearTimeout(timer)));
-        if (atStopPoint(listPendingInteractions(id))) finish('settled');
+        if (atStopPoint(initial.session, listPendingInteractions(id))) finish('settled');
       });
     }
 
     if (outcome === 'aborted') return;
     const after = await readWaitSnapshot(core, id);
-    const settled = outcome === 'settled' || atStopPoint(after.pendingInteractions);
+    const settled = outcome === 'settled' || atStopPoint(after.session, after.pendingInteractions);
     if (settled) await persistSessionWrites(after.live);
     reply.send(
       okEnvelope(
@@ -1897,6 +1933,80 @@ async function optimizePromptSessionAction(
     );
     requestLog(req)?.info({ session_id: id, action: 'optimize' }, 'session action completed');
     reply.send(okEnvelope({ prompt }, req.id));
+  } finally {
+    raw?.off('close', onClose);
+  }
+}
+
+async function optimizeGoalSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof optimizeGoalSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
+  const session = await resumeSessionById(core.accessor, id);
+  if (session === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+  }
+  await ensureMainAgent(session);
+  const abort = new AbortController();
+  const raw = (reply as unknown as DisconnectObservableReply).raw;
+  const onClose = (): void => {
+    if (raw?.writableFinished === true) return;
+    abort.abort();
+  };
+  raw?.once('close', onClose);
+  try {
+    const result = await session.accessor.get(ISessionGoalOptimizerService).optimize(
+      {
+        objective: body.objective,
+        ...(body.completion_criterion === undefined
+          ? {}
+          : { completionCriterion: body.completion_criterion }),
+        ...(body.answers === undefined
+          ? {}
+          : {
+              answers: body.answers.map((answer) => ({
+                questionId: answer.question_id,
+                answers: answer.answers,
+              })),
+            }),
+      },
+      {
+        cwd: session.accessor.get(ISessionContext).cwd,
+        sessionKey: id,
+        timeoutMs: body.timeout_ms,
+        thinking: body.thinking,
+      },
+      abort.signal,
+    );
+    requestLog(req)?.info({ session_id: id, action: 'optimize-goal' }, 'session action completed');
+    reply.send(
+      okEnvelope(
+        result.kind === 'questions'
+          ? {
+              kind: 'questions',
+              questions: result.questions.map((question) => ({
+                id: question.id,
+                question: question.question,
+                ...(question.header === undefined ? {} : { header: question.header }),
+                ...(question.multiSelect === undefined ? {} : { multi_select: question.multiSelect }),
+                ...(question.allowOther === undefined ? {} : { allow_other: question.allowOther }),
+                options: question.options.map((option) => ({
+                  id: option.id,
+                  label: option.label,
+                  ...(option.description === undefined ? {} : { description: option.description }),
+                })),
+              })),
+            }
+          : {
+              kind: 'result',
+              objective: result.objective,
+              ...(result.completionCriterion === undefined
+                ? {}
+                : { completion_criterion: result.completionCriterion }),
+            },
+        req.id,
+      ),
+    );
   } finally {
     raw?.off('close', onClose);
   }

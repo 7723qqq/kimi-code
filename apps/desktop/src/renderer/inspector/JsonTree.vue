@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { Icon, Link } from '@moonshot-ai/app-ui';
+
+const { t } = useI18n();
 
 const props = withDefaults(defineProps<{ value: unknown; name?: string; depth?: number; root?: boolean }>(), { depth: 0, root: false });
 const expanded = ref(false);
@@ -25,7 +28,6 @@ const stringText = computed(() => {
 const summary = computed(() => {
   if (kind.value === 'array') return `[${entries.value.length}]`;
   if (kind.value === 'object') return `{${entries.value.slice(0, 3).map(([key]) => key).join(', ')}${entries.value.length > 3 ? ', …' : ''}}`;
-  if (kind.value === 'string') return JSON.stringify(stringText.value);
   return String(props.value);
 });
 </script>
@@ -42,15 +44,20 @@ const summary = computed(() => {
   </details>
   <div v-else class="json-leaf" :class="{ multiline: isLongString && expanded }">
     <span v-if="name !== undefined" class="key">{{ name }}</span>
-    <span class="value" :data-kind="kind">{{ isLongString && expanded ? stringText : summary }}</span>
-    <Link v-if="isLongString" class="jt-expand" @click="expanded = !expanded">{{ expanded ? '−' : `+${String(value).length.toLocaleString()}` }}</Link>
+    <span class="value" :data-kind="kind">{{ kind === 'string' ? stringText : summary }}</span>
+    <Link v-if="isLongString" class="jt-expand" :aria-expanded="expanded" :aria-label="expanded ? t('inspector.collapseValue') : t('inspector.expandValue', { n: String(value).length })" @click="expanded = !expanded">{{ expanded ? '−' : `+${String(value).length.toLocaleString()}` }}</Link>
   </div>
 </template>
 
 <style scoped>
-.json-root { min-width: 0; font: var(--text-xs) var(--font-mono); }
-.json-branch, .json-leaf { font: var(--text-xs) var(--font-mono); line-height: var(--leading-normal); }
-summary, .json-leaf { display: flex; align-items: baseline; gap: var(--space-2); min-height: var(--space-6); padding: 0 var(--space-2); border-radius: var(--radius-xs); }
+.json-root, .json-branch, .json-leaf { min-width: 0; font: 14px/1.75 var(--mono); }
+summary, .json-leaf { display: flex; align-items: baseline; gap: 12px; padding: 2px 0; border-radius: var(--radius-xs); }
+.json-leaf > .value { flex: 1; }
+@container inspector (max-width: 850px) {
+  .json-root, .json-branch, .json-leaf { font-size: 13px; }
+  .json-leaf { flex-wrap: wrap; gap: 2px; }
+  .json-leaf .key { flex: 0 0 100%; }
+}
 summary { cursor: pointer; list-style: none; user-select: none; }
 summary::-webkit-details-marker { display: none; }
 summary:hover, .json-leaf:hover { background: var(--color-hover); }
@@ -58,12 +65,10 @@ summary:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .disclosure { color: var(--color-text-faint); flex: none; align-self: center; }
 details[open] > summary > .disclosure { transform: rotate(90deg); }
 .children { margin-left: var(--space-3); padding-left: var(--space-2); border-left: var(--p-hairline) solid var(--color-line); }
-.key { color: var(--color-text-muted); flex: none; }
-.key::after { content: ':'; color: var(--color-text-faint); }
+.key { color: var(--color-text-muted); flex: 0 0 min(45%, max(90px, 20%)); min-width: 0; overflow-wrap: anywhere; }
 .meta { color: var(--color-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .value { color: var(--color-text); min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .multiline { align-items: flex-start; }
-.value[data-kind="string"] { color: var(--color-syntax-string); }
-.value[data-kind="number"] { color: var(--color-syntax-number); }
-.value[data-kind="boolean"], .value[data-kind="null"] { color: var(--color-syntax-keyword); }
+.value[data-kind="string"] { color: var(--color-success); }
+.value[data-kind="number"], .value[data-kind="boolean"], .value[data-kind="null"] { color: var(--color-accent); }
 </style>

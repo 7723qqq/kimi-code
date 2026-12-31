@@ -142,6 +142,8 @@ export function createDecoder(sink: DecodeSink): Decoder {
       return;
     }
     const rawFinish = extractChunkFinishReason(response);
+    const model = response['modelVersion'];
+    if (typeof model === 'string') sink.onResponseModel?.(model);
     const responseId = response['responseId'];
     if (typeof responseId === 'string' && responseId.length > 0) {
       sink.onMessageId(responseId);

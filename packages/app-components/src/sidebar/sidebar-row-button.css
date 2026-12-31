@@ -15,6 +15,27 @@
   cursor: pointer;
   text-align: left;
 }
+.btn-new-chat :deep(.ui-kbd),
+.search :deep(.ui-kbd),
+.user-menu :deep(.ui-kbd) {
+  margin-left: auto;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--muted);
+  font: 400 12px/16px 'Segoe UI', var(--font-ui);
+  white-space: nowrap;
+}
+:is(.btn-new-chat, .search, .user-menu) :deep(.ui-kbd .ui-kbd__key) {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+}
 .btn-new-chat:focus-visible,
 .user-menu-trigger:focus-visible,
 .rc-dev-trigger:focus-visible {

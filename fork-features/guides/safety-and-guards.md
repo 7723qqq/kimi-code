@@ -4,7 +4,7 @@
 
 ## 1. Completion Guard 完成度守卫 Harness（`completion-guard`）
 
-- **定位**：在 step 启停节点运行完成度检查器、分类器、熔断器、diff 覆盖率门（`diffCoverageGate.ts`）、隐式验证（`implicitVerify.ts`）与 `deltaRedFilter.ts`；按工作区/文件类型/验证命令做作用域匹配，在每次编辑或验证失败后的下一步注入具体引导（`verifyScope.ts` / `buildStepGuidance`），并用 `PrefixByteHashTracker` 校验冻结前缀。
+- **定位**：在 step 启停节点运行完成度检查器、分类器、熔断器、diff 覆盖率门（`diffCoverageGate.ts`）、隐式验证（`implicitVerify.ts`）与 `deltaRedFilter.ts`；按工作区、文件类型和验证结果生成引导（`verifyScope.ts` / `buildStepGuidance`），并用 `PrefixByteHashTracker` 校验冻结前缀。普通编辑在首次修改及达到编辑次数或行数阈值时提醒。验证失败、未执行任何用例和后台验证运行中分别提示；版本、帮助和用例列表查询不算验证，后台结果按工具调用关联。
 - **核心组成**：
   - `packages/agent-core-v2/src/features/completionGuard/`（27 文件）
   - CLI 诊断与偏好对导出：`kimi doctor guard`（`apps/kimi-code/src/cli/sub/doctor-guard.ts`）

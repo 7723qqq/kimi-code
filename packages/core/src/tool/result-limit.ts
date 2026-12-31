@@ -61,30 +61,40 @@ export function boundedResult(options: BoundedResultOptions = {}): ToolResultLim
         rawText.length <= maxRetainedChars
           ? rawText
           : sliceOnCodePointBoundary(rawText, maxRetainedChars);
-      const shaped = shapeBody(body, maxLineChars);
+      const shaped =
+        typeof body === 'string' && !hasOverlongLine(body, maxLineChars)
+          ? undefined
+          : shapeBody(body, maxLineChars);
+      const shapedTextChars = shaped === undefined ? rawText.length : shaped.textChars;
       const totalChars = spill?.totalChars ?? rawText.length;
       const suffix = spill?.suffix ?? '';
 
       const outputPath = spill?.outputPath ?? await preserveSafely(context, retainedText);
-      const keepInline = outputPath !== undefined && shaped.textChars <= maxChars;
-      const remaining = keepInline ? dropInlineSuffixLines(suffix, bodyText(shaped.body)) : suffix;
+      const keepInline = outputPath !== undefined && shapedTextChars <= maxChars;
+      const inlineBody = keepInline ? (shaped ?? shapeBody(body, maxLineChars)) : undefined;
+      const remaining =
+        inlineBody === undefined
+          ? suffix
+          : dropInlineSuffixLines(suffix, bodyText(inlineBody.body));
       const footer = [spill?.separateNotice, remaining].filter(Boolean).join('\n');
+      const mergedBody = shaped?.body ?? body;
+      const hasMedia = shaped?.hasMedia ?? false;
       if (outputPath === undefined) {
         const fallback = renderUnpersisted(call, retainedText, totalChars, maxChars, footer);
-        return { body: mergePointer(shaped.body, fallback), truncated: true };
+        return { body: mergePointer(mergedBody, fallback), truncated: true };
       }
       const preservedChars = spill?.outputPath !== undefined ? totalChars : retainedText.length;
 
-      if (keepInline) {
+      if (inlineBody !== undefined) {
         const pointer = renderAppendedPointer(
           outputPath,
           preservedChars,
           totalChars,
           footer,
-          shaped.hasMedia,
+          inlineBody.hasMedia,
           nextStep,
         );
-        return { body: appendToBody(shaped.body, pointer), truncated: true };
+        return { body: appendToBody(inlineBody.body, pointer), truncated: true };
       }
       const pointer = renderPersisted({
         call,
@@ -94,10 +104,10 @@ export function boundedResult(options: BoundedResultOptions = {}): ToolResultLim
         totalChars,
         maxChars,
         suffix: footer,
-        hasMedia: shaped.hasMedia,
+        hasMedia,
         nextStep,
       });
-      return { body: mergePointer(shaped.body, pointer), truncated: true };
+      return { body: mergePointer(mergedBody, pointer), truncated: true };
     },
   };
 }
@@ -139,6 +149,24 @@ function shapeBody(body: ToolResultBody, maxLineChars: number): ShapedBody {
     out.push(part);
   }
   return { body: out, textChars, hasMedia };
+}
+
+function hasOverlongLine(text: string, maxLineChars: number): boolean {
+  let start = 0;
+  while (start < text.length) {
+    let end = start;
+    while (end < text.length) {
+      const code = text.codePointAt(end);
+      if (code === 10 || code === 13) break;
+      end += 1;
+    }
+    if (end < text.length) {
+      end += text.codePointAt(end) === 13 && text.codePointAt(end + 1) === 10 ? 2 : 1;
+    }
+    if (end - start > maxLineChars) return true;
+    start = end;
+  }
+  return false;
 }
 
 function shapeLines(text: string, maxLineChars: number): string {

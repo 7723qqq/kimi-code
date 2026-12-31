@@ -51,6 +51,8 @@ describe.each([['desktop', desktopWorkspaceHome]])('%s WorkspaceHome directories
   it('shows a single directory without the primary badge', async () => {
     const el = mount(component, { workspaceName: 'Downloads', workspaceRoot: '/Users/me/Downloads' });
     await nextTick();
+    expect(el.querySelector('.ws-home-name')?.getAttribute('title')).toBe('Downloads');
+    expect(el.querySelector('.ws-home-path')?.getAttribute('title')).toBe('/Users/me/Downloads');
     expect(el.querySelectorAll('.ws-home-dir')).toHaveLength(1);
     expect(el.querySelector('.ws-home-path')?.textContent).toBe('/Users/me/Downloads');
     expect(el.querySelector('.ui-badge')).toBeNull();

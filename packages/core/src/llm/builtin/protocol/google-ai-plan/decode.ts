@@ -206,6 +206,10 @@ export function createDecoder(sink: DecodeSink, modelName: string): Decoder {
     const event = recordOf(chunk);
     if (event === undefined) return;
     const type = event['event_type'];
+    if (type === 'interaction.created' || type === 'interaction.completed') {
+      const model = recordOf(event['interaction'])?.['model'];
+      if (typeof model === 'string') sink.onResponseModel?.(model);
+    }
     if (type === 'interaction.created') {
       const interaction = recordOf(event['interaction']);
       if (typeof interaction?.['id'] === 'string' && interaction['id'].length > 0) {

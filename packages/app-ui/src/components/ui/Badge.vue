@@ -21,7 +21,8 @@ withDefaults(defineProps<{
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border-radius: var(--radius-full);
+  /* 基准徽标几何（workbench.html:12 .stamp：6px 圆角 / 12px / gap 6）。 */
+  border-radius: var(--r-stamp);
   font-family: var(--font-ui);
   font-weight: var(--weight-medium);
   line-height: 1;

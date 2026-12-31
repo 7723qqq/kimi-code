@@ -8805,7 +8805,7 @@ command = "vim"
     expect(session.cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('returns to idle and allows /clear after cancelling ReadMediaFile', async () => {
+  it('returns to idle and allows /clear after cancelling Read', async () => {
     const nextSession = makeSession({ id: 'ses-2' });
     const { driver, session, harness } = await makeDriver();
     harness.createSession.mockResolvedValueOnce(nextSession);
@@ -8836,7 +8836,7 @@ command = "vim"
         sessionId: 'ses-1',
         turnId: 0,
         toolCallId: 'tool_LSp6cwjJVBvL6Zzej7YMboRi',
-        name: 'ReadMediaFile',
+        name: 'Read',
         args: { path: 'analysis/full_small.mp4' },
         display: { kind: 'file_io', operation: 'read', path: '/tmp/full_small.mp4' },
       } as Event,
@@ -8852,7 +8852,7 @@ command = "vim"
           sessionId: 'ses-1',
           turnId: 0,
           toolCallId: 'tool_LSp6cwjJVBvL6Zzej7YMboRi',
-          output: 'The user manually interrupted "ReadMediaFile".',
+          output: 'The user manually interrupted "Read".',
           isError: true,
         } as Event,
         () => {},

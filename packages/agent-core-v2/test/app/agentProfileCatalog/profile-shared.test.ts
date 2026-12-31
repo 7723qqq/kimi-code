@@ -360,6 +360,30 @@ describe('renderSystemPromptResult', () => {
     }
   });
 
+  it('recomputes composed variable delivery and warnings for each render', () => {
+    const options = { skillActive: true, readOnly: true };
+    const context = { repoMemory: 'MEMORY', excludeDynamicSections: true };
+    const omitted = renderSystemPromptResult('', context, options);
+    const included = renderSystemPromptResult('', { ...context, agentsMd: '${literal}' }, options);
+
+    expect(omitted.droppedVars).toEqual(['repo_memory']);
+    expect(omitted.valueDelivery).toContainEqual({
+      name: 'repo_memory',
+      channel: 'intentionally_omitted',
+      sourceId: 'system-prompt',
+      reason: 'not carried by the full profile',
+    });
+    expect(included.droppedVars).toBeUndefined();
+    expect(included.valueDelivery).toContainEqual({
+      name: 'repo_memory',
+      channel: 'system',
+      sourceId: 'system-prompt',
+    });
+    expect(included.dynamicContext).toContain('MEMORY');
+    expect(included.warnings?.map(({ name }) => name)).toEqual(['literal']);
+    expect(renderSystemPromptResult('', context, options)).toEqual(omitted);
+  });
+
   it('renders the builtin template with no leftover placeholders', () => {
     const prompt = renderSystemPromptResult(
       'ROLE_TEXT',

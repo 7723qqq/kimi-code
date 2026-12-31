@@ -21,6 +21,7 @@ import { DebugErrors } from "#/features/debug/errors";
 import { AttachmentErrors } from "#/features/attachment/errors";
 import { CronErrors } from "#/features/cron/errors";
 import { GoalErrors } from "#/features/goal/errors";
+import { GoalOptimizerErrors } from "#/features/goalOptimizer/errors";
 import { LspErrors } from "#/features/lsp/errors";
 import { PromptOptimizerErrors } from "#/features/promptOptimizer/errors";
 import { SessionQueryErrors } from "#/features/sessionQuery/errors";
@@ -61,6 +62,7 @@ export { FileErrors } from '#/app/file/fileService';
 export { FsErrors } from '#/project/projectFs/internal/errors';
 export { FullCompactionErrors } from '#/features/compaction/errors';
 export { GoalErrors } from '#/features/goal/errors';
+export { GoalOptimizerErrors } from '#/features/goalOptimizer/errors';
 export { LoopErrors } from '#/agent/loop/errors';
 export { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 export { McpErrors } from '#/mcpCore/errors';
@@ -102,6 +104,7 @@ export const ErrorCodes = {
   ...FsErrors.codes,
   ...FullCompactionErrors.codes,
   ...GoalErrors.codes,
+  ...GoalOptimizerErrors.codes,
   ...LoopErrors.codes,
   ...ManagedPolicyErrors.codes,
   ...McpErrors.codes,
@@ -152,6 +155,12 @@ export type KimiErrorCode =
   | 'goal.metadata_reserved'
   | 'goal.not_resumable'
   | 'goal.unsupported_agent'
+  | 'goal_optimizer.busy'
+  | 'goal_optimizer.disabled'
+  | 'goal_optimizer.empty_objective'
+  | 'goal_optimizer.input_too_long'
+  | 'goal_optimizer.invalid_output'
+  | 'goal_optimizer.timeout'
   | 'model.not_configured'
   | 'model.config_invalid'
   | 'profile.thinking_alias_conflict'
@@ -233,6 +242,12 @@ export type KimiErrorCode =
   | 'goal.objective_too_long'
   | 'goal.status_invalid'
   | 'goal.unsupported_agent'
+  | 'goal_optimizer.busy'
+  | 'goal_optimizer.disabled'
+  | 'goal_optimizer.empty_objective'
+  | 'goal_optimizer.input_too_long'
+  | 'goal_optimizer.invalid_output'
+  | 'goal_optimizer.timeout'
   | 'internal'
   | 'loop.max_steps_exceeded'
   | 'lsp.conflict'

@@ -88,6 +88,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/mcp', desc: 'commands.mcp.desc', noArgs: true },
   { name: '/cron', desc: 'commands.cron.desc', noArgs: true },
   { name: '/superagent', desc: 'commands.superagent.desc', noArgs: true },
+  { name: '/edge', desc: 'commands.edge.desc', noArgs: true },
   { name: '/tasks', desc: 'commands.tasks.desc', noArgs: true },
   {
     name: '/workflow',
@@ -155,6 +156,15 @@ export const SLASH_COMMAND_ALIASES: Readonly<Record<string, string>> = {
   '/disconnect': '/logout',
   '/rc': '/remote-control',
   '/clipboard': '/copy',
+  '/c': '/compact',
+  '/m': '/model',
+  '/p': '/permission',
+  '/ls': '/sessions',
+  '/st': '/status',
+  '/cfg': '/settings',
+  '/ver': '/version',
+  '/t': '/title',
+  '/u': '/usage',
 };
 
 export function normalizeSlashAlias(cmd: string): string {
@@ -542,6 +552,13 @@ function nameRank(name: string, q: string): number {
   return 2;
 }
 
+const ALIAS_MATCH_RANK = 1.5;
+
+function aliasTargetFor(q: string): string | undefined {
+  const key = `/${q.toLowerCase()}`;
+  return Object.hasOwn(SLASH_COMMAND_ALIASES, key) ? SLASH_COMMAND_ALIASES[key] : undefined;
+}
+
 export interface SlashMatchRanges {
   name?: [number, number][];
   desc?: [number, number][];
@@ -633,6 +650,15 @@ export function filterCommandMatches(
             ? a.score - b.score
             : a.doc.index - b.doc.index,
     );
+  const aliasTarget = aliasTargetFor(q);
+  if (aliasTarget !== undefined && !ranked.some((entry) => entry.doc.item.name === aliasTarget)) {
+    const doc = docs.find(
+      (candidate) => candidate.item.name === aliasTarget && candidate.item.isSkill !== true,
+    );
+    if (doc !== undefined) {
+      ranked.push({ doc, score: 1, rank: ALIAS_MATCH_RANK, ranges: {} });
+    }
+  }
   const groupKey = (match: (typeof ranked)[number]): string =>
     `${Number(match.doc.item.isSkill === true)}\0${match.rank}\0${match.doc.item.name}`;
   const groupOrder = new Map<string, number>();

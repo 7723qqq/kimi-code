@@ -65,9 +65,11 @@ pre::selection, pre ::selection {
   color: var(--color-code-selection-text);
 }
 pre[data-md-nums="on"] {
-  counter-reset: md-code-line;
   position: relative;
   isolation: isolate;
+}
+pre[data-md-nums="on"] [data-line]:first-child {
+  counter-reset: md-code-line var(--md-code-line-offset, 0);
 }
 pre[data-md-nums="on"] [data-line] {
   counter-increment: md-code-line;
@@ -135,7 +137,8 @@ export function applyCodeBlockState(container: HTMLElement): void {
     pre.setAttribute('data-md-nums', wantedNums);
   }
   if (wantedNums === 'on') {
-    const digits = String(root.querySelectorAll('[data-line]').length).length;
+    const offset = Number(container.style.getPropertyValue('--md-code-line-offset'));
+    const digits = String(offset + root.querySelectorAll('[data-line]').length).length;
     const gutter = `${Math.max(digits + 1, 4)}ch`;
     if (pre.style.getPropertyValue('--md-nums-gutter') !== gutter) {
       pre.style.setProperty('--md-nums-gutter', gutter);

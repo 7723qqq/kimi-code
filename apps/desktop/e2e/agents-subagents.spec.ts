@@ -25,12 +25,12 @@ const agentCard = (transcript: Locator, name: string): Locator =>
 const backgroundAgentPill = (page: Page): Locator =>
   page.getByRole('button', { name: /^Background Agent( \d+ running)?$/ });
 
-function completionNotice(request: ModelRequest, description: string): { outputFile: string } {
+function completionNotice(request: ModelRequest, description: string): string {
   const notices = request.messages.map(message => textOf(message.content)).filter(text => text.includes('type="task.completed"') && text.includes(`${description} completed.`));
   expect(notices).toHaveLength(1);
-  const outputFile = /<output-file path="([^"]+)"/.exec(notices[0]!)?.[1];
-  expect(outputFile).toBeDefined();
-  return { outputFile: outputFile! };
+  const output = /<output-preview [^>]*truncated="false">\nComplete task output:\n([\s\S]*?)\n<\/output-preview>/.exec(notices[0]!)?.[1];
+  expect(output).toBeDefined();
+  return output!.trim();
 }
 
 test.use({ permissionMode: 'manual' });
@@ -62,7 +62,7 @@ test('two background subagents run in parallel, ask for approval and report back
   });
 
   await test.step('the audit helper asks for approval with the subagent badge', async () => {
-    await expect(window.getByText('Run command?')).toBeVisible();
+    await expect(window.getByText('Write to audit.txt?')).toBeVisible();
     await expect(window.getByText('sub agent · Audit files')).toBeVisible();
     await expect(window.getByText('$ echo audited > audit.txt')).toBeVisible();
     await app.snapshot('subagent-approval');
@@ -74,6 +74,9 @@ test('two background subagents run in parallel, ask for approval and report back
     await expect(dock.getByRole('button', { name: 'Audit files' })).toBeVisible();
     await expect(dock.getByRole('button', { name: 'Lint sources' })).toBeVisible();
     await expect(dock.getByText('running', { exact: true })).toHaveCount(2);
+    await expect(window.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+    await expect.poll(() => dock.evaluate(el => el.getBoundingClientRect().bottom <=
+      document.querySelector('.dock-approval')!.getBoundingClientRect().top)).toBe(true);
     await app.snapshot('subagent-grid-running');
   });
 
@@ -83,7 +86,7 @@ test('two background subagents run in parallel, ask for approval and report back
     await expect(window.getByRole('button', { name: 'Background Agent 1 running' })).toBeVisible();
     const ack = model.requests().find(request => request.step?.text?.[0] === LINT_ACK)!;
     const notice = completionNotice(ack, 'Lint sources');
-    expect((await readFile(notice.outputFile, 'utf8')).trim()).toBe(LINT_REPORT);
+    expect(notice).toBe(LINT_REPORT);
     expect(messageProblems(ack.messages)).toEqual([]);
   });
 
@@ -106,7 +109,7 @@ test('two background subagents run in parallel, ask for approval and report back
 
   await test.step('approving the audit command writes the file and finishes the helper', async () => {
     await window.getByRole('button', { name: 'Approve', exact: true }).click();
-    await expect(window.getByText('Run command?')).toBeHidden();
+    await expect(window.getByText('Write to audit.txt?')).toBeHidden();
     const auditFinal = await auditHold.reached();
     expect((await readFile(join(app.workspace, 'audit.txt'), 'utf8')).trim()).toBe('audited');
     expect(auditFinal.texts('user').map(withoutReminders).filter(text => text !== '')).toEqual([AUDIT]);
@@ -118,10 +121,10 @@ test('two background subagents run in parallel, ask for approval and report back
     await expect(window.getByRole('button', { name: 'Interrupt', exact: true })).toBeHidden();
   });
 
-  await test.step('the parent summary request carries the audit result', async () => {
+  await test.step('the parent summary request carries the audit result', () => {
     const summary = model.requests().find(request => request.step?.text?.[0] === SUMMARY)!;
     const notice = completionNotice(summary, 'Audit files');
-    expect((await readFile(notice.outputFile, 'utf8')).trim()).toBe(AUDIT_REPORT);
+    expect(notice).toBe(AUDIT_REPORT);
     expect(messageProblems(summary.messages)).toEqual([]);
     expect(model.requests().filter(request => request.step === null)).toHaveLength(0);
   });

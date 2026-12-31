@@ -10,7 +10,12 @@ import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 
 const test = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
-  env: { ...PRODUCT_DEFAULT_READ_MODEL, KIMI_CODE_REGION_MARKER: 'on' },
+  env: {
+    ...PRODUCT_DEFAULT_READ_MODEL,
+    KIMI_CODE_REGION_MARKER: 'on',
+    KIMI_CODE_EDGE_LLM_MODE: 'off',
+    KIMI_CODE_EDGE_LLM_ENABLED: 'false',
+  },
 }));
 
 test('GET /oauth/region reports the install region from the server data directory', async ({ kap }) => {

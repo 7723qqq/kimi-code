@@ -22,6 +22,7 @@
     "*.generated.ts",
     "apps/desktop/tests/main/fixtures/local-file-probe/site/",
     "rust/port-conversation/index.cjs",
+    "rust/**",
     "参考目录/"
   ],
   "jsPlugins": [

@@ -384,7 +384,7 @@ defineExpose({ reveal, release });
 </script>
 
 <template>
-  <div ref="root" class="transcript-list" role="list">
+  <div ref="root" class="transcript-list" data-testid="messages" role="list">
     <div ref="measure" class="transcript-measure" aria-hidden="true" />
     <template v-for="slot in view.slots" :key="slot.key">
       <div v-if="slot.gapBefore" :ref="el => registerSpacer(slot.key, el)" class="transcript-space" aria-hidden="true" />

@@ -22,6 +22,12 @@ export interface ProjectMemory {
   readonly cooccurrences: readonly Cooccurrence[];
 }
 
+export function isLiveAtom(
+  atom: Atom | undefined,
+): atom is Atom & { isDeleted: false; suppressed: false; validUntil: undefined } {
+  return atom !== undefined && !atom.isDeleted && !atom.suppressed && atom.validUntil === undefined;
+}
+
 export class AssociativeMemoryStore {
   private db: DatabaseSync | undefined;
   private readonly atoms = new Map<string, Atom>();
@@ -108,6 +114,13 @@ export class AssociativeMemoryStore {
           : (stored.text ?? '');
       this.atoms.set(stored.id, { ...stored, text } as Atom);
     }
+    for (const edge of this.edges.values()) {
+      if (edge.kind !== 'supersede') continue;
+      const atom = this.atoms.get(edge.to);
+      if (atom?.suppressed && atom.supersededBy === undefined) {
+        this.atoms.set(atom.id, { ...atom, supersededBy: edge.from });
+      }
+    }
   }
 
   private putKv(key: string, value: unknown): void {
@@ -125,6 +138,22 @@ export class AssociativeMemoryStore {
 
   listAtoms(): readonly Atom[] {
     return [...this.atoms.values()];
+  }
+
+  listLiveAtoms(): readonly Atom[] {
+    return this.listAtoms().filter(isLiveAtom);
+  }
+
+  listLiveConcepts(): readonly Concept[] {
+    return this.listConcepts().filter((concept) =>
+      concept.atomIds.every((id) => isLiveAtom(this.getAtom(id))),
+    );
+  }
+
+  listLiveProcedures(): readonly Procedure[] {
+    return this.listProcedures().filter((procedure) =>
+      procedure.stepIds.every((id) => isLiveAtom(this.getAtom(id))),
+    );
   }
 
   listConcepts(): readonly Concept[] {
@@ -378,12 +407,15 @@ export class AssociativeMemoryStore {
     }
   }
 
-  clearGraph(): Promise<void> {
+  clearGraph(options?: { readonly preserveAtoms: boolean }): Promise<void> {
     this.runInTransaction(() => {
       const del = this.requireDb().prepare('DELETE FROM kv WHERE key = ?');
-      for (const key of this.atoms.keys()) {
-        del.run(`${ATOM_PREFIX}${key}`);
-        this.recordMapUndo(this.atoms, key);
+      if (!options?.preserveAtoms) {
+        for (const key of this.atoms.keys()) {
+          del.run(`${ATOM_PREFIX}${key}`);
+          this.recordMapUndo(this.atoms, key);
+        }
+        this.atoms.clear();
       }
       for (const key of this.concepts.keys()) {
         del.run(`${CONCEPT_PREFIX}${key}`);
@@ -403,7 +435,6 @@ export class AssociativeMemoryStore {
         del.run(`${PROCEDURE_PREFIX}${key}`);
         this.recordMapUndo(this.procedures, key);
       }
-      this.atoms.clear();
       this.concepts.clear();
       this.edges.clear();
       this.bySource.clear();

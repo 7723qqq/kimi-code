@@ -409,7 +409,7 @@ type RpcPromise<T> = Promise<T> & {
 };
 
 interface AgentRpcPassthroughAPI {
-  prompt: (payload: PromptPayload) => LoopSubmitResult;
+  prompt: (payload: PromptPayload) => Promise<LoopSubmitResult>;
   promptWithSkills: (payload: PromptWithSkillsInput) => Promisable<PromptWithSkillsResult>;
   steer: (payload: SteerPayload) => Promisable<SteerResult>;
   cancel: (payload: CancelPayload) => void;
@@ -2850,10 +2850,10 @@ export class AgentTestContext {
 
   private createRpcPassthroughAdapters(): AgentRpcPassthroughAPI {
     return {
-      prompt: (payload) => this.get(IAgentLoopService).submit(loopUserEntry({
-        message: { role: 'user', content: [...payload.input] },
-        meta: { promptId: payload.promptId, origin: { kind: 'user' }, tracked: true },
-      })),
+      prompt: async (payload) => {
+        const ack = await this.get(IAgentPromptChannel).submit(payload);
+        return { id: ack.prompt_id, acceptedAs: ack.accepted_as };
+      },
       promptWithSkills: (payload) => this.get(IAgentSkillService).promptWithSkills(payload),
       steer: (payload) => this.get(IAgentLoopService).notifyClient(loopUserEntry({
         message: { role: 'user', content: [...payload.input] },

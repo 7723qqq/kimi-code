@@ -1,5 +1,12 @@
 import type { EdgeEnvReader } from '#/features/edgeCoProcessor/config';
-import { verifySourceRefs } from '#/features/edgeCoProcessor/grounding';
+import { sanitizeBoundaryTags, verifySourceRefs } from '#/features/edgeCoProcessor/grounding';
+import {
+  calibratedRisk,
+  decideRisk,
+  DEFECT_QUESTION,
+  defectProbability,
+  isProbability,
+} from '#/features/edgeCoProcessor/riskGate';
 import {
   formatNativeSparkPrompt,
   getInProcessEdgeNativeRuntime,
@@ -177,11 +184,13 @@ export async function judgeRiskGateOnNpu(
 ): Promise<NpuRiskGateVerdict | undefined> {
   if (text.trim().length === 0) return undefined;
   const nativeRuntime = getInProcessEdgeNativeRuntime();
-  if (nativeRuntime !== undefined) return nativeRuntime.risk(text);
-  const nativeGate = (globalThis as typeof globalThis & {
+  const nativeGate = nativeRuntime ?? (globalThis as typeof globalThis & {
     __KIMI_CODE_EDGE_NPU_RISK_GATE__?: InProcessNpuRiskGate;
   }).__KIMI_CODE_EDGE_NPU_RISK_GATE__;
-  if (nativeGate !== undefined) return nativeGate.risk(text);
+  if (nativeGate !== undefined) {
+    const verdict = await nativeGate.risk(text);
+    return isProbability(verdict?.riskProb) ? verdict : undefined;
+  }
   if (baseUrl === undefined || baseUrl.trim().length === 0) return undefined;
   const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/risk-gate`, {
     method: 'POST',
@@ -198,7 +207,7 @@ export async function judgeRiskGateOnNpu(
     readonly route?: string;
     readonly elapsed_ms?: number;
   };
-  if (typeof payload.riskProb !== 'number') return undefined;
+  if (!isProbability(payload.riskProb)) return undefined;
   return {
     risky: payload.risky === true,
     riskProb: payload.riskProb,
@@ -243,15 +252,22 @@ export async function judgeAntiLazyStop(
     const nativeRuntime = getInProcessEdgeNativeRuntime();
     if (nativeRuntime === undefined) return undefined;
     await nativeRuntime.ensureGpuStarted();
-    const gate = await nativeRuntime.gpuDecideNoul(
-      diff,
-      'Does this diff contain a defect, rule violation, or failing check?',
-      { temperatureScale: options.temperatureScale, debias: options.debiasNoul },
-    );
-    if (gate.selected === 0 && gate.confidence >= DEFAULT_EDGE_GUARD_WARN_CONF) {
+    const gate = await nativeRuntime.gpuDecideNoul(sanitizeBoundaryTags(diff), DEFECT_QUESTION, {
+      temperatureScale: options.temperatureScale,
+      debias: options.debiasNoul,
+    });
+    const raw = defectProbability(gate);
+    if (raw === undefined) return undefined;
+    const temperature = options.temperatureScale === 1 && options.debiasNoul
+      ? nativeRuntime.guardTemperature ?? 1
+      : 1;
+    const probability = calibratedRisk(raw, temperature);
+    const risky = decideRisk(probability, DEFAULT_EDGE_GUARD_WARN_CONF);
+    if (risky === undefined) return undefined;
+    if (!risky) {
       return {
         risky: false,
-        confidence: gate.confidence,
+        confidence: 1 - probability,
         severity: 'ok',
         summary: 'No defect detected by native risk gate.',
         fix: '',
@@ -281,12 +297,11 @@ export async function judgeAntiLazyStop(
     if (checkedRefs.rejected.length > 0 || checkedRefs.verified.length === 0) {
       return undefined;
     }
-    const severity: 'ok' | 'warn' | 'error' =
-      parsed.severity === 'error' || parsed.severity === 'warn' ? parsed.severity : 'ok';
+    if (parsed.severity !== 'warn' && parsed.severity !== 'error') return undefined;
     return {
-      risky: gate.selected === 1 || (gate.confidence < DEFAULT_EDGE_GUARD_WARN_CONF && severity === 'error'),
-      confidence: gate.confidence,
-      severity,
+      risky,
+      confidence: probability,
+      severity: parsed.severity,
       summary: parsed.summary ?? '',
       fix: parsed.fix ?? '',
       verifiedSourceRefs: checkedRefs.verified,
@@ -313,18 +328,22 @@ export async function judgeAntiLazyStop(
       readonly verifiedSourceRefs?: readonly string[];
     };
   };
-  const selected = payload.gate?.selected ?? 0;
-  const confidence = payload.gate?.confidence ?? 0;
-  const rawSev = payload.review?.value?.severity;
-  const severity: 'ok' | 'warn' | 'error' =
-    rawSev === 'error' || rawSev === 'warn' ? rawSev : 'ok';
+  const selected = payload.gate?.selected;
+  const confidence = payload.gate?.confidence;
+  if (selected !== 0 && selected !== 1) return undefined;
+  if (!isProbability(confidence) || confidence < DEFAULT_EDGE_GUARD_WARN_CONF) return undefined;
+  const severity = payload.review?.value?.severity ?? 'ok';
+  if (severity !== 'ok' && severity !== 'warn' && severity !== 'error') return undefined;
+  if ((selected === 1) !== (severity !== 'ok')) return undefined;
+  const refs = verifySourceRefs(payload.review?.verifiedSourceRefs ?? [], allowedSourceRefs);
+  if (refs.rejected.length > 0 || (selected === 1 && refs.verified.length === 0)) return undefined;
   return {
-    risky: selected === 1 || (confidence < 0.85 && severity === 'error'),
+    risky: selected === 1,
     confidence,
     severity,
     summary: payload.review?.value?.summary ?? '',
     fix: payload.review?.value?.fix ?? '',
-    verifiedSourceRefs: payload.review?.verifiedSourceRefs ?? [],
+    verifiedSourceRefs: refs.verified,
   };
 }
 

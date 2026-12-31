@@ -695,6 +695,7 @@ onUpdated(updateScrollSeams);
               <Textarea
                 ref="feedbackRef"
                 v-model="feedbackText"
+                data-testid="approvalNote"
                 :placeholder="t('approval.feedbackPlaceholder')"
                 :rows="3"
                 :resize="false"

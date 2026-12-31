@@ -8,6 +8,7 @@ import {
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import type { DecodeSink, Decoder } from '@moonshot-ai/core/llm/protocol/protocol';
 import { isTransientHttpStatus, toLlmStreamErrorMessage } from '@moonshot-ai/core/llm/protocol/rules/status';
+import { SESSION_TURN_LIMIT_EXCEEDED } from '@moonshot-ai/core/llm/policy/retry';
 
 import {
   isContextOverflowErrorCode,
@@ -227,6 +228,9 @@ function errorFromOpenAIResponsesEvent(
     return { kind: 'overloaded', message, retryable: true, ...statusInfo };
   }
   const embeddedStatus = readEmbeddedStatusCode(message);
+  if (code === SESSION_TURN_LIMIT_EXCEEDED && (embeddedStatus === undefined || embeddedStatus === 400)) {
+    return { kind: 'status', code, message, retryable: false, ...statusInfo };
+  }
   if (isOpenAIRateLimitErrorCode(code) || (code !== null && embeddedStatus === 429)) {
     return { kind: 'rate_limit', message, retryable: true, ...statusInfo };
   }
@@ -638,6 +642,8 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
       return;
     }
     const eventResponse = readObjectField(event, 'response');
+    const model = eventResponse && readStringField(eventResponse, 'model');
+    if (model) sink.onResponseModel?.(model);
     const messageId = eventResponse === undefined ? undefined : readStringField(eventResponse, 'id');
     if (messageId !== undefined) {
       sink.onMessageId(messageId);

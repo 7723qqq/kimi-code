@@ -5,6 +5,7 @@ import { setLocale, t } from '#/i18n';
 import { currentTheme, lightColors } from '#/tui/theme';
 
 import {
+  DEFAULT_DIFF_STYLE,
   DEFAULT_MARKDOWN_CONFIG,
   loadTuiConfig,
   resolveTuiMode,
@@ -81,9 +82,11 @@ export async function applyReloadedTuiConfig(
   );
   const resolved =
     config.theme === 'auto' ? (currentTheme.palette === lightColors ? 'light' : 'dark') : undefined;
+  currentTheme.setDiffStyle(config.diffStyle ?? DEFAULT_DIFF_STYLE);
   await host.applyTheme(config.theme, resolved);
   host.refreshTerminalThemeTracking();
   host.setAppState({
+    diffStyle: config.diffStyle,
     editorCommand: config.editorCommand,
     tuiMode: config.tuiMode,
     copyOnSelect: config.copyOnSelect,

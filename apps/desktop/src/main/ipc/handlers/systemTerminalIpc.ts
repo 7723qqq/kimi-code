@@ -4,8 +4,9 @@ import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { getMainWindow, sendToRenderer } from '../../window/main-window';
 import { listAvailableOpenInApps, openInApp } from '../../system/open-in';
-import { getTerminalManager, initTerminalManager, type NativeTerminalCreateOptions } from '../../terminal/manager';
-import { normalizeTerminalSshTarget } from '../../../shared/terminal-activity';
+import { getTerminalManager, initTerminalManager, resolveDefaultShell, type NativeTerminalCreateOptions } from '../../terminal/manager';
+import { listTerminalRuntimes, resolveTerminalRuntime } from '../../terminal/runtimes';
+import { normalizeTerminalProfile, normalizeTerminalSshTarget } from '../../../shared/terminal-activity';
 import { startShellEnvProbe } from '../../system/shell-env';
 import { isPowerSaveBlockerEnabled } from '../../system/power-save-blocker';
 import { getPreventSleepState, setLidSleepPreventionEnabled, setSystemSleepPreventionEnabled } from '../../system/prevent-lid-sleep';
@@ -36,6 +37,11 @@ function asTerminalCreateOptions(value: unknown): NativeTerminalCreateOptions {
   if (typeof raw['rows'] === 'number' && Number.isFinite(raw['rows'])) options.rows = raw['rows'];
   const ssh = normalizeTerminalSshTarget(raw['ssh']);
   if (ssh !== undefined) options.ssh = ssh;
+  else if (raw['profile'] !== undefined) {
+    const profile = normalizeTerminalProfile(raw['profile']);
+    if (!profile) throw new Error('terminal-create: invalid profile');
+    options.profile = profile;
+  }
   return options;
 }
 
@@ -158,6 +164,7 @@ export function registerSystemTerminalIpc(): void {
     }
   });
   initTerminalManager({
+    resolveRuntime: resolveTerminalRuntime,
     locale: () => {
       try {
         return app.getLocale();
@@ -183,6 +190,13 @@ export function registerSystemTerminalIpc(): void {
       throw new Error('terminal-inspect: invalid terminal ids');
     }
     return getTerminalManager().inspect([...new Set(ids)]);
+  });
+  ipcMain.handle(IPC.terminalRuntimes, async (event) => {
+    if (!isMainRendererSender(event.sender) || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error('terminal-runtimes: unknown sender');
+    }
+    await startShellEnvProbe();
+    return listTerminalRuntimes(resolveDefaultShell(process.platform, process.env, existsSync));
   });
   ipcMain.handle(IPC.terminalCreate, async (event, payload: unknown) => {
     const win = getMainWindow();

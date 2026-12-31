@@ -144,6 +144,13 @@ async function select(id: string): Promise<void> {
   menu.refresh();
 }
 
+function open(): void {
+  if (menu.open.value) return;
+  void toggle();
+}
+
+defineExpose({ open });
+
 watch(origin, () => { revision += 1; busy.value = false; menu.close(); site.value = null; systemDenied.value = []; });
 onUnmounted(() => { revision += 1; menu.dispose(); });
 </script>

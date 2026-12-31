@@ -1,8 +1,12 @@
 import {
+  normalizeTerminalProfile,
   normalizeTerminalSshTarget,
   type NativeTerminalBridge,
+  type NativeTerminalInfo,
   type NativeTerminalSshTarget,
   type TerminalActivity,
+  type TerminalProfile,
+  type TerminalRuntimeCatalog,
 } from '../../shared/terminal-activity';
 
 import {
@@ -16,15 +20,42 @@ import {
 import { reorderedPanelTabs } from '@moonshot-ai/app-client/lib';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { prepareTerminal } from './terminalStartup';
-import { markTerminalInstanceMoving, prepareTerminalInstance, takePreparedTerminal } from './terminalInstances';
+import { discardTerminalInstance, markTerminalInstanceMoving, prepareTerminalInstance } from './terminalInstances';
 
-export type { NativeTerminalBridge, NativeTerminalSshTarget };
+export type { NativeTerminalBridge, NativeTerminalSshTarget, TerminalProfile };
 
-export interface NativeTerminalTab {
-  id: string;
-  shell: string;
+export interface TerminalPreferences {
+  profile?: TerminalProfile;
+  dock: 'bottom' | 'right';
+}
+
+const PREFERENCES_KEY = 'kimi-web.terminal-preferences';
+
+function readPreferences(): TerminalPreferences {
+  try {
+    const raw: unknown = JSON.parse(globalThis.localStorage.getItem(PREFERENCES_KEY) ?? 'null');
+    if (raw && typeof raw === 'object') {
+      const { profile, dock } = raw as Record<string, unknown>;
+      const selected = normalizeTerminalProfile(profile);
+      return {
+        profile: selected && { shell: selected.shell, source: selected.source },
+        dock: dock === 'right' ? 'right' : 'bottom',
+      };
+    }
+  } catch {
+    // Storage may be unavailable in a non-desktop renderer.
+    return { dock: 'bottom' };
+  }
+  return { dock: 'bottom' };
+}
+
+export function restartProfile(tab: NativeTerminalInfo): TerminalProfile | undefined {
+  const runtime = tab.runtime;
+  return runtime && { shell: runtime.shell, source: runtime.source, exact: true };
+}
+
+export interface NativeTerminalTab extends NativeTerminalInfo {
   binary?: string;
-  cwd: string;
   ssh?: NativeTerminalSshTarget;
   status: 'running' | 'exited';
   exitCode: number | null;
@@ -61,6 +92,14 @@ interface SessionBucket {
 }
 
 export interface NativeTerminalStore {
+  preferences: Ref<TerminalPreferences>;
+  savePreferences: (value: TerminalPreferences) => boolean;
+  runtimes: Ref<TerminalRuntimeCatalog | null>;
+  refreshRuntimes: () => Promise<void>;
+  runtimeError: Ref<string | null>;
+  loadingRuntimes: Ref<boolean>;
+  bindDockToggle: (handler: () => boolean) => () => void;
+  starting: ComputedRef<boolean>;
   inspect: (ids: string[]) => Promise<TerminalActivity[]>;
   available: boolean;
   currentKey: Ref<string>;
@@ -77,8 +116,8 @@ export interface NativeTerminalStore {
   toggle: (cwd?: string) => void;
   openPanel: (cwd?: string) => void;
   closePanel: () => void;
-  ensureTab: (cwd?: string) => void;
-  newTab: (cwd?: string, size?: { cols?: number; rows?: number }) => Promise<NativeTerminalTab | null>;
+  ensureTab: (cwd?: string, profile?: TerminalProfile) => void;
+  newTab: (cwd?: string, size?: { cols?: number; rows?: number }, profile?: TerminalProfile) => Promise<NativeTerminalTab | null>;
   closeTab: (id: string) => void;
   activateTab: (id: string) => void;
   moveTab: (id: string, index: number) => void;
@@ -88,7 +127,7 @@ export interface NativeTerminalStore {
   newPanelTab: (
     cwd?: string,
     size?: { cols?: number; rows?: number },
-    options?: { stillValid?: () => boolean },
+    options?: { stillValid?: () => boolean; profile?: TerminalProfile; restartOf?: NativeTerminalTab },
   ) => Promise<{ tab: NativeTerminalTab | null; error: string | null }>;
   closePanelTab: (id: string) => void;
   panelTabOf: (id: string) => NativeTerminalTab | undefined;
@@ -108,7 +147,38 @@ export function createNativeTerminalStore(
   const buckets = reactive(new Map<string, SessionBucket>());
   const currentKey = ref(DRAFT_KEY);
   const error = ref<string | null>(null);
+  const preferences = ref(readPreferences());
+  const runtimes = ref<TerminalRuntimeCatalog | null>(null);
+  const loadingRuntimes = ref(false);
+  const runtimeError = ref<string | null>(null);
+  let dockToggle: (() => boolean) | undefined;
   let lruClock = 0;
+
+  function savePreferences(value: TerminalPreferences): boolean {
+    const profile = normalizeTerminalProfile(value.profile);
+    const next = { dock: value.dock, profile: profile && { shell: profile.shell, source: profile.source } };
+    try {
+      globalThis.localStorage.setItem(PREFERENCES_KEY, JSON.stringify(next));
+      preferences.value = next;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function refreshRuntimes(): Promise<void> {
+    if (loadingRuntimes.value || !bridge?.getNativeTerminalRuntimes) return;
+    loadingRuntimes.value = true;
+    runtimeError.value = null;
+    try {
+      runtimes.value = await bridge.getNativeTerminalRuntimes();
+    } catch (error) {
+      runtimes.value = null;
+      runtimeError.value = error instanceof Error ? error.message : String(error);
+    } finally {
+      loadingRuntimes.value = false;
+    }
+  }
 
   function makeBucket(key: string): SessionBucket {
     return reactive({
@@ -195,7 +265,7 @@ export function createNativeTerminalStore(
   const pendingExits = new Map<string, number | null>();
 
   function dropTabRouting(id: string): void {
-    takePreparedTerminal(id)?.term.dispose();
+    discardTerminalInstance(id);
     outputHandlers.delete(id);
     exitHandlers.delete(id);
     pendingOutput.delete(id);
@@ -277,10 +347,14 @@ export function createNativeTerminalStore(
     ssh: NativeTerminalSshTarget | undefined,
     size: { cols?: number; rows?: number } | undefined,
     valid: () => boolean,
+    profile?: TerminalProfile,
   ) {
-    if (!bridge) return null;
-    const create = (cols?: number, rows?: number) =>
-      bridge.createNativeTerminal({ cwd, cols, rows, ...(ssh !== undefined ? { ssh } : {}) });
+    if (!bridge || !valid()) return null;
+    const create = (cols?: number, rows?: number) => {
+      const options = { cwd, cols, rows };
+      if (ssh) return bridge.createNativeTerminal({ ...options, ssh });
+      return bridge.createNativeTerminal(profile ? { ...options, profile: { ...profile } } : options);
+    };
     if (!prepare || (size?.cols !== undefined && size.rows !== undefined)) return create(size?.cols, size?.rows);
     return prepare(target, valid).then(async (grid) => {
       if (!grid) return null;
@@ -361,13 +435,11 @@ export function createNativeTerminalStore(
   }
 
   function toRunningTab(
-    info: { id: string; shell: string; cwd: string },
+    info: NativeTerminalInfo,
     ssh: NativeTerminalSshTarget | undefined,
   ): NativeTerminalTab {
     return {
-      id: info.id,
-      shell: info.shell,
-      cwd: info.cwd,
+      ...info,
       ...(ssh !== undefined ? { ssh } : {}),
       status: 'running',
       exitCode: null,
@@ -383,14 +455,16 @@ export function createNativeTerminalStore(
       error.value = message;
     },
     stillValid: () => boolean = () => true,
+    profile = preferences.value.profile,
+    restartOf?: NativeTerminalTab,
   ): Promise<NativeTerminalTab | null> {
     if (!usable || bridge === undefined) return null;
     reportError(null);
     bucket.pending += 1;
     try {
-      const resolved = resolveSsh();
+      const resolved = restartOf ? restartOf.ssh : resolveSsh();
       const ssh = resolved instanceof Promise ? await resolved : resolved;
-      const info = await spawn(list, cwd, ssh, size, () => resolveHome(bucket) !== undefined && stillValid());
+      const info = await spawn(list, cwd, ssh, size, () => resolveHome(bucket) !== undefined && stillValid(), profile);
       if (!info) return null;
       if (!stillValid()) {
         bridge.closeNativeTerminal(info.id);
@@ -423,29 +497,33 @@ export function createNativeTerminalStore(
     }
   }
 
-  function newTab(cwd?: string, size?: { cols?: number; rows?: number }): Promise<NativeTerminalTab | null> {
-    return newTabInto(currentBucket(), 'tabs', cwd, size);
+  function newTab(
+    cwd?: string,
+    size?: { cols?: number; rows?: number },
+    profile?: TerminalProfile,
+  ): Promise<NativeTerminalTab | null> {
+    return newTabInto(currentBucket(), 'tabs', cwd, size, undefined, undefined, profile);
   }
 
   async function newPanelTab(
     cwd?: string,
     size?: { cols?: number; rows?: number },
-    options?: { stillValid?: () => boolean },
+    options?: { stillValid?: () => boolean; profile?: TerminalProfile; restartOf?: NativeTerminalTab },
   ): Promise<{ tab: NativeTerminalTab | null; error: string | null }> {
     let spawnError: string | null = null;
     const bucket = currentBucket();
     const promise = newTabInto(bucket, 'panelTabs', cwd, size, (message) => {
       spawnError = message;
-    }, options?.stillValid);
+    }, options?.stillValid, options?.profile, options?.restartOf);
     adoptInflightInto(bucket, 'panelInflight', [bucket.panelInflight, promise]);
     const tab = await promise;
     return { tab, error: spawnError };
   }
 
-  function ensureTab(cwd?: string): void {
+  function ensureTab(cwd?: string, profile?: TerminalProfile): void {
     const bucket = currentBucket();
     if (bucket.tabs.length > 0 || bucket.inflight !== null) return;
-    const promise = newTabInto(bucket, 'tabs', cwd);
+    const promise = newTabInto(bucket, 'tabs', cwd, undefined, undefined, undefined, profile);
     bucket.inflight = promise;
     void promise.finally(() => {
       if (bucket.inflight === promise) {
@@ -455,15 +533,15 @@ export function createNativeTerminalStore(
   }
 
   function toggle(cwd?: string): void {
-    open.value = !open.value;
-    if (open.value) {
-      ensureTab(cwd);
-    }
+    if (dockToggle?.()) return;
+    if (open.value) closePanel();
+    else openPanel(cwd);
   }
 
   function openPanel(cwd?: string): void {
     if (open.value) return;
-    toggle(cwd);
+    open.value = true;
+    ensureTab(cwd);
   }
 
   function closePanel(): void {
@@ -557,9 +635,12 @@ export function createNativeTerminalStore(
     const cwd = existing.cwd;
     error.value = null;
     try {
-      const resolved = existing.ssh ?? resolveSsh();
-      const ssh = resolved instanceof Promise ? await resolved : resolved;
-      const info = await spawn('tabs', cwd, ssh, size, () => resolveHome(bucket)?.tabs.includes(existing) === true);
+      const ssh = existing.ssh;
+      const info = await spawn(
+        'tabs', cwd, ssh, size,
+        () => resolveHome(bucket)?.tabs.includes(existing) === true,
+        restartProfile(existing),
+      );
       if (!info) return;
       const home = resolveHome(bucket);
       if (home === undefined) {
@@ -649,6 +730,17 @@ export function createNativeTerminalStore(
       }
       return ids.map(id => ({ id, state: 'unknown', binary: findTab(id)?.shell ?? '', cwd: findTab(id)?.cwd ?? '', processes: [] }));
     },
+    preferences,
+    savePreferences,
+    runtimes,
+    refreshRuntimes,
+    runtimeError,
+    loadingRuntimes,
+    bindDockToggle(handler) {
+      dockToggle = handler;
+      return () => { if (dockToggle === handler) dockToggle = undefined; };
+    },
+    starting: computed(() => Boolean(peekBucket()?.inflight)),
     allTabs,
     available: usable,
     currentKey,

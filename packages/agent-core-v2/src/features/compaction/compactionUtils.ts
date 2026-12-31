@@ -16,6 +16,7 @@ import {
 import { grandTotal, usageSourceOf } from '@moonshot-ai/core/llm/usage';
 
 import { CONTEXT_RECOVERY_HEADING } from './contextRecovery';
+import { isModelTurn } from './turnBudget';
 
 export const COMPACTION_OVERFLOW_SHRINK_RATIOS = [0.7, 0.5, 0.35] as const;
 export const COMPACTION_SUMMARY_SOFT_WINDOW_RATIO = 0.6;
@@ -121,8 +122,13 @@ export interface CompactionCut {
   readonly compactedCount: number;
 }
 
-export function planCompactionCut(messages: readonly ContextMessage[]): CompactionCut {
-  const anchorIndex = findLatestAssistantUsageIndex(messages);
+export function planCompactionCut(
+  messages: readonly ContextMessage[],
+  includeUnmeasuredTurns = false,
+): CompactionCut {
+  const anchorIndex = includeUnmeasuredTurns
+    ? messages.findLastIndex(isModelTurn)
+    : findLatestAssistantUsageIndex(messages);
   if (anchorIndex < 0) {
     return {
       anchorIndex: -1,

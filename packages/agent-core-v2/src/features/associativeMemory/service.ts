@@ -54,9 +54,13 @@ import {
   type EmbeddingsClient,
 } from './embeddings';
 import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
-import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
-import { getInProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
+import { EDGE_LLM_ENABLED_ENV, resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import {
+  getInProcessEdgeNativeRuntime,
+  type InProcessEdgeNativeRuntime,
+} from '#/features/edgeCoProcessor/nativeRuntime';
 import type { IEdgeCoProcessorClient } from '#/features/edgeCoProcessor/types';
+import { CuePrefetch } from './cuePrefetch';
 import { proposeConceptLabelWithEdge, shouldSupersedeWithEdge } from './edgeHooks';
 import { encodeAtoms } from './encode';
 import { resolveEnergyReranker } from './energyReranker';
@@ -68,7 +72,7 @@ import { distillProcedures } from './procedure';
 import { MEMORY_DATA_BOUNDARY, renderRecall } from './render';
 import { interleave, rankByNeedGain } from './scheduler';
 import { collectSchemaLinks } from './schema';
-import { AssociativeMemoryStore } from './store';
+import { AssociativeMemoryStore, isLiveAtom } from './store';
 import { compareByText } from './terms';
 import { hebbianConnect, sharesContentTerm } from './train';
 import type {
@@ -102,12 +106,17 @@ export interface IAssociativeMemoryService {
   readonly _serviceBrand: undefined;
   writeNote(text: string, scope?: MemoryScopeSelector, source?: MemorySource): Promise<WriteResult>;
   recall(query: RecallQuery): Promise<RecallResult>;
+  prefetchCue(cue: string, signal?: AbortSignal): Promise<void>;
   pin(id: string): Promise<void>;
   forget(id: string): Promise<void>;
   list(options: ListOptions): Promise<AssociativeMemoryList>;
   export(scope?: MemoryScopeSelector): Promise<AssociativeMemoryExport>;
   replay(limit?: number): Promise<ReplayResult>;
-  reconsolidate(targetId: string | undefined, text: string): Promise<ReconsolidateResult>;
+  reconsolidate(
+    targetId: string | undefined,
+    text: string,
+    scope?: MemoryScopeSelector,
+  ): Promise<ReconsolidateResult>;
   audit(limit?: number): Promise<readonly AuditEntry[]>;
   proposeRule(rule: unknown): Promise<void>;
   approveProposal(index: number): Promise<HardRule>;
@@ -249,6 +258,8 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
   private legacyMemoryImported = false;
   private legacyImportPromise: Promise<void> | undefined;
   private readonly importedLegacyPaths = new Set<string>();
+  private readonly cuePrefetch: CuePrefetch;
+  private nativeEmbeddings: InProcessEdgeNativeRuntime | undefined;
   private embeddingsClient: EmbeddingsClient | undefined;
   private embeddingsResolved = false;
   private embeddingsResolvedAt = 0;
@@ -280,6 +291,7 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     @IMemoryStore private readonly memoryStore: IMemoryStore,
   ) {
     super();
+    this.cuePrefetch = this._register(new CuePrefetch(flags, () => this.now(), () => this.ensureCode()));
     this.reminders.register('associative_memory_signal', ({ isNewTurn }) => {
       if (!isNewTurn) return;
       try {
@@ -407,7 +419,7 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
 
     const candidate = this.findMergeCandidate(store, text);
     if (candidate !== undefined) {
-      await this.reinforceNote(store, candidate.note, now);
+      this.reinforceNote(store, candidate.note, now);
       await this.recordAudit('write_noop', {
         scope,
         noteId: candidate.note.id,
@@ -458,35 +470,18 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
       .map((item) => item.id);
     if (ids.length < 2) return;
     for (const store of stores) {
-      const owned = ids.filter((id) => store.getAtom(id) !== undefined);
+      const owned = ids.filter((id) => isLiveAtom(store.getAtom(id)));
       if (owned.length < 2) continue;
       const threshold = coocClusterThreshold(ASSOCIATIVE_MEMORY_PARAMS);
       let crossed = false;
-      for (let left = 0; left < owned.length; left += 1) {
-        for (let right = left + 1; right < owned.length; right += 1) {
-          const first = owned[left]!;
-          const second = owned[right]!;
-          const [a, b] = first < second ? [first, second] : [second, first];
-          const key = `${a}|${b}`;
-          const previous = store.getCooccurrence(key);
-          const next: Cooccurrence =
-            previous === undefined
-              ? { key, a, b, count: 1, lastAt: now }
-              : { ...previous, count: previous.count + 1, lastAt: now };
-          await store.putCooccurrence(next);
-          if (next.count >= threshold && (previous?.count ?? 0) < threshold) crossed = true;
+      store.runInTransaction(() => {
+        for (let left = 0; left < owned.length; left += 1) {
+          for (let right = left + 1; right < owned.length; right += 1) {
+            if (this.observePair(store, owned[left]!, owned[right]!, now) === threshold) crossed = true;
+          }
         }
-      }
-      if (!crossed) continue;
-      const cluster = clusterIncremental(
-        store.listAtoms(),
-        store.listCooccurrences(),
-        store.listConcepts(),
-        ASSOCIATIVE_MEMORY_PARAMS,
-        now,
-        store.listEdges(),
-      );
-      await this.applyClusterResult(store, cluster);
+      });
+      if (crossed) await this.refreshConcepts(store, now);
     }
   }
 
@@ -564,8 +559,7 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     for (const link of collectSchemaLinks(trace, ASSOCIATIVE_MEMORY_PARAMS)) {
       const id = `${link.from}?${link.to}`;
       for (const store of stores) {
-        if (store.getAtom(link.from) === undefined || store.getAtom(link.to) === undefined)
-          continue;
+        if (!isLiveAtom(store.getAtom(link.from)) || !isLiveAtom(store.getAtom(link.to))) continue;
         const existing = store.getEdge(id);
         await store.putEdge({
           id,
@@ -603,31 +597,34 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     }
   }
 
-  private async reinforceRecalled(
+  private reinforceRecalled(
     stores: readonly AssociativeMemoryStore[],
     items: readonly { readonly id: string }[],
     now: number,
-  ): Promise<void> {
+  ): void {
     const recalled = new Set(items.map((item) => item.id));
     if (recalled.size === 0) return;
     for (const store of stores) {
-      for (const edge of store.listEdges()) {
-        if (!recalled.has(edge.from) || !recalled.has(edge.to)) continue;
-        const strengthenCount = edge.strengthenCount + 1;
-        await store.putEdge({
-          ...edge,
-          weight: Math.min(
-            ASSOCIATIVE_MEMORY_PARAMS.maxEdgeWeight,
-            edge.weight + ASSOCIATIVE_MEMORY_PARAMS.baseLearningRate / strengthenCount,
-          ),
-          strengthenCount,
-          lastUsedAt: now,
-        });
-      }
-      for (const atom of store.listAtoms()) {
-        if (!recalled.has(atom.id)) continue;
-        await store.putAtom({ ...atom, lastActivatedAt: now });
-      }
+      store.runInTransaction(() => {
+        for (const edge of store.listEdges()) {
+          if (edge.kind === 'supersede' || edge.kind === 'inhibits') continue;
+          if (!recalled.has(edge.from) || !recalled.has(edge.to)) continue;
+          const strengthenCount = edge.strengthenCount + 1;
+          void store.putEdge({
+            ...edge,
+            weight: Math.min(
+              ASSOCIATIVE_MEMORY_PARAMS.maxEdgeWeight,
+              edge.weight + ASSOCIATIVE_MEMORY_PARAMS.baseLearningRate / strengthenCount,
+            ),
+            strengthenCount,
+            lastUsedAt: now,
+          });
+        }
+        for (const id of recalled) {
+          const atom = store.getAtom(id);
+          if (isLiveAtom(atom)) void store.putAtom({ ...atom, lastActivatedAt: now });
+        }
+      });
     }
   }
 
@@ -642,47 +639,53 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     return undefined;
   }
 
-  private async reinforceNote(
-    store: AssociativeMemoryStore,
-    note: NoteRecord,
-    now: number,
-  ): Promise<void> {
-    for (const atom of store.listAtoms()) {
-      if (atom.noteId !== note.id) continue;
-      await store.putAtom({ ...atom, lastActivatedAt: now });
-    }
+  private reinforceNote(store: AssociativeMemoryStore, note: NoteRecord, now: number): void {
+    store.runInTransaction(() => {
+      for (const atom of store.listLiveAtoms()) {
+        if (atom.noteId !== note.id) continue;
+        void store.putAtom({ ...atom, lastActivatedAt: now });
+      }
+    });
   }
 
-  private async detachAtomLinks(
+  private detachAtomLinks(
     store: AssociativeMemoryStore,
     doomed: ReadonlySet<string>,
-  ): Promise<void> {
-    if (doomed.size === 0) return;
-    for (const edge of store.listEdges()) {
-      if (doomed.has(edge.from) || doomed.has(edge.to)) await store.deleteEdge(edge.id);
-    }
-    for (const cooc of store.listCooccurrences()) {
-      if (doomed.has(cooc.a) || doomed.has(cooc.b)) await store.deleteCooccurrence(cooc.key);
-    }
+    keepHistory = false,
+  ): void {
+    const detached = new Set(doomed);
     for (const procedure of store.listProcedures()) {
-      if (procedure.stepIds.some((id) => doomed.has(id))) await store.deleteProcedure(procedure.id);
+      if (!procedure.stepIds.some((id) => doomed.has(id))) continue;
+      detached.add(procedure.id);
+      void store.deleteProcedure(procedure.id);
     }
     for (const concept of store.listConcepts()) {
-      if (concept.atomIds.some((id) => doomed.has(id))) await store.deleteConcept(concept.id);
+      if (!concept.atomIds.some((id) => doomed.has(id))) continue;
+      detached.add(concept.id);
+      void store.deleteConcept(concept.id);
+    }
+    for (const edge of store.listEdges()) {
+      if (keepHistory && (edge.kind === 'supersede' || edge.kind === 'inhibits')) continue;
+      if (detached.has(edge.from) || detached.has(edge.to)) void store.deleteEdge(edge.id);
+    }
+    for (const cooc of store.listCooccurrences()) {
+      if (doomed.has(cooc.a) || doomed.has(cooc.b)) void store.deleteCooccurrence(cooc.key);
     }
   }
 
-  private async retireAtoms(
+  private retireAtoms(
     store: AssociativeMemoryStore,
     doomed: ReadonlySet<string>,
     now: number,
-  ): Promise<void> {
-    await this.detachAtomLinks(store, doomed);
-    for (const id of doomed) {
-      const atom = store.getAtom(id);
-      if (atom === undefined) continue;
-      await store.putAtom({ ...atom, suppressed: true, validUntil: now });
-    }
+  ): void {
+    store.runInTransaction(() => {
+      this.detachAtomLinks(store, doomed);
+      for (const id of doomed) {
+        const atom = store.getAtom(id);
+        if (!isLiveAtom(atom)) continue;
+        void store.putAtom({ ...atom, suppressed: true, validUntil: now });
+      }
+    });
   }
 
   private async forgetDerived(store: AssociativeMemoryStore, id: string): Promise<void> {
@@ -693,8 +696,21 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     await store.deleteProcedure(id);
   }
 
+  async prefetchCue(cue: string, signal?: AbortSignal): Promise<void> {
+    if (this.embeddingsResolved && this.embeddingsClient === undefined &&
+      this.now() - this.embeddingsResolvedAt < EMBEDDINGS_RETRY_MS) return;
+    try {
+      await this.cuePrefetch.prepare(cue, signal);
+    } catch {
+      this.log.debug('associative memory cue prefetch unavailable');
+    }
+  }
+
   async recall(query: RecallQuery): Promise<RecallResult> {
-    if (!this.enabled()) return { items: [], trace: [] };
+    if (!this.enabled()) {
+      this.cuePrefetch.clear();
+      return { items: [], trace: [] };
+    }
     await this.importLegacyMemory();
     const code = await this.ensureCode();
     const scoped = await this.storesFor(query.scope);
@@ -714,7 +730,8 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     let embeddings: EmbeddingsClient | undefined;
     try {
       embeddings = await this.ensureEmbeddings();
-      if (embeddings !== undefined) cueDense = (await embeddings.embed([query.cue]))[0];
+      const prepared = this.cuePrefetch.take(query.cue, this.nativeEmbeddings);
+      if (embeddings !== undefined) cueDense = prepared ?? (await embeddings.embed([query.cue]))[0];
     } catch (error) {
       this.backoffEmbeddings();
       this.log.warn('associative memory cue embedding failed; using sparse matching', { error });
@@ -733,11 +750,11 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     const result = activate(
       query,
       scoped.flatMap((store) => store.listAtoms()),
-      scoped.flatMap((store) => store.listConcepts()),
+      scoped.flatMap((store) => store.listLiveConcepts()),
       scoped.flatMap((store) => store.listEdges()),
       ASSOCIATIVE_MEMORY_PARAMS,
       this.now(),
-      scoped.flatMap((store) => store.listProcedures()),
+      scoped.flatMap((store) => store.listLiveProcedures()),
       cueDense,
       reranker,
     );
@@ -747,7 +764,7 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     this.previousRecallIds = this.lastRecallIds;
     this.lastRecallIds = items.map((item) => item.id);
     if (query.reinforce === true) {
-      await this.reinforceRecalled(scoped, items, this.now());
+      this.reinforceRecalled(scoped, items, this.now());
       await this.recordActivationCooccurrence(scoped, items, this.now());
     }
     if (ruled.dropped.length > 0) {
@@ -847,13 +864,16 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     for (const store of await this.storesFor('all')) {
       const atom = store.getAtom(id);
       if (atom === undefined) continue;
-      await this.detachAtomLinks(store, new Set([id]));
-      await store.putAtom({
-        ...atom,
-        isDeleted: true,
-        suppressed: true,
-        confidence: updateConfidence(atom.confidence, false, CONFIDENCE_RATE),
+      store.runInTransaction(() => {
+        this.detachAtomLinks(store, new Set([id]));
+        void store.putAtom({
+          ...atom,
+          isDeleted: true,
+          suppressed: true,
+          confidence: updateConfidence(atom.confidence, false, CONFIDENCE_RATE),
+        });
       });
+      this.working.clear();
       await this.recordAudit('forget', { id });
       return;
     }
@@ -950,21 +970,21 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
         ? []
         : scoped
             .flatMap((store) => store.listAtoms())
-            .filter((atom) => !atom.isDeleted)
+            .filter((atom) => !atom.isDeleted && atom.supersededBy === undefined)
             .toSorted((a, b) => b.lastActivatedAt - a.lastActivatedAt)
             .slice(0, limit);
     const concepts =
       options.kind === 'atom' || options.kind === 'procedure'
         ? []
         : scoped
-            .flatMap((store) => store.listConcepts())
+            .flatMap((store) => store.listLiveConcepts())
             .toSorted((a, b) => b.lastActivatedAt - a.lastActivatedAt)
             .slice(0, limit);
     const procedures =
       options.kind === 'atom' || options.kind === 'concept'
         ? []
         : scoped
-            .flatMap((store) => store.listProcedures())
+            .flatMap((store) => store.listLiveProcedures())
             .toSorted((a, b) => b.lastActivatedAt - a.lastActivatedAt)
             .slice(0, limit);
     return { atoms, concepts, procedures };
@@ -1002,14 +1022,16 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     const now = this.now();
     const edges = store.listEdges();
     const ranked = rankByNeedGain(
-      store.listAtoms().filter((atom) => atom.replayPriority > 0),
+      store.listAtoms().filter((atom) =>
+        !atom.isDeleted && atom.supersededBy === undefined && atom.replayPriority > 0,
+      ),
       (atom) => accessibility(atom, edges, now, ASSOCIATIVE_MEMORY_PARAMS),
       (atom) => atom.replayPriority,
       (left, right) => compareByText(left, right),
     );
     const candidates = interleave(ranked, limit, ASSOCIATIVE_MEMORY_PARAMS.replayStrata);
     if (candidates.length === 0) return { replayed: 0 };
-    const selected = new Map(candidates.map((atom) => [atom.id, atom]));
+    const selected = new Map(candidates.filter(isLiveAtom).map((atom) => [atom.id, atom]));
     const neighbors = new Map<string, readonly Atom[]>();
     for (const edge of edges) {
       if (!selected.has(edge.from) || !selected.has(edge.to)) continue;
@@ -1036,13 +1058,15 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
         }
       });
     }
-    for (const atom of candidates) {
-      await store.putAtom({
-        ...atom,
-        replayPriority: Math.max(0, atom.replayPriority - 1),
-        lastActivatedAt: now,
-      });
-    }
+    store.runInTransaction(() => {
+      for (const atom of candidates) {
+        void store.putAtom({
+          ...atom,
+          replayPriority: Math.max(0, atom.replayPriority - 1),
+          lastActivatedAt: now,
+        });
+      }
+    });
     await this.recordAudit('replay', { replayed: candidates.length });
     return { replayed: candidates.length };
   }
@@ -1083,24 +1107,71 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     return readAudit(auditPath(this.bootstrap.storeDir, storeRootName), limit);
   }
 
-  async reconsolidate(targetId: string | undefined, text: string): Promise<ReconsolidateResult> {
-    if (!this.enabled() || text.trim().length === 0) {
-      return { noteId: '', atomIds: [], superseded: false };
+  private async checkCorrection(
+    target: Atom,
+    candidate: Atom,
+    evidence: string,
+    embeddings: EmbeddingsClient | undefined,
+  ): Promise<boolean | undefined> {
+    const similarity = cosine(candidate.vector, target.vector);
+    if (
+      !Number.isFinite(similarity) ||
+      similarity <= ASSOCIATIVE_MEMORY_PARAMS.reconsolidateNovelThreshold ||
+      !sharesContentTerm(candidate, target) ||
+      noteFingerprint(candidate.text) === noteFingerprint(target.text)
+    ) {
+      return false;
     }
+    const threshold = resolveInterferenceThreshold(this.bootstrap);
+    if (threshold !== undefined) {
+      if (embeddings?.rerank === undefined) return undefined;
+      try {
+        const [score] = await embeddings.rerank(target.text, [candidate.text]);
+        if (score === undefined || !Number.isFinite(score)) return undefined;
+        if (score < threshold) return false;
+      } catch (error) {
+        this.log.warn('associative memory interference rerank failed', { error });
+        return undefined;
+      }
+    }
+    const options = resolveEdgeCoProcessorOptions(this.bootstrap);
+    if (options === undefined) {
+      const enabled = this.bootstrap.getEnv(EDGE_LLM_ENABLED_ENV)?.trim();
+      if (enabled && /^(1|true|yes)$/i.test(enabled)) return undefined;
+      return similarity > RECONSOLIDATE_THRESHOLD &&
+        similarity < ASSOCIATIVE_MEMORY_PARAMS.reconsolidateMergeThreshold;
+    }
+    if (options.mode === 'native' && getInProcessEdgeNativeRuntime() === undefined) return undefined;
+    try {
+      const edge = this.ensureEdgeClient();
+      if (edge === undefined) return undefined;
+      return await shouldSupersedeWithEdge(edge, target.text, evidence);
+    } catch (error) {
+      this.backoffEdgeClient();
+      this.log.warn('associative memory edge reconsolidation check failed', { error });
+      return undefined;
+    }
+  }
+
+  async reconsolidate(
+    targetId: string | undefined,
+    text: string,
+    scope: MemoryScopeSelector = 'all',
+  ): Promise<ReconsolidateResult> {
+    const skipped = { noteId: '', atomIds: [], superseded: false };
+    if (!this.enabled() || text.trim().length === 0) return skipped;
+    const id = targetId ?? this.lastRecallIds[0];
     const code = await this.ensureCode();
     const gate = applyWriteRules(text, code.rules);
     if (!gate.allowed) {
       await this.recordAudit('write_blocked', { reason: gate.matches.map((rule) => rule.id) });
-      return { noteId: '', atomIds: [], superseded: false };
+      return skipped;
     }
-    const targetStore = await this.findAtomStore(targetId ?? this.lastRecallIds[0]);
-    if (targetStore === undefined) {
-      return { noteId: '', atomIds: [], superseded: false };
-    }
-    const store = targetStore.store;
-    const target = targetStore.atom;
+    const targetStore = await this.findAtomStore(id, scope);
+    if (targetStore === undefined) return skipped;
+    const { store, atom: target } = targetStore;
     const now = this.now();
-    const atoms = store.listAtoms();
+    const atoms = store.listLiveAtoms();
     const df = computeDf(atoms);
     const noteId = `note_${ulid()}`;
     const encoded = encodeAtoms(
@@ -1123,115 +1194,74 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
       this.backoffEmbeddings();
       this.log.warn('associative memory embeddings failed during reconsolidation', { error });
     }
-    const neighbors = this.neighborsOf(store, target.id);
-    const mismatch = newAtoms[0] === undefined ? 0 : cosine(newAtoms[0].vector, target.vector);
-    const updatable =
-      mismatch > ASSOCIATIVE_MEMORY_PARAMS.reconsolidateNovelThreshold &&
-      mismatch < ASSOCIATIVE_MEMORY_PARAMS.reconsolidateMergeThreshold;
-    let edgeSupersedeDecision: boolean | undefined;
-    if (updatable && newAtoms[0] !== undefined) {
-      const interferenceThreshold = resolveInterferenceThreshold(this.bootstrap);
-      let skipEdgeByInterference = false;
-      if (interferenceThreshold !== undefined && embeddings?.rerank !== undefined) {
-        try {
-          const scores = await embeddings.rerank(target.text, [text]);
-          const score = scores[0];
-          if (score !== undefined && score < interferenceThreshold) {
-            edgeSupersedeDecision = false;
-            skipEdgeByInterference = true;
-          }
-        } catch (error) {
-          this.log.warn('associative memory interference rerank failed', { error });
-        }
-      }
-      if (!skipEdgeByInterference) {
-        const edge = this.ensureEdgeClient();
-        if (edge !== undefined) {
-          try {
-            edgeSupersedeDecision = await shouldSupersedeWithEdge(edge, target.text, text);
-          } catch (error) {
-            this.backoffEdgeClient();
-            this.log.warn('associative memory edge reconsolidation check failed', { error });
-          }
-        }
-      }
+    const candidate = newAtoms[0];
+    if (candidate === undefined) return skipped;
+    const decision = await this.checkCorrection(target, candidate, text, embeddings);
+    if (decision !== true) {
+      await this.recordAudit('reconsolidate', {
+        targetId: target.id,
+        newAtomIds: [],
+        outcome: decision === false ? 'retained' : 'abstained',
+      });
+      return skipped;
     }
-    const existingEdges = store.edgesFrom(new Set(newAtoms.map((atom) => atom.id)));
-    const existingEdgesById = new Map(existingEdges.map((edge) => [edge.id, edge]));
+    const current = store.getAtom(target.id);
+    if (!this.enabled() || !isLiveAtom(current) || current.pinned || current.text !== target.text) {
+      return skipped;
+    }
     const trained = hebbianConnect(
       newAtoms,
-      [target, ...neighbors],
-      existingEdges,
+      [current, ...this.neighborsOf(store, target.id)],
+      [],
       ASSOCIATIVE_MEMORY_PARAMS,
-      recentActivity(existingEdges, now, ASSOCIATIVE_MEMORY_PARAMS.contextWindowMs),
+      new Map(),
       now,
-      (candidate, existing) =>
-        updatable &&
-        existing.id === target.id &&
-        (edgeSupersedeDecision ??
-          cosine(candidate.vector, existing.vector) > RECONSOLIDATE_THRESHOLD),
+      (atom, existing) => atom.id === candidate.id && existing.id === current.id,
     );
-    let superseded = false;
-    const supersededAuditIds: string[] = [];
     store.runInTransaction(() => {
       void store.putNote({
         id: noteId,
-        scopeKey: target.scopeKey,
+        scopeKey: current.scopeKey,
         text,
         createdAt: now,
-        source: store.getNote(target.noteId)?.source ?? 'tool',
+        source: 'tool',
       });
-      for (const [id, state] of trained.superseded) {
-        const old = store.getAtom(id);
-        if (old !== undefined && !old.pinned) {
-          void store.putAtom({
-            ...old,
-            validUntil: state.validUntil,
-            suppressed: state.suppressed,
-            replayPriority: old.replayPriority + 1,
-          });
-          superseded = true;
-          supersededAuditIds.push(id);
-        }
-      }
+      this.detachAtomLinks(store, new Set([current.id]), true);
+      void store.putAtom({
+        ...current,
+        validUntil: now,
+        suppressed: true,
+        supersededBy: candidate.id,
+        replayPriority: current.replayPriority + 1,
+      });
       for (const atom of newAtoms) void store.putAtom(atom);
-      for (const id of trained.deleted) void store.deleteEdge(id);
-      for (const edge of trained.edges) {
-        if (existingEdgesById.get(edge.id) !== edge) void store.putEdge(edge);
-      }
+      for (const edge of trained.edges) void store.putEdge(edge);
     });
-    for (const id of supersededAuditIds) {
-      await this.recordAudit('supersede', { from: newAtoms[0]?.id, to: id });
-    }
+    this.working.clear();
+    await this.recordAudit('supersede', { from: candidate.id, to: current.id });
     await this.maintain(store, now);
-    await this.recordAudit('reconsolidate', {
-      targetId: target.id,
-      newAtomIds: newAtoms.map((atom) => atom.id),
-    });
-    return {
-      noteId: newAtoms[0]?.noteId ?? noteId,
-      atomIds: newAtoms.map((atom) => atom.id),
-      superseded,
-    };
+    const atomIds = newAtoms.map((atom) => atom.id);
+    await this.recordAudit('reconsolidate', { targetId: current.id, newAtomIds: atomIds });
+    return { noteId, atomIds, superseded: true };
   }
 
   private async findAtomStore(
     id: string | undefined,
+    scope: MemoryScopeSelector,
   ): Promise<{ readonly store: AssociativeMemoryStore; readonly atom: Atom } | undefined> {
     if (id === undefined) return undefined;
-    for (const store of await this.storesFor('all')) {
+    for (const store of await this.storesFor(scope)) {
       const atom = store.getAtom(id);
-      if (atom !== undefined) return { store, atom };
+      if (isLiveAtom(atom) && !atom.pinned) return { store, atom };
     }
     return undefined;
   }
 
   private neighborsOf(store: AssociativeMemoryStore, id: string): readonly Atom[] {
     const neighbors: Atom[] = [];
-    for (const edge of store.listEdges()) {
-      if (edge.from !== id) continue;
+    for (const edge of store.edgesFrom(new Set([id]))) {
       const target = store.getAtom(edge.to);
-      if (target !== undefined) neighbors.push(target);
+      if (isLiveAtom(target)) neighbors.push(target);
     }
     return neighbors;
   }
@@ -1272,25 +1302,48 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
 
   async rebuild(scope: MemoryScopeSelector = 'all'): Promise<void> {
     if (!this.enabled()) return;
-    for (const store of await this.storesFor(scope)) {
-      const notes = store.listNotes();
-      await store.clearGraph();
-      for (const note of notes) {
-        await this.trainNote(store, note);
-      }
-    }
     this.lastRecallIds = [];
+    this.previousRecallIds = [];
+    this.working.clear();
+    this.cuePrefetch.clear();
+    await this.ensureCode();
+    for (const store of await this.storesFor(scope)) {
+      await this.enqueue(async () => {
+        const notes = store.listNotes();
+        const history = store.listEdges().filter((edge) => {
+          if (edge.kind !== 'supersede' && edge.kind !== 'inhibits') return false;
+          const old = store.getAtom(edge.to);
+          return old?.suppressed && !old.isDeleted;
+        });
+        store.runInTransaction(() => {
+          void store.clearGraph({ preserveAtoms: true });
+          for (const edge of history) void store.putEdge(edge);
+        });
+        const rebuilt = new Set<string>();
+        for (const note of notes) {
+          await this.trainNote(store, note, rebuilt);
+          rebuilt.add(note.id);
+        }
+      });
+    }
     await this.recordAudit('rebuild', { scope });
   }
 
   private async trainNote(
     store: AssociativeMemoryStore,
     note: NoteRecord,
+    rebuilt?: ReadonlySet<string>,
   ): Promise<readonly string[]> {
     const now = this.now();
-    const atoms = store.listAtoms();
+    const atoms = store.listLiveAtoms().filter((atom) => rebuilt === undefined || rebuilt.has(atom.noteId));
     const df = computeDf(atoms);
-    let newAtoms = encodeAtoms(note, df, atoms.length, now, ASSOCIATIVE_MEMORY_PARAMS);
+    let newAtoms = encodeAtoms(note, df, atoms.length, now, ASSOCIATIVE_MEMORY_PARAMS).filter(
+      (atom) => {
+        const old = store.getAtom(atom.id);
+        return old === undefined || isLiveAtom(old);
+      },
+    );
+    if (newAtoms.length === 0) return [];
     try {
       const embeddings = await this.ensureEmbeddings();
       if (embeddings !== undefined && newAtoms.length > 0) {
@@ -1301,9 +1354,18 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
       this.backoffEmbeddings();
       this.log.warn('associative memory embeddings failed; storing sparse vectors only', { error });
     }
+    newAtoms = newAtoms.flatMap((atom) => {
+      const old = store.getAtom(atom.id);
+      if (old === undefined) return [atom];
+      if (!isLiveAtom(old)) return [];
+      return [{ ...old, vector: atom.vector, terms: atom.terms, denseVector: atom.denseVector }];
+    });
+    if (newAtoms.length === 0) return [];
     const context = [
       ...atoms.filter(
-        (atom) => now - atom.lastActivatedAt <= ASSOCIATIVE_MEMORY_PARAMS.contextWindowMs,
+        (atom) =>
+          isLiveAtom(store.getAtom(atom.id)) &&
+          now - atom.lastActivatedAt <= ASSOCIATIVE_MEMORY_PARAMS.contextWindowMs,
       ),
       ...newAtoms,
     ];
@@ -1315,33 +1377,16 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
       ASSOCIATIVE_MEMORY_PARAMS,
       recentActivity(store.listEdges(), now, ASSOCIATIVE_MEMORY_PARAMS.contextWindowMs),
       now,
+      () => false,
     );
-    for (const [id, state] of trained.superseded) {
-      const old = store.getAtom(id);
-      if (old !== undefined && !old.pinned) {
-        await store.putAtom({
-          ...old,
-          validUntil: state.validUntil,
-          suppressed: state.suppressed,
-          replayPriority: old.replayPriority + 1,
-        });
-        await this.recordAudit('supersede', { from: note.id, to: id });
-      }
-    }
-    for (const atom of newAtoms) await store.putAtom(atom);
-    for (const id of trained.deleted) await store.deleteEdge(id);
-    for (const edge of trained.edges) await store.putEdge(edge);
+    store.runInTransaction(() => {
+      for (const atom of newAtoms) void store.putAtom(atom);
+      for (const id of trained.deleted) void store.deleteEdge(id);
+      for (const edge of trained.edges) void store.putEdge(edge);
+      this.updateCooccurrence(store, newAtoms, context);
+    });
     await this.induceForgetting(store, newAtoms);
-    await this.updateCooccurrence(store, newAtoms, context);
-    const procedures = distillProcedures(
-      store.listNotes(),
-      store.listAtoms(),
-      store.listProcedures(),
-      ASSOCIATIVE_MEMORY_PARAMS,
-      now,
-    );
-    for (const procedure of procedures.procedures) await store.putProcedure(procedure);
-    for (const edge of procedures.edges) await store.putEdge(edge);
+    this.refreshProcedures(store, now);
     const atomIds = newAtoms.map((atom) => atom.id);
     await store.putNote(note);
     this.writesSinceMaintain += 1;
@@ -1370,60 +1415,50 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     await this.refreshConcepts(store);
   }
 
-  private async refreshConcepts(store: AssociativeMemoryStore): Promise<void> {
+  private async refreshConcepts(store: AssociativeMemoryStore, now = this.now()): Promise<void> {
     const cluster = clusterIncremental(
-      store.listAtoms(),
+      store.listLiveAtoms(),
       store.listCooccurrences(),
-      store.listConcepts(),
+      store.listLiveConcepts(),
       ASSOCIATIVE_MEMORY_PARAMS,
-      this.now(),
+      now,
       store.listEdges(),
     );
     await this.applyClusterResult(store, cluster);
   }
 
-  private async consolidate(store: AssociativeMemoryStore, now: number): Promise<void> {
-    const pool = mostRecent(
-      store.listAtoms().filter((atom) => !atom.suppressed && atom.validUntil === undefined),
-      CONSOLIDATION_POOL,
+  private refreshProcedures(store: AssociativeMemoryStore, now: number): void {
+    const updates = distillProcedures(
+      store.listNotes(),
+      store.listLiveAtoms(),
+      store.listLiveProcedures(),
+      ASSOCIATIVE_MEMORY_PARAMS,
+      now,
     );
+    if (updates.procedures.length === 0) return;
+    store.runInTransaction(() => {
+      for (const procedure of updates.procedures) void store.putProcedure(procedure);
+      for (const edge of updates.edges) void store.putEdge(edge);
+    });
+  }
+
+  private async consolidate(store: AssociativeMemoryStore, now: number): Promise<void> {
+    const pool = mostRecent(store.listLiveAtoms(), CONSOLIDATION_POOL);
     if (pool.length < 2) return;
     let touched = 0;
-    for (let left = 0; left < pool.length && touched < CONSOLIDATION_PAIR_BUDGET; left += 1) {
-      for (let right = left + 1; right < pool.length; right += 1) {
-        if (touched >= CONSOLIDATION_PAIR_BUDGET) break;
-        if (!sharesContentTerm(pool[left]!, pool[right]!)) continue;
-        const first = pool[left]!.id;
-        const second = pool[right]!.id;
-        const [a, b] = first < second ? [first, second] : [second, first];
-        const key = `${a}|${b}`;
-        const previous = store.getCooccurrence(key);
-        await store.putCooccurrence(
-          previous === undefined
-            ? { key, a, b, count: 1, lastAt: now }
-            : { ...previous, count: previous.count + 1, lastAt: now },
-        );
-        touched += 1;
+    store.runInTransaction(() => {
+      for (let left = 0; left < pool.length && touched < CONSOLIDATION_PAIR_BUDGET; left += 1) {
+        for (let right = left + 1; right < pool.length; right += 1) {
+          if (touched >= CONSOLIDATION_PAIR_BUDGET) break;
+          if (!sharesContentTerm(pool[left]!, pool[right]!)) continue;
+          this.observePair(store, pool[left]!.id, pool[right]!.id, now);
+          touched += 1;
+        }
       }
-    }
+    });
     if (touched === 0) return;
-    const cluster = clusterIncremental(
-      store.listAtoms(),
-      store.listCooccurrences(),
-      store.listConcepts(),
-      ASSOCIATIVE_MEMORY_PARAMS,
-      now,
-      store.listEdges(),
-    );
-    await this.applyClusterResult(store, cluster);
-    const procedures = distillProcedures(
-      store.listNotes(),
-      store.listAtoms(),
-      store.listProcedures(),
-      ASSOCIATIVE_MEMORY_PARAMS,
-      now,
-    );
-    for (const procedure of procedures.procedures) await store.putProcedure(procedure);
+    await this.refreshConcepts(store, now);
+    this.refreshProcedures(store, now);
     await this.recordAudit('consolidate', { scope: store.scopeKey, pairs: touched });
   }
 
@@ -1474,6 +1509,7 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     );
     store.runInTransaction(() => {
       for (const edge of edges) {
+        if (edge.kind === 'supersede' || edge.kind === 'inhibits') continue;
         if (edge.kind === 'schema' && now - edge.lastUsedAt > ASSOCIATIVE_MEMORY_PARAMS.schemaTtlMs) {
           void store.deleteEdge(edge.id);
           continue;
@@ -1508,7 +1544,7 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
         .map((entry) => entry.atom);
       if (retired.length > 0) {
         const retiredIds = new Set(retired.map((atom) => atom.id));
-        await this.retireAtoms(store, retiredIds, this.now());
+        this.retireAtoms(store, retiredIds, this.now());
         await this.recordAudit('evict_atoms', {
           scope: store.scopeKey,
           count: retiredIds.size,
@@ -1556,24 +1592,25 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     }
   }
 
-  private async updateCooccurrence(
+  private observePair(store: AssociativeMemoryStore, left: string, right: string, now: number): number {
+    const [a, b] = left < right ? [left, right] : [right, left];
+    const key = `${a}|${b}`;
+    const count = (store.getCooccurrence(key)?.count ?? 0) + 1;
+    const observation: Cooccurrence = { key, a, b, count, lastAt: now };
+    void store.putCooccurrence(observation);
+    return count;
+  }
+
+  private updateCooccurrence(
     store: AssociativeMemoryStore,
     newAtoms: readonly Atom[],
     context: readonly Atom[],
-  ): Promise<void> {
+  ): void {
     const now = this.now();
     const window = mostRecent(context, COOC_CONTEXT_LIMIT);
     for (const a of newAtoms) {
       for (const b of window) {
-        if (a.id === b.id) continue;
-        const [x, y] = a.id < b.id ? [a.id, b.id] : [b.id, a.id];
-        const key = `${x}|${y}`;
-        const previous = store.getCooccurrence(key);
-        const next: Cooccurrence =
-          previous === undefined
-            ? { key, a: x, b: y, count: 1, lastAt: now }
-            : { ...previous, count: previous.count + 1, lastAt: now };
-        await store.putCooccurrence(next);
+        if (a.id !== b.id) this.observePair(store, a.id, b.id, now);
       }
     }
   }
@@ -1646,6 +1683,12 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
   }
 
   private async ensureEmbeddings(): Promise<EmbeddingsClient | undefined> {
+    const nativeRuntime = getInProcessEdgeNativeRuntime();
+    if (this.nativeEmbeddings !== nativeRuntime) {
+      this.nativeEmbeddings = nativeRuntime;
+      this.embeddingsClient = undefined;
+      this.embeddingsResolved = false;
+    }
     if (this.embeddingsClient !== undefined) return this.embeddingsClient;
     const now = this.now();
     if (this.embeddingsResolved && now - this.embeddingsResolvedAt < EMBEDDINGS_RETRY_MS) {
@@ -1661,7 +1704,6 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
       }
       return undefined;
     }
-    const nativeRuntime = getInProcessEdgeNativeRuntime();
     if (nativeRuntime !== undefined) {
       this.embeddingsClient = {
         embed: (texts) => nativeRuntime.embed(texts),
@@ -1682,7 +1724,7 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
   ): Promise<void> {
     for (const store of stores) {
       const stale = store
-        .listAtoms()
+        .listLiveAtoms()
         .filter((atom) => atom.denseVector === undefined || atom.denseVector.length !== dimension)
         .slice(0, DENSE_BACKFILL_BATCH);
       if (stale.length === 0) continue;
@@ -1702,11 +1744,13 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
         byText.set(text, vector);
       }
       for (const atom of stale) {
-        const denseVector = byText.get(atom.text);
+        const current = store.getAtom(atom.id);
+        if (!isLiveAtom(current) || current.text !== atom.text) continue;
+        const denseVector = byText.get(current.text);
         if (denseVector === undefined) continue;
-        await store.putAtom({ ...atom, denseVector });
+        await store.putAtom({ ...current, denseVector });
       }
-      for (const concept of store.listConcepts()) {
+      for (const concept of store.listLiveConcepts()) {
         const memberVectors = concept.atomIds
           .map((id) => store.getAtom(id)?.denseVector)
           .filter(
@@ -1763,7 +1807,13 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     const path = join(this.bootstrap.homeDir, storeRootName, codeFileName);
     const mtime = await fileMtimeMs(path);
     if (this.codeLoaded && mtime === this.codeMtimeMs) return this.code;
-    this.code = await loadCodeFile(path, DEFAULT_CODE);
+    const code = await loadCodeFile(path, DEFAULT_CODE);
+    if (codeAllowsEmbeddings(this.code) !== codeAllowsEmbeddings(code)) {
+      this.embeddingsClient = undefined;
+      this.embeddingsResolved = false;
+      this.cuePrefetch.clear();
+    }
+    this.code = code;
     this.codeLoaded = true;
     this.codeMtimeMs = mtime;
     return this.code;

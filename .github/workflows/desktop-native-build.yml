@@ -1,0 +1,213 @@
+name: Desktop native build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Product version; empty uses apps/desktop/package.json'
+        type: string
+        required: false
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: false
+        default: ''
+      preview:
+        type: boolean
+        required: false
+        default: false
+      targets:
+        type: string
+        required: false
+        default: '[{"os":"macos-15","target":"darwin-arm64"},{"os":"macos-15-intel","target":"darwin-x64"},{"os":"windows-2025","target":"win32-x64"},{"os":"ubuntu-24.04","target":"linux-x64"}]'
+      artifact-prefix:
+        type: string
+        required: false
+        default: 'kimi-code-app'
+      retention-days:
+        type: number
+        required: false
+        default: 7
+    secrets:
+      APPLE_CERTIFICATE_P12:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_NOTARIZATION_KEY_P8:
+        required: false
+      APPLE_NOTARIZATION_KEY_ID:
+        required: false
+      APPLE_NOTARIZATION_ISSUER_ID:
+        required: false
+      AZURE_TENANT_ID:
+        required: false
+      AZURE_CLIENT_ID:
+        required: false
+      AZURE_CLIENT_SECRET:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Native installers (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.targets || '[{"os":"macos-15","target":"darwin-arm64"},{"os":"macos-15-intel","target":"darwin-x64"},{"os":"windows-2025","target":"win32-x64"},{"os":"ubuntu-24.04","target":"linux-x64"}]') }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Setup Windows SDK tools
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Install Windows installer tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path -LiteralPath 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Program Files (x86)\NSIS'
+      - name: Install Linux native and packaging dependencies
+        if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y
+          build-essential clang cmake pkg-config libfontconfig1-dev
+          libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev libvulkan-dev
+          libwayland-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-randr0-dev
+          libxcb-xinerama0-dev libxcb-cursor-dev libx11-xcb-dev
+          libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev rpm desktop-file-utils
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Stamp native product version
+        env:
+          NATIVE_VERSION: ${{ inputs.version }}
+          NATIVE_PREVIEW: ${{ inputs.preview }}
+        run: |
+          bun -e '
+            import { appendFile, readFile, writeFile } from "node:fs/promises";
+            import { nativeHostIdentity } from "./apps/desktop/scripts/stage-native-host-package.mjs";
+            const path = "apps/desktop/package.json";
+            const pkg = JSON.parse(await readFile(path, "utf8"));
+            if (process.env.NATIVE_VERSION) pkg.version = process.env.NATIVE_VERSION;
+            if (process.env.NATIVE_PREVIEW === "true") pkg.version = pkg.version.split("-")[0] + "-preview." + process.env.GITHUB_RUN_NUMBER + "." + process.env.GITHUB_RUN_ATTEMPT + ".g" + process.env.GITHUB_SHA.slice(0, 8);
+            nativeHostIdentity(pkg.version);
+            await writeFile(path, JSON.stringify(pkg, null, 2) + "\n");
+            await appendFile(process.env.GITHUB_ENV, "NATIVE_PRODUCT_VERSION=" + pkg.version + "\n");
+          '
+      - name: Setup macOS signing keychain
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/macos-keychain-setup
+        with:
+          certificate-p12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      - name: Prepare native macOS notarization key
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_NOTARIZATION_KEY_P8: ${{ secrets.APPLE_NOTARIZATION_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          test -n "$APPLE_NOTARIZATION_KEY_P8"
+          key_path="$RUNNER_TEMP/native-notary-AuthKey.p8"
+          printf '%s' "$APPLE_NOTARIZATION_KEY_P8" | base64 -d > "$key_path"
+          chmod 600 "$key_path"
+          echo "APPLE_API_KEY=$key_path" >> "$GITHUB_ENV"
+      - name: Build and stage Windows native payload
+        if: runner.os == 'Windows'
+        run: bun --filter kimi-code-app run dist:native --target win32-x64 --stage-only
+      - name: Produce Windows uninstaller for signing
+        if: runner.os == 'Windows'
+        run: bun apps/desktop/scripts/package-native-host.mjs --uninstaller-only
+      - name: Sign Windows native host and uninstaller
+        if: runner.os == 'Windows'
+        uses: azure/trusted-signing-action@v0.5.1
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          files-folder: ${{ github.workspace }}/apps/desktop/dist-native/stage
+          files-folder-filter: exe
+          files-folder-recurse: false
+      - name: Sign Windows native backend
+        if: runner.os == 'Windows'
+        uses: azure/trusted-signing-action@v0.5.1
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          files-folder: ${{ github.workspace }}/apps/desktop/dist-native/stage/backend
+          files-folder-filter: exe,dll,node
+          files-folder-recurse: true
+      - name: Build Windows native installer
+        if: runner.os == 'Windows'
+        run: bun --filter kimi-code-app run package:native
+      - name: Sign Windows native installer
+        if: runner.os == 'Windows'
+        uses: azure/trusted-signing-action@v0.5.1
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          files: ${{ github.workspace }}/apps/desktop/dist-native/KimiCodeNative-${{ env.NATIVE_PRODUCT_VERSION }}-win32-x64.exe
+      - name: Verify signed Windows native installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem apps/desktop/dist-native/KimiCodeNative-*.exe)
+          if ($files.Count -ne 1) { throw 'Expected one native Windows installer' }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid') { throw "Native installer signature failed: $($signature.Status)" }
+          }
+      - name: Produce final signed Windows checksums and native feed
+        if: runner.os == 'Windows'
+        run: bun apps/desktop/scripts/package-native-host.mjs --finalize-only
+      - name: Build signed native macOS or Linux installers
+        if: runner.os != 'Windows'
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_NOTARIZATION_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
+        run: bun --filter kimi-code-app run dist:native --target ${{ matrix.target }} --build-number ${{ github.run_number }}
+      - name: Check Linux desktop MIME metadata
+        if: runner.os == 'Linux'
+        shell: bash
+        run: desktop-file-validate apps/desktop/dist-native/stage/usr/share/applications/*.desktop
+      - name: Verify native package metadata regressions
+        run: bun test --isolate scripts/test/native-pr-preview.test.ts
+      - name: Cleanup native macOS keychain
+        if: always() && runner.os == 'macOS'
+        uses: ./.github/actions/macos-keychain-cleanup
+      - name: Upload native installers and update publication map
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact-prefix || 'kimi-code-app' }}-native-${{ matrix.target }}
+          retention-days: ${{ inputs.retention-days || 7 }}
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist-native/KimiCodeNative-*.exe
+            apps/desktop/dist-native/KimiCodeNative-*.dmg
+            apps/desktop/dist-native/KimiCodeNative-*.zip
+            apps/desktop/dist-native/KimiCodeNative-*.deb
+            apps/desktop/dist-native/KimiCodeNative-*.rpm
+            apps/desktop/dist-native/KimiCodeNative-*.sha256
+            apps/desktop/dist-native/native-*.yml
+            apps/desktop/dist-native/native-publication-*.json

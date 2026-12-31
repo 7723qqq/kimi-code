@@ -12,6 +12,7 @@ import {
   type OpenAIResponsesBetaOptions,
 } from './beta';
 import { getOpenAIResponsesModelCapability } from './capability';
+import { ResponsesCompactionUnavailableError, sendWithCompaction } from './compact';
 import { asRawObject, createDecoder, replay, type RawChunk, type RawResponse } from './decode';
 import type { OpenAIResponsesExtraParams } from './extra-params';
 import {
@@ -44,6 +45,7 @@ export {
 } from './lower';
 
 export interface OpenAIResponsesOptions {
+  readonly compactBeforeSummary?: Request['compactBeforeSummary'];
   readonly extras?: OpenAIResponsesExtraParams;
   readonly toolMessageConversion?: ToolMessageConversion;
   readonly beta?: OpenAIResponsesBetaOptions;
@@ -100,25 +102,22 @@ export const openAIResponsesProtocol = defineProtocol<
   ...openAIResponsesPipeline,
   capability: getOpenAIResponsesModelCapability,
   client: createClient,
-  send: async (client: OpenAI, request, signal) => {
-    const { data, response } = await client.responses
-      .create({ ...request.params, stream: false }, { signal })
-      .withResponse();
-    return {
-      body: data as unknown as RawResponse,
-      headers: headersToRecord(response.headers) ?? {},
-    };
-  },
-  sendStream: async (client: OpenAI, request, signal) => {
-    const { data, response } = await client.responses
-      .create({ ...request.params, stream: true }, { signal })
-      .withResponse();
-    return { body: data as AsyncIterable<RawChunk>, headers: headersToRecord(response.headers) ?? {} };
-  },
+  send: (client, request, signal) =>
+    sendWithCompaction(client, request, signal, async (params) => {
+      const { data, response } = await client.responses.create({ ...params, stream: false }, { signal }).withResponse();
+      return { body: data as unknown as RawResponse, headers: headersToRecord(response.headers) ?? {} };
+    }),
+  sendStream: (client, request, signal) =>
+    sendWithCompaction(client, request, signal, async (params) => {
+      const { data, response } = await client.responses.create({ ...params, stream: true }, { signal }).withResponse();
+      return { body: data as AsyncIterable<RawChunk>, headers: headersToRecord(response.headers) ?? {} };
+    }),
   decoder: (_module, sink) => createDecoder(sink),
   replay: (response: RawResponse) => replay(response),
   requestId: requestIdFromHeader('x-request-id'),
-  decodeError,
+  decodeError: (error, source) => error instanceof ResponsesCompactionUnavailableError
+    ? { kind: 'provider', message: error.message, retryable: false }
+    : decodeError(error, source),
 });
 
 export function createOpenAIResponsesBetaProtocol(
@@ -130,18 +129,10 @@ export function createOpenAIResponsesBetaProtocol(
   }
   return openAIResponsesProtocol.with({
     send: (client, request, signal) =>
-      sendOpenAIResponsesBeta(
-        client,
-        request.params as unknown as Record<string, unknown>,
-        signal,
-        effectiveBeta,
-      ),
+      sendWithCompaction(client, request, signal, (params) =>
+        sendOpenAIResponsesBeta(client, params, signal, effectiveBeta)),
     sendStream: (client, request, signal) =>
-      sendStreamOpenAIResponsesBeta(
-        client,
-        request.params as unknown as Record<string, unknown>,
-        signal,
-        effectiveBeta,
-      ),
+      sendWithCompaction(client, request, signal, (params) =>
+        sendStreamOpenAIResponsesBeta(client, params, signal, effectiveBeta)),
   });
 }

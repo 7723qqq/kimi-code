@@ -131,6 +131,34 @@ describe('server-v2 /api/v1/config', () => {
     expect(cfg.yolo).toBe(false);
   });
 
+  it('returns optimizer settings under their wire keys after save, reload and reset', async () => {
+    await boot();
+    const optimizer = { effort: 'high', timeout_ms: 35000 };
+    expect((await patchConfig({ prompt_optimizer: optimizer })).prompt_optimizer).toEqual(optimizer);
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    expect((await getConfig()).prompt_optimizer).toEqual(optimizer);
+    const cleared = await patchConfig({ prompt_optimizer: { timeout_ms: null } });
+    expect(cleared.prompt_optimizer?.effort).toBe('high');
+    expect(cleared.prompt_optimizer?.timeout_ms).not.toBe(35000);
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    expect((await getConfig()).prompt_optimizer).toEqual(cleared.prompt_optimizer);
+  });
+
+  it('preserves nested settings field names consumed by the desktop client', async () => {
+    await boot([
+      '[advisor]',
+      'timeout_ms = 30000',
+      '[completion_guard]',
+      'max_attempts_per_item = 4',
+      '[edge]',
+      'guard_mode = "warn"',
+    ].join('\n'));
+    const config = await getConfig();
+    expect(config.advisor?.timeout_ms).toBe(30000);
+    expect(config.completion_guard?.max_attempts_per_item).toBe(4);
+    expect(config.edge?.guard_mode).toBe('warn');
+  });
+
   it('serializes the hosts section with its TOML field names', async () => {
     await boot(
       '[hosts.dev]\nhost = "devbox"\nidentity_file = "/tmp/key"\nremote_bin = "/opt/kimi"\n',

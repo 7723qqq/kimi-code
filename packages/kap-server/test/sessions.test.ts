@@ -39,6 +39,7 @@ import {
   IModelCatalog,
   IModelService,
   ISessionActivityView,
+  ISessionContext,
   ISessionIndex,
   ISessionIndexMirror,
   ISessionManager,
@@ -2888,7 +2889,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(forkedTurns.body.data.turns.at(-1)?.turn_number).toBe(1);
   });
 
-  it('undoes a steered turn by its id together with its in-turn steers', async () => {
+  it.each([false, true])('undoes a steered turn by its id together with its in-turn steers (restored=%s)', async (restored) => {
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home } });
     const id = created.body.data.id;
     const session = getLiveSessionById((server as RunningServer).core.accessor, id)!;
@@ -2984,6 +2985,10 @@ describe('server-v2 /api/v1/sessions', () => {
       new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }),
     );
     await agent.accessor.get(IWireService).flush();
+    if (restored) {
+      await closeSessionById((server as RunningServer).core.accessor, id);
+      expect(await resumeSessionById((server as RunningServer).core.accessor, id)).toBeDefined();
+    }
     const path = `/api/v1/sessions/${id}/agents/main/turns`;
     const before = await getJson<ConversationTurnsPage>(path);
     expect(before.body.code).toBe(0);
@@ -3505,8 +3510,11 @@ describe('server-v2 /api/v1/sessions', () => {
       .handleOf(MAIN_AGENT_ID)!
       .accessor.get(IAgentCronService)
       .addTask({ cron: '0 9 * * *', prompt: 'restart me', recurring: true });
+    const wirePath = join(session!.accessor.get(ISessionContext).sessionDir, 'agents', MAIN_AGENT_ID, AGENT_WIRE_RECORD_KEY);
 
     await (server as RunningServer).close();
+    const persisted = (await readFile(wirePath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+    expect(persisted).toContainEqual(expect.objectContaining({ type: 'cron.add', task }));
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -3543,8 +3551,11 @@ describe('server-v2 /api/v1/sessions', () => {
     );
     const filePath = join(cwd, 'legacy-acp.txt');
     await writeFile(filePath, 'legacy ACP read');
+    const wirePath = join(session!.accessor.get(ISessionContext).sessionDir, 'agents', MAIN_AGENT_ID, AGENT_WIRE_RECORD_KEY);
 
     await (server as RunningServer).close();
+    const persisted = (await readFile(wirePath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+    expect(persisted).toContainEqual(expect.objectContaining({ type: 'environment.set_binding', environmentId: `acp:${sessionId}`, cwd }));
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',

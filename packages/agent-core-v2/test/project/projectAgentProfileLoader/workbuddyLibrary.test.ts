@@ -10,6 +10,41 @@ const libraryRoot = resolve(import.meta.dir, '..', '..', '..', '..', '..', 'work
 const agentsDir = join(libraryRoot, 'agents');
 const present = existsSync(agentsDir);
 
+async function collectSubagentProblems(
+  files: readonly string[],
+  names: ReadonlySet<string>,
+  builtinSubagents: ReadonlySet<string>,
+): Promise<string[]> {
+  const problems: string[] = [];
+
+  for (const file of files) {
+    const text = await readFile(join(agentsDir, file), 'utf8');
+    const definition = parseAgentFileText({ path: file, source: 'extra', text });
+    for (const subagent of definition.subagents ?? []) {
+      if (!names.has(subagent)) problems.push(`${file}: unknown subagent ${subagent}`);
+    }
+    const body = text
+      .split(/\r?\n/)
+      .filter((line) => !line.startsWith('> **Kimi Code 适配**') && !line.startsWith('> 保持原文'))
+      .join('\n');
+    for (const match of body.matchAll(/\bsubagent_type["']?\s*[:=]\s*["']([A-Za-z0-9_-]+)["']/g)) {
+      const reference = match[1]!;
+      if (!names.has(reference) && !builtinSubagents.has(reference)) {
+        problems.push(`${file}: unknown subagent_type ${reference}`);
+      }
+    }
+    if (file.endsWith('-lead.md')) {
+      if (/\bteam_name\b/.test(body)) problems.push(`${file}: legacy team_name parameter`);
+      if (/Agent 工具的 `name` 参数|name 参数/.test(body)) {
+        problems.push(`${file}: unsupported Agent name parameter`);
+      }
+      if (/\bname:\s*"/.test(body)) problems.push(`${file}: unsupported Agent name property`);
+    }
+  }
+
+  return problems;
+}
+
 describe.skipIf(!present)('WorkBuddy expert library', () => {
   it('parses every shipped agent file and keeps names aligned with filenames', async () => {
     const files = (await readdir(agentsDir)).filter((file) => file.endsWith('.md')).toSorted();
@@ -46,5 +81,15 @@ describe.skipIf(!present)('WorkBuddy expert library', () => {
       .flatMap((entry) => entry.agentNames ?? [])
       .filter((name) => !files.has(name));
     expect(missing).toEqual([]);
+  });
+
+  it('keeps subagent references and Agent tool parameters aligned with kimi-code', async () => {
+    const builtinSubagents = new Set(['coder', 'explore', 'plan']);
+    const files = (await readdir(agentsDir)).filter((file) => file.endsWith('.md')).toSorted();
+    const names = new Set(files.map((file) => file.slice(0, -'.md'.length)));
+
+    const problems = await collectSubagentProblems(files, names, builtinSubagents);
+
+    expect(problems).toEqual([]);
   });
 });

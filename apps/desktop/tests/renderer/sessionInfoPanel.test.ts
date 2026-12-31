@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { useContextInspector } from '@moonshot-ai/app-core';
+import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
@@ -324,6 +325,44 @@ describe('SessionInfoPanel', () => {
     expect(showTabs).toHaveBeenCalledOnce();
   });
 
+  it('shows session attributes and distinct workspace actions without activating the tab on close', async () => {
+    const onClose = vi.fn<() => void>();
+    const onCloseTab = vi.fn<(id: string) => void>();
+    const onProjectInfo = vi.fn<() => void>();
+    const onActivate = vi.fn<(id: string) => void>();
+    const onOpen = vi.fn<(type: string) => void>();
+    store.rows.mockReturnValue([readyRow()]);
+    store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
+    const el = mount(SessionInfoPanel, {
+      sessionId: 's1', mode: 'floating',
+      attributes: { permission: 'yolo', thinking: false, planMode: true, queued: 2, goal: '优化预览' },
+      tabs: [{ id: 'files-1', type: 'files', title: '文件' }],
+      available: [
+        { type: 'files', icon: 'folder', label: '文件', keys: [], disabled: false },
+        { type: 'term', icon: 'terminal', label: '终端', keys: [], disabled: true },
+        { type: 'diff', icon: 'file-diff', label: '改动', keys: [], disabled: false },
+      ],
+      onClose, onCloseTab, onProjectInfo, onActivate, onOpen,
+    });
+    await nextTick();
+    expect(el.querySelector('.sif-path code')?.textContent).toBe('/repo/a');
+    expect([...el.querySelectorAll('.si-attributes .si-row')].map(row => row.textContent)).toEqual([
+      '会话状态空闲', '权限模式必要时询问', '深度思考关闭', '计划模式开启', '队列消息2 条', 'Session IDs1', '会话目标优化预览',
+    ]);
+    expect([...el.querySelectorAll('.sit-available')].map(node => node.textContent)).toEqual(['终端', '改动']);
+    expect(el.querySelector<HTMLButtonElement>('.sit-available')?.disabled).toBe(true);
+    el.querySelector<HTMLButtonElement>('[aria-label="关闭标签页 · 文件"]')?.click();
+    expect(onCloseTab).toHaveBeenCalledExactlyOnceWith('files-1');
+    expect(onActivate).not.toHaveBeenCalled();
+    const actions = [...el.querySelectorAll<HTMLButtonElement>('.si-action')];
+    actions.find(button => button.textContent === '查看文件')?.click();
+    actions.find(button => button.textContent === '项目信息')?.click();
+    el.querySelector<HTMLButtonElement>('.si-head button')?.click();
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith('files');
+    expect(onProjectInfo).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it.each([1, 2])('hides %s non-git folder(s) but keeps opened and available tabs', async (count) => {
     const rows = Array.from({ length: count }, (_, index) => ({
       ...readyRow(),
@@ -418,12 +457,13 @@ describe('SessionInfoPanel', () => {
     expect(openPr).not.toContain('openBrowserUrl');
   });
 
-  it('uses the sidebar width for the floating panel', () => {
+  it('bounds the 300px floating card independently of the docked sidebar', () => {
     const sidebarStyle = sessionInfoPanelSource.match(/\.session-info\.is-sidebar\s*\{([^}]*)\}/)?.[1];
     const floatingStyle = sessionInfoPanelSource.match(/\.session-info\.is-floating\s*\{([^}]*)\}/)?.[1];
 
     expect(sidebarStyle).toContain('width: 280px');
-    expect(floatingStyle).toContain('width: 280px');
+    expect(floatingStyle).toContain('width: 300px');
+    expect(floatingStyle).toContain('max-width: calc(100% - var(--space-6))');
   });
 
   it('uses primary text for folder names and section labels, and tertiary text for overflow', () => {
@@ -510,7 +550,30 @@ describe('SessionInfoPanel', () => {
     expect(primaryStyle).not.toContain('margin-left: auto');
   });
 
-  it('renders context composition, toggles collapse, and offers compact as the only context action', async () => {
+  it('opens all details or a specific category and shows the selected and returned models', () => {
+    const openContext = vi.fn<(role?: string) => void>();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(SessionInfoContext, {
+      modelId: 'configured-alias',
+      state: { status: 'ready', value: {
+        session_id: 's1', agent_id: 'main', captured_at: 1000, model: 'old-alias',
+        response_model: 'served-v2', tokens: { used: 500, max: 1000 },
+        groups: [{ role: 'tool', count: 1, tokens: 500 }],
+      } },
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.provide<Pick<PanelApi, 'openContext'>>(panelApiKey, { openContext });
+    app.mount(host);
+    expect([...host.querySelectorAll('.ctx-models dd')].map(el => el.textContent)).toEqual(['configured-alias', 'served-v2']);
+    host.querySelector<HTMLButtonElement>('.ctx-role-toggle')!.click();
+    host.querySelector<HTMLButtonElement>('.ctx-composition-seg')!.click();
+    host.querySelector<HTMLButtonElement>('.ctx-details')!.click();
+    expect(openContext.mock.calls).toEqual([['tool'], ['tool'], [undefined]]);
+  });
+
+  it('renders context composition, toggles collapse, and offers only compact without a panel host', async () => {
     useContextInspector().setContextInspectorEnabled(true);
     const compact = vi.fn<() => void>();
     store.rows.mockReturnValue([readyRow()]);
@@ -548,6 +611,7 @@ describe('SessionInfoPanel', () => {
     expect(section.querySelector('.sic-title')?.textContent).toBe('上下文');
     expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 62% · 共 1M');
     expect(section.querySelector('.ctx-usage')).toBeNull();
+    expect(section.querySelector('.ctx-models dd:last-child')?.textContent).toBe('未提供');
     const segWidths = Array.from(section.querySelectorAll<HTMLElement>('.ctx-composition-seg'))
       .map((seg) => Number.parseFloat(seg.style.width));
     expect(segWidths).toHaveLength(3);
@@ -640,11 +704,13 @@ describe('SessionInfoPanel', () => {
 
     expect(el.querySelector('.si-context')).toBeNull();
     expect(el.querySelector('.si-folders + .sit')).not.toBeNull();
+    expect(el.textContent).not.toContain('查看上下文');
     expect(store.observeContext).not.toHaveBeenCalled();
 
     useContextInspector().setContextInspectorEnabled(true);
     await nextTick();
     expect(el.querySelector('.si-folders + .si-context + .sit')).not.toBeNull();
+    expect([...el.querySelectorAll('button')].filter(button => button.textContent?.trim() === '查看上下文')).toHaveLength(1);
     expect(store.observeContext).toHaveBeenCalledWith('s1');
 
     useContextInspector().setContextInspectorEnabled(false);
@@ -701,6 +767,27 @@ describe('SessionInfoPanel', () => {
     expect(host!.querySelectorAll('.ctx-role-row')).toHaveLength(1);
     expect(host!.querySelector('.ctx-summary-stale')).toBeNull();
     expect(host!.querySelector('.ctx-summary-error')).toBeNull();
+  });
+
+  it('limits the activity rows to the three largest groups without truncating the bar', () => {
+    const el = mount(ContextComposition, {
+      topGroups: 3,
+      canOpenDetail: true,
+      snapshot: {
+        session_id: 's1', agent_id: 'main', captured_at: 1000,
+        tokens: { used: 1000, max: 10000 },
+        groups: [
+          { role: 'user', count: 2, tokens: 100 },
+          { role: 'system', count: 1, tokens: 300 },
+          { role: 'tool', count: 1, tokens: 0 },
+          { role: 'assistant', count: 3, tokens: 400 },
+          { role: 'definition', count: 1, tokens: 200 },
+        ],
+      },
+    });
+    expect(el.querySelectorAll('.ctx-composition-seg')).toHaveLength(4);
+    expect(Array.from(el.querySelectorAll<HTMLElement>('.ctx-role-row'), row => row.dataset['contextRole']))
+      .toEqual(['assistant', 'system', 'definition']);
   });
 
   it('shows token counts without window shares when the context limit is unknown', async () => {
@@ -859,6 +946,23 @@ describe('SessionInfoPanel', () => {
     ).toEqual(['0', '~146k']);
   });
 
+  it('shows all remaining tokens without a token trigger buffer in turn mode', async () => {
+    const snapshot = {
+      session_id: 's1', agent_id: 'main', captured_at: 1000,
+      tokens: { used: 920000, max: 1000000 },
+      groups: [{ role: 'user', count: 10, tokens: 920000 }],
+    };
+    const loopControl = { compaction_trigger_mode: 'turns', compaction_trigger_turns: 45 };
+    expect(resolveContextWindowCapacity(snapshot, undefined, undefined, loopControl)).toEqual({
+      used: 920000, max: 1000000, freeSpace: 80000, autoCompactBuffer: 0,
+    });
+    const el = mount(ContextComposition, { snapshot, loopControl });
+    await nextTick();
+    expect(el.querySelector('.ctx-composition-buffer')).toBeNull();
+    expect(el.querySelector('[data-capacity-kind="buffer"]')).toBeNull();
+    expect(el.querySelector('.ctx-composition-free')).not.toBeNull();
+  });
+
   it('renders the composer context card behind the inspector flag', () => {
     expect(composerSource).toContain('v-if="contextInspectorEnabled"');
     expect(composerSource).toContain('<ContextSummaryBody');
@@ -925,10 +1029,11 @@ describe('Wide table session info layout', () => {
   });
 
   it('reserves a symmetric gutter beside the transcript and the composer for the conversation outline', () => {
-    expect(conversationPaneSource).toContain('--transcript-gutter: 36px;');
+    expect(conversationPaneSource).toContain('--transcript-gutter: var(--pad);');
     expect(conversationPaneSource).toMatch(/\.con:not\(\.mobile\) \.panes\.is-transcript \{\s*padding-inline: var\(--transcript-gutter\);/);
-    expect(chatDockSource).toContain('--dock-inline-left: calc(16px + var(--transcript-gutter, 0px));');
-    expect(chatDockSource).toContain('--dock-inline-right: calc(16px + var(--transcript-gutter, 0px));');
+    expect(conversationPaneSource).toContain('--chat-inline: 0px;');
+    expect(chatDockSource).toContain('--dock-inline-left: var(--transcript-gutter, 16px);');
+    expect(chatDockSource).toContain('--dock-inline-right: var(--transcript-gutter, 16px);');
     expect(chatDockSource).toContain('max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));');
   });
 

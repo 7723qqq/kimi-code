@@ -33,6 +33,59 @@ async function newSession(app: DesktopApp): Promise<void> {
   await expect.poll(() => app.window.url()).not.toMatch(/\/sessions\//);
 }
 
+test('model compaction saves an exclusive turn threshold across relaunches', async ({ app, model }) => {
+  const dialog = await openSettings(app.window, 'Agent & Sessions');
+  const trigger = dialog.getByRole('tablist', { name: 'Auto-compaction trigger' });
+  const turns = trigger.getByRole('tab', { name: 'By turns' });
+  const tokens = trigger.getByRole('tab', { name: 'By tokens' });
+  const ratio = dialog.getByRole('textbox', { name: 'Context usage' });
+  const threshold = dialog.getByRole('textbox', { name: 'Turn threshold' });
+  await expect(tokens).toHaveAttribute('aria-selected', 'true');
+  await expect(ratio).toHaveValue('85');
+  await app.snapshot('token-trigger');
+  await ratio.fill('73');
+  await ratio.press('Enter');
+  await expect(ratio).toHaveValue('73');
+  await turns.click();
+  await expect(ratio).toHaveCount(0);
+  await threshold.fill('3.5');
+  await threshold.press('Enter');
+  await expect(threshold).toHaveAttribute('aria-invalid', 'true');
+  await threshold.fill('37');
+  await threshold.press('Tab');
+  await expect(threshold).toHaveValue('37');
+  await closeSettings(app.window);
+  await app.relaunch();
+  const reopened = await openSettings(app.window, 'Agent & Sessions');
+  await expect(reopened.getByRole('tab', { name: 'By turns' })).toHaveAttribute('aria-selected', 'true');
+  const saved = reopened.getByRole('textbox', { name: 'Turn threshold' });
+  await expect(saved).toHaveValue('37');
+  await app.snapshot('turn-trigger');
+  await reopened.getByRole('tab', { name: 'By tokens' }).click();
+  await expect(saved).toHaveCount(0);
+  await expect(reopened.getByRole('textbox', { name: 'Context usage' })).toHaveValue('73');
+  await reopened.getByRole('tab', { name: 'By turns' }).click();
+  await expect(saved).toHaveValue('37');
+  await saved.fill('2');
+  await saved.press('Enter');
+  await expect(saved).toHaveValue('2');
+  await closeSettings(app.window);
+
+  const transcript = app.window.getByRole('list').first();
+  const dividers = transcript.getByRole('button', { name: /^Context auto-compacted/ });
+  for (const cycle of [1, 2]) {
+    model.script(say(`First reply ${cycle}`), say(`Second reply ${cycle}`), say(`Saved summary ${cycle}`));
+    await app.startTurn(`First question ${cycle}`);
+    await expect(transcript.getByText(`First reply ${cycle}`, { exact: true })).toBeVisible();
+    await expect(dividers).toHaveCount(cycle - 1);
+    await app.startTurn(`Second question ${cycle}`);
+    await expect(transcript.getByText(`Second reply ${cycle}`, { exact: true })).toBeVisible();
+    await expect(dividers).toHaveCount(cycle);
+    expect(model.requests()).toHaveLength(cycle * 3);
+  }
+  expect(model.request(3).texts('user').join('\n')).toContain('Saved summary 1');
+});
+
 test('agent defaults shape new sessions: thinking, title, subagent model and folding', async ({ app, model, scratch }) => {
   const rec = await startRecordingModel({ apiKey: 'sk-rec', models: [], reply: recReply, sideReply: 'unused' });
   const home = join(scratch, 'home');

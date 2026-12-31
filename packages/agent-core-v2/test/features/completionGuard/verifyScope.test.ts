@@ -74,6 +74,9 @@ describe('verify command coverage', () => {
     expect(isNarrowVerifyCommand('pytest tests/test_a.py')).toBe(true);
     expect(isNarrowVerifyCommand('bun test test/a.test.ts')).toBe(true);
     expect(isNarrowVerifyCommand('bun test')).toBe(false);
+    expect(isNarrowVerifyCommand('bun run e2e:headless login.spec.ts')).toBe(true);
+    expect(isNarrowVerifyCommand('npx playwright test login.spec.ts')).toBe(true);
+    expect(isNarrowVerifyCommand('bun run e2e:headless')).toBe(false);
     expect(isNarrowVerifyCommand('cargo check')).toBe(false);
     expect(isNarrowVerifyCommand('bun run typecheck')).toBe(false);
   });

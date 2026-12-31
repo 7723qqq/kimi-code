@@ -376,6 +376,8 @@ export interface TaskItem {
   name: string;
   kind: string;
   state: TaskState;
+  suspended?: boolean;
+  progress?: { done: number; total: number; current?: string };
   timing: string;
   durationMs?: number;
   meta?: string;
@@ -408,6 +410,7 @@ export interface ActivationBadges {
 
 export interface QueuedPromptView {
   id: string;
+  source?: 'local' | 'server' | 'sending';
   snapshot?: unknown;
   text: string;
   attachmentCount: number;

@@ -39,6 +39,26 @@ function goalCheckMatchesEdits(goalCheckCmd: string, editedFiles: readonly strin
   return false;
 }
 
+function verificationAdvice(state: WorkState, lang: RewriteLanguage): string | undefined {
+  if (state.verificationPending) {
+    return lang === 'zh'
+      ? '验证已在后台运行，请查看该任务的最终结果，避免重复启动。'
+      : 'Verification is already running in the background. Check its final result instead of starting it again.';
+  }
+  const e2e = state.editedFiles.some((file) => /(?:^|[\\/])e2e[\\/]/i.test(file));
+  const fixture = state.editedFiles.some((file) => /(?:^|[\\/])(?:__fixtures__|fixtures?)[\\/]/i.test(file));
+  if (!state.noTestsRan && !e2e && !fixture) return undefined;
+  const target = fixture
+    ? (lang === 'zh' ? '引用该夹具的用例' : 'a test that uses the fixture')
+    : (lang === 'zh' ? '覆盖改动的用例' : 'a test covering the changes');
+  if (lang === 'zh') {
+    const runner = e2e ? '项目的 E2E 测试命令' : '项目的测试命令';
+    return `${state.noTestsRan ? '上次没有执行任何测试。' : ''}请用${runner}运行${target}，确认实际执行的用例数。`;
+  }
+  const runner = e2e ? "the project's E2E runner" : "the project's test runner";
+  return `${state.noTestsRan ? 'No tests ran. ' : ''}Use ${runner} to run ${target} and confirm the test count.`;
+}
+
 function buildVerifyHint(
   state: WorkState,
   goalCheck: GoalCheckResult | undefined,
@@ -47,7 +67,8 @@ function buildVerifyHint(
   const files = state.editedFiles;
   const lastVerifyCmd = state.lastVerifyCmd?.trim() ?? '';
   if (
-    lastVerifyCmd.length > 0 &&
+    lastVerifyCmd.length > 0 && lastVerifyCmd.length <= 160 &&
+    !/[;&|\r\n<>]/.test(lastVerifyCmd) &&
     (files.length === 0 || verifyCommandCoversFiles(lastVerifyCmd, files))
   ) {
     return lastVerifyCmd;
@@ -93,7 +114,11 @@ export function buildStepGuidance(input: StepGuidanceInput): string | undefined 
   const hasUnverified = state.editedFiles.length > 0;
   const hasFailed = state.lastVerifyExit !== undefined && state.lastVerifyExit !== 0;
   const parts: string[] = [];
-  if (hasFailed) {
+  const advice = verificationAdvice(state, lang);
+  const needsVerification = hasUnverified || hasFailed;
+  if (needsVerification && advice !== undefined && (!hasFailed || state.verificationPending || state.noTestsRan)) {
+    parts.push(advice);
+  } else if (hasFailed) {
     const errorLine = extractErrorHeadline(state.lastVerifyTail);
     const errorLoc = extractErrorLocation(state.lastVerifyTail);
     if (lang === 'zh') {
@@ -410,10 +435,16 @@ export function buildRewrittenThinking(
   const errorLoc = extractErrorLocation(diagTail);
   const nextHint =
     options?.activeItemLabel ?? extractNextRemainingHint(goalCheck, state.lastAssistantText);
+  if (!hostRan && !oracleViolation && !cheatViolation && !orphanViolation && !options?.rollbackReceipt) {
+    const advice = verificationAdvice(state, lang);
+    if (advice && (state.verificationPending || state.noTestsRan || (hasUnverified && !hasFailed && !hasRemaining))) {
+      return advice;
+    }
+  }
   const remainingNoteEn =
-    goalCheck?.redCount !== undefined ? ` (${goalCheck.redCount} items still remain.)` : '';
+    goalCheck?.redCount ? ` (${goalCheck.redCount} items still remain.)` : '';
   const remainingNoteZh =
-    goalCheck?.redCount !== undefined ? `（仍有 ${goalCheck.redCount} 项未清零。）` : '';
+    goalCheck?.redCount ? `（仍有 ${goalCheck.redCount} 项未清零。）` : '';
   const quarantineEn =
     options?.quarantinedItemId !== undefined
       ? ` Quarantined stuck item "${options.quarantinedItemId}"; pivot immediately to the next item.`
@@ -576,6 +607,17 @@ export function formatRollbackReceipt(
   return `[Rollback receipt ${receipt.attempt}/${receipt.maxAttempts}] Violations: ${codes}. Reverted changes back to the last green snapshot (${details || fileSummary}); do not assume previous edits remain on disk. Re-implement cleanly and verify with ${verifyHint}.`;
 }
 
+function hostVerificationNudge(verify: HostVerifyInjection, lang: RewriteLanguage): string {
+  if (verify.timedOut) {
+    return lang === 'zh'
+      ? `[宿主执行 ${verify.command} 超时] 不要盲目改代码；先确认命令为何挂起或缩小验证范围，再继续。`
+      : `[Host command ${verify.command} timed out] Do not blindly edit code to fix a timeout; diagnose why it hung or run a narrower check.`;
+  }
+  return lang === 'zh'
+    ? `[宿主已执行 ${verify.command}] 请勿重复运行验证；直接修复/补齐上述输出中的失败项或剩余项。`
+    : `[Host ran ${verify.command}] Do NOT re-run verification before editing; directly fix/port the failing or remaining item(s) shown above.`;
+}
+
 export function buildUserNudge(
   violations: readonly Violation[],
   lang: RewriteLanguage,
@@ -584,6 +626,7 @@ export function buildUserNudge(
   goalCheck?: GoalCheckResult,
   activeItemLabel?: string,
   rollbackReceipt?: RollbackReceipt,
+  consecutiveNoProgress = 1,
 ): string {
   const oracleViolation = violations.find((v) => v.code === 'oracle_tampering');
   const cheatViolation = violations.find(
@@ -609,6 +652,25 @@ export function buildUserNudge(
 
   if (rollbackReceipt !== undefined) {
     return `${lang === 'zh' ? prefixZh : prefixEn}${formatRollbackReceipt(rollbackReceipt, lang, verifyHint)}`;
+  }
+
+  const orphan = violations.find((v) => v.code === 'orphan_unwired_module');
+  if (state && !oracleViolation && !cheatViolation && !orphan) {
+    const prefix = lang === 'zh' ? prefixZh : prefixEn;
+    const onlyMissingProof = hasUnverified && !hasRemaining && !hasFailed;
+    if (onlyMissingProof && !state.verificationPending && consecutiveNoProgress > 1) {
+      return lang === 'zh'
+        ? `${prefix}仍缺少验证结果。请查找覆盖改动的现有用例，或用最小复现检查实际行为。`
+        : `${prefix}Still missing a verification result. Find a test that exercises the change or run a minimal reproduction.`;
+    }
+    if (onlyMissingProof || state.verificationPending || state.noTestsRan) {
+      const advice = verificationAdvice(state, lang);
+      if (advice !== undefined) {
+        if (state.editedFiles.length === 0) return `${prefix}${advice}`;
+        const edited = formatEditedShort(state.editedFiles);
+        return lang === 'zh' ? `${prefix}待验证：${edited}。${advice}` : `${prefix}${edited}: ${advice}`;
+      }
+    }
   }
 
   if (lang === 'zh') {
@@ -741,35 +803,20 @@ export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
           },
         )
       : undefined,
-    userNudge: includeUserNudge
-      ? hasStructuralGate
-        ? buildUserNudge(
+    userNudge: !includeUserNudge
+      ? undefined
+      : hostVerifyAlreadyRan && !hasStructuralGate
+        ? hostVerificationNudge(hostVerify, policy.rewriteLanguage)
+        : buildUserNudge(
             violations,
             policy.rewriteLanguage,
             state,
-            verifyCmd,
+            input.verifySource === 'inferred_verify' ? undefined : verifyCmd,
             goalCheck,
             input.activeItemLabel,
             input.rollbackReceipt,
-          )
-        : hostVerifyAlreadyRan
-          ? hostVerify.timedOut
-            ? policy.rewriteLanguage === 'zh'
-              ? `[宿主执行 ${hostVerify.command} 超时] 不要盲目改代码；先确认命令为何挂起或缩小验证范围，再继续。`
-              : `[Host command ${hostVerify.command} timed out] Do not blindly edit code to fix a timeout; diagnose why it hung or run a narrower check.`
-            : policy.rewriteLanguage === 'zh'
-              ? `[宿主已执行 ${hostVerify.command}] 请勿重复运行验证；直接修复/补齐上述输出中的失败项或剩余项。`
-              : `[Host ran ${hostVerify.command}] Do NOT re-run verification before editing; directly fix/port the failing or remaining item(s) shown above.`
-          : buildUserNudge(
-              violations,
-              policy.rewriteLanguage,
-              state,
-              verifyCmd,
-              goalCheck,
-              input.activeItemLabel,
-              input.rollbackReceipt,
-            )
-      : undefined,
+            input.consecutiveNoProgress,
+          ),
     useThinkingRewrite,
     usePrefillOnly,
     hostVerify,
@@ -809,9 +856,7 @@ export function clampRewritePlanToPolicy(
   const fallbackNudge =
     plan.userNudge ??
     (plan.hostVerify !== undefined
-      ? policy.rewriteLanguage === 'zh'
-        ? `[宿主已执行 ${plan.hostVerify.command}] 请勿重复运行验证；直接修复/补齐上述输出中的失败项或剩余项。`
-        : `[Host ran ${plan.hostVerify.command}] Do NOT re-run verification before editing; directly fix/port the failing or remaining item(s) shown above.`
+      ? hostVerificationNudge(plan.hostVerify, policy.rewriteLanguage)
       : buildUserNudge(
           plan.violations,
           policy.rewriteLanguage,

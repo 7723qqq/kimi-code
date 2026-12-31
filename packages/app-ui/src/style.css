@@ -260,19 +260,31 @@ html[data-color-scheme="dark"] {
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
-  --radius-button: 10px;
+  --radius-button: 8px;
   --radius-lg: 12px;
   /* Large-radius scale: lg (12) covers menus, toasts, bubbles and floating
      cards; xl (16) is the container baseline — dialogs, settings cards and
      sheets; 2xl (20) rounds the workspace attachment card under the composer;
      the composer shell stays the product-specific 32px superellipse. */
-  --radius-xl: 16px;
+  --radius-xl: 18px;
   --radius-2xl: 20px;
-  --radius-composer: 32px;
+  /* 基准专用圆角（workbench.html:12-16）：徽标 6、导航 tab 7、任务卡 11、
+     toast 11、设置卡 13、进度轨 5、上下文占比条 4、代码查看器 10。 */
+  --r-stamp: 6px;
+  --r-navtab: 7px;
+  --r-job: 11px;
+  --r-toast: 11px;
+  --r-pf-card: 13px;
+  --r-track: 5px;
+  --r-ctxbar: 4px;
+  --r-viewer: 10px;
+  --r-bubble: 16px 16px 4px 16px;
+  --r-send: 11px;
+  --radius-composer: 16px;
   --radius-dock-pill: 10px;
   --radius-composer-media: calc(var(--radius-composer) - var(--p-composer-media-inset) - var(--p-hairline));
   --radius-composer-media-control: calc(var(--radius-composer-media) - var(--space-1) - var(--p-hairline));
-  --corner-shape-composer: superellipse(1.5);
+  --corner-shape-composer: round;
   /* Menu rows: concentric with the menu frame (--radius-lg minus the 6px hug). */
   --radius-menu-row: var(--radius-sm);
   --dialog-pad-x: 22px;
@@ -343,7 +355,7 @@ html[data-color-scheme="dark"] {
   /* Pre-paint seed of the panel column's --preview-w: the ResizeHandle /
      container applies the persisted or computed width before first paint, so
      this value only needs to be a sane never-flashed default. */
-  --panel-default-w: 460px;
+  --panel-default-w: clamp(364px, 28vw, 470px);
 
   --file-tree-row-h: 28px;
   --file-tree-row-radius: 10px;
@@ -403,6 +415,11 @@ html[data-color-scheme="dark"] {
      siblings (menu scroll thumbs, strip badges, floating pills) — never a
      global layer, so it starts at 1 and stays off the 100s scale. */
   --z-raised: 1;
+  /* 基准三层（workbench.html:9 --drawer:4 / --float:8 / --notice:12）：遮罩 < 抽屉 <
+     浮层 < 通知。桌面端沿用 100 段位：遮罩 150、抽屉 180、浮层 200（--z-dropdown）、
+     通知 600（--z-toast）。 */
+  --z-shade: 150;
+  --z-drawer: 180;
   --z-sticky: 100;
   --z-dropdown: 200;
   --z-overlay: 300;
@@ -440,9 +457,16 @@ html[data-color-scheme="dark"] {
   /* -- motion -------------------------------------------------------------- */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-  --duration-fast: 120ms;
-  --duration-base: 160ms;
-  --duration-slow: 260ms;
+  /* 基准动效令牌（workbench.html:638）：--quick/--glide/--lift/--slide + --swift。
+     产品 --duration-* 改为引用它们（fast=quick、base=glide、slow=glide×1.4）。 */
+  --swift: cubic-bezier(0.2, 0.75, 0.24, 1);
+  --quick: 120ms;
+  --glide: 185ms;
+  --lift: 7px;
+  --slide: 18px;
+  --duration-fast: var(--quick);
+  --duration-base: var(--glide);
+  --duration-slow: calc(var(--glide) * 1.4);
   --motion-layout: var(--duration-slow) var(--ease-in-out);
   /* Tooltip show delay (mention-tip; mirrors TooltipBubble's hover gate). */
   --duration-tooltip: 300ms;
@@ -478,14 +502,13 @@ html[data-color-scheme="dark"] {
   --opacity-send-disabled: 1;
   --shadow-send: 0 7px 16px -13px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.07);
   --shadow-send-hover: 0 8px 18px -13px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.09);
-  /* Send/stop glyph size — the production kimi.com size, outside --p-ic-*. */
-  --composer-send-icon-size: 28px;
+  /* Send/stop glyph size — baseline workbench.html:15 (.lock .primary svg 20px). */
+  --composer-send-icon-size: 20px;
 
   /* -- type families ------------------------------------------------------- */
-  --font-ui-system: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
-    "Segoe UI", system-ui, "Ubuntu Sans", Ubuntu, "Adwaita Sans", Cantarell,
-    "Noto Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
-    "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+  --font-ui-system: "Segoe UI Variable", "Microsoft YaHei UI", "PingFang SC",
+    "Noto Sans CJK SC", system-ui, "Ubuntu Sans", Ubuntu, "Adwaita Sans", Cantarell,
+    "Noto Sans", "Hiragino Sans GB", "Microsoft YaHei", "Source Han Sans SC",
     "WenQuanYi Micro Hei", sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
     "Segoe UI Symbol", "Noto Color Emoji";
   --font-ui: var(--user-font-ui, -apple-system), var(--font-ui-system);
@@ -497,8 +520,8 @@ html[data-color-scheme="dark"] {
   --kbd-min-width: 18px;
   --kbd-padding-x: 5px;
   --kbd-font-size: 12px;
-  --font-mono-system: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono",
-    Consolas, monospace;
+  --font-mono-system: Consolas, "Cascadia Mono", ui-monospace, "SF Mono", SFMono-Regular,
+    Menlo, monospace;
   --font-mono: var(--user-font-mono, ui-monospace), var(--font-mono-system);
   --font-terminal: var(--user-font-terminal, ui-monospace), var(--font-mono-system);
   --p-font-preview-height: 140px;
@@ -567,7 +590,7 @@ html[data-color-scheme="dark"] {
   /* -- selection (others.textSelected) -------------------------------------- */
   --p-selection: rgba(23, 131, 255, 0.2);
 
-  --color-code-selection: rgba(23, 131, 255, 0.346);
+  --color-code-selection: light-dark(rgba(23, 131, 255, 0.346), rgba(26, 136, 255, 0.27));
   --color-code-selection-text: currentColor;
   /* Diff sign-column width (rendered ```diff blocks): the sign cell, the
      wrap hanging indent, and the line-number counter gutter all derive from
@@ -576,7 +599,15 @@ html[data-color-scheme="dark"] {
 
   /* -- icon sizes ------------------------------------------------------------ */
   --p-ic-sm: 14px;
+  /* 基准图标基线（workbench.html:11：svg 17px、stroke-width 1.7）。 */
+  --p-ic-base: 17px;
+  --p-ic-stroke: 1.7;
   --p-ic-md: 16px;
+  /* 基准图标档（workbench.html:11-16）：密集控件 15、菜单/导航 13、状态 12、微标 11。 */
+  --p-ic-15: 15px;
+  --p-ic-xs: 13px;
+  --p-ic-2xs: 12px;
+  --p-ic-3xs: 11px;
   /* Rendered stroke shared by the todo pending ring and the xs Spinner's
      arc (the ring family's glyph-row status rings). */
   --p-ring-stroke: 1.5px;
@@ -587,7 +618,7 @@ html[data-color-scheme="dark"] {
   --p-empty-ico: 28px;
 
   /* -- the single hairline width ---------------------------------------------- */
-  --p-hairline: 0.5px;
+  --p-hairline: 1px;
   --browser-settings-row-min-height: 52px;
   --browser-settings-control-width: 200px;
   --browser-settings-control-min-width: 160px;
@@ -692,6 +723,244 @@ html[data-color-scheme="dark"] {
   --p-add-menu-h: var(--p-slash-menu-h);
 }
 
+/* ── 设计基准 token（唯一设计基准：.screenshots/gui-audit-1229/workbench.html:9-10）──
+   语义色板用 OKLCH + color-mix(in oklch …) 派生；深浅两套值用 light-dark() 单源
+   声明（color-scheme 由 html[data-color-scheme] 三态驱动，见文件顶部）。
+   本块声明在主 :root 之后，用于覆盖主块里的 production 色板值：产品 --color-* 名字
+   全部保留（382 个文件消费），只把值改为基准 token 或基准派生；没有基准对应的产品
+   token 保持现值，改成 light-dark(浅值, 深值) 单源。
+   非颜色 token（阴影、favicon 滤镜、macOS 侧栏染色）仍在文件后面的 scheme 块里，
+   因为 light-dark() 只接受颜色值。 */
+:root {
+  --ink: light-dark(oklch(25% .029 257), oklch(94% .012 253));
+  --slate: light-dark(oklch(46% .028 257), oklch(76% .023 255));
+  --tint: light-dark(oklch(96.7% .009 253), oklch(26% .018 257));
+  --paper: light-dark(oklch(99.8% .001 260), oklch(21.5% .016 259));
+  --edge: light-dark(oklch(91% .012 255), oklch(33% .018 257));
+  --blue: light-dark(oklch(49% .195 257), oklch(76% .136 252));
+  --sea: light-dark(oklch(44% .1 165), oklch(80% .13 164));
+  --sand: light-dark(oklch(46% .13 49), oklch(82% .11 76));
+  --red: light-dark(oklch(49% .19 24), oklch(77% .135 24));
+  --accent: var(--blue);
+  --fg: var(--ink);
+  --muted: var(--slate);
+  --bg: var(--paper);
+  --line: var(--edge);
+  --soft: var(--tint);
+  --side: light-dark(color-mix(in oklch, var(--soft) 72%, var(--bg)), oklch(19.5% .016 259));
+  --highlight: light-dark(color-mix(in oklch, var(--accent) 10%, var(--bg)), color-mix(in oklch, var(--accent) 18%, var(--bg)));
+  --dim: color-mix(in oklch, var(--fg) 7%, transparent);
+  --sheet: 0 18px 55px #15294921, 0 2px 8px #1529490d;
+  /* 基准 .lock 输入框卡片阴影（workbench.html:14）；基准无深色变体。 */
+  --shadow-lock: 0 5px 18px #1029500a;
+  --mono: Consolas, 'Cascadia Mono', monospace;
+  --drawer: 4;
+  --float: 8;
+  --notice: 12;
+  --pad: clamp(22px, 3.45vw, 70px);
+  --lh: 1.78;
+  --reading-size: calc(16px + var(--md-shift));
+  --small: 13px;
+
+  /* 产品语义 token → 基准 token */
+  --color-bg: var(--bg);
+  --color-surface: var(--soft);
+  --color-surface-raised: light-dark(var(--bg), color-mix(in oklch, var(--bg) 82%, var(--soft)));
+  --color-surface-overlay: light-dark(var(--bg), color-mix(in oklch, var(--fg) 10%, transparent));
+  --color-surface-sunken: light-dark(var(--soft), var(--bg));
+  --color-inline-code-bg: light-dark(color-mix(in oklch, var(--fg) 3%, transparent), color-mix(in oklch, var(--fg) 10%, transparent));
+  --color-well: var(--soft);
+  --color-text: var(--fg);
+  --color-text-strong: light-dark(color-mix(in oklch, var(--fg) 90%, black), color-mix(in oklch, var(--fg) 88%, white));
+  --color-text-muted: var(--muted);
+  --color-text-faint: light-dark(color-mix(in oklch, var(--muted) 74%, var(--bg)), color-mix(in oklch, var(--muted) 70%, var(--bg)));
+  --color-line: var(--line);
+  --color-subtle: color-mix(in oklch, var(--line) 40%, transparent);
+  --color-line-strong: light-dark(color-mix(in oklch, var(--fg) 24%, transparent), color-mix(in oklch, var(--fg) 26%, transparent));
+  --color-scrim: rgba(10, 22, 41, 0.36);
+  --color-scrim-strong: rgba(10, 22, 41, 0.6);
+  --color-selected: var(--highlight);
+  --color-selected-hover: light-dark(color-mix(in oklch, var(--fg) 8%, transparent), color-mix(in oklch, var(--fg) 14%, transparent));
+  --panel-tab-selected-bg: light-dark(color-mix(in oklch, var(--fg) 12%, transparent), color-mix(in oklch, var(--fg) 18%, transparent));
+  --color-hover: var(--dim);
+  --color-sidebar-bg: var(--side);
+  --color-user-bubble-bg: var(--soft);
+  --color-accent: var(--accent);
+  --color-accent-hover: light-dark(color-mix(in oklch, var(--accent) 90%, black), color-mix(in oklch, var(--accent) 88%, white));
+  --color-accent-soft: var(--highlight);
+  --color-accent-bd: light-dark(color-mix(in oklch, var(--accent) 25%, transparent), color-mix(in oklch, var(--accent) 28%, transparent));
+  --p-selection: color-mix(in srgb, var(--accent) 22%, transparent);
+  --color-success: var(--sea);
+  --color-success-soft: light-dark(color-mix(in oklch, var(--sea) 10%, var(--bg)), color-mix(in oklch, var(--sea) 14%, transparent));
+  --color-success-bd: light-dark(color-mix(in oklch, var(--sea) 28%, var(--bg)), color-mix(in oklch, var(--sea) 28%, transparent));
+  --color-warning: var(--sand);
+  --color-warning-soft: light-dark(color-mix(in oklch, var(--sand) 10%, var(--bg)), color-mix(in oklch, var(--sand) 14%, transparent));
+  --color-warning-bd: light-dark(color-mix(in oklch, var(--sand) 28%, var(--bg)), color-mix(in oklch, var(--sand) 28%, transparent));
+  --color-danger: var(--red);
+  --color-danger-soft: light-dark(color-mix(in oklch, var(--red) 10%, var(--bg)), color-mix(in oklch, var(--red) 14%, transparent));
+  --color-danger-bd: light-dark(color-mix(in oklch, var(--red) 28%, var(--bg)), color-mix(in oklch, var(--red) 28%, transparent));
+  --color-orange: light-dark(#bc4c00, #f0883e);
+  --color-diff-add-bg: light-dark(color-mix(in oklch, var(--sea) 12%, var(--bg)), color-mix(in oklch, var(--sea) 15%, transparent));
+  --color-diff-del-bg: light-dark(color-mix(in oklch, var(--red) 9%, var(--bg)), color-mix(in oklch, var(--red) 10%, transparent));
+  --color-fill-1: light-dark(color-mix(in oklch, var(--fg) 3%, transparent), color-mix(in oklch, var(--fg) 5%, transparent));
+  --color-fill-2: light-dark(color-mix(in oklch, var(--fg) 5%, transparent), color-mix(in oklch, var(--fg) 10%, transparent));
+  --color-fill-3: light-dark(color-mix(in oklch, var(--fg) 15%, transparent), color-mix(in oklch, var(--fg) 15%, transparent));
+  --color-fill-4: light-dark(color-mix(in oklch, var(--fg) 25%, transparent), color-mix(in oklch, var(--fg) 25%, transparent));
+  --color-text-quaternary: light-dark(color-mix(in oklch, var(--fg) 30%, transparent), color-mix(in oklch, var(--fg) 26%, transparent));
+  --color-bg-translucent: color-mix(in oklch, var(--bg) 70%, transparent);
+  --color-menu-bg: light-dark(color-mix(in oklch, var(--bg) 95%, transparent), color-mix(in oklch, var(--soft) 95%, transparent));
+  --color-composer-bg: light-dark(var(--bg), var(--soft));
+  /* 基准 .lock 边（workbench.html:14）：color-mix(in oklch, var(--line) 68%, var(--muted))。 */
+  --color-composer-line: color-mix(in oklch, var(--line) 68%, var(--muted));
+  /* 基准 .lock:focus-within：accent 边 + 0 0 0 3px var(--highlight)。 */
+  --color-composer-focus-line: var(--accent);
+  --color-action-bg: #1261dc;
+  --color-action-bg-hover: #074eb5;
+  --color-action-fg: #f8fbff;
+  --color-action-danger-bg: #bf3041;
+  --color-action-danger-fg: #fffafa;
+  --color-send-bg: var(--color-action-bg);
+  --color-send-bg-hover: var(--color-action-bg-hover);
+  --color-send-icon: var(--color-action-fg);
+  --color-stop-glyph: light-dark(var(--color-danger), color-mix(in srgb, var(--color-danger) 72%, transparent));
+  --color-send-bg-disabled: light-dark(color-mix(in oklch, var(--fg) 5%, transparent), color-mix(in oklch, var(--fg) 10%, transparent));
+  --color-send-icon-disabled: light-dark(color-mix(in oklch, var(--fg) 27%, transparent), color-mix(in oklch, var(--fg) 28%, transparent));
+
+  /* 无基准对应的产品色（保留现值，改成 light-dark 单源） */
+  --color-done: light-dark(#8250df, #a371f7);
+  --color-done-soft: light-dark(#f3e8ff, rgba(163, 113, 247, 0.14));
+  --color-done-bd: light-dark(#e0ccff, rgba(163, 113, 247, 0.28));
+  --color-context-compaction: light-dark(#b3407a, #e07ab0);
+  --color-pr-merged: light-dark(#8250df, #ab7df8);
+  --color-pr-merged-soft: light-dark(#f3e8ff, rgba(171, 125, 248, 0.14));
+  --color-pr-merged-bd: light-dark(#e0ccff, rgba(171, 125, 248, 0.28));
+  --color-context-definition: light-dark(#84649a, #b59cc8);
+  --color-context-assistant: light-dark(#087f8c, #54bdc5);
+  --color-context-reminder: light-dark(#8a6d00, #d4b44a);
+  --color-context-skill: light-dark(#1a7f37, #56c271);
+  --color-syntax-string: light-dark(#0a3069, #a5d6ff);
+  --color-syntax-number: light-dark(#0550ae, #79c0ff);
+  --color-syntax-keyword: light-dark(#cf222e, #ff7b72);
+
+  /* 终端专用不透明 hex（xterm 的对比度保证依赖不透明色，与 chrome 色板解耦） */
+  --color-term-bg: light-dark(#ffffff, #121212);
+  --color-term-fg: light-dark(#1a1a1a, #d9d9d9);
+  --color-term-cursor: light-dark(#1783ff, #1a88ff);
+  --color-term-selection: light-dark(#e8f3ff, rgba(26, 136, 255, 0.1));
+  --color-term-black: light-dark(#24292f, #484f58);
+  --color-term-red: light-dark(#c0392b, #f85149);
+  --color-term-green: light-dark(#0e7a38, #3fb950);
+  --color-term-yellow: light-dark(#96590a, #d29922);
+  --color-term-blue: light-dark(#0969da, #1a88ff);
+  --color-term-magenta: light-dark(#8250df, #d2a8ff);
+  --color-term-cyan: light-dark(#1b7c83, #76e3ea);
+  --color-term-white: light-dark(#57606a, #d9d9d9);
+  --color-term-bright-black: light-dark(#656d76, #8b949e);
+  --color-term-bright-red: light-dark(#a40e26, #ff7b72);
+  --color-term-bright-green: light-dark(#116329, #56d364);
+  --color-term-bright-yellow: light-dark(#7d4e00, #f2cc60);
+  --color-term-bright-blue: light-dark(#0550ae, #79c0ff);
+  --color-term-bright-magenta: light-dark(#6639ba, #e2c5ff);
+  --color-term-bright-cyan: light-dark(#13646c, #a5f3fc);
+  --color-term-bright-white: light-dark(#424a53, #f0f6fc);
+
+  /* 对话内查找命中高亮：基准 .find-hit（workbench.html:243）= 琥珀 18% 底 + 55% 描边。
+     产品额外保留「全部命中」浅底（基准只有当前命中），当前命中按基准 18%。 */
+  --color-search-match: color-mix(in oklch, var(--sand) 12%, transparent);
+  --color-search-match-current: color-mix(in oklch, var(--sand) 18%, transparent);
+}
+
+/* 非颜色 token 的深色值：light-dark() 只接受颜色值，所以阴影、favicon 滤镜与
+   --sheet 仍按 scheme 声明（颜色 token 全部走上面的 light-dark() 单源）。 */
+html[data-color-scheme="dark"] {
+  --sheet: 0 18px 60px #06091780;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.18);
+  --shadow-menu:
+    0 6px 18px rgba(0, 0, 0, 0.2),
+    0 3px 9px rgba(0, 0, 0, 0.24),
+    0 1px 1px rgba(0, 0, 0, 0.24);
+  --shadow-input: 0 5px 16px -4px rgba(0, 0, 0, 0.07);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3), 0 2px 4px rgba(0, 0, 0, 0.24);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.34), 0 4px 10px rgba(0, 0, 0, 0.28);
+  --shadow-xl: 0 24px 64px rgba(0, 0, 0, 0.42), 0 8px 20px rgba(0, 0, 0, 0.32);
+  --favicon-dark-ink-filter: invert(0.88);
+  --favicon-light-ink-filter: none;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-color-scheme="system"] {
+    --sheet: 0 18px 60px #06091780;
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.2);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.18);
+    --shadow-menu:
+      0 6px 18px rgba(0, 0, 0, 0.2),
+      0 3px 9px rgba(0, 0, 0, 0.24),
+      0 1px 1px rgba(0, 0, 0, 0.24);
+    --shadow-input: 0 5px 16px -4px rgba(0, 0, 0, 0.07);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3), 0 2px 4px rgba(0, 0, 0, 0.24);
+    --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.34), 0 4px 10px rgba(0, 0, 0, 0.28);
+    --shadow-xl: 0 24px 64px rgba(0, 0, 0, 0.42), 0 8px 20px rgba(0, 0, 0, 0.32);
+    --favicon-dark-ink-filter: invert(0.88);
+    --favicon-light-ink-filter: none;
+  }
+}
+
+/* 基准四组关键帧（workbench.html:12/15/39）+ 辅助关键帧（:703/811/832/890）。 */
+@keyframes ripple {
+  from { transform: scale(0.42); opacity: 0.88; }
+  to { transform: scale(1.17); opacity: 0; }
+}
+@keyframes equalize {
+  0%, 25% { transform: scaleY(0.3); }
+  75%, 100% { transform: scaleY(1); }
+}
+@keyframes sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@keyframes arrive {
+  from { opacity: 0.3; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes navdot {
+  50% { opacity: 1; }
+}
+@keyframes navflash {
+  0%, 30% { background: var(--highlight); box-shadow: inset 2px 0 var(--accent); }
+  100% { background: transparent; }
+}
+@keyframes wspin {
+  to { transform: rotate(360deg); }
+}
+
+/* motion 三档（workbench.html:2/639/725-731）：html[data-motion] = full（默认）|
+   light | off。light 缩短时长并取消位移；off 关闭全部过渡与动画并取消按下回弹。 */
+:root[data-motion="light"] {
+  --quick: 80ms;
+  --glide: 105ms;
+  --lift: 0px;
+  --slide: 0px;
+}
+:root[data-motion="light"] .wave i { animation: none; transform: scaleY(0.35); }
+:root[data-motion="light"] .track i::after,
+:root[data-motion="light"] .pulse::after { animation: none; opacity: 0; }
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after { transition: none !important; animation: none !important; }
+:root[data-motion="off"] button:active:not(:disabled) { transform: none; }
+:root:not([data-motion="full"]) :is(.nav-tabs, .workspace-tabs)::before { transition: none; }
+:root:not([data-motion="full"]) .job-signal i { transform: scaleY(0.35) !important; }
+:root[data-motion="off"] .track i::after,
+:root[data-motion="off"] .pulse::after { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .track i::after,
+  .pulse::after { opacity: 0; }
+  .job-signal i { transform: scaleY(0.35) !important; }
+}
+
 @keyframes ui-fade-out {
   from { opacity: 1; }
   to { opacity: 0; }
@@ -720,9 +989,8 @@ html[data-color-scheme="dark"] {
   }
 }
 
-@media (max-resolution: 1.1dppx) {
-  :root { --p-hairline: 1px; }
-}
+/* 发丝线宽度已固定为 1px（基准 workbench.html 全站 1px solid var(--line)），
+   不再需要低分屏分支。 */
 
 /* Font-scale steps — the only state the type system switches on. :root doubles
    as the Medium fallback, so an unknown/missing value degrades to Medium. */
@@ -749,237 +1017,18 @@ html[data-font-scale="xlarge"]  { --base-font: 18px; }
 .text-md-b2 { font-size: var(--md-b2); line-height: round(calc(var(--md-b2) * 1.60), 1px); }
 .text-md-b3 { font-size: var(--md-b3); line-height: round(calc(var(--md-b3) * 1.57), 1px); }
 
-/* Design tokens v2 — dark values (explicit choice). Surfaces run on the
-   production #121212 / #1f1f1f / #292929 ladder; the deep chrome plane and
-   sidebar drop one step below the page (#0d0d0d, derived — the palette has
-   nothing darker than primary) so dark elevation still reads lighter-is-
-   closer. Status hues keep the app's own ramp (see the light block). */
-html[data-color-scheme="dark"] {
-  --color-bg: #121212;                 /* background.primary */
-  --color-surface: #1f1f1f;            /* background.secondary */
-  --color-surface-raised: #292929;     /* background.tertiary */
-  --color-surface-overlay: rgba(255, 255, 255, 0.1);  /* fills.f2 — field fill on raised cards */
-  --color-surface-sunken: #121212;
-  --color-inline-code-bg: rgba(255, 255, 255, 0.1);   /* fills.f2 */
-  --color-well: #1f1f1f;
-  --color-text: rgba(255, 255, 255, 0.84);  /* labels.primary */
-  --color-text-strong: #ffffff;
-  --color-text-muted: rgba(255, 255, 255, 0.56);  /* labels.secondary */
-  --color-text-faint: rgba(255, 255, 255, 0.42);  /* labels.tertiary */
-  --color-line: rgba(255, 255, 255, 0.18);        /* separator.s1 */
-  --color-subtle: rgba(255, 255, 255, 0.05);      /* fills.f1 */
-  --color-line-strong: rgba(255, 255, 255, 0.26); /* fills.f3 */
-  --color-scrim: rgba(0, 0, 0, 0.6);          /* mask.base (dark) */
-  --color-scrim-strong: rgba(0, 0, 0, 0.75);  /* mask.strong (dark) */
-  --color-selected: rgba(255, 255, 255, 0.1);     /* fills.f2 */
-  /* Hover of a control RESTING at the selected fill — one rung above f2,
-     below f3 (18%): hover brightens a step, never drops below the rest. */
-  --color-selected-hover: rgba(255, 255, 255, 0.14);
-  --panel-tab-selected-bg: rgba(255, 255, 255, 0.18);
-  --color-hover: rgba(255, 255, 255, 0.05);       /* fills.f1 */
-  --color-sidebar-bg: #0d0d0d;
-  /* Sent chat bubble fill (kimiwork BubbleGray: neutral gray, no border). */
-  --color-user-bubble-bg: #292929;
-  --color-accent: #1a88ff;             /* status.kimiBlue (dark) */
-  --color-accent-hover: #258eff;
-  --color-accent-soft: rgba(26, 136, 255, 0.1);   /* others.kimiBlue10 */
-  --color-accent-bd: rgba(26, 136, 255, 0.28);
-  --p-selection: rgba(26, 136, 255, 0.2);    /* others.textSelected */
-  --color-code-selection: rgba(26, 136, 255, 0.27);
-  --color-code-selection-text: currentColor;
-  --color-success: #3fb950;
-  --color-success-soft: rgba(63, 185, 80, 0.14);
-  --color-success-bd: rgba(63, 185, 80, 0.28);
-  --color-warning: #d29922;
-  --color-warning-soft: rgba(210, 153, 34, 0.14);
-  --color-warning-bd: rgba(210, 153, 34, 0.28);
-  --color-orange: #f0883e;
-  --color-danger: #f85149;
-  --color-danger-soft: rgba(248, 81, 73, 0.14);
-  --color-danger-bd: rgba(248, 81, 73, 0.28);
-  /* Diff bands: the 14% soft fills already read well on dark surfaces. */
-  --color-diff-add-bg: rgba(46, 160, 67, 0.15);
-  --color-diff-del-bg: rgba(248, 81, 73, 0.1);
-  --color-fill-1: rgba(255, 255, 255, 0.05);
-  --color-fill-2: rgba(255, 255, 255, 0.1);
-  --color-fill-3: rgba(255, 255, 255, 0.15);
-  --color-fill-4: rgba(255, 255, 255, 0.25);
-  --favicon-dark-ink-filter: invert(0.88);
-  --favicon-light-ink-filter: none;
-  --color-text-quaternary: rgba(255, 255, 255, 0.26);
-  --color-bg-translucent: rgba(18, 18, 18, 0.7);
-  /* "Done" scale — purple used for GitHub merged PRs (matches GitHub Primer). */
-  --color-done: #a371f7;
-  --color-done-soft: rgba(163, 113, 247, 0.14);
-  --color-done-bd: rgba(163, 113, 247, 0.28);
-  --color-context-compaction: #e07ab0;
-  --color-info: var(--color-link);
-  --color-pr-merged: #ab7df8;
-  --color-pr-merged-soft: rgba(171, 125, 248, 0.14);
-  --color-pr-merged-bd: rgba(171, 125, 248, 0.28);
-  --color-context-definition: #b59cc8;
-  --color-context-assistant: #54bdc5;
-  --color-context-reminder: #d4b44a;
-  --color-context-skill: #56c271;
-  --color-syntax-string: #a5d6ff;
-  --color-syntax-number: #79c0ff;
-  --color-syntax-keyword: #ff7b72;
-  /* Terminal ANSI hues (desktop xterm, opaque hex for accurate contrast math). */
-  --color-term-black: #484f58;
-  --color-term-red: #ff7b72;
-  --color-term-green: #56d364;
-  --color-term-yellow: #f2cc60;
-  --color-term-blue: #1a88ff;
-  --color-term-magenta: #d2a8ff;
-  --color-term-cyan: #76e3ea;
-  --color-term-white: #d9d9d9;
-  --color-term-bright-black: #8b949e;
-  --color-term-bright-red: #ff7b72;
-  --color-term-bright-green: #56d364;
-  --color-term-bright-yellow: #f2cc60;
-  --color-term-bright-blue: #79c0ff;
-  --color-term-bright-magenta: #e2c5ff;
-  --color-term-bright-cyan: #a5f3fc;
-  --color-term-bright-white: #f0f6fc;
-  /* Composer + send button (kimiwork .chat-input__shell / .chat-input__send):
-     fill one rung above the page, separator.s1 hairline, fills.f4 focus edge;
-     send is a near-white labels.primary circle with a dark glyph, disabled =
-     fills.f2 / labels.quaternary. */
-  --color-composer-bg: #1f1f1f;
-  --color-composer-line: rgba(255, 255, 255, 0.12);
-  --color-composer-focus-line: rgba(255, 255, 255, 0.25);
-  --color-send-bg: rgba(255, 255, 255, 0.84);
-  --color-send-bg-hover: rgba(255, 255, 255, 0.848);
-  --color-send-icon: #1f1f1f;
-  --color-stop-glyph: color-mix(in srgb, var(--color-danger) 72%, transparent);
-  --color-send-bg-disabled: rgba(255, 255, 255, 0.1);
-  --color-send-icon-disabled: rgba(255, 255, 255, 0.28);
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.2);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.18);
-  /* Dropdown menu / popover panels: three-layer neutral ramp, dark strength
-     matching the scale. */
-  --shadow-menu:
-    0 6px 18px rgba(0, 0, 0, 0.2),
-    0 3px 9px rgba(0, 0, 0, 0.24),
-    0 1px 1px rgba(0, 0, 0, 0.24);
-  /* Frosted menu fill — the raised rung at 95% over the shared blur. */
-  --color-menu-bg: rgba(41, 41, 41, 0.95);
-  --shadow-input: 0 5px 16px -4px rgba(0, 0, 0, 0.07);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3), 0 2px 4px rgba(0, 0, 0, 0.24);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.34), 0 4px 10px rgba(0, 0, 0, 0.28);
-  --shadow-xl: 0 24px 64px rgba(0, 0, 0, 0.42), 0 8px 20px rgba(0, 0, 0, 0.32);
-}
+/* 深色 token 已并入文件顶部的 :root 覆盖块（light-dark() 单源）：本文件不再
+   保留 html[data-color-scheme="dark"] 的颜色 token 块；只有非颜色 token
+   （阴影、favicon 滤镜、--sheet、macOS 侧栏染色）仍按 scheme 声明。 */
 
-/* Design tokens v2 — dark values (follow OS preference; same ladder as the
-   explicit-choice block above). */
-@media (prefers-color-scheme: dark) {
-  html[data-color-scheme="system"] {
-    --color-bg: #121212;
-    --color-surface: #1f1f1f;
-    --color-surface-raised: #292929;
-    --color-surface-overlay: rgba(255, 255, 255, 0.1);
-    --color-surface-sunken: #121212;
-    --color-inline-code-bg: rgba(255, 255, 255, 0.1);
-    --color-well: #1f1f1f;
-    --color-text: rgba(255, 255, 255, 0.84);
-    --color-text-strong: #ffffff;
-    --color-text-muted: rgba(255, 255, 255, 0.56);
-    --color-text-faint: rgba(255, 255, 255, 0.42);
-    --color-line: rgba(255, 255, 255, 0.18);
-    --color-subtle: rgba(255, 255, 255, 0.05);
-    --color-line-strong: rgba(255, 255, 255, 0.26);
-    --color-scrim: rgba(0, 0, 0, 0.6);
-    --color-scrim-strong: rgba(0, 0, 0, 0.75);
-    --color-selected: rgba(255, 255, 255, 0.1);
-    --color-selected-hover: rgba(255, 255, 255, 0.14);
-    --panel-tab-selected-bg: rgba(255, 255, 255, 0.18);
-    --color-hover: rgba(255, 255, 255, 0.05);
-    --color-sidebar-bg: #0d0d0d;
-    --color-user-bubble-bg: #292929;
-    --color-accent: #1a88ff;
-    --color-accent-hover: #258eff;
-    --color-accent-soft: rgba(26, 136, 255, 0.1);
-    --color-accent-bd: rgba(26, 136, 255, 0.28);
-    --p-selection: rgba(26, 136, 255, 0.2);
-    /* Code-surface selection — dark values (rationale on the light block). */
-    --color-code-selection: rgba(26, 136, 255, 0.27);
-    --color-code-selection-text: currentColor;
-    --color-success: #3fb950;
-    --color-success-soft: rgba(63, 185, 80, 0.14);
-    --color-success-bd: rgba(63, 185, 80, 0.28);
-    --color-warning: #d29922;
-    --color-warning-soft: rgba(210, 153, 34, 0.14);
-    --color-warning-bd: rgba(210, 153, 34, 0.28);
-    --color-orange: #f0883e;
-    --color-danger: #f85149;
-    --color-danger-soft: rgba(248, 81, 73, 0.14);
-    --color-danger-bd: rgba(248, 81, 73, 0.28);
-    --color-diff-add-bg: rgba(46, 160, 67, 0.15);
-    --color-diff-del-bg: rgba(248, 81, 73, 0.1);
-  --color-fill-1: rgba(255, 255, 255, 0.05);
-  --color-fill-2: rgba(255, 255, 255, 0.1);
-  --color-fill-3: rgba(255, 255, 255, 0.15);
-  --color-fill-4: rgba(255, 255, 255, 0.25);
-  --favicon-dark-ink-filter: invert(0.88);
-  --favicon-light-ink-filter: none;
-  --color-text-quaternary: rgba(255, 255, 255, 0.26);
-  --color-bg-translucent: rgba(18, 18, 18, 0.7);
-    --color-done: #a371f7;
-    --color-done-soft: rgba(163, 113, 247, 0.14);
-    --color-done-bd: rgba(163, 113, 247, 0.28);
-    --color-pr-merged: #ab7df8;
-    --color-pr-merged-soft: rgba(171, 125, 248, 0.14);
-    --color-pr-merged-bd: rgba(171, 125, 248, 0.28);
-    --color-term-black: #484f58;
-    --color-term-red: #ff7b72;
-    --color-term-green: #56d364;
-    --color-term-yellow: #f2cc60;
-    --color-term-blue: #1a88ff;
-    --color-term-magenta: #d2a8ff;
-    --color-term-cyan: #76e3ea;
-    --color-term-white: #d9d9d9;
-    --color-term-bright-black: #8b949e;
-    --color-term-bright-red: #ff7b72;
-    --color-term-bright-green: #56d364;
-    --color-term-bright-yellow: #f2cc60;
-    --color-term-bright-blue: #79c0ff;
-    --color-term-bright-magenta: #e2c5ff;
-    --color-term-bright-cyan: #a5f3fc;
-    --color-term-bright-white: #f0f6fc;
-    --color-context-definition: #b59cc8;
-    --color-context-assistant: #54bdc5;
-    --color-context-reminder: #d4b44a;
-    --color-context-skill: #56c271;
-    --color-context-compaction: #e07ab0;
-    --color-syntax-string: #a5d6ff;
-    --color-syntax-number: #79c0ff;
-    --color-syntax-keyword: #ff7b72;
-    --color-info: var(--color-link);
-    --color-composer-bg: #1f1f1f;
-    --color-composer-line: rgba(255, 255, 255, 0.12);
-    --color-composer-focus-line: rgba(255, 255, 255, 0.25);
-    --color-send-bg: rgba(255, 255, 255, 0.84);
-    --color-send-bg-hover: rgba(255, 255, 255, 0.848);
-    --color-send-icon: #1f1f1f;
-    --color-stop-glyph: color-mix(in srgb, var(--color-danger) 72%, transparent);
-    --color-send-bg-disabled: rgba(255, 255, 255, 0.1);
-    --color-send-icon-disabled: rgba(255, 255, 255, 0.28);
-    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.2);
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.18);
-    /* Dropdown menu / popover panels: three-layer neutral ramp, dark
-       strength matching the scale. */
-    --shadow-menu:
-      0 6px 18px rgba(0, 0, 0, 0.2),
-      0 3px 9px rgba(0, 0, 0, 0.24),
-      0 1px 1px rgba(0, 0, 0, 0.24);
-    /* Frosted menu fill — the raised rung at 95% over the shared blur. */
-    --color-menu-bg: rgba(41, 41, 41, 0.95);
-    --shadow-input: 0 5px 16px -4px rgba(0, 0, 0, 0.07);
-    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3), 0 2px 4px rgba(0, 0, 0, 0.24);
-    --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.34), 0 4px 10px rgba(0, 0, 0, 0.28);
-    --shadow-xl: 0 24px 64px rgba(0, 0, 0, 0.42), 0 8px 20px rgba(0, 0, 0, 0.32);
-  }
-}
+[data-context-role="system"] { --context-color: var(--color-text-muted); }
+[data-context-role="definition"] { --context-color: var(--color-context-definition); }
+[data-context-role="user"] { --context-color: var(--color-accent); }
+[data-context-role="reminder"] { --context-color: var(--color-context-reminder); }
+[data-context-role="assistant"] { --context-color: var(--color-context-assistant); }
+[data-context-role="tool"] { --context-color: var(--color-orange); }
+[data-context-role="skill"] { --context-color: var(--color-context-skill); }
+[data-context-role="compaction"] { --context-color: var(--color-context-compaction); }
 
 /* macOS desktop vibrancy tint. The sidebar column on the desktop app is
    otherwise unpainted so the window's native vibrancy material ('menu',
@@ -997,25 +1046,8 @@ html[data-color-scheme="dark"] { --color-sidebar-tint: rgba(0, 0, 0, 0.22); }
   html[data-color-scheme="system"] { --color-sidebar-tint: rgba(0, 0, 0, 0.5); }
 }
 
-@media (max-resolution: 1.1dppx) {
-  :root {
-    --color-text: rgba(0, 0, 0, 0.95);
-    --color-text-muted: rgba(0, 0, 0, 0.68);
-    --color-text-faint: rgba(0, 0, 0, 0.53);
-  }
-  html[data-color-scheme="dark"] {
-    --color-text: rgba(255, 255, 255, 0.9);
-    --color-text-muted: rgba(255, 255, 255, 0.64);
-    --color-text-faint: rgba(255, 255, 255, 0.5);
-  }
-}
-@media (max-resolution: 1.1dppx) and (prefers-color-scheme: dark) {
-  html[data-color-scheme="system"] {
-    --color-text: rgba(255, 255, 255, 0.9);
-    --color-text-muted: rgba(255, 255, 255, 0.64);
-    --color-text-faint: rgba(255, 255, 255, 0.5);
-  }
-}
+/* 低分屏文本 alpha 提升已随基准色板移除：基准 --ink/--slate 是不透明 OKLCH，
+   不再依赖 alpha 叠加，因此不再需要 max-resolution 下的文本覆盖。 */
 
 /* Transcript find bar (Cmd/Ctrl+F, the apps' components/chat/TranscriptSearch.vue):
    match ink. The find bar mutates no DOM — it registers one Range per
@@ -1025,20 +1057,8 @@ html[data-color-scheme="dark"] { --color-sidebar-tint: rgba(0, 0, 0, 0.22); }
    deeper one. The current match additionally carries a 2px outline ring —
    box properties don't exist on highlight pseudos, so the component overlays
    the ring as a positioned element colored by --color-warning. */
-:root {
-  --color-search-match: #ffe066;
-  --color-search-match-current: #ffc531;
-}
-html[data-color-scheme="dark"] {
-  --color-search-match: rgba(255, 197, 49, 0.3);
-  --color-search-match-current: rgba(255, 197, 49, 0.55);
-}
-@media (prefers-color-scheme: dark) {
-  html[data-color-scheme="system"] {
-    --color-search-match: rgba(255, 197, 49, 0.3);
-    --color-search-match-current: rgba(255, 197, 49, 0.55);
-  }
-}
+/* 查找命中色已并入上面的 :root 覆盖块（--color-search-match / -current，
+   light-dark() 单源），这里不再重复声明。 */
 ::highlight(kimi-transcript-search) {
   background-color: var(--color-search-match);
 }
@@ -1098,8 +1118,24 @@ html[data-color-scheme="dark"] {
   [role="checkbox"],
   [role="radio"]
 ):focus-visible {
-  outline: 2px solid var(--color-accent-bd);
-  outline-offset: 1px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* B1② 按压回弹（基准 workbench.html:11 button:active:not(:disabled){transform:scale(.98)}）；
+   分段控件不缩放（基准 :647/654）。 */
+button:not(:disabled):active {
+  transform: scale(0.98);
+}
+.ui-seg__item:not(:disabled):active {
+  transform: none;
 }
 
 .ui-kbd__key {
@@ -1315,6 +1351,7 @@ a.mention-folder {
   border-radius: var(--radius-sm);
   background: var(--color-text);
   color: var(--color-bg);
+  box-shadow: var(--sheet);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
@@ -1881,4 +1918,11 @@ a.mention-folder {
   user-select: none;
   -webkit-user-select: none;
   -webkit-app-region: no-drag;
+}
+
+/* A8.1 手机档骨架（基准 workbench.html:631）：阅读列与输入坞的横向留白收窄。 */
+@media (max-width: 640px) {
+  :root {
+    --pad: 16px;
+  }
 }

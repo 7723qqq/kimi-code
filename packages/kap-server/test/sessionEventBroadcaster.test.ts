@@ -1052,6 +1052,21 @@ describe('SessionEventBroadcaster', () => {
     }
   });
 
+  it('flushes the compacted window immediately even when a usage frame is pending', async () => {
+    const lc = new FakeLifecycle();
+    const main = lc.addAgent('main');
+    const state = withAgentState(main);
+    sessions.set('s1', lc);
+    const view = collectingTarget();
+    await bc.subscribe('s1', view.target, undefined, { main: 'turn' });
+    state.setContextTokens(915);
+    await settle();
+    state.setContextTokens(43);
+    main.bus.emit(agentEvent('compaction.completed'));
+    await settle();
+    expect(stateFramesOf(view).filter((frame) => frame.type === 'usage').map((frame) => frame['context_tokens'])).toEqual([0, 43]);
+  });
+
   it('pins the usage frame context limit rules', async () => {
     const lc = new FakeLifecycle();
     const main = lc.addAgent('main');

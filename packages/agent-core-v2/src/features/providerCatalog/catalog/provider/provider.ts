@@ -27,6 +27,10 @@ export interface ProviderConfig {
   env?: Record<string, string>;
   registry?: string;
   toolMessageConversion?: ToolMessageConversion;
+  maxModelTurns?: number;
+  compactTurnRatio?: number;
+  compactionMode?: 'summary' | 'responses' | 'local';
+  compactionMetadata?: boolean;
 }
 
 export type ProvidersSection = Record<string, ProviderConfig>;

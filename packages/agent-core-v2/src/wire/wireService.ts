@@ -869,6 +869,7 @@ type UnknownRecord = Record<string, unknown>;
 const CONTEXT_MESSAGE_FIELDS = [
   'id',
   'providerMessageId',
+  'responseModel',
   'name',
   'origin',
   'isError',

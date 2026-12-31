@@ -23,6 +23,20 @@ function setupLayout(initial: { width?: number; rightPanelOpen?: boolean } = {})
 }
 
 describe('session info layout rules', () => {
+  it('keeps desktop information floating at wide widths and dismisses it on session switch', () => {
+    const activeSessionId = ref('s1');
+    const layout = useSessionInfoLayout({
+      conversationWidth: ref(1400), activeSessionId, rightPanelOpen: ref(true), eligible: ref(true), floatingOnly: true,
+    });
+    expect(layout.mode.value).toBe('floating');
+    expect(layout.visible.value).toBe(false);
+    layout.toggle();
+    expect(layout.visible.value).toBe(true);
+    activeSessionId.value = 's2';
+    expect(layout.visible.value).toBe(false);
+    expect(localStorage.getItem('kimi-web.session-info-beside-panel')).toBeNull();
+  });
+
   it('uses a stable 960px threshold and independent visibility inputs', () => {
     expect(sessionInfoModeForWidth(960)).toBe('sidebar');
     expect(sessionInfoModeForWidth(959)).toBe('floating');

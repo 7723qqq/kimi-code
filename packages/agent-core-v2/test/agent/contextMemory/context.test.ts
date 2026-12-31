@@ -1001,6 +1001,25 @@ describe('Agent context', () => {
       usage: { inputOther: tokens - 50, output: 50, inputCacheRead: 0, inputCacheCreation: 0 },
     });
 
+    it('separates retained tool exchanges from the previous context usage on apply and replay', () => {
+      const step = {
+        ...anchor(315_000),
+        toolCalls: [{ type: 'function' as const, id: 'read', name: 'Read', arguments: '{}' }],
+      };
+      const result: ContextMessage = {
+        role: 'tool', toolCallId: 'read', toolCalls: [], content: [{ type: 'text', text: 'result' }],
+      };
+      const history = [userMessage('do the work'), step, result, userMessage('continue')];
+      const input = { summary, compactedCount: 3, tokensBefore: 315_000, inFlightTurn: [step, result] };
+      const shape = buildContextCompactionShape(history, input);
+      expect(shape.tokensAfter).toBe(estimateTokensForMessages(shape.messages));
+      expect(shape.messages.find((m) => m.role === 'assistant')?.usage).toBeUndefined();
+      expect(shape.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'user', 'user']);
+      expect(step.usage?.inputOther).toBe(314_950);
+      const replayed = applyContextCompactionRecord(history, { ...input, keptUserMessageCount: 1 });
+      expect(replayed).toEqual([...shape.messages]);
+    });
+
     it('matches the unbounded shape when the budget comfortably fits the kept prefix and suffix', () => {
       const history = [userMessage('u1'), anchor(10_000), userMessage('pending')];
       const input = { summary, compactedCount: 2, tokensBefore: 10_000 };

@@ -11,9 +11,11 @@ describe('Button DS style contract', () => {
     expect(style).toMatch(/\.ui-button--lg\s*\{[^}]*height:\s*44px;[^}]*border-radius:\s*var\(--radius-lg\);/);
   });
 
-  it('drops shadows and press scaling, and uses semantic disabled and loading rules', () => {
+  it('drops shadows, keeps press scaling at 0.98, and uses semantic disabled and loading rules', () => {
     expect(style).not.toContain('box-shadow: var(--shadow-xs)');
-    expect(style).not.toContain('scale(0.98)');
+    expect(style).toMatch(
+      /\.ui-button:not\(:disabled\):active\s*\{[^}]*transform:\s*scale\(0\.98\);/,
+    );
     expect(style).toContain('background: var(--color-fill-3)');
     expect(style).toContain('color: var(--color-text-quaternary)');
     expect(style).toMatch(/\.ui-button\.is-loading \.ui-button__content[^{]*\{[^}]*opacity:\s*0;/);

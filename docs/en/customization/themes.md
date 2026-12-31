@@ -14,6 +14,7 @@ Custom themes can override the tokens below. The `dark` and `light` columns show
 | `textStrong` | `#F5F5F5` | `#1A1A1A` | Emphasized / bold text. Input dialogs, status messages |
 | `textDim` | `#888888` | `#454545` | Secondary, dimmed text. Thinking, hints, completed todos, Markdown quotes, footer status bar |
 | `textMuted` | `#6B6B6B` | `#5F5F5F` | Faintest text. Counters, scroll info, Markdown link URLs, code-block borders |
+| `background` | `#0B0E14` | `#FFFFFF` | Full-screen background painted behind the TUI |
 | `border` | `#5A5A5A` | `#737373` | Pane and editor borders, Markdown horizontal rule |
 | `borderFocus` | `#E8A838` | `#92660A` | Focus / attention border, used by the status strip's focused unit (a pending approval or the updates box) |
 | `success` | `#4EC87E` | `#0E7A38` | Success state. `✓`, "enabled", completed |
@@ -23,6 +24,8 @@ Custom themes can override the tokens below. The `dark` and `light` columns show
 | `diffRemoved` | `#E85454` | `#B91C1C` | Diff removed lines |
 | `diffAddedStrong` | `#7AD99B` | `#0E7A38` | Diff intra-line changed words, added and bold |
 | `diffRemovedStrong` | `#F08585` | `#B91C1C` | Diff intra-line changed words, removed and bold |
+| `diffAddedBg` | `#123326` | `#E6F4EA` | Background for added diff lines when the tinted diff style is active |
+| `diffRemovedBg` | `#2E1416` | `#FCE8E6` | Background for removed diff lines when the tinted diff style is active |
 | `diffGutter` | `#6B6B6B` | `#737373` | Diff line-number gutter |
 | `diffMeta` | `#888888` | `#5F5F5F` | Diff meta / hunk headers |
 | `roleUser` | `#FFCB6B` | `#9A4A00` | User message bullet and text, skill-activation name |
@@ -82,7 +85,9 @@ Use the token names from [Built-in color tokens](#built-in-color-tokens). Any to
 
 ## Select a theme
 
-Two ways:
+The `/theme` menu (and `/config` → Theme) opens a submenu with two entries: **UI theme** (the color palette) and **File-change colors** (`tinted` adds a soft green/red background to `+`/`-` diff lines, `plain` keeps text-only coloring). The choice is stored as `diff_style` in `tui.toml`.
+
+Two ways to choose the color palette:
 
 1. **The `/theme` command** (recommended): opens the theme picker, where custom themes appear as `Custom: <filename>`. The picker **re-scans the themes directory every time it opens**, so a theme file you just added shows up **without a restart**.
 2. **[`tui.toml`](../configuration/config-files.md#tuitoml)**: set `theme` to your theme name:

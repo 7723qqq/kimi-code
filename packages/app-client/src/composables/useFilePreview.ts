@@ -419,10 +419,14 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
     void openFilePreview(target, { preserveCurrent: true });
   }
 
+  function openPathInEditor(path: string, line?: number): void {
+    void client.openWorkspaceFile(toClientPath(path), line);
+  }
+
   function openPreviewInEditor(): void {
     const path = previewFile.value?.path ?? previewTarget.value?.path;
     if (!path) return;
-    void client.openWorkspaceFile(toClientPath(path), previewTarget.value?.line);
+    openPathInEditor(path, previewTarget.value?.line);
   }
 
   function revealPreviewFile(): void {
@@ -447,6 +451,7 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
     openFilePreview,
     closeFilePreview,
     refreshFilePreview,
+    openPathInEditor,
     openPreviewInEditor,
     revealPreviewFile,
   };

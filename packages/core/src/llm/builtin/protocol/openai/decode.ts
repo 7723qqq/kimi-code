@@ -56,6 +56,7 @@ type RawContentPart = {
 
 export type RawChunk = {
   id?: string;
+  model?: string;
   choices?: {
     delta?: {
       role?: string;
@@ -81,6 +82,7 @@ type RawToolCall = {
 
 export type RawResponse = {
   id?: string;
+  model?: string;
   choices?: {
     message?: {
       role?: string;
@@ -368,6 +370,7 @@ export function createDecoder(
 
   return {
     push(chunk) {
+      if (typeof chunk.model === 'string') sink.onResponseModel?.(chunk.model);
       if (typeof chunk.id === 'string' && chunk.id.length > 0) {
         sink.onMessageId(chunk.id);
       }

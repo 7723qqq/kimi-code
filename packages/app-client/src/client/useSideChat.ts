@@ -22,9 +22,10 @@ import { permissionsStore } from '../stores/permissions';
 import { agentStatesStore } from '../stores/agentStates';
 import { buildPromptContent, buildPromptMetadata } from '../lib/browserReferenceSubmission';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
+import { buildQuotePrompt } from '../lib/quoteSelection';
 import type { ExtendedState, PromptEnvelopeContent, SideChatTurnError } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
-import { sideChatDrafts } from './sideChatDrafts';
+import { selectionDraftScope, sideChatDrafts } from './sideChatDrafts';
 import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
 import { newPromptId } from './promptId';
 import { t } from './deps';
@@ -79,6 +80,7 @@ function persistPendingCloseDelta(
 export interface SideChatTarget {
   agentId: string;
   seq: number;
+  quote?: string;
 }
 
 export interface SideChatOpenResult {
@@ -168,6 +170,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
   }
 
   function restoreSideChatTarget(sessionId: string, target: SideChatTarget): void {
+    if (!target.agentId || target.agentId === 'main') return;
     if (isClosedSideChatAgent(sessionId, target.agentId)) return;
     if (hasSideChatTarget(sessionId, target.agentId)) return;
     addSideChatTarget(sessionId, target);
@@ -269,10 +272,11 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     const parentId = sideChatParentOf(agentId);
     const turns = turnsOf(agentId);
     if (parentId === undefined || turns === undefined) return [];
-    let projector = projectors.get(agentId);
+    const key = sideAgentKey(parentId, agentId);
+    let projector = projectors.get(key);
     if (projector === undefined) {
       projector = createConversationProjector();
-      projectors.set(agentId, projector);
+      projectors.set(key, projector);
     }
     const options = { sessionId: parentId, getFileUrl: getSideChatFileUrl, getSessionMediaUrl: getSideChatSessionMediaUrl };
     const projected = projector(turns, options);
@@ -345,7 +349,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
   async function openSideChatOn(
     parent: string,
     initialPrompt?: string | PromptEnvelopeContent,
-    opts?: { permissionMode?: PermissionMode },
+    opts?: { permissionMode?: PermissionMode; quote?: string },
   ): Promise<SideChatOpenResult> {
     if (refusedWhileWorktreeHeld(parent, 'openSideChat')) return { target: null, sent: false };
     if (initialPrompt !== undefined && typeof initialPrompt !== 'string') initialPrompt = structuredClone(initialPrompt);
@@ -355,12 +359,14 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     let agentId: string;
     try {
       ({ agentId } = await api.startBtw(parent));
+      if (!agentId || agentId === 'main') throw new Error('Expected a side-chat agent');
     } catch (err) {
       pushOperationFailure('openSideChat', err, { sessionId: parent });
       return { target: null, sent: false };
     }
     if (clearGeneration(parent) !== generation) return { target: null, sent: false };
     const target: SideChatTarget = { agentId, seq: (sideChatSeqBySession[parent] ?? 0) + 1 };
+    if (opts?.quote?.trim()) target.quote = opts.quote;
     addSideChatTarget(parent, target);
     if (initialPrompt && (typeof initialPrompt === 'string' ? initialPrompt.trim() : initialPrompt.text.trim() || initialPrompt.attachments?.length)) {
       const sent = await sendSideChatPromptOn(parent, agentId, initialPrompt, firstSendOpts);
@@ -378,24 +384,36 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     input: string | PromptEnvelopeContent,
     opts?: { permissionMode?: PermissionMode; attachments?: PromptAttachment[] },
   ): Promise<boolean> {
+    const target = sideChatTargetsOfSession(parent).find(t => t.agentId === agentId);
+    if (!target || !agentId || agentId === 'main') return false;
     const source = typeof input === 'string' ? { text: input } : structuredClone(input);
     const prompt = { ...source, text: source.text.trim(), attachments: source.attachments ?? opts?.attachments ?? [] };
     if (!prompt.text && prompt.attachments.length === 0) return false;
     if (refusedWhileWorktreeHeld(parent, 'sendSideChatPrompt')) return false;
-    if (hasUnresolvedSessionReferences(prompt.text)) await resolveSessionReferences(prompt.text);
+    const sid = parent;
     let content: AppMessageContent[];
     let metadata: Record<string, unknown> | undefined;
     try {
+      if (hasUnresolvedSessionReferences(prompt.text)) await resolveSessionReferences(prompt.text);
       content = buildPromptContent(prompt);
       metadata = buildPromptMetadata(prompt);
+      if (ensureSideChatReady !== undefined && await ensureSideChatReady(sid) !== 'ok') return false;
     } catch (error) {
       pushSendFailure('sendSideChatPrompt', error, parent);
       return false;
     }
-    const sid = parent;
-    if (ensureSideChatReady !== undefined) {
-      const verdict = await ensureSideChatReady(sid);
-      if (verdict !== 'ok') return false;
+    if (!sideChatTargetsOfSession(parent).includes(target)) return false;
+    if (
+      target.quote &&
+      unacknowledgedMessagesOf(agentId, parent).length === 0 &&
+      !turnsOf(agentId, parent)?.some(turn => turn.items.some(item => item.type === 'user_message'))
+    ) {
+      const first = content[0];
+      if (first?.type === 'text') {
+        content[0] = { ...first, text: buildQuotePrompt(target.quote, first.text) };
+      } else {
+        content.unshift({ type: 'text', text: buildQuotePrompt(target.quote) });
+      }
     }
     const permissionMode = opts?.permissionMode ?? permissionsStore().forSession(parent);
     const tempId = nextOptimisticMsgId();
@@ -425,7 +443,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
         model,
         thinking,
         permissionMode,
-        swarmMode: rawState.swarmModeBySession[sid] ?? false,
+        swarmMode: target.quote ? false : rawState.swarmModeBySession[sid] ?? false,
       }));
       if (result.status === 'failed') throw new PromptFailedError(promptId);
       return true;
@@ -444,11 +462,13 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
 
   function evictSideChatAgent(sessionId: string, agentId: string): void {
     conversations.release(sessionId, agentId);
-    projectors.delete(agentId);
+    projectors.delete(sideAgentKey(sessionId, agentId));
     onSideChatClosed?.(sessionId, agentId);
-    sideChatDrafts.delete(agentId);
-    persistComposerDraftSnapshot(`sidechat:${agentId}`, '', []);
-    forgetInputHistory(`sidechat:${agentId}`);
+    const target = sideChatTargetsOfSession(sessionId).find(t => t.agentId === agentId);
+    const scope = target?.quote ? selectionDraftScope(sessionId, agentId) : `sidechat:${agentId}`;
+    if (!target?.quote) sideChatDrafts.delete(agentId);
+    persistComposerDraftSnapshot(scope, '', []);
+    forgetInputHistory(scope);
     const { [sideAgentKey(sessionId, agentId)]: _pending, ...restPending } = pendingMessagesByAgent.value;
     void _pending;
     pendingMessagesByAgent.value = restPending;
@@ -611,7 +631,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
   }
 
   async function cancelSideChatOn(parent: string, agentId: string): Promise<boolean> {
-    if (!parent || !agentId) return false;
+    if (!parent || !agentId || !hasSideChatTarget(parent, agentId)) return false;
     if (!sideChatRunningOf(agentId) && !sideChatSendingOf(agentId)) return false;
     try {
       const result = await api.cancelSession(parent, { agentId });

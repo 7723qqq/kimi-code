@@ -212,6 +212,7 @@ summary {
   display: inline-block;
   flex: none;
   vertical-align: -0.15em;
+  stroke-width: var(--p-ic-stroke);
 }
 
 /* Render code literally: disable the ligatures coding fonts enable by default
@@ -290,8 +291,9 @@ html.browser-see-through #app {
    Global scrollbars: thin + faint on every scroller (chat, tasks, file tree,
    terminal, dialogs…). Firefox reads scrollbar-width/color; WebKit/Blink read
    the ::-webkit-scrollbar pseudo-elements. The track stays transparent so the
-   bar floats; the thumb matches the sidebar's — a text-derived 12% fill (25%
-   on hover), no border, adapting to both schemes via the text token.
+   bar floats; the thumb is a foreground-derived 18% fill (基准 workbench.html:11
+   scrollbar-color: fg 18%) with 25% on hover, no border, adapting to both
+   schemes via the text token.
    Components may still override locally (e.g. the sidebar's even-thinner rule).
    --------------------------------------------------------------------------- */
 /* Firefox-only fallback: the standard scrollbar properties DISABLE the whole
@@ -302,7 +304,7 @@ html.browser-see-through #app {
 @supports not selector(::-webkit-scrollbar) {
   * {
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--color-text) 12%, transparent) transparent;
+    scrollbar-color: color-mix(in oklch, var(--fg) 18%, transparent) transparent;
   }
 }
 *::-webkit-scrollbar {
@@ -313,11 +315,11 @@ html.browser-see-through #app {
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--color-text) 12%, transparent);
+  background: color-mix(in oklch, var(--fg) 18%, transparent);
   border-radius: 999px;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--color-text) 25%, transparent);
+  background: color-mix(in oklch, var(--fg) 25%, transparent);
 }
 *::-webkit-scrollbar-corner {
   background: transparent;
@@ -329,7 +331,9 @@ body {
   background: var(--color-bg);
   font-size: var(--text-base);
   font-weight: 400;
-  line-height: 1.6;
+  line-height: 1.55;
+  /* 基准 workbench.html:11 body{font-variant-numeric:tabular-nums} */
+  font-variant-numeric: tabular-nums;
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

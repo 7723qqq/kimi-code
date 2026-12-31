@@ -282,6 +282,7 @@ export interface ToolMessageAttributes extends MessageAttributes {
 
 export interface AssistantMessageAttributes extends MessageAttributes {
   model?: { provider: string; model: string };
+  responseModel?: string;
   usage?: TokenUsage;
   headers?: Record<string, string>;
   finish?: FinishInfo;

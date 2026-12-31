@@ -74,6 +74,7 @@ interface PromptItemWire {
   status: 'running' | 'queued';
   content: unknown;
   created_at: string;
+  skills?: { name: string; path?: string; args?: string }[];
   metadata?: Record<string, unknown>;
 }
 
@@ -502,9 +503,11 @@ describe('server-v2 /api/v1 prompts', () => {
       { timeout: 15000 },
     );
     subscription.dispose();
-    expect(ended[0]?.reason).toBe('failed');
-    expect(ended[0]?.modelSteps?.[0]?.model).toBe('stub');
-    expect(ended[0]?.error?.message).toBeTruthy();
+    expect(ended[0]).toMatchObject({
+      reason: 'failed',
+      error: { code: 'config.invalid', message: expect.stringContaining('stub') },
+    });
+    expect(ended[0]?.modelSteps).toBeUndefined();
     expect(completed).toContainEqual(expect.objectContaining({ reason: 'failed' }));
   });
 
@@ -634,6 +637,10 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.data.prompt_id).toMatch(/^msg_/);
     expect(['running', 'queued']).toContain(submitted.body.data.status);
     expect(submitted.body.data.content).toEqual([{ type: 'text', text: 'Review this change.' }]);
+    expect(submitted.body.data.skills).toMatchObject([
+      { name: 'update-config' },
+      { name: 'check-kimi-code-docs' },
+    ]);
 
     const session = getLiveSessionById(server!.core.accessor, id);
     const agent = session!.accessor.get(IAgentLifecycleService).handleOf('main');
@@ -670,6 +677,7 @@ describe('server-v2 /api/v1 prompts', () => {
       },
     });
     expect(projected.content).toEqual([{ type: 'text', text: 'Review this change.' }]);
+    expect(projected.skills).toEqual([{ name: 'update-config' }]);
     const plain = projectPromptSnapshot({
       id: 'msg_2',
       userMessageId: 'msg_2',
@@ -683,6 +691,48 @@ describe('server-v2 /api/v1 prompts', () => {
       },
     });
     expect(plain.content).toEqual([{ type: 'text', text: 'plain question' }]);
+    expect(plain.skills).toBeUndefined();
+  });
+
+  it('serves bundled skills and metadata on the first REST-only queue read', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const session = getLiveSessionById(server!.core.accessor, id)!;
+    const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
+    const loop = agent.accessor.get(IAgentLoopService);
+    await loop.ready();
+    const hold = loop.loop.tryAcquireHold('quiescence');
+    if (hold === undefined) throw new Error('could not hold the idle loop');
+    const skills = [{ name: 'update-config', args: '--inspect' }];
+    const metadata = { kimi_code_composer: { version: 1 }, display_text: 'queued review' };
+    try {
+      const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+        prompt_id: 'rest-only-skill',
+        content: [{ type: 'text', text: 'queued review' }],
+        skills,
+        metadata,
+      });
+      expect(submitted.body.code).toBe(0);
+      expect(submitted.body.data.skills).toMatchObject(skills);
+      const listing = await call<{ queued: PromptItemWire[] }>(
+        'GET',
+        `/api/v1/sessions/${id}/prompts`,
+      );
+      expect(listing.body.code).toBe(0);
+      expect(listing.body.data.queued).toContainEqual(
+        expect.objectContaining({
+          prompt_id: 'rest-only-skill',
+          content: [{ type: 'text', text: 'queued review' }],
+          skills: expect.arrayContaining([
+            expect.objectContaining({ name: 'update-config', args: '--inspect' }),
+          ]),
+          metadata,
+        }),
+      );
+    } finally {
+      loop.loop.cancel('rest-only-skill');
+      hold.dispose();
+    }
   });
 
   it('projects client metadata for an active skill activation prompt', () => {

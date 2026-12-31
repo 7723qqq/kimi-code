@@ -1,4 +1,24 @@
 import type { AppSubagentPhase, AppTask, AppTaskStatus, SessionTask } from '../api/types';
+import type { TaskItem } from './types';
+
+export function taskProgress(task: TaskItem): TaskItem['progress'] {
+  const steps = task.progress;
+  if (!steps || !Number.isSafeInteger(steps.total) || steps.total <= 0) return undefined;
+  if (!Number.isSafeInteger(steps.done) || steps.done < 0 || steps.done > steps.total) return undefined;
+  return steps;
+}
+
+export function taskStatusLabel(
+  task: TaskItem,
+  cancelling: boolean,
+  t: (key: string) => string,
+): string {
+  if (cancelling) return t('tasks.cancelling');
+  if (task.state === 'fail') return t('tasks.stateFail');
+  if (task.state === 'cancelled') return t('tasks.stateCancelled');
+  if (task.state === 'done') return t('tasks.stateDone');
+  return task.suspended ? t('tools.swarm.phaseSuspended') : t('tasks.running');
+}
 
 function toAppTaskStatus(state: SessionTask['state']): AppTaskStatus {
   switch (state) {

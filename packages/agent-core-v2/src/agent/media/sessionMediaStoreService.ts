@@ -119,26 +119,34 @@ export class SessionMediaStoreService implements ISessionMediaStore {
     if (!isFileId(input.fileId)) return undefined;
     const ext = extname(input.name) || (mediaExtensionForMime(input.mimeType) ?? '.bin');
     const key = this.keyFor(input.fileId, ext);
+    const metadataKey = this.metadataKey(input.fileId);
     const existingSize = await this.storage.size(this.scope, key);
-    const metadata = this.documents.set(this.scope, this.metadataKey(input.fileId), {
+    if (existingSize === input.size) {
+      input.signal?.throwIfAborted();
+      const saved = await this.documents.get<unknown>(this.scope, metadataKey).catch(() => undefined);
+      input.signal?.throwIfAborted();
+      if (
+        this.isMetadataFor(saved, input.fileId) &&
+        saved.key === key &&
+        saved.name === input.name &&
+        saved.mediaType === input.mimeType
+      ) {
+        return this.storage.pathFor(this.scope, key);
+      }
+    } else {
+      const source = input.stream() as NodeJS.ReadableStream & AsyncIterable<Uint8Array>;
+      await this.storage.writeStream(this.scope, key, source, {
+        atomic: true,
+        signal: input.signal,
+      });
+    }
+    input.signal?.throwIfAborted();
+    await this.documents.set(this.scope, metadataKey, {
       version: 1,
       key,
       name: input.name,
       mediaType: input.mimeType,
     });
-    if (existingSize !== input.size) {
-      const source = input.stream() as NodeJS.ReadableStream & AsyncIterable<Uint8Array>;
-      await Promise.all([
-        this.storage.writeStream(this.scope, key, source, {
-          atomic: true,
-          signal: input.signal,
-        }),
-        metadata,
-      ]);
-    } else {
-      await metadata;
-    }
-    input.signal?.throwIfAborted();
     return this.storage.pathFor(this.scope, key);
   }
 

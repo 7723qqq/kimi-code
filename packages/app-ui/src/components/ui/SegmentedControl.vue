@@ -85,5 +85,6 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-sm);
 }
-.ui-seg__item:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+/* 基准 :11 全局焦点环：2px accent 描边 + 2px 外偏移（分段选中态的阴影不被焦点覆盖）。 */
+.ui-seg__item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

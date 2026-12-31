@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { serverEndpointLabel } from '../api/config';
 import {
@@ -12,6 +12,7 @@ import {
 } from '../api/devBackend';
 import { logWarn } from '@moonshot-ai/app-core/lib';
 import {
+  formatShortcutText,
   openTabAttention,
   canDropWorkspaceFolders,
   extractDroppedFolderPaths,
@@ -26,14 +27,14 @@ import { RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '@moonshot-a
 import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
-import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
+import { resolveSidebarTabs, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { configStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, Pill } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 
@@ -111,6 +112,20 @@ const backend = client.backend;
 const panelRef = ref<InstanceType<typeof SessionListPanel> | null>(null);
 
 const showSearch = ref(false);
+const query = ref('');
+const filterInput = ref<HTMLInputElement | null>(null);
+
+function onFilterKeydown(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  if (event.key === 'Escape') {
+    if (query.value) query.value = '';
+    else filterInput.value?.blur();
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter') {
+    panelRef.value?.focusResult(event.key);
+  } else return;
+  event.preventDefault();
+  event.stopPropagation();
+}
 const sessionSearchKeys = computed(() => resolvedBindingKeys('searchSessions'));
 const newChatKeys = computed(() => resolvedBindingKeys('newSession'));
 const settingsTooltip = computed(() => shortcutTooltip(t('settings.title'), 'openSettings'));
@@ -129,25 +144,38 @@ function toggleSearch(): void {
   }
 }
 
-function onSearchButtonClick(): void {
+function onFilterFocus(): void {
   track('action_invoked', { action: 'searchSessions', source: 'button' });
-  openSearch();
+  void client.loadAllSessions();
 }
 
 const searchWorkspaces = computed(() => sessionViews.workspaceGroups.map((g) => g.workspace));
 
 function onSearchSelectSession(sessionId: string): void {
+  query.value = '';
   emit('select', { sessionId, source: 'search' });
   panelRef.value?.locateSession(sessionId);
 }
 
 function onSearchSelectWorkspace(workspaceId: string): void {
+  query.value = '';
   panelRef.value?.locateWorkspace(workspaceId);
 }
 
 const statusTab = ref<'open' | 'done' | 'workspaces'>('open');
 
-const { sidebarTabs } = useSidebarTabs();
+const { sidebarTabs, setSidebarTabs } = useSidebarTabs();
+const config = configStore();
+// Older servers send only a boolean. Newer ones distinguish an explicit opt-out
+// from the engine's experimental default, which is not a layout preference.
+watch(
+  [() => config.experimentalFeatures, () => config.experimentalFlags],
+  ([features, flags]) => {
+    const feature = features.find((entry) => entry.id === 'sidebar_multi_tab');
+    setSidebarTabs(resolveSidebarTabs(feature, flags['sidebar_multi_tab']));
+  },
+  { immediate: true },
+);
 const { sessionMentions } = useSessionMentions();
 watch(sidebarTabs, (on) => {
   if (!on && statusTab.value !== 'open') statusTab.value = 'open';
@@ -179,26 +207,52 @@ const doneAttention = computed(() =>
   ),
 );
 
-const TAB_ATTENTION_SWATCH = 'var(--color-accent)';
+function tabHint(label: string, shortcut: string): string {
+  const keys = formatShortcutText(resolvedBindingKeys(shortcut));
+  return keys.length > 0 ? `${label} · ${keys.join(' ')}` : label;
+}
 
 const statusTabOptions = computed(() => [
   {
     value: 'open',
     label: t('sidebar.tabOpen'),
-    swatch: openAttention.value === null ? undefined : TAB_ATTENTION_SWATCH,
+    hint: tabHint(t('sidebar.loadedCount', { count: sessions.value.length }), 'sidebarTabOpen'),
+    attention: openAttention.value !== null || sessions.value.some((session) => session.busy),
   },
   {
     value: 'done',
     label: t('sidebar.tabDone'),
-    swatch: doneAttention.value === null ? undefined : TAB_ATTENTION_SWATCH,
+    hint: tabHint(t('sidebar.loadedCount', { count: doneSessions.value.length }), 'sidebarTabDone'),
+    attention: doneAttention.value !== null,
   },
-  { value: 'workspaces', label: t('sidebar.tabWorkspaces') },
-]);
+  {
+    value: 'workspaces',
+    label: t('sidebar.tabWorkspaces'),
+    hint: tabHint(t('sidebar.manageProjects', { count: searchWorkspaces.value.length }), 'sidebarTabWorkspaces'),
+    attention: searchWorkspaces.value.some((ws) => hostsStore().unavailable(ws.hostId)),
+  },
+] as const);
 
 function setStatusTab(tab: string): void {
-  if (!sidebarTabs.value) return;
-  statusTab.value = tab as 'open' | 'done' | 'workspaces';
+  if (!sidebarTabs.value || (tab !== 'open' && tab !== 'done' && tab !== 'workspaces')) return;
+  statusTab.value = tab;
   if (tab === 'done') void client.ensureDoneSessions();
+}
+
+function onTabKeydown(event: KeyboardEvent, index: number): void {
+  const tabs = statusTabOptions.value;
+  let next = index;
+  if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = tabs.length - 1;
+  else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+  else if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+  const tab = tabs[next];
+  if (!tab || !(event.currentTarget instanceof HTMLElement)) return;
+  setStatusTab(tab.value);
+  event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
 }
 
 function selectSibling(delta: 1 | -1): void {
@@ -223,7 +277,7 @@ function selectSibling(delta: 1 | -1): void {
 }
 
 function onSelectSession(sessionId: string): void {
-  emit('select', { sessionId, source: 'sidebar' });
+  emit('select', { sessionId, source: query.value.trim() ? 'search' : 'sidebar' });
 }
 
 const canOpenWorkspaceDirectory = computed(() => canOpenDirectoryInNative());
@@ -307,6 +361,7 @@ async function chooseBackend(name: BackendName): Promise<void> {
 
 const logoRef = ref<SVGSVGElement | null>(null);
 let blinkTimer: ReturnType<typeof setTimeout> | undefined;
+onBeforeUnmount(() => clearTimeout(blinkTimer));
 
 function blinkOnce(): void {
   const el = logoRef.value;
@@ -326,6 +381,7 @@ function onLogoClick(): void {
 <template>
   <aside
     class="side"
+    :aria-label="t('sidebar.navigation')"
     :class="{
       'macos-desktop': isMacosDesktop,
       'custom-titlebar': hasCustomTitleBar,
@@ -346,7 +402,6 @@ function onLogoClick(): void {
     >
       <div v-if="!hasCustomTitleBar" class="ch">
         <div class="ch-brand">
-          <template v-if="!isMacosDesktop">
             <!-- brand-mark:start — generated by scripts/icon-tools/build-brand-icons.mjs from
                  KIMI CODE LOGO/Original Logo.svg; do not edit by hand -->
             <svg ref="logoRef" class="ch-logo" viewBox="0 0 32 28.2791" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kimi Code" @click="onLogoClick">
@@ -371,7 +426,7 @@ function onLogoClick(): void {
             <!-- brand-mark:end -->
             <span class="ch-name">Kimi Code</span>
             <Pill
-              v-if="isDev"
+              v-if="isDev && !isMacosDesktop"
               class="ch-backend"
               :clickable="devBackend !== null"
               :title="t('sidebar.backendTitle', { backend, endpoint })"
@@ -381,7 +436,6 @@ function onLogoClick(): void {
               <span class="ch-backend-ep"> · {{ endpoint }}</span>
               <Icon v-if="devBackend !== null" name="chevron-down" size="sm" />
             </Pill>
-          </template>
         </div>
         <div class="ch-tail">
           <!-- Desktop-only 分叉块（与 UpdateIndicator 同块，docs/native-divergence.md）：
@@ -393,6 +447,7 @@ function onLogoClick(): void {
             v-if="!isMacosDesktop"
             class="ch-collapse"
             size="sm"
+            data-testid="leftToggle"
             :label="t('sidebar.collapseSidebar')"
             :tooltip="collapseTooltip.text"
             :keys="collapseTooltip.keys"
@@ -406,39 +461,58 @@ function onLogoClick(): void {
 
       <RcDeviceSwitcher />
 
-      <!-- Sidebar actions share one container so New chat and Search are true
-           sibling controls. The optional workspace action occupies column 2. -->
       <div class="sidebar-actions">
         <button class="btn-new-chat" type="button" @click.stop="emit('create')">
-          <Icon name="chat-new" />
+          <Icon name="file-edit" />
           <span>{{ t('sidebar.newChat') }}</span>
           <Kbd :keys="newChatKeys" />
         </button>
-        <button class="search" type="button" @click="onSearchButtonClick">
+        <label class="search">
           <Icon class="search-icon" name="search" />
-          <span class="search-input">{{ t('sidebar.search') }}</span>
-          <Kbd :keys="sessionSearchKeys" />
-        </button>
+          <input
+            ref="filterInput"
+            v-model="query"
+            class="search-input"
+            data-testid="query"
+            type="search"
+            autocomplete="off"
+            :aria-label="t('sidebar.searchPlaceholder')"
+            :placeholder="t('sidebar.searchPlaceholder')"
+            @focus="onFilterFocus"
+            @keydown="onFilterKeydown"
+          />
+          <Kbd v-if="!query" :keys="sessionSearchKeys" />
+        </label>
       </div>
 
-      <!-- The 进行中 / 已完成 / 工作空间 tabs are the sidebar's top level when
-           the 实验室 multi-tab toggle is on; the single-list form (toggle off)
-           skips them and pins statusTab to 'open'. Flat/grouped is a display
-           switch inside the two session tabs (the section label's switcher
-           below). -->
       <div v-if="sidebarTabs" class="status-tabs">
-        <SegmentedControl
-          class="status-seg"
-          size="sm"
-          :model-value="statusTab"
-          :options="statusTabOptions"
-          @update:model-value="setStatusTab"
-        />
+        <div class="status-seg" data-testid="navTabs" role="tablist" :aria-label="t('sidebar.navigation')">
+          <button
+            v-for="(tab, index) in statusTabOptions"
+            :key="tab.value"
+            type="button"
+            role="tab"
+            class="ui-seg__item"
+            :class="{ 'is-on': tab.value === statusTab }"
+            :data-view="tab.value"
+            :data-hint="tab.hint"
+            :aria-description="tab.attention ? `${tab.hint} · ${t('sidebar.attention')}` : tab.hint"
+            :aria-selected="tab.value === statusTab"
+            :tabindex="tab.value === statusTab ? 0 : -1"
+            @click="setStatusTab(tab.value)"
+            @keydown="onTabKeydown($event, index)"
+          >
+            {{ tab.label }}
+            <i v-if="tab.attention" class="tab-dot" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <SessionListPanel
         ref="panelRef"
         :status-tab="statusTab"
+        :query="query"
+        @clear-query="query = ''; filterInput?.focus()"
         :can-edit-workspace="true"
         :workspace-hover-enabled="desktopBridge"
         :can-open-workspace-directory="canOpenWorkspaceDirectory"
@@ -523,19 +597,31 @@ function onLogoClick(): void {
   overflow: hidden;
   min-width: 0;
   height: 100%;
-  --sb-inset: var(--space-2);
-  --sb-pad-x: var(--space-4);
+  --sb-inset: 11px;
+  --sb-pad-x: 20px;
   --sb-gutter: 16px;
-  --sb-gap: var(--space-2);
+  --sb-gap: 6px;
+  --sb-btn: 30px;
+  --sb-row: 36px;
+  font-variant-numeric: tabular-nums;
   --sb-action-inset: calc((max(var(--text-sm) * var(--leading-tight), var(--p-ic-md)) + 2 * var(--space-2) - var(--icon-button-sm)) / 2);
   --sb-hover: var(--color-hover);
-  --sb-selected: color-mix(in srgb, var(--color-selected) 75%, transparent);
+  --sb-selected: var(--highlight);
   user-select: none;
 }
 .side :deep(:is(input, textarea, [contenteditable='true'])) {
   user-select: text;
 }
 .side.macos-desktop.vibrancy { background: var(--color-sidebar-tint, transparent); }
+
+/* A8.1 高度档（基准 workbench.html:262）：矮窗口下侧栏整列滚动、页头压缩。 */
+@media (max-height: 530px) {
+  .col {
+    overflow-y: auto;
+  }
+  .side .ch { flex-basis: 46px; }
+  .sidebar-actions .search { margin-block: 3px; }
+}
 .side.macos-desktop.vibrancy .ch,
 .side.macos-desktop.vibrancy .sidebar-actions,
 .side.macos-desktop.vibrancy .side-footer {
@@ -559,7 +645,10 @@ function onLogoClick(): void {
   min-height: 0;
   width: 100%;
   box-sizing: border-box;
-  border-right: var(--p-hairline) solid var(--color-line);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   container-type: inline-size;
   container-name: sidebar-col;
   position: relative;
@@ -570,32 +659,24 @@ function onLogoClick(): void {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: var(--space-3);
-  min-height: calc(26px + 2 * var(--space-3));
+  padding: 0 var(--sb-inset) 0 15px;
+  flex: 0 0 60px;
   width: 100%;
   box-sizing: border-box;
   container-type: inline-size;
   container-name: sidebar-header;
 }
 .side.macos-desktop .ch {
-  padding-left: 80px;
+  padding-left: 116px;
   -webkit-app-region: drag;
 }
 .side.macos-desktop.history-nav .ch {
   padding-left: 168px;
 }
-.side.macos-desktop .ch-brand {
-  display: none;
-}
-.side.macos-desktop .ch-tail {
-  flex: 0 1 auto;
-  max-width: calc(100% - 36px);
-}
-.side.macos-desktop.history-nav .ch-tail {
-  max-width: 100%;
-}
+.ch-collapse { width: 32px; height: 32px; color: var(--muted); }
 .ch-logo {
-  height: 22px;
+  height: 23px;
+  -webkit-app-region: no-drag;
   width: auto;
   flex: none;
   display: block;
@@ -610,8 +691,9 @@ function onLogoClick(): void {
 .ch-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 11px;
   min-width: 0;
+  overflow: hidden;
   flex: 1;
   user-select: none;
   touch-action: none;
@@ -625,8 +707,9 @@ function onLogoClick(): void {
   margin-left: auto;
 }
 .ch-name {
-  font-size: var(--text-base);
-  font-weight: 500;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.45px;
   line-height: 22px;
   color: var(--color-text);
   overflow: hidden;
@@ -656,74 +739,66 @@ function onLogoClick(): void {
 @container sidebar-col (max-width: 320px) {
   .ch-backend-ep { display: none; }
 }
-@container sidebar-col (max-width: 250px) {
+@container sidebar-header (max-width: 136px) {
   .ch-name { display: none; }
+}
+@container sidebar-header (max-width: 100px) {
+  .ch-brand:has(+ .ch-tail :is(.dbg-pill, .upd-pill)) { display: none; }
 }
 
 .sidebar-actions {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 0 var(--space-2);
-  padding: 0 var(--sb-inset) var(--space-1);
+  padding: 0 var(--sb-inset);
   position: relative;
   z-index: 1;
   background: var(--color-sidebar-bg);
 }
-.side.custom-titlebar .sidebar-actions {
-  padding-top: var(--space-2);
+.sidebar-actions .btn-new-chat {
+  min-height: 38px;
+  padding: 5px 10px;
+  gap: 10px;
+  font-size: var(--text-base);
+  font-weight: 600;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 1px 3px #17274106;
 }
-
-.btn-new-chat {
-  grid-column: 1 / -1;
-  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
-  border: none;
-  border-radius: var(--radius-sm);
-}
-.btn-new-chat:hover { background: var(--sb-hover); }
+.sidebar-actions :deep(.kw-icon) { width: 17px; height: 17px; }
+.sidebar-actions .btn-new-chat:hover { background: var(--dim); }
 .btn-new-chat svg { flex: none; }
 .btn-new-chat span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.btn-new-chat :deep(.ui-kbd) { margin-left: auto; }
-
-.btn-new-chat :deep(.ui-kbd),
-.search :deep(.ui-kbd) {
-  opacity: 0;
-  transition: opacity var(--duration-base) var(--ease-out);
-}
-.btn-new-chat:hover :deep(.ui-kbd),
-.btn-new-chat:focus-visible :deep(.ui-kbd),
-.search:hover :deep(.ui-kbd),
-.search:focus-visible :deep(.ui-kbd) {
-  opacity: 1;
+@container sidebar-col (max-width: 219px) {
+  .sidebar-actions :deep(.ui-kbd) { display: none; }
 }
 
 .search {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: var(--sb-gap);
+  gap: 9px;
   width: 100%;
-  margin: 0;
-  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+  min-height: 37px;
+  margin: 5px 0 10px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--muted);
+  cursor: text;
 }
 .search:hover { background: var(--sb-hover); }
-.search:focus-visible {
-  background: var(--sb-hover);
-  color: var(--color-text);
-  outline: 2px solid var(--color-accent-bd);
-  outline-offset: -2px;
+.search:focus-within {
+  background: var(--bg);
+  border-color: var(--accent);
 }
+.search-input::placeholder { color: var(--muted); }
 .search-icon {
   flex: none;
   transform: translateY(-0.5px);
@@ -731,35 +806,90 @@ function onLogoClick(): void {
 .search-input {
   flex: 1;
   min-width: 0;
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
+  color: var(--fg);
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: 400 var(--text-sm)/1.55 var(--font-ui);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .status-tabs {
-  padding: var(--space-2) var(--sb-inset) 0;
+  flex: none;
+  padding: 0 var(--sb-inset) 8px;
 }
 .status-seg {
-  width: 100%;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+  background: var(--dim);
+}
+.status-seg::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 12px) / 3);
+  border-radius: 7px;
+  background: var(--bg);
+  box-shadow: 0 1px 4px #12274417;
+  transition: transform 185ms cubic-bezier(.2, .75, .24, 1);
+}
+.status-seg:has([data-view=done].is-on)::before { transform: translateX(calc(100% + 3px)); }
+.status-seg:has([data-view=workspaces].is-on)::before { transform: translateX(calc(200% + 6px)); }
+.ui-seg__item {
   display: flex;
-}
-.status-seg :deep(.ui-seg__item) {
-  flex: 1;
-  min-width: 0;
+  align-items: center;
   justify-content: center;
-  padding: 0 var(--space-1);
-  overflow: hidden;
+  min-width: 0;
+  min-height: 29px;
+  gap: 7px;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: 400 var(--text-sm)/1.55 var(--font-ui);
+  color: var(--muted);
+  cursor: pointer;
 }
-.side.macos-desktop.vibrancy .status-seg {
-  background: var(--color-selected);
+.ui-seg__item.is-on { font-weight: 600; color: var(--fg); }
+.ui-seg__item:hover:not(.is-on) { background: var(--dim); }
+.ui-seg__item::after {
+  position: absolute;
+  content: attr(data-hint);
+  inset: auto 0 calc(100% + 5px);
+  border-radius: 7px;
+  padding: 5px 3px;
+  background: var(--fg);
+  color: var(--bg);
+  font: 400 var(--text-xs)/1.55 var(--font-ui);
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--duration-fast);
 }
-.side.macos-desktop.vibrancy .status-seg :deep(.ui-seg__item.is-on) {
-  background: color-mix(in srgb, var(--color-surface-raised) 72%, transparent);
+.ui-seg__item:focus-visible::after { visibility: visible; opacity: 1; }
+@media (hover: hover) {
+  .ui-seg__item:hover::after { visibility: visible; opacity: 1; transition-delay: 420ms; }
+}
+.tab-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+[data-view=workspaces] .tab-dot { background: var(--red); }
+@media (prefers-reduced-motion: reduce) {
+  .status-seg::before, .ch-logo { transition: none; }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .side { --sb-btn: 38px; --sb-row: 44px; }
+  .ui-seg__item { min-height: 38px; }
+  .sidebar-actions :is(.btn-new-chat, .search) { min-height: 44px; }
+  .search-input { font-size: 16px; }
+  .sidebar-actions :deep(.ui-kbd) { display: none; }
 }
 
 .side-footer {
@@ -768,17 +898,21 @@ function onLogoClick(): void {
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2) calc(var(--sb-inset) + var(--sb-action-inset)) var(--space-2) var(--sb-inset);
-  border-top: var(--p-hairline) solid var(--color-line);
+  gap: 3px;
+  margin-inline: var(--sb-inset);
+  padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
   background: var(--color-sidebar-bg);
 }
 .side-footer-account {
   flex: 1 1 auto;
   min-width: 0;
 }
-.side-footer-settings {
+.side-footer .side-footer-settings {
   flex: none;
+  width: max(34px, var(--sb-btn));
+  height: max(34px, var(--sb-btn));
+  color: var(--muted);
 }
 .side-footer::before {
   content: '';

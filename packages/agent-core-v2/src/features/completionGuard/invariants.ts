@@ -53,6 +53,8 @@ export function detectHallucinatedPass(
   if (!claimsPass) return undefined;
 
   const reasons: string[] = [];
+  if (!hostGoalCheckGreen && state.noTestsRan) reasons.push('the test runner found no tests');
+  if (!hostGoalCheckGreen && state.verificationPending) reasons.push('verification is still running');
   if (!hostGoalCheckGreen && state.editedFiles.length > 0) {
     reasons.push(`unverified edits remain (${state.editedFiles.join(', ')})`);
   }

@@ -100,3 +100,31 @@ describe('QuestionCard recommended options', () => {
     expect(selected).toEqual([]);
   });
 });
+
+describe('QuestionCard submit', () => {
+  it('submits unanswered questions as skipped', async () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    const responses: unknown[] = [];
+    app = createApp({
+      render: () =>
+        h(QuestionCard, {
+          question: question([{ label: 'Yes' }, { label: 'No' }]),
+          onAnswer: (_questionId: string, response: unknown) => {
+            responses.push(response);
+          },
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.mount(host);
+    await nextTick();
+
+    const submit = host.querySelector<HTMLButtonElement>('.qmain');
+    expect(submit?.disabled).toBe(false);
+    submit?.click();
+    await nextTick();
+
+    expect(responses).toEqual([{ answers: { q_0: { kind: 'skipped' } }, method: 'click' }]);
+  });
+});

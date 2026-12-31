@@ -44,6 +44,7 @@ export type RawBlock = {
 
 export type RawResponse = {
   id?: string;
+  model?: string;
   stop_reason?: string | null;
   usage?: RawUsage;
   content?: RawBlock[];
@@ -62,7 +63,7 @@ export type RawChunk = {
     stop_reason?: string | null;
     stop_sequence?: string | null;
   };
-  message?: { id?: string; usage?: RawUsage };
+  message?: { id?: string; model?: string; usage?: RawUsage };
   usage?: RawUsage;
   error?: { type?: unknown; message?: unknown; code?: unknown };
 };
@@ -145,7 +146,7 @@ export function replay(response: RawResponse): RawChunk[] {
     { type: 'content_block_stop', index },
   ]);
   return [
-    { type: 'message_start', message: { id: response.id } },
+    { type: 'message_start', message: { id: response.id, model: response.model } },
     ...blocks,
     { type: 'message_delta', usage: response.usage, delta: { stop_reason: response.stop_reason } },
   ];
@@ -166,6 +167,8 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
       return;
     }
     if (chunk.type === 'message_start') {
+      const model = chunk.message?.model;
+      if (typeof model === 'string') sink.onResponseModel?.(model);
       const messageId = chunk.message?.id;
       if (typeof messageId === 'string' && messageId.length > 0) {
         sink.onMessageId(messageId);

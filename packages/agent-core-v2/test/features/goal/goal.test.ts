@@ -532,6 +532,71 @@ describe('AgentGoalService', () => {
       );
     });
 
+    it('edits the completion criterion together with the objective', async () => {
+      const created = await goals.createGoal({
+        objective: 'old task',
+        completionCriterion: 'tests pass',
+      });
+      events.length = 0;
+
+      const edited = await goals.editGoalObjective({
+        objective: 'new task',
+        completionCriterion: '  typecheck and tests pass  ',
+      });
+
+      expect(edited).toMatchObject({
+        goalId: created.goalId,
+        objective: 'new task',
+        completionCriterion: 'typecheck and tests pass',
+      });
+      expect(goals.getGoal().goal?.completionCriterion).toBe('typecheck and tests pass');
+      expect(events).toHaveLength(1);
+      await ctx.wire.flush();
+      expect(records).toContainEqual(
+        expect.objectContaining({
+          type: 'goal.update',
+          objective: 'new task',
+          completionCriterion: 'typecheck and tests pass',
+        }),
+      );
+    });
+
+    it('edits only the completion criterion', async () => {
+      await goals.createGoal({ objective: 'old task', completionCriterion: 'tests pass' });
+      const recordCount = records.length;
+      events.length = 0;
+
+      const edited = await goals.editGoalObjective({
+        objective: 'old task',
+        completionCriterion: 'manual check',
+      });
+
+      expect(edited.objective).toBe('old task');
+      expect(edited.completionCriterion).toBe('manual check');
+      expect(events).toHaveLength(1);
+      expect(records.length).toBeGreaterThan(recordCount);
+    });
+
+    it('clears the completion criterion when an empty string is passed', async () => {
+      await goals.createGoal({ objective: 'old task', completionCriterion: 'tests pass' });
+
+      const edited = await goals.editGoalObjective({
+        objective: 'old task',
+        completionCriterion: '   ',
+      });
+
+      expect(edited.completionCriterion).toBeUndefined();
+      expect(goals.getGoal().goal?.completionCriterion).toBeUndefined();
+    });
+
+    it('keeps the completion criterion when it is not provided', async () => {
+      await goals.createGoal({ objective: 'old task', completionCriterion: 'tests pass' });
+
+      const edited = await goals.editGoalObjective({ objective: 'new task' });
+
+      expect(edited.completionCriterion).toBe('tests pass');
+    });
+
     it('keeps a blocked goal in its status', async () => {
       const created = await goals.createGoal({ objective: 'old task' });
       await goals.markBlocked({ reason: 'need creds' });
@@ -2082,6 +2147,70 @@ describe('AgentGoalService core workflow hooks', () => {
       'Paused after goal continuation failure: wire dispatch exploded',
     );
     expect(updates.at(-1)?.snapshot).toMatchObject({ status: 'paused' });
+  });
+
+  async function startPendingCheckin() {
+    const pending = Promise.withResolvers<JudgeVerdict>();
+    const judge = spyOn(ctx!.get(IAgentGoalJudgeService), 'evaluate').mockReturnValueOnce(pending.promise);
+    await goals.createGoal({ objective: 'first task' });
+    const turn = makeTurn(51);
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
+    await runGoalStep(loopService, turn);
+    endTurn(eventBus, turn);
+    expect(judge).toHaveBeenCalledTimes(1);
+    return async (verdict: JudgeVerdict) => {
+      pending.resolve(verdict);
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+    };
+  }
+
+  it('drops a delayed check-in when the user has already started a new turn', async () => {
+    const finish = await startPendingCheckin();
+    publishCoreTurnStarted(eventBus, 52, USER_PROMPT_ORIGIN);
+    await finish({ ok: false, reason: 'obsolete follow-up' });
+    expect(loopService.launches).toEqual([]);
+    expect(goals.getGoal().goal?.status).toBe('active');
+  });
+
+  it('does not queue another continuation behind pending user work after a check-in', async () => {
+    const finish = await startPendingCheckin();
+    loopService.notify({
+      message: {
+        role: 'user', content: [{ type: 'text', text: 'new request' }],
+        toolCalls: [], origin: USER_PROMPT_ORIGIN,
+      },
+    });
+    await finish({ ok: false, reason: 'old turn unfinished' });
+    expect(loopService.launches).toEqual([]);
+    loopService.drainNextBatch(context);
+    expect(context.get().at(-1)?.origin).toEqual(USER_PROMPT_ORIGIN);
+  });
+
+  it('discards the old check-in across a pause and manual resume', async () => {
+    const finish = await startPendingCheckin();
+    await goals.pauseGoal();
+    await goals.resumeGoal();
+    await finish({ ok: true, reason: 'obsolete acceptance' });
+    expect(goals.getGoal().goal?.status).toBe('active');
+    expect(loopService.launches).toEqual([]);
+  });
+
+  it('ignores a delayed acceptance after the goal was replaced', async () => {
+    const finish = await startPendingCheckin();
+    const replacement = await goals.createGoal({ objective: 'different task', replace: true });
+    await finish({ ok: true, reason: 'first task accepted' });
+    expect(goals.getGoal().goal).toMatchObject({ goalId: replacement.goalId, status: 'active' });
+    expect(loopService.launches).toEqual([]);
+  });
+
+  it('resumes with the edited objective instead of applying an obsolete verdict', async () => {
+    const finish = await startPendingCheckin();
+    await goals.editGoalObjective({ objective: 'updated task' });
+    await finish({ ok: false, impossible: true, reason: 'first task impossible' });
+    expect(goals.getGoal().goal).toMatchObject({ objective: 'updated task', status: 'active' });
+    expect(loopService.launches).toHaveLength(1);
+    loopService.drainNextBatch(context);
+    expect(JSON.stringify(context.get().at(-1)?.content)).not.toContain('first task impossible');
   });
 
   it('queues one continuation and lets the loop start it automatically', async () => {

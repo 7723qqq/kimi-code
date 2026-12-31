@@ -1022,7 +1022,7 @@ function applySize(svg: string, px: number): string {
     .replace(/^<svg\b/, `<svg class="kw-icon" width="${px}" height="${px}" aria-hidden="true"`);
 }
 
-export function iconSvg(name: IconName, size: IconSize = 'md'): string {
+export function iconSvg(name: IconName, size: IconSize = 'base'): string {
   const entry = ICONS[name];
   if (!entry) return '';
   return applySize(entry.svg, SIZE_PX[size]);

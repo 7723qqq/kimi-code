@@ -92,11 +92,58 @@ import { stubLoopWithHooks, stubToolExecutor } from '../../agent/loop/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { registerStateServices } from '../../state/stubs';
 import { registerTestAgentWireServices, stubAgentWire } from '../../wire/stubs';
+import { ICompletionGuardService } from '#/features/completionGuard/completionGuard';
+import { COMPLETION_GUARD_SECTION } from '#/features/completionGuard/completionGuardConfigSection';
+import { createCommandRunner, execEnvServices, externalHookServices, openTestAgent } from '../../harness';
 import { waitForAssertion } from '../../helpers/waitFor';
 import { makeHookRunner } from './runner-stub';
 
 const HOOK_BIN = process.execPath;
 const quotedPath = (value: string): string => (/\s/.test(value) ? `"${value}"` : value);
+
+type TriggerBlock = IExternalHooksRunnerService['triggerBlock'];
+type BlockDecision = Awaited<ReturnType<TriggerBlock>>;
+
+const noHookResults: IExternalHooksRunnerService['trigger'] = () => Promise.resolve([]);
+
+function alternatingProcessRunner(
+  first: IHostProcessService,
+  second: IHostProcessService,
+): { readonly runner: Pick<IHostProcessService, 'spawn'>; readonly runs: () => number } {
+  let runs = 0;
+  const spawn: IHostProcessService['spawn'] = (...args) =>
+    (runs++ === 0 ? first : second).spawn(...args);
+  return { runner: { spawn }, runs: () => runs };
+}
+
+function stopBlockRecorder(stops: unknown[]): TriggerBlock {
+  return (event, args) => {
+    if (event !== 'Stop') return Promise.resolve(undefined);
+    stops.push(args?.inputData?.['responseText']);
+    return Promise.resolve<BlockDecision>({ block: true, reason: 'explain the fix' });
+  };
+}
+
+function stopReplyRecorder(
+  responses: unknown[],
+  gates: {
+    readonly firstAnswer: string;
+    readonly announceFirst: () => void;
+    readonly waitForRelease: () => Promise<void>;
+  },
+): TriggerBlock {
+  return async (event, args) => {
+    if (event !== 'Stop') return undefined;
+    const response = args?.inputData?.['responseText'];
+    responses.push(response);
+    if (response === gates.firstAnswer) {
+      gates.announceFirst();
+      await gates.waitForRelease();
+      return { block: true, reason: 'obsolete follow-up' };
+    }
+    return { block: true, reason: 'current follow-up' };
+  };
+}
 
 interface FakeHostTimerHandle extends IHostTimerHandle {
   readonly id: number;
@@ -139,7 +186,7 @@ function createFakeHostTimers(): FakeHostTimers {
       for (;;) {
         const next = scheduled
           .filter((timer) => !timer.cancelled && timer.due <= limit)
-          .sort((left, right) => left.due - right.due || left.id - right.id)[0];
+          .toSorted((left, right) => left.due - right.due || left.id - right.id)[0];
         if (next === undefined) break;
         guard += 1;
         if (guard > 1_000) throw new Error('fake host timers advanced more than 1000 timers');
@@ -701,6 +748,93 @@ describe('IExternalHooksRunnerService integration', () => {
     } finally {
       ix?.dispose();
       disposables.dispose();
+    }
+  });
+
+  it('checks the draft before Stop sees the verified answer and continues only once', async () => {
+    const failure = createCommandRunner('1 failed', 1);
+    const success = createCommandRunner('1 passed');
+    const spawner = alternatingProcessRunner(failure, success);
+    const stops: unknown[] = [];
+    const ctx = await openTestAgent(
+      { cwd: join(process.cwd(), 'virtual-hook-workspace') },
+      execEnvServices({ processRunner: spawner.runner }),
+      externalHookServices({
+        hasHooksFor: (event) => event === 'Stop',
+        trigger: noHookResults,
+        fireAndForgetTrigger: noHookResults,
+        triggerBlock: stopBlockRecorder(stops),
+      }),
+    );
+    try {
+      await ctx.get(IConfigService).set(COMPLETION_GUARD_SECTION, {
+        enabled: true, mode: 'msg_only', proactiveCheckpoints: false,
+      });
+      const guard = ctx.get(ICompletionGuardService);
+      ctx.configure({ tools: ['Bash'] });
+      await ctx.rpc.setPermission({ mode: 'auto' });
+      const check = (id: string) => ({
+        type: 'function' as const, id, name: 'Bash',
+        arguments: JSON.stringify({ command: `bun run e2e:headless ${id}.spec.ts` }),
+      });
+      ctx.mockNextResponse(check('startup'));
+      ctx.mockNextResponse({ type: 'text', text: 'All tests passed.' });
+      ctx.mockNextResponse(check('onboarding'));
+      ctx.mockNextResponse({ type: 'text', text: 'verified answer' });
+      ctx.mockNextResponse({ type: 'text', text: 'final explanation' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'check startup' }] });
+      await ctx.untilTurnEnd();
+      expect(spawner.runs()).toBe(2);
+      expect(guard.getDiagnostics().intercepts).toBe(1);
+      await ctx.untilTurnEnd();
+      await waitForAssertion(() => { expect(stops).toHaveLength(2); });
+      await flushHostWork();
+      expect(stops).toEqual(['verified answer', 'final explanation']);
+      expect(ctx.llmCalls).toHaveLength(5);
+      expect(JSON.stringify(ctx.llmCalls[2]?.history)).toContain('[Completion check]');
+      expect(JSON.stringify(ctx.llmCalls[4]?.history)).toContain('explain the fix');
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('delivers only the current Stop reply after a newer user turn has finished', async () => {
+    const firstStop = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const responses: unknown[] = [];
+    const ctx = await openTestAgent(externalHookServices({
+      hasHooksFor: (event) => event === 'Stop',
+      trigger: noHookResults,
+      fireAndForgetTrigger: noHookResults,
+      triggerBlock: stopReplyRecorder(responses, {
+        firstAnswer: 'first answer',
+        announceFirst: () => {
+          firstStop.resolve();
+        },
+        waitForRelease: () => release.promise,
+      }),
+    }));
+    try {
+      ctx.configure({ tools: [] });
+      ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+      ctx.mockNextResponse({ type: 'text', text: 'second answer' });
+      ctx.mockNextResponse({ type: 'text', text: 'follow-up answer' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first request' }] });
+      await ctx.untilTurnEnd();
+      await firstStop.promise;
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second request' }] });
+      await ctx.untilTurnEnd();
+      release.resolve();
+      await waitForAssertion(() => { expect(responses).toHaveLength(3); });
+      await flushHostWork();
+      expect(responses).toEqual(['first answer', 'second answer', 'follow-up answer']);
+      expect(ctx.llmCalls).toHaveLength(3);
+      const lastRequest = JSON.stringify(ctx.llmCalls[2]?.history);
+      expect(lastRequest).toContain('current follow-up');
+      expect(lastRequest).not.toContain('obsolete follow-up');
+    } finally {
+      release.resolve();
+      await ctx.dispose();
     }
   });
 

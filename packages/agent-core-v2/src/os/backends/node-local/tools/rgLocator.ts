@@ -319,8 +319,23 @@ function getVendorRgPath(_binName: string): string | undefined {
   return undefined;
 }
 
+let rememberedSystemRg: { readonly pathEnv: string; readonly path: string } | undefined;
+
 async function findRgOnPath(): Promise<string | undefined> {
   const pathEnv = process.env['PATH'] ?? '';
+  if (
+    rememberedSystemRg !== undefined &&
+    rememberedSystemRg.pathEnv === pathEnv &&
+    (await isExecutableFile(rememberedSystemRg.path))
+  ) {
+    return rememberedSystemRg.path;
+  }
+  const found = await scanRgOnPath(pathEnv);
+  rememberedSystemRg = found === undefined ? undefined : { pathEnv, path: found };
+  return found;
+}
+
+async function scanRgOnPath(pathEnv: string): Promise<string | undefined> {
   const binName = rgBinaryName();
   for (const dir of pathEnv.split(delimiter)) {
     if (dir === '') continue;

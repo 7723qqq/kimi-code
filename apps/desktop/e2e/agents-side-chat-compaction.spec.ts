@@ -65,7 +65,7 @@ test('outline, transcript search, side chat and manual compaction work over one 
     await window.keyboard.press('Alt+ControlOrMeta+b');
     const panel = window.getByRole('complementary', { name: 'Detail panel' });
     await expect(panel.getByRole('tab', { name: /Side Chat/ })).toHaveAttribute('aria-selected', 'true');
-    await expect(panel.getByText('Read-only Q&A based on the current session context.', { exact: false })).toBeVisible();
+    await expect(panel.getByTestId('sideMessages')).toContainText('Ask a follow-up here');
     const input = panel.getByRole('combobox', { name: 'Message input' });
     await input.click();
     await window.keyboard.type(SIDE_QUESTION);
@@ -91,7 +91,7 @@ test('outline, transcript search, side chat and manual compaction work over one 
     await window.keyboard.press('Enter');
     await window.keyboard.press('Enter');
     const request = await hold.reached();
-    expect(request.userTextsSinceReply[0]).toMatch(/^You are about to run out of context\. Create a handoff summary/);
+    expect(request.userTextsSinceReply[0]).toMatch(/^The user requested context compaction\. Produce a recovery block/);
     const progress = window.getByRole('status').filter({ hasText: 'Compacting context…' });
     await expect(progress).toBeVisible();
     await app.snapshot('compacting');
@@ -109,16 +109,18 @@ test('outline, transcript search, side chat and manual compaction work over one 
     model.script(say(AFTER_REPLY));
     const next = await app.startTurn(AFTER);
     await expect(transcript.getByText(AFTER_REPLY, { exact: true })).toBeVisible();
-    const texts = next.messages.map(message => withoutReminders(textOf(message.content)));
-    expect(texts.some(text => text.includes(SUMMARY))).toBe(true);
+    const texts = next.messages.map(message => textOf(message.content));
+    const summaries = next.remindersSinceReply.filter(text => text.startsWith('The conversation so far has been compacted'));
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toContain(SUMMARY);
     expect(texts.some(text => text.includes('The parser note 1:'))).toBe(false);
     expect(texts.some(text => text.includes(SIDE_ANSWER) || text.includes(SIDE_QUESTION))).toBe(false);
     expect(next.messages.filter(message => message.role === 'assistant')).toHaveLength(0);
-    expect(next.userTextsSinceReply).toHaveLength(3);
-    expect(next.userTextsSinceReply[0]).toBe(TOPICS.map(prompt).join('\n\n'));
-    expect(next.userTextsSinceReply[1]).toMatch(/^The conversation so far has been compacted/);
-    expect(next.userTextsSinceReply[1]).toContain(SUMMARY);
-    expect(next.userTextsSinceReply[2]).toBe(AFTER);
+    expect(next.userTextsSinceReply).toEqual([
+      TOPICS.map(prompt).join('\n\n'),
+      expect.stringMatching(/^## Context Recovery\n[\s\S]*agents\/main\/wire\.jsonl/),
+      AFTER,
+    ]);
     expect(messageProblems(next.messages)).toEqual([]);
   });
 
@@ -128,9 +130,14 @@ test('outline, transcript search, side chat and manual compaction work over one 
     await expect(restored.getByRole('combobox', { name: 'Message input' })).toBeVisible({ timeout: 30_000 });
     const list = restored.getByRole('list').first();
     await expect(list.getByText(AFTER_REPLY, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await restored.keyboard.press('ControlOrMeta+f');
+    const search = restored.getByRole('search');
+    await expect(search.getByPlaceholder('Search chat…')).toBeFocused();
     for (const topic of TOPICS) await expect(list.getByText(prompt(topic), { exact: true })).toHaveCount(1);
     await expect(list.getByText(SIDE_ANSWER)).toHaveCount(0);
     await expect(list.getByText(SIDE_QUESTION)).toHaveCount(0);
+    await restored.keyboard.press('Escape');
+    await expect(search).toBeHidden();
     const panel = restored.getByRole('complementary', { name: 'Detail panel' });
     await expect(panel.getByRole('tab', { name: /Compaction summary/ })).toBeVisible();
     await panel.getByRole('tab', { name: /Compaction summary/ }).click();

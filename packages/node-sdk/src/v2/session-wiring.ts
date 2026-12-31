@@ -1,6 +1,8 @@
 import {
   agentContextOf,
+  AgentStatusUpdated,
   CoreLoopEvent,
+  onCoreLoopEvent,
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
@@ -166,7 +168,24 @@ export class SessionEventWiring {
     const agentId = agent.id;
     const bus = agent.accessor.get(IEventBus);
     const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+    let lastContextTokens: number | undefined;
+    const forward = (event: Event2<unknown>, refreshContext = false): void => {
+      const enriched = event.type === AgentStatusUpdated.type ? withStatusSnapshot(agent, event) : event;
+      const translated = translateDomainEvent(enriched, sessionId, agentId);
+      if (translated === undefined) return;
+      if (translated.type === 'agent.status.updated') {
+        if (refreshContext && translated.contextTokens === lastContextTokens) return;
+        lastContextTokens = translated.contextTokens;
+      }
+      this.sink.receiveEvent(translated);
+    };
     this.agentSubscriptions.set(agentId, [
+      // Usage is recorded before the reply enters loop history. Read the committed window too.
+      onCoreLoopEvent(bus, 'message.appended', (event) => {
+        if (event.source === 'llm' && event.message?.role === 'assistant') {
+          forward(new AgentStatusUpdated({ agentId }), true);
+        }
+      }),
       subscribeLegacyTurnEvents(bus, {
         agentId,
         fallbackMessage: () => (loop === undefined ? undefined : lastUserMessage(loop.rawHistory())),
@@ -178,11 +197,7 @@ export class SessionEventWiring {
         },
       }),
       bus.subscribe((event) => {
-        if (event.type === CoreLoopEvent.type) return;
-        const enriched =
-          event.type === 'agent.status.updated' ? withStatusSnapshot(agent, event) : event;
-        const translated = translateDomainEvent(enriched, sessionId, agentId);
-        if (translated !== undefined) this.sink.receiveEvent(translated);
+        if (event.type !== CoreLoopEvent.type) forward(event);
       }),
     ]);
   }

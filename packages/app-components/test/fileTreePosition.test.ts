@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { InsertPathMentionKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
-import { clientPinia, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { clientPinia, filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import FileTree from '../src/FileTree.vue';
@@ -60,7 +60,7 @@ beforeEach(() => {
   });
   host = document.createElement('div');
   document.body.append(host);
-  useFileTreePosition().setPosition('right');
+  useFileTreePosition().setPosition('bottom');
 });
 
 afterEach(() => {
@@ -76,14 +76,14 @@ afterEach(() => {
 });
 
 describe('useFileTreePosition', () => {
-  it('defaults to right and persists selection', () => {
+  it('persists the selected position', () => {
     const { position, setPosition } = useFileTreePosition();
-    expect(position.value).toBe('right');
-    setPosition('left');
-    expect(position.value).toBe('left');
-    expect(window.localStorage.getItem(POSITION_KEY)).toBe('left');
-    setPosition('right');
-    expect(window.localStorage.getItem(POSITION_KEY)).toBe('right');
+    setPosition('top');
+    expect(position.value).toBe('top');
+    expect(window.localStorage.getItem(POSITION_KEY)).toBe('top');
+    setPosition('bottom');
+    expect(position.value).toBe('bottom');
+    expect(window.localStorage.getItem(POSITION_KEY)).toBe('bottom');
   });
 });
 
@@ -92,7 +92,7 @@ describe('FileTreeRootSelect', () => {
     const onSelect = vi.fn();
     const root = mount({
       render: () =>
-        h(FileTreeSidebarFrame, { position: 'right' }, {
+        h(FileTreeSidebarFrame, { position: 'top' }, {
           default: () => [
             h(FileTreeRootSelect, {
               roots: ['/repo/frontend', '/archive/frontend'],
@@ -268,15 +268,15 @@ describe('FileTreePositionMenu', () => {
     expect(menu!.textContent).toContain('File tree position');
     const items = menu!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
     expect(items.length).toBe(2);
-    expect(items[0].textContent).toContain('Left');
-    expect(items[1].textContent).toContain('Right');
+    expect(items[0].textContent).toContain('Above preview');
+    expect(items[1].textContent).toContain('Below preview');
     expect(items[0].querySelector('svg[data-icon="check"]')).toBeNull();
     expect(items[1].querySelector('svg[data-icon="check"]')).not.toBeNull();
 
     items[0].click();
     await nextTick();
-    expect(useFileTreePosition().position.value).toBe('left');
-    expect(window.localStorage.getItem(POSITION_KEY)).toBe('left');
+    expect(useFileTreePosition().position.value).toBe('top');
+    expect(window.localStorage.getItem(POSITION_KEY)).toBe('top');
   });
 });
 
@@ -329,5 +329,41 @@ describe('FileTreeSidebar search', () => {
       { signal: undefined },
     );
     expect(onSelect).toHaveBeenCalledWith('/repo/B/src/shared.ts');
+  });
+});
+
+describe('FileTreeSidebar fold all', () => {
+  it('collapses every expanded directory and expands the loaded ones again', async () => {
+    const listDirectory = vi
+      .fn<() => Promise<{ items: never[]; truncated: boolean }>>()
+      .mockResolvedValue({ items: [], truncated: false });
+    setKimiClientDeps({ api: () => ({ listDirectory }) as unknown as KimiWebApi });
+    const store = filesStore();
+    store.beginFileTreeLoad('fold', 'src');
+    const seq = store.nextFileTreeSeq('fold:src');
+    store.commitFileTreeChildren('fold', 'fold:src', seq, 'src', []);
+    store.endFileTreeLoad('fold', 'fold:src', seq, 'src');
+    store.setFileTreeExpanded('fold', 'src', true);
+
+    const root = mount(FileTreeSidebar, {
+      sessionId: 'fold',
+      cwd: '/repo/A',
+      selectedPath: null,
+      onSelect: vi.fn<(path: string) => void>(),
+    });
+    const findFold = (label: string) =>
+      [...root.querySelectorAll('button')].find((button) => button.textContent?.includes(label));
+
+    const collapse = findFold('Collapse all');
+    expect(collapse).not.toBeUndefined();
+    collapse!.click();
+    await nextTick();
+    expect(store.isFileTreeExpanded('fold', 'src')).toBe(false);
+
+    const expand = findFold('Expand all');
+    expect(expand).not.toBeUndefined();
+    expand!.click();
+    await nextTick();
+    expect(store.isFileTreeExpanded('fold', 'src')).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import { basename } from 'pathe';
 
 import { classifyToolCall, extractEditedPath, extractShellCommand, extractToolExitCode } from './classifier';
 import type { EffectiveChecksConfig } from './completionGuardConfig';
+import { isEmptyTestRun } from './implicitVerify';
 import type { RepeatedActionInfo, WorkState } from './types';
 import { isVerifiableEditTarget } from './verifyScope';
 
@@ -147,6 +148,7 @@ export function deriveWorkState(
   const blindWrites = new Set<string>();
   const actionCountsSinceEdit = new Map<string, { toolName: string; count: number }>();
 
+  let unverifiedEditCount = 0;
   let lastEditSeq = 0;
   let lastVerifySeq = 0;
   let lastVerifyExit: number | undefined;
@@ -161,11 +163,22 @@ export function deriveWorkState(
     unverifiedLines += amount;
   };
 
-  const clearVerifiedTargets = (cmd: string | undefined): void => {
-    void cmd;
+  const backgroundChecks = new Map<string, { meta: PendingCallMeta; taskId?: string }>();
+  let noTestsRan = false;
+  const recordVerification = (meta: PendingCallMeta, text: string, exit: number): void => {
+    if (meta.seq < lastVerifySeq || meta.seq < lastEditSeq) return;
+    noTestsRan = isEmptyTestRun(text);
+    if (noTestsRan && exit === 0) return;
+    lastVerifySeq = meta.seq;
+    lastVerifyCmd = meta.cmd;
+    lastVerifyTail = tailOf(text);
+    lastVerifyExit = exit;
+    if (exit !== 0) return;
+    actionCountsSinceEdit.clear();
     editedFiles.clear();
     blindWrites.clear();
     unverifiedLinesByTarget.clear();
+    unverifiedEditCount = 0;
     unverifiedLines = 0;
     invalidToolArgErrors = 0;
     lastErrorText = undefined;
@@ -180,9 +193,26 @@ export function deriveWorkState(
   let historyReasoningKey: string | undefined;
 
   const callsById = new Map<string, PendingCallMeta>();
+  const failedCalls = new Set<string>();
+  for (const message of messages) {
+    if (message.role === 'tool' && message.attributes?.isError) failedCalls.add(message.toolCallId);
+  }
 
   for (let i = 0; i < messages.length; i += 1) {
     const message = messages[i]!;
+    if (message.role === 'user' && message.attributes?.source === 'async-tool') {
+      const { toolCallId, origin } = message.attributes;
+      if (toolCallId === undefined || origin?.kind !== 'task' || !('status' in origin)) continue;
+      const check = backgroundChecks.get(toolCallId);
+      if (!check || !('taskId' in origin) || typeof origin.taskId !== 'string') continue;
+      if (check.taskId !== undefined && check.taskId !== origin.taskId) continue;
+      const status = origin.status;
+      if (status !== 'completed' && status !== 'failed' && status !== 'killed' &&
+        status !== 'timed_out' && status !== 'lost') continue;
+      backgroundChecks.delete(toolCallId);
+      recordVerification(check.meta, extractText(message), status === 'completed' ? 0 : 1);
+      continue;
+    }
     if (message.role === 'assistant') {
       lastAssistantIndex = i;
       lastAssistantText = extractText(message);
@@ -256,10 +286,12 @@ export function deriveWorkState(
           const verifiableTargets = targets.filter((target) =>
             isVerifiableEditTarget(target, workspaceRoot),
           );
-          if (!beforeWatermark) {
+          if (!beforeWatermark && (shellEdits !== undefined || !failedCalls.has(call.id))) {
             for (const target of targets) allEditedFiles.add(target);
             if (verifiableTargets.length > 0) {
               lastEditSeq = seq;
+              unverifiedEditCount += 1;
+              noTestsRan = false;
               const perTarget = Math.max(1, Math.ceil(est / verifiableTargets.length));
               for (const target of verifiableTargets) {
                 editedFiles.add(target);
@@ -340,29 +372,15 @@ export function deriveWorkState(
 
       if (meta?.kind === 'verify') {
         if (message.attributes?.detached === true) {
-                                                                                                
+          const taskId = /^task_id:\s*(\S+)/m.exec(text)?.[1];
+          backgroundChecks.set(message.toolCallId, { meta, taskId });
           continue;
         }
-        lastVerifySeq = Math.max(lastVerifySeq, meta.seq);
-        lastVerifyCmd = meta.cmd;
-        lastVerifyTail = tailOf(text);
-        if (exitCode !== undefined) {
-          lastVerifyExit = exitCode;
-          if (exitCode === 0) {
-            clearVerifiedTargets(meta.cmd);
-          }
-        } else if (message.attributes?.isError === true) {
-          lastVerifyExit = 1;
-        } else {
-          const hasFailureText =
-            /^(?:FAIL\s|FAILED\b|\(fail\)\s|ERROR\[E\d+\]:|AssertionError:|Traceback \(most recent call last\):)/m.test(
-              text,
-            ) || /^\s*[1-9]\d*\s+(?:fail|failed|failures?)\b/im.test(text);
-          lastVerifyExit = hasFailureText ? 1 : 0;
-          if (!hasFailureText) {
-            clearVerifiedTargets(meta.cmd);
-          }
-        }
+        const hasFailureText =
+          /^(?:FAIL\s|FAILED\b|\(fail\)\s|ERROR\[E\d+\]:|AssertionError:|Traceback \(most recent call last\):)/m.test(text) ||
+          /^\s*[1-9]\d*\s+(?:fail|failed|failures?)\b/im.test(text);
+        const exit = isFailure && !exitCode ? 1 : (exitCode ?? (hasFailureText ? 1 : 0));
+        recordVerification(meta, text, exit);
       }
     }
   }
@@ -382,11 +400,16 @@ export function deriveWorkState(
     readFiles: [...readFiles],
     blindWrites: [...blindWrites],
     unverifiedLines,
+    unverifiedEditCount,
     lastEditSeq,
     lastVerifySeq,
     lastVerifyExit,
     lastVerifyCmd,
     lastVerifyTail,
+    verificationPending: [...backgroundChecks.values()].some(
+      ({ meta }) => meta.seq >= lastEditSeq && meta.seq > lastVerifySeq,
+    ),
+    noTestsRan,
     lastErrorText,
     invalidToolArgErrors,
     repeatedAction,

@@ -1,4 +1,4 @@
-import { addressBar, browse, detailPanel, expect, fromLastResult, lastToolResult, pageAt, test, toolResults, type BrowserToolResult } from './fixtures/browser';
+import { addressBar, browse, browserMenu, chooseOverlayItem, detailPanel, expect, fromLastResult, lastToolResult, pageAt, test, toolResults, type BrowserToolResult } from './fixtures/browser';
 import { held, say, type ModelRequest } from './fixtures/model';
 
 test.use({ permissionMode: 'yolo' });
@@ -60,7 +60,22 @@ test('the agent browses, reads, clicks and types while in control, then stops wh
     await expect(surface.getByRole('toolbar', { name: 'Agent is in control' })).toBeVisible();
     await expect(surface.getByRole('button', { name: 'Take over' })).toBeVisible();
     await app.snapshot('agent-in-control');
+    const overlay = await browserMenu(app);
+    await chooseOverlayItem(app, 'Agent control details');
+    const details = overlay.getByRole('dialog', { name: 'Agent control details' });
+    await expect(details).toContainText('Agent is in control');
+    await expect(details).toContainText('Current page: Lab Bench');
+    await expect(details).toContainText(bench);
+    await expect(details).toContainText('Let agents control the built-in browser: On');
+    await overlay.keyboard.press('Escape');
+    await expect(details).toBeHidden();
+    await expect(controlled()).toBeVisible();
+    await app.window.getByRole('button', { name: 'Agent control details' }).click();
+    await expect(details).toContainText('Agent is in control');
     model.hold('in-control').release();
+    await expect(details).toContainText('No agent is controlling this tab');
+    await overlay.keyboard.press('Escape');
+    await expect(details).toBeHidden();
   });
 
   await test.step('the agent fills the form, the page saves it and the turn ends', async () => {
@@ -97,6 +112,13 @@ test('the agent browses, reads, clicks and types while in control, then stops wh
     await expect(controlled()).toBeHidden();
     await expect(surface.getByRole('toolbar', { name: 'Agent is in control' })).toBeHidden();
     await app.snapshot('user-took-over');
+    const overlay = await browserMenu(app);
+    await chooseOverlayItem(app, 'Agent control details');
+    const details = overlay.getByRole('dialog', { name: 'Agent control details' });
+    await expect(details).toContainText('No agent is controlling this tab');
+    await expect(details).toContainText(bench);
+    await overlay.keyboard.press('Escape');
+    await expect(details).toBeHidden();
     model.hold('before-takeover').release();
   });
 

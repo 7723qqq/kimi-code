@@ -1,7 +1,9 @@
 import type { AppModel } from '@moonshot-ai/app-core/api';
-import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
+import type { ConversationStatus, TaskItem } from '@moonshot-ai/app-core/client/types';
+import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
+import { EMPTY_SESSION_STATS, type SessionStats } from '@moonshot-ai/app-core/lib';
 import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 
@@ -9,6 +11,8 @@ const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
   working: null as null | { value: boolean },
   status: null as null | { value: ConversationStatus | null },
+  sessionStats: null as null | { value: SessionStats },
+  tasks: null as null | { value: TaskItem[] },
   thinking: null as null | { value: string },
   models: null as null | { value: AppModel[] },
   recentModelIds: null as null | { value: string[] },
@@ -73,6 +77,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       refreshAllProviders: clientState.refreshAllProviders,
       uploadImage: vi.fn<() => void>(),
       status: clientState.status!,
+      sessionStats: clientState.sessionStats,
+      tasks: clientState.tasks,
       thinking: clientState.thinking!,
       planMode: vue.ref(false),
       planArmed: vue.ref(false),
@@ -158,9 +164,7 @@ function mockRect(el: Element, rect: Partial<DOMRect>): void {
   });
 }
 
-beforeAll(async () => {
-  await import('../src/composer/Composer.vue');
-});
+await import('../src/composer/Composer.vue');
 
 beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn<() => void>();
@@ -335,6 +339,220 @@ async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
   const { useContextInspector } = await import('@moonshot-ai/app-core/composables');
   useContextInspector().setContextInspectorEnabled(enabled);
 }
+
+describe('Composer session statistics', () => {
+  const fullStats = {
+    ...EMPTY_SESSION_STATS,
+    turnCount: 5,
+    stepCount: 48,
+    llmTotalMs: 65_000,
+    toolTotalMs: 2_500,
+    firstTokenTotalMs: 1_200,
+    firstTokenSampleCount: 2,
+    tokenSpeedStep: 123.4,
+    tokenSpeedAverage: 98.2,
+    inputTokens: 12_000,
+    outputTokens: 432,
+    cacheReadTokens: 11_160,
+    cacheMissTokens: 840,
+  };
+
+  const stats = ref<SessionStats>(fullStats);
+  const sessionId = ref<string | null>('sess-1');
+  let previousSession: typeof clientState.activeSessionId;
+
+  beforeEach(() => {
+    previousSession = clientState.activeSessionId;
+    sessionId.value = 'sess-1';
+    stats.value = fullStats;
+    clientState.sessionStats = stats;
+    clientState.activeSessionId = sessionId;
+  });
+
+  afterEach(() => {
+    clientState.sessionStats = null;
+    clientState.tasks = null;
+    clientState.activeSessionId = previousSession;
+  });
+
+  function element(selector: string): HTMLElement {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (!el) throw new Error(`Missing ${selector}`);
+    return el;
+  }
+
+  async function mountStats(locale: 'en' | 'zh' = 'zh', panel?: Pick<PanelApi, 'openActivity' | 'openContext'>): Promise<void> {
+    const { default: SessionStatsBar } = await import('../src/composer/SessionStatsBar.vue');
+    app = createApp(SessionStatsBar);
+    if (panel) app.provide<Pick<PanelApi, 'openActivity' | 'openContext'>>(panelApiKey, panel);
+    app.use(createKimiI18n({ locale }));
+    app.mount(host);
+    await nextTick();
+  }
+
+  it('links live tasks and usage to their panels and omits suspended tasks', async () => {
+    const panel = { openActivity: vi.fn<() => void>(), openContext: vi.fn<() => void>() };
+    await setContextInspectorEnabled(true);
+    const task = { id: 'a', kind: 'bash', state: 'run', name: 'Build', timing: '', durationMs: 65000 } as const;
+    const tasks = ref<TaskItem[]>([task, { ...task, id: 'b', suspended: true, durationMs: 90000 }]);
+    clientState.tasks = tasks;
+    await mountStats('zh', panel);
+    const running = element('.stats-action');
+    expect(running.textContent).toContain('1 项运行中 · 1:05');
+    running.click();
+    element('.stats-usage button').click();
+    expect(panel.openActivity).toHaveBeenCalledTimes(1);
+    expect(panel.openContext).toHaveBeenCalledTimes(1);
+    tasks.value = [];
+    await setContextInspectorEnabled(false);
+    await nextTick();
+    expect(host.querySelector('.stats-action')).toBeNull();
+  });
+
+  it('shows a compact readout and keeps the toolbar as the only context inspector trigger', async () => {
+    isMobileViewport = false;
+    await setContextInspectorEnabled(true);
+    await mountComposer(1200, 820);
+    const bar = element('.session-stats');
+    expect(bar.textContent?.replaceAll(/\s/g, '')).toBe('5轮·48步123tok/s缓存93%30%');
+    expect(bar.querySelectorAll('button')).toHaveLength(1);
+    expect(host.querySelectorAll('.ctx-trigger')).toHaveLength(1);
+    const trigger = element('.session-stats button');
+    expect(trigger.getAttribute('aria-label')).toBe('查看会话统计详情');
+    trigger.click();
+    await nextTick();
+    const dialog = element('.stats-details[role="dialog"]');
+    expect(trigger.getAttribute('aria-controls')).toBe(dialog.id);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(dialog);
+    expect(dialog.textContent).toContain('5 轮 · 48 步');
+    expect(Array.from(dialog.querySelectorAll('dd'), (el) => el.textContent)).toEqual([
+      '1m5s',
+      '2.5s',
+      '0.6s',
+      '123 tok/s',
+      '98.2 tok/s',
+      '12,000',
+      '432',
+      '93%',
+      '30% · 74.4k / 256k',
+    ]);
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    dialog.dispatchEvent(escape);
+    await nextTick();
+    expect(escape.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('.stats-details')).toBeNull();
+  });
+
+  it('refreshes the context ring and open details after compaction while keeping cumulative statistics', async () => {
+    await mountStats();
+    const status = clientState.status!;
+    const original = status.value!;
+    try {
+      status.value = { ...original, ctxUsed: 315 * 1024, ctxMax: 977 * 1024 };
+      await nextTick();
+      element('.session-stats button').click();
+      await nextTick();
+      const details = element('.stats-details');
+      expect(details.textContent).toContain('33% · 315k / 977k');
+      status.value = { ...status.value, ctxUsed: 21 * 1024 };
+      await nextTick();
+      expect(element('.session-stats').textContent).toContain('3%');
+      expect(details.textContent).toContain('3% · 21k / 977k');
+      expect(details.textContent).toContain('5 轮 · 48 步');
+      expect(details.textContent).toContain('12,000');
+      expect(details.textContent).toContain('432');
+    } finally {
+      status.value = original;
+    }
+  });
+
+  it('fits whole metrics to the bar while reserving the details button even at minimum width', async () => {
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe(el: Element) {
+          observers.set(el, this.callback);
+        }
+        disconnect() {
+          observers.clear();
+        }
+      },
+    );
+    await mountStats();
+    const bar = element('.session-stats');
+    mockRect(element('.session-stats button'), { width: 26 });
+    const items = Array.from(bar.querySelectorAll('.stats-summary > span'));
+    for (const item of items) mockRect(item, { width: 50 });
+    async function fit(width: number) {
+      mockRect(bar, { width });
+      observers.get(bar)?.();
+      await nextTick();
+      return items.filter((el) => el.getAttribute('aria-hidden') !== 'true').length;
+    }
+    expect(await fit(276)).toBe(5);
+    expect(await fit(275)).toBe(4);
+    expect(await fit(176)).toBe(3);
+    expect(await fit(126)).toBe(2);
+    expect(await fit(26)).toBe(0);
+    element('.session-stats button').click();
+    await nextTick();
+    expect(element('.stats-details').textContent).toContain('缓存命中率');
+    expect(await fit(320)).toBe(5);
+  });
+
+  it('clamps details above the input and closes on outside interaction and session change', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 280 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 480 });
+    await mountStats();
+    const trigger = element('.session-stats button');
+    mockRect(trigger, { top: 184, right: 278, width: 26 });
+    trigger.click();
+    await nextTick();
+    const details = element('.stats-details');
+    expect(details.style.left).toBe('8px');
+    expect(details.style.width).toBe('264px');
+    expect(details.style.maxHeight).toBe('172px');
+    expect(details.style.bottom).toBe('300px');
+    details.click();
+    await nextTick();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    document.body.click();
+    await nextTick();
+    expect(document.querySelector('.stats-details')).toBeNull();
+    trigger.click();
+    await nextTick();
+    sessionId.value = 'another-session';
+    await nextTick();
+    expect(document.querySelector('.stats-details')).toBeNull();
+  });
+
+  it('uses average speed when the latest sample is short and hides an empty readout', async () => {
+    stats.value = {
+      ...EMPTY_SESSION_STATS,
+      turnCount: 1,
+      stepCount: 1,
+      tokenSpeedAverage: 51,
+      cacheOtherTokens: 30,
+    };
+    await mountStats('en');
+    const bar = element('.session-stats');
+    expect(bar.textContent?.replaceAll(/\s/g, '')).toBe('1turn·1step51tok/sCache0%30%');
+    element('.session-stats button').click();
+    await nextTick();
+    const panel = element('.stats-details');
+    expect(panel.textContent).toContain('Average speed');
+    expect(panel.textContent).not.toContain('Last step speed');
+    stats.value = EMPTY_SESSION_STATS;
+    await nextTick();
+    expect(host.querySelector('.session-stats')).toBeNull();
+    expect(document.querySelector('.stats-details')).toBeNull();
+  });
+});
 
 describe('Composer context ring', () => {
   it('stays a static usage indicator while the context inspector is off', async () => {

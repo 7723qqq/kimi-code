@@ -33,6 +33,7 @@ const SETTINGS_SELECTION_MEMBERS = [
   'upgrade',
   'usage',
   'advisor',
+  'compaction',
   'edgeGuard',
   'github_token',
 ] as const;
@@ -142,6 +143,11 @@ function getSettingsOptions(): readonly SettingsChoiceOption[] {
       value: 'advisor',
       label: t('tui.dialogs.settingsSelector.advisor'),
       description: t('tui.dialogs.settingsSelector.advisorDesc'),
+    },
+    {
+      value: 'compaction',
+      label: t('tui.dialogs.settingsSelector.compaction'),
+      description: t('tui.dialogs.settingsSelector.compactionDesc'),
     },
     {
       value: 'edgeGuard',

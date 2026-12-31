@@ -1,32 +1,44 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import type { WorkspaceGroup, WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { nativePath } from '@moonshot-ai/app-core/lib';
-import { hostsStore, sessionViewsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { useWorkspaceRename } from './useWorkspaceRename';
+import { useSessionDrag } from '../composables/useSessionDrag';
 import { Icon, IconButton, isImeKeyEvent } from '@moonshot-ai/app-ui';
 import { computed } from 'vue';
 
 const { t } = useI18n();
 
 const props = defineProps<{
+  groups: WorkspaceGroup[];
+  query: string;
+  picked: number;
+  reorderable: boolean;
   wsMenuOpenId: string | null;
   workspaceHoverEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
   createInWorkspace: [workspaceId: string];
+  dragOver: [event: DragEvent, workspaceId: string];
+  dropGroup: [workspaceId: string];
   openMenu: [workspace: WorkspaceView, event: MouseEvent];
   toggleMenu: [workspace: WorkspaceView, event: MouseEvent];
   workspaceHoverStart: [workspace: WorkspaceView, anchor: { right: number; top: number }];
   workspaceHoverEnd: [];
 }>();
 
-const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
+const { startWorkspaceDrag, endWorkspaceDrag, workspaceDragOver, workspaceDragId } = useSessionDrag();
+function canMove(id: string): boolean {
+  return props.reorderable && !workspaces.pinnedWorkspaceIds.includes(id) && renamingId.value === null;
+}
+const client = useKimiWebClient();
 
-const groups = computed(() => sessionViews.workspaceGroups);
+const pickedId = computed(() => props.groups.filter((g) => !hostsStore().blocked(g.workspace.hostId))[props.picked]?.workspace.id);
 const activeWorkspaceId = computed(() => workspaces.activeWorkspaceId);
 
 const {
@@ -55,6 +67,15 @@ function onWorkspaceMouseEnter(workspace: WorkspaceView, event: MouseEvent): voi
 function onWorkspaceMouseLeave(): void {
   emit('workspaceHoverEnd');
 }
+
+function onDirClick(workspace: WorkspaceView): void {
+  emit('workspaceHoverEnd');
+  if (hostsStore().blocked(workspace.hostId)) {
+    client.notify({ severity: 'warning', title: t('sidebar.remoteHostUnavailable') });
+    return;
+  }
+  emit('createInWorkspace', workspace.id);
+}
 </script>
 
 <template>
@@ -62,14 +83,24 @@ function onWorkspaceMouseLeave(): void {
     v-for="g in groups"
     :key="g.workspace.id"
     class="ws-dir"
-    :class="{ on: g.workspace.id === activeWorkspaceId, 'host-unavailable': hostsStore().unavailable(g.workspace.hostId) }"
-    @click="emit('createInWorkspace', g.workspace.id); emit('workspaceHoverEnd')"
+    :data-ws-id="g.workspace.id"
+    :class="{
+      on: g.workspace.id === activeWorkspaceId || pickedId === g.workspace.id,
+      'host-unavailable': hostsStore().unavailable(g.workspace.hostId),
+      dragging: workspaceDragId === g.workspace.id,
+      'drop-before': workspaceDragOver?.id === g.workspace.id && workspaceDragOver.position === 'before',
+      'drop-after': workspaceDragOver?.id === g.workspace.id && workspaceDragOver.position === 'after',
+    }"
+    :draggable="canMove(g.workspace.id)"
+    @dragstart="canMove(g.workspace.id) && startWorkspaceDrag(g.workspace.id, $event)"
+    @dragover="canMove(g.workspace.id) && emit('dragOver', $event, g.workspace.id)"
+    @drop="canMove(g.workspace.id) && emit('dropGroup', g.workspace.id)"
+    @dragend="endWorkspaceDrag"
     @mouseenter="onWorkspaceMouseEnter(g.workspace, $event)"
     @mouseleave="onWorkspaceMouseLeave"
     @contextmenu="emit('openMenu', g.workspace, $event)"
   >
     <div class="ws-dir-row">
-      <WorkspaceIcon class="ws-dir-icon" :host-id="g.workspace.hostId" status="all" />
       <input
         v-if="renamingId === g.workspace.id"
         :ref="setRenameInputRef"
@@ -77,18 +108,32 @@ function onWorkspaceMouseLeave(): void {
         class="ws-dir-rename"
         type="text"
         @keydown.enter.stop="onDirRenameEnter"
-        @keydown.esc.stop="cancelRenameWorkspace()"
+        @keydown.esc.stop="!isImeKeyEvent($event) && cancelRenameWorkspace()"
         @blur="confirmRenameWorkspace()"
         @click.stop
       />
-      <span v-else class="ws-dir-name">{{ g.workspace.name }}</span>
+      <button
+        v-else
+        type="button"
+        class="ws-dir-open"
+        :title="nativePath(g.workspace.root)"
+        :aria-label="t('sidebar.newInProject', { name: g.workspace.name })"
+        :disabled="hostsStore().blocked(g.workspace.hostId)"
+        @click="onDirClick(g.workspace)"
+      >
+        <WorkspaceIcon class="ws-dir-icon" :host-id="g.workspace.hostId" status="all" />
+        <span class="ws-dir-caption">
+          <span class="ws-dir-name">{{ g.workspace.name }}</span>
+          <small class="ws-dir-sub">{{ nativePath(g.workspace.root) }}</small>
+        </span>
+      </button>
       <span class="ws-dir-act">
         <IconButton
           v-if="renamingId !== g.workspace.id"
           class="gh-more"
           :class="{ open: wsMenuOpenId === g.workspace.id }"
           size="sm"
-          :label="t('sidebar.options')"
+          :label="t('sidebar.projectOptions', { name: g.workspace.name })"
           :tooltip="t('sidebar.options')"
           aria-haspopup="menu"
           :aria-expanded="wsMenuOpenId === g.workspace.id"
@@ -98,37 +143,53 @@ function onWorkspaceMouseLeave(): void {
         </IconButton>
       </span>
     </div>
-    <div class="ws-dir-sub">{{ nativePath(g.workspace.root) }}</div>
+    <div class="ws-dir-count">
+      {{ hostsStore().unavailable(g.workspace.hostId) ? t('sidebar.remoteHostUnavailable') : t('sidebar.projectCount', { count: g.workspace.sessionCount }) }}
+    </div>
   </div>
   <div v-if="groups.length === 0" class="empty">
-    {{ t('workspace.noWorkspace') }}
+    {{ query ? t('sidebar.searchNoResults') : t('workspace.noWorkspace') }}
   </div>
 </template>
 
 <style scoped>
 .ws-dir {
   display: block;
-  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  position: relative;
   user-select: none;
 }
-.ws-dir:hover {
-  background: var(--sb-hover, var(--color-hover));
-}
-.ws-dir.on {
-  background: var(--sb-selected, var(--color-selected));
-}
+.ws-dir.on .ws-dir-row { background: var(--highlight); }
+.ws-dir.dragging { opacity: 0.5; }
+.ws-dir.drop-before { box-shadow: inset 0 2px var(--accent); }
+.ws-dir.drop-after { box-shadow: inset 0 -2px var(--accent); }
 .ws-dir + .ws-dir {
-  margin-top: var(--space-05);
+  margin-top: 9px;
 }
 .ws-dir-row {
   display: flex;
   align-items: center;
-  gap: var(--sb-gap);
+  gap: 1px;
+  padding: 4px;
   min-width: 0;
+  border-radius: 10px;
+  background: color-mix(in oklch, var(--bg) 56%, transparent);
+  border: 1px solid var(--line);
 }
+.ws-dir-open {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 5px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.ws-dir-open:disabled { opacity: 0.55; cursor: not-allowed; }
+.ws-dir-open:hover:not(:disabled) { background: var(--dim); }
+.ws-dir-caption { display: grid; min-width: 0; gap: 2px; }
 .ws-dir-icon {
   flex: none;
   color: var(--color-text-muted);
@@ -138,27 +199,16 @@ function onWorkspaceMouseLeave(): void {
   flex: 1;
   min-width: 0;
   font-size: var(--text-sm);
-  font-weight: var(--weight-caption);
-  line-height: var(--leading-tight);
-  color: var(--color-text);
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--fg);
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: clip;
-  -webkit-mask-image: linear-gradient(to right, var(--color-text-strong) calc(100% - 16px), transparent);
-  mask-image: linear-gradient(to right, var(--color-text-strong) calc(100% - 16px), transparent);
+  text-overflow: ellipsis;
 }
-.ws-dir-act {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: var(--sb-action-inset);
-  display: inline-flex;
-  align-items: center;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--duration-fast) var(--ease-out),
-    visibility 0s linear var(--duration-fast);
+.ws-dir-act .gh-more {
+  width: var(--sb-btn);
+  height: var(--sb-btn);
 }
 .ws-dir-rename {
   flex: 1;
@@ -173,29 +223,16 @@ function onWorkspaceMouseLeave(): void {
   padding: 2px 5px;
   outline: none;
 }
-.ws-dir:hover .ws-dir-act,
-.ws-dir:focus-within .ws-dir-act {
-  opacity: 1;
-  visibility: visible;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.ws-dir-sub {
-  margin: var(--space-1) 0 0;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: var(--leading-tight);
+.ws-dir-sub,
+.ws-dir-count {
+  color: var(--muted);
+  font: 400 var(--text-xs)/1.55 var(--font-ui);
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: clip;
-  -webkit-mask-image: linear-gradient(to right, var(--color-text-strong) calc(100% - 16px), transparent);
-  mask-image: linear-gradient(to right, var(--color-text-strong) calc(100% - 16px), transparent);
+  text-overflow: ellipsis;
 }
-.ws-dir:hover .ws-dir-name,
-.ws-dir:focus-within .ws-dir-name,
-.ws-dir:hover .ws-dir-sub,
-.ws-dir:focus-within .ws-dir-sub {
-  margin-right: calc(var(--icon-button-sm) + var(--space-2));
-}
+.ws-dir-count { margin: 2px 0 4px 8px; }
+.host-unavailable .ws-dir-count { color: var(--red); }
 </style>
 
 <style scoped src="./sidebar-empty.css"></style>

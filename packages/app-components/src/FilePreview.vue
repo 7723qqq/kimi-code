@@ -3,14 +3,15 @@ import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vu
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
-import { copyTextToClipboard, fileTypeIcon, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, fileTypeIcon, isFindKeyEvent, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
 import { OpenFileLinkKey, OpenMarkdownImageKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
 import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
-import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, isImeKeyEvent, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
+import { fileSearch } from './lib/fileSearch';
 import HighlightedCode from './HighlightedCode.vue';
 import HtmlOpenActions from './HtmlOpenActions.vue';
 import OpenInMenu from './chat/OpenInMenu.vue';
@@ -85,8 +86,6 @@ function handleMarkdownOpenFile(target: { path: string; line?: number }): void {
   props.openFile?.(resolveMarkdownFileTarget(target));
 }
 
-const rootRef = ref<HTMLElement | null>(null);
-
 type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'text' | 'binary';
 
 const contentKind = computed<ContentKind>(() => {
@@ -135,14 +134,11 @@ const prettyJson = computed<string>(() => {
   }
 });
 
-const lines = computed<string[]>(() => {
-  if (!props.file) return [];
-  const src = contentKind.value === 'json' ? prettyJson.value : decodedContent.value;
-  return src.split('\n');
-});
-
 const sourceText = computed<string>(() => {
   if (!props.file) return '';
+  if (contentKind.value === 'image' || contentKind.value === 'pdf') {
+    return binarySourceText.value ?? binaryMetadataLines.value.join('\n');
+  }
   return contentKind.value === 'json' ? prettyJson.value : decodedContent.value;
 });
 
@@ -150,35 +146,14 @@ const jsonReformatted = computed<boolean>(
   () => contentKind.value === 'json' && prettyJson.value !== decodedContent.value,
 );
 
-const virtualizeCode = computed(() => sourceText.value.length > MAX_HIGHLIGHT_CHARS);
-
-const highlightPath = computed<string | undefined>(() =>
-  props.file && sourceText.value.length <= MAX_HIGHLIGHT_CHARS ? props.file.path : undefined,
+const lines = computed(() => sourceText.value.split('\n'));
+const MAX_STATIC_ROWS = 1000;
+const virtualizeCode = computed(() =>
+  sourceText.value.length > MAX_HIGHLIGHT_CHARS || lines.value.length > MAX_STATIC_ROWS,
 );
-
-function scrollToLine(line: number | undefined, reset = false): void {
-  if (!line) return;
-  void nextTick(() => {
-    const bodyEl = rootRef.value?.querySelector<HTMLElement>('.fp-body');
-    const el = bodyEl?.querySelector<HTMLElement>(`[data-line="${line}"]`);
-    if (!bodyEl || !el) return;
-    if (reset) bodyEl.scrollTop = 0;
-    const bodyRect = bodyEl.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const relativeTop = elRect.top - bodyRect.top + bodyEl.scrollTop;
-    bodyEl.scrollTop = relativeTop - bodyEl.clientHeight / 2 + elRect.height / 2;
-  });
-}
-
-watch(
-  () => [props.file?.path, props.line] as const,
-  () => scrollToLine(props.line, true),
-  { immediate: true },
+const highlightPath = computed(() =>
+  !virtualizeCode.value && !showsBinaryMetadata.value ? props.file?.path : undefined,
 );
-
-function lineClass(lineNo: number): Record<string, boolean> {
-  return { target: props.line === lineNo };
-}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -203,32 +178,36 @@ function copyPath(): void {
   });
 }
 
-const htmlMode = ref<'preview' | 'source'>('preview');
-const markdownMode = ref<'preview' | 'source'>('preview');
+type ViewMode = 'preview' | 'source';
+
+const viewMode = ref<ViewMode>('preview');
 const imageFit = ref<'fit' | 'actual'>('fit');
 const codeWrap = ref(false);
 
-const showWrapToggle = computed(() => {
+const supportsViewToggle = computed(
+  () =>
+    contentKind.value === 'markdown' ||
+    contentKind.value === 'html' ||
+    contentKind.value === 'csv' ||
+    contentKind.value === 'image' ||
+    contentKind.value === 'pdf',
+);
+
+const showingSource = computed(() => {
   const kind = contentKind.value;
   if (kind === 'text' || kind === 'json') return true;
-  if (kind === 'html') return htmlMode.value === 'source';
-  if (kind === 'markdown') return markdownMode.value === 'source';
-  return false;
+  return supportsViewToggle.value && viewMode.value === 'source';
 });
 
-function setHtmlMode(v: string): void {
-  htmlMode.value = v as 'preview' | 'source';
-}
-function setMarkdownMode(v: string): void {
-  markdownMode.value = v as 'preview' | 'source';
+function setViewMode(v: string): void {
+  viewMode.value = v as ViewMode;
 }
 function setImageFit(v: string): void {
   imageFit.value = v as 'fit' | 'actual';
 }
 
-watch(contentKind, (kind) => {
-  htmlMode.value = kind === 'html' ? 'preview' : 'source';
-  markdownMode.value = 'preview';
+watch(contentKind, () => {
+  viewMode.value = 'preview';
   imageFit.value = 'fit';
   codeWrap.value = false;
 });
@@ -371,6 +350,108 @@ const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.fi
 
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 
+const binarySourceText = computed<string | null>(() => {
+  const f = props.file;
+  if (!f || f.encoding === 'base64') return null;
+  return decodedContent.value === '' ? null : decodedContent.value;
+});
+
+const binaryMetadataLines = computed<string[]>(() => {
+  const f = props.file;
+  if (!f) return [];
+  return [
+    `${t('filePreview.metaPath')}: ${openTargetPath.value}`,
+    `${t('filePreview.metaMime')}: ${f.mime ?? '—'}`,
+    `${t('filePreview.metaSize')}: ${formatSize(f.size)}`,
+    `${t('filePreview.metaEncoding')}: ${f.encoding ?? '—'}`,
+  ];
+});
+
+const showsBinaryMetadata = computed(
+  () => (contentKind.value === 'image' || contentKind.value === 'pdf') && binarySourceText.value === null,
+);
+
+const codeRef = ref<InstanceType<typeof HighlightedCode> | null>(null);
+const searchInput = ref<HTMLInputElement>();
+const lineInput = ref<HTMLInputElement>();
+const query = ref('');
+const search = computed(() => fileSearch(lines.value, query.value));
+const matchIndex = ref<number>();
+const match = computed(() => matchIndex.value === undefined ? undefined : search.value.matchAt(matchIndex.value));
+const targetLine = ref<number>();
+const navigationId = ref(0);
+const invalidLine = ref(false);
+const status = computed(() => {
+  const total = lines.value.length;
+  const line = targetLine.value;
+  if (invalidLine.value) return t('filePreview.invalidLine', { total });
+  if (matchIndex.value !== undefined) {
+    if (!match.value) return t('filePreview.noMatches');
+    return t('filePreview.matchStatus', { current: matchIndex.value + 1, count: search.value.total, line });
+  }
+  return line ? t('filePreview.lineStatus', { line, total }) : t('filePreview.lineCount', { total });
+});
+
+function lineClass(lineNo: number): Record<string, boolean> {
+  return { target: (showingSource.value ? targetLine.value : props.line) === lineNo };
+}
+
+function resetSearch(): void {
+  if (matchIndex.value !== undefined) targetLine.value = undefined;
+  matchIndex.value = undefined;
+  invalidLine.value = false;
+}
+
+watch(query, resetSearch, { flush: 'sync' });
+watch([() => props.file?.path, () => props.file?.content, () => props.line], () => {
+  query.value = '';
+  resetSearch();
+  targetLine.value = props.line;
+  navigationId.value++;
+  if (lineInput.value) lineInput.value.value = '';
+  if (props.line && supportsViewToggle.value) viewMode.value = 'source';
+}, { immediate: true });
+
+function find(direction: 1 | -1): void {
+  if (!query.value) {
+    searchInput.value?.focus();
+    return;
+  }
+  const total = search.value.total;
+  const from = matchIndex.value ?? (direction === 1 ? -1 : 0);
+  matchIndex.value = total ? (from + direction + total) % total : -1;
+  invalidLine.value = false;
+  targetLine.value = match.value?.line;
+  navigationId.value++;
+}
+
+function jump(): void {
+  const line = lineInput.value?.valueAsNumber;
+  if (line === undefined || !Number.isInteger(line) || line < 1 || line > lines.value.length) {
+    invalidLine.value = true;
+    lineInput.value?.focus();
+    return;
+  }
+  resetSearch();
+  targetLine.value = line;
+  navigationId.value++;
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (!searchInput.value || isImeKeyEvent(event)) return;
+  if (isFindKeyEvent(event)) {
+    event.preventDefault();
+    event.stopPropagation();
+    searchInput.value.focus();
+    searchInput.value.select();
+  } else if (event.key === 'Enter' && (event.target === searchInput.value || event.target === lineInput.value)) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.target === lineInput.value) jump();
+    else find(event.shiftKey ? -1 : 1);
+  }
+}
+
 const openInService = inject(OpenInServiceKey);
 const localFiles = computed(() => workspacesStore().isLocalWorkspace);
 const hostActions = computed(() => Boolean(props.externalActions) && localFiles.value);
@@ -489,12 +570,11 @@ function menuDownload(): void {
 </script>
 
 <template>
-  <div ref="rootRef" class="file-preview panel-file-head" :class="{ 'fp-refreshing': refreshing }">
+  <div class="file-preview panel-file-head" data-testid="filePreviewHost" :class="{ 'fp-refreshing': refreshing }">
     <PanelHeader v-if="file || loading || error" :title="fileTitle" :title-tooltip="openTargetPath" :closable="false">
         <IconButton
           v-if="treeAvailable"
           class="fp-tree-toggle tree-toggle-head"
-          :class="{ 'tree-toggle-left': treePosition === 'left' }"
           size="sm"
           :pressed="treeOpen"
           :label="treeOpen ? t('fileTree.treeHide') : t('fileTree.treeShow')"
@@ -516,28 +596,18 @@ function menuDownload(): void {
             {{ t('filePreview.refresh') }}
           </Button>
           <SegmentedControl
-            v-if="contentKind === 'html'"
-            :model-value="htmlMode"
+            v-if="supportsViewToggle"
+            :model-value="viewMode"
             size="xs"
             :options="[
               { value: 'preview', label: t('filePreview.preview') },
               { value: 'source', label: t('filePreview.source') },
             ]"
-            @update:model-value="setHtmlMode"
+            @update:model-value="setViewMode"
           />
           <HtmlOpenActions v-if="contentKind === 'html'" :path="openTargetPath" />
           <SegmentedControl
-            v-if="contentKind === 'markdown'"
-            :model-value="markdownMode"
-            size="xs"
-            :options="[
-              { value: 'preview', label: t('filePreview.preview') },
-              { value: 'source', label: t('filePreview.source') },
-            ]"
-            @update:model-value="setMarkdownMode"
-          />
-          <SegmentedControl
-            v-if="contentKind === 'image'"
+            v-if="contentKind === 'image' && viewMode === 'preview'"
             :model-value="imageFit"
             size="xs"
             :options="[
@@ -547,7 +617,7 @@ function menuDownload(): void {
             @update:model-value="setImageFit"
           />
           <IconButton
-            v-if="showWrapToggle"
+            v-if="showingSource"
             size="sm"
             :label="codeWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
             :tooltip="codeWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
@@ -607,7 +677,7 @@ function menuDownload(): void {
         {{ t('filePreview.truncatedNotice', { shown: formatSize(FILE_PREVIEW_MAX_BYTES), total: formatSize(file.size) }) }}
       </div>
 
-      <div class="fp-content">
+      <div class="fp-content" @keydown="onKeydown">
         <div v-if="error && !loading" class="fp-empty fp-error" data-panel-content>
           <span>{{ error }}</span>
           <Button v-if="canOpenInDefaultApp" variant="secondary" @click="openInDefaultApp">
@@ -629,64 +699,96 @@ function menuDownload(): void {
         </div>
 
         <template v-else-if="file">
-        <!-- Body: Markdown (PREVIEW mode renders HTML whose fenced code blocks
-             carry their own block-relative data-line rows — not source-file
-             lines: the quote provenance marker keeps them out of
-             captureQuoteSource; source mode shows the real line grid) -->
-        <div
-          v-if="contentKind === 'markdown'"
-          class="fp-body"
-          data-panel-content
-          :class="{ 'fp-markdown': markdownMode === 'preview' }"
-          :data-quote-display-lines="markdownMode === 'preview' || undefined"
-        >
-          <!-- Keyed by the file path: a switch to a DIFFERENT file with
-               identical content leaves :text unchanged, and without the remount
-               the decoration pass would keep mention paths resolved against the
-               OLD file's directory. -->
+        <template v-if="showingSource">
+          <div class="fp-tools" role="search" :aria-label="t('filePreview.content')">
+            <div class="fp-search">
+              <input
+                ref="searchInput"
+                v-model="query"
+                type="search"
+                data-testid="match"
+                :aria-label="t('filePreview.findText')"
+                :placeholder="t('filePreview.findText')"
+                spellcheck="false"
+              />
+              <IconButton size="sm" :label="t('filePreview.previousMatch')" :tooltip="t('filePreview.previousMatch')" @click="find(-1)">
+                <Icon name="chevron-up" size="sm" />
+              </IconButton>
+              <IconButton size="sm" :label="t('filePreview.nextMatch')" :tooltip="t('filePreview.nextMatch')" @click="find(1)">
+                <Icon name="chevron-down" size="sm" />
+              </IconButton>
+            </div>
+            <div class="fp-jump">
+              <input
+                ref="lineInput"
+                type="number"
+                min="1"
+                :max="lines.length"
+                data-testid="target"
+                :aria-label="t('filePreview.goToLine')"
+                :placeholder="t('filePreview.goToLine')"
+                :aria-invalid="invalidLine || undefined"
+                @input="invalidLine = false"
+              />
+              <Button variant="secondary" size="xs" data-testid="goLine" @click="jump">{{ t('filePreview.jump') }}</Button>
+            </div>
+          </div>
+          <div
+            :key="file.path"
+            class="fp-body fp-code"
+            data-testid="viewer"
+            data-panel-content
+            role="region"
+            tabindex="0"
+            :aria-label="t('filePreview.content')"
+            :data-quote-display-lines="jsonReformatted || showsBinaryMetadata || undefined"
+            @copy.self="codeRef?.onCopy($event)"
+          >
+            <HighlightedCode
+              ref="codeRef"
+              :code="lines"
+              :path="highlightPath"
+              line-numbers
+              :framed="false"
+              :line-class="lineClass"
+              :wrap="codeWrap"
+              :virtualize="virtualizeCode"
+              :target-line="targetLine"
+              :navigation-id="navigationId"
+              :match="match"
+            />
+          </div>
+          <p v-if="showsBinaryMetadata" class="fp-note">{{ t('filePreview.binarySourceNote') }}</p>
+          <div class="fp-status" :class="{ invalid: invalidLine }">
+            <span role="status" data-testid="stats">{{ status }}</span>
+            <span v-if="codeRef?.windowInfo && !invalidLine" class="fp-window">
+              {{ t('filePreview.windowStatus', codeRef.windowInfo) }}
+            </span>
+          </div>
+        </template>
+
+        <!-- Fenced code in rendered Markdown has block-relative line numbers. -->
+        <div v-else-if="contentKind === 'markdown'" class="fp-body fp-markdown" data-testid="viewer" data-panel-content data-quote-display-lines>
           <Markdown
-            v-if="markdownMode === 'preview'"
-            :key="file?.path"
+            :key="file.path"
             :text="decodedContent"
             :open-file="props.openFile ? handleMarkdownOpenFile : undefined"
             :resolve-mention-path="resolveMarkdownLinkDir"
           />
-          <div v-else class="fp-code">
-            <HighlightedCode :code="lines" :path="highlightPath" line-numbers :framed="false" :line-class="lineClass" :wrap="codeWrap" :virtualize="virtualizeCode" :target-line="line" />
-          </div>
         </div>
 
-        <!-- Body: JSON (pretty-printed: only an ACTUALLY reformatted document
-             has FORMATTED display lines instead of source-file lines — the
-             quote provenance marker tracks jsonReformatted) -->
-        <div v-else-if="contentKind === 'json'" class="fp-body fp-code" data-panel-content :data-quote-display-lines="jsonReformatted || undefined">
-          <HighlightedCode :code="lines" :path="highlightPath" line-numbers :framed="false" :line-class="lineClass" :wrap="codeWrap" :virtualize="virtualizeCode" :target-line="line" />
+        <div v-else-if="contentKind === 'html'" class="fp-body" data-testid="viewer" data-panel-content>
+          <iframe class="fp-html-frame" sandbox="" :srcdoc="htmlSrcdoc" :title="file.path"></iframe>
         </div>
 
-        <!-- Body: HTML (sandboxed preview + source mode) -->
-        <div v-else-if="contentKind === 'html'" class="fp-body" data-panel-content>
-          <iframe
-            v-if="htmlMode === 'preview'"
-            class="fp-html-frame"
-            sandbox=""
-            :srcdoc="htmlSrcdoc"
-            :title="file.path"
-          ></iframe>
-          <div v-else class="fp-code">
-            <HighlightedCode :code="lines" :path="highlightPath" line-numbers :framed="false" :line-class="lineClass" :wrap="codeWrap" :virtualize="virtualizeCode" :target-line="line" />
-          </div>
-        </div>
-
-        <!-- Body: PDF -->
-        <div v-else-if="contentKind === 'pdf'" class="fp-body fp-pdf-wrap" data-panel-content>
+        <div v-else-if="contentKind === 'pdf'" class="fp-body" data-testid="viewer" :class="{ 'fp-pdf-wrap': viewMode === 'preview' }" data-panel-content>
           <iframe v-if="pdfSrc" class="fp-pdf-frame" :src="pdfSrc" :title="file.path"></iframe>
           <div v-else class="fp-binary-card">
             <span class="fp-binary-label">{{ t('filePreview.pdfNoPreview') }}</span>
           </div>
         </div>
 
-        <!-- Body: CSV -->
-        <div v-else-if="contentKind === 'csv'" class="fp-body fp-table-wrap" data-panel-content>
+        <div v-else-if="contentKind === 'csv'" class="fp-body" data-testid="viewer" :class="{ 'fp-table-wrap': viewMode === 'preview' }" data-panel-content>
           <div v-if="csvParsed.truncated" class="fp-truncated">
             {{ t('filePreview.csvTruncatedNotice', { shown: CSV_MAX_ROWS, total: csvParsed.totalRows }) }}
           </div>
@@ -700,17 +802,15 @@ function menuDownload(): void {
           </table>
         </div>
 
-        <!-- Body: Image (base64) -->
-        <div v-else-if="contentKind === 'image'" class="fp-body fp-image-wrap" :class="{ 'fp-image-backdrop': imageVisible }" data-panel-content>
-          <template v-if="imageSrc && !imageFailed">
-            <img
-              :src="imageSrc"
-              :alt="file.path"
-              class="fp-image"
-              :class="{ actual: imageFit === 'actual' }"
-              @error="imageFailed = true"
-            />
-          </template>
+        <div v-else-if="contentKind === 'image'" class="fp-body" data-testid="viewer" :class="{ 'fp-image-wrap': viewMode === 'preview', 'fp-image-backdrop': imageVisible }" data-panel-content>
+          <img
+            v-if="imageSrc && !imageFailed"
+            :src="imageSrc"
+            :alt="file.path"
+            class="fp-image"
+            :class="{ actual: imageFit === 'actual' }"
+            @error="imageFailed = true"
+          />
           <div v-else class="fp-binary-card">
             <span class="fp-binary-icon">
               <Icon name="image-off" size="lg" />
@@ -719,13 +819,8 @@ function menuDownload(): void {
           </div>
         </div>
 
-        <!-- Body: Text/Code (with line numbers) -->
-        <div v-else-if="contentKind === 'text'" class="fp-body fp-code" data-panel-content>
-          <HighlightedCode :code="lines" :path="highlightPath" line-numbers :framed="false" :line-class="lineClass" :wrap="codeWrap" :virtualize="virtualizeCode" :target-line="line" />
-        </div>
-
         <!-- Body: Binary / unknown -->
-        <div v-else class="fp-body fp-binary-wrap" data-panel-content>
+        <div v-else class="fp-body fp-binary-wrap" data-testid="viewer" data-panel-content>
           <div class="fp-binary-card">
             <span class="fp-binary-icon">
               <Icon :name="unsupportedFileIsImage ? 'image-off' : 'file-off'" size="lg" />
@@ -738,7 +833,7 @@ function menuDownload(): void {
           </div>
         </div>
         </template>
-        <div v-if="treeOpen" class="fp-sidebar" :class="{ 'fp-sidebar-left': treePosition === 'left' }">
+        <div v-if="treeOpen" class="fp-sidebar" :class="{ 'fp-sidebar-top': treePosition === 'top' }">
           <slot name="sidebar" />
         </div>
       </div>
@@ -760,6 +855,7 @@ function menuDownload(): void {
 
 .fp-content {
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -768,16 +864,18 @@ function menuDownload(): void {
 .fp-content > .fp-body {
   flex: 1;
   min-width: 0;
+  min-height: 0;
 }
 
 .fp-sidebar {
   flex: none;
+  width: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
-.fp-sidebar-left {
+.fp-sidebar-top {
   order: -1;
 }
 
@@ -828,6 +926,14 @@ function menuDownload(): void {
   text-overflow: ellipsis;
 }
 
+.fp-note {
+  margin: 0;
+  padding: 8px 12px;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--color-text-faint);
+}
+
 .fp-check {
   color: var(--color-success);
 }
@@ -848,8 +954,62 @@ function menuDownload(): void {
   --markdown-font-family: var(--font-ui);
 }
 
+.fp-tools,
+.fp-search,
+.fp-jump {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-1);
+}
+.fp-tools,
+.fp-status {
+  flex: none;
+  padding: 6px 10px;
+  font: var(--text-sm)/1.5 var(--font-ui);
+  color: var(--color-text-muted);
+  user-select: none;
+}
+.fp-tools {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  border-bottom: var(--p-hairline) solid var(--color-line);
+}
+.fp-search { flex: 1 1 140px; }
+.fp-jump { flex: 0 1 auto; }
+.fp-tools input {
+  background: var(--color-well);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font: inherit;
+  padding: 4px 7px;
+  min-width: 0;
+  user-select: text;
+}
+.fp-search input { flex: 1; }
+.fp-jump input { width: 86px; font-variant-numeric: tabular-nums; }
+.fp-tools input:focus-visible { box-shadow: var(--p-focus-ring); }
+.fp-tools input[aria-invalid] { border-color: var(--color-danger); }
+.fp-status {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+  border-top: var(--p-hairline) solid var(--color-line);
+  font-variant-numeric: tabular-nums;
+}
+.fp-window {
+  flex: 0 1 auto;
+  color: var(--color-text-faint);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fp-status.invalid { color: var(--color-danger); }
 .fp-code {
   background: var(--color-bg);
+  overflow-anchor: none;
 }
 
 .fp-code :deep(.hl-row.target),

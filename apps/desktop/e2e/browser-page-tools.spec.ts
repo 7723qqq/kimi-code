@@ -69,15 +69,39 @@ test('find, zoom, device emulation and a page screenshot work on a loaded page',
 
   await test.step('the device toolbar emulates a phone preset and rotates it', async () => {
     const desktop = await viewport();
+    const desktopRatio = await pixelRatio();
+    const page = await pageAt(app, home);
+    const changeProfile = async (action: () => Promise<void>) => {
+      await Promise.all([page.waitForEvent('load'), action()]);
+      await expect(page.getByRole('heading', { name: 'Harbor Home' })).toBeVisible();
+    };
     expect(desktop.mobile).toBe(false);
     await browserMenu(app);
-    await chooseOverlayItem(app, 'Show device toolbar', 'menuitemradio');
+    await changeProfile(() => chooseOverlayItem(app, 'Show device toolbar', 'menuitemradio'));
     const width = browser().getByRole('spinbutton', { name: 'Viewport width' }).or(browser().getByRole('textbox', { name: 'Viewport width' }));
+    await expect(width).toHaveValue('390');
+    await expect.poll(viewport).toEqual({ width: 390, height: 852, mobile: false });
+
+    await width.fill('393');
+    await width.press('Enter');
     await expect(width).toHaveValue('393');
     await expect.poll(async () => (await viewport()).width).toBe(393);
+    await expect.poll(viewport).toEqual({ width: 393, height: 852, mobile: false });
+    await expect.poll(pixelRatio).toBeCloseTo(2, 5);
 
     await app.window.getByTestId('browser-device-profile').click();
-    await chooseOverlayItem(app, /^Pixel 8/, 'menuitemradio');
+    await changeProfile(() => chooseOverlayItem(app, /^iPhone 14 Pro \/ 16/, 'menuitemradio'));
+    await expect.poll(() => page.evaluate(() => matchMedia('(width: 393px)').matches)).toBe(true);
+    await expect(width).toHaveValue('393');
+    await expect.poll(viewport).toEqual({ width: 393, height: 852, mobile: false });
+    await expect.poll(pixelRatio).toBeCloseTo(3, 5);
+    await expect.poll(async () => (await pageAt(app, home)).evaluate(() => ({
+      width: screen.width, height: screen.height, touch: navigator.maxTouchPoints,
+      iphone: /iPhone/.test(navigator.userAgent),
+    }))).toEqual({ width: 393, height: 852, touch: 5, iphone: true });
+
+    await app.window.getByTestId('browser-device-profile').click();
+    await changeProfile(() => chooseOverlayItem(app, /^Pixel 8/, 'menuitemradio'));
     await expect(app.window.getByTestId('browser-device-profile')).toHaveText('Pixel 8');
     await expect.poll(viewport).toEqual({ width: 412, height: 915, mobile: true });
     await app.snapshot('pixel-8-portrait');
@@ -86,9 +110,35 @@ test('find, zoom, device emulation and a page screenshot work on a loaded page',
     await expect.poll(viewport).toEqual({ width: 915, height: 412, mobile: true });
     await app.snapshot('pixel-8-landscape');
 
-    await browser().getByRole('button', { name: 'Hide device toolbar' }).click();
+    await changeProfile(() => browser().getByRole('button', { name: 'Hide device toolbar' }).click());
     await expect(app.window.getByTestId('browser-device-profile')).toBeHidden();
     await expect.poll(viewport).toEqual(desktop);
+    await expect.poll(pixelRatio).toBe(desktopRatio);
+
+    const overlay = await browserMenu(app);
+    const zoom = overlay.getByRole('group', { name: 'Zoom' });
+    await zoom.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(zoom).toContainText('110%');
+    await expect.poll(async () => (await pixelRatio()) / desktopRatio).toBeCloseTo(1.1, 2);
+    const zoomed = await viewport();
+    const zoomedRatio = await pixelRatio();
+    await changeProfile(() => chooseOverlayItem(app, 'Show device toolbar', 'menuitemradio'));
+    await expect(width).toHaveValue('390');
+    await width.fill('393');
+    await width.press('Enter');
+    await expect.poll(viewport).toEqual({ width: 393, height: 852, mobile: false });
+    await expect.poll(pixelRatio).toBeCloseTo(2, 5);
+    await changeProfile(() => browser().getByRole('button', { name: 'Hide device toolbar' }).click());
+    await expect.poll(viewport).toEqual(zoomed);
+    await expect.poll(pixelRatio).toBe(zoomedRatio);
+    await browserMenu(app);
+    await expect(zoom).toContainText('110%');
+    await zoom.getByRole('button', { name: 'Reset zoom' }).click();
+    await expect(zoom).toContainText('100%');
+    await expect.poll(viewport).toEqual(desktop);
+    await expect.poll(pixelRatio).toBe(desktopRatio);
+    await overlay.keyboard.press('Escape');
+    await expect(overlay.getByRole('menu')).toBeHidden();
   });
 
   await test.step('a page screenshot is saved where the save dialog points', async () => {
@@ -99,6 +149,7 @@ test('find, zoom, device emulation and a page screenshot work on a loaded page',
     const { width } = await viewport();
     const readShot = () => app.electron.evaluate(({ nativeImage }, path) => {
       const shot = nativeImage.createFromPath(path);
+      if (shot.isEmpty()) return { width: 0, height: 0, corner: [] };
       const { width, height } = shot.getSize();
       const bitmap = shot.toBitmap();
       return { width, height, corner: [bitmap[2], bitmap[1], bitmap[0]] };

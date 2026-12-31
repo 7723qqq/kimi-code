@@ -8,18 +8,22 @@ import { nativePath } from '@moonshot-ai/app-core/lib';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
-import { useNativeTerminal, type NativeTerminalTab } from '../../composables/useNativeTerminal';
+import { useNativeTerminal, type NativeTerminalTab, type TerminalProfile } from '../../composables/useNativeTerminal';
+import { useTerminalArea } from '../../composables/terminalStartup';
+import TerminalControls from './TerminalControls.vue';
 import { bottomPanelDropTargets, rightPanelDropTargets, useTabBarDropTarget } from '../../lib/terminalTabDropTarget';
 import { panelTabCloseAction, panelTabContextItems, usePanelTabContextMenu } from '../../lib/panelTabContextMenu';
 import TerminalView from './TerminalView.vue';
 
-const props = defineProps<{ cwd: string | null }>();
+const props = defineProps<{ cwd: string | null; layoutMoving?: boolean }>();
 const emit = defineEmits<{
   quoteAction: [payload: SelectionActionPayload];
   moveToPanel: [id: string, index: number];
 }>();
 
 const store = useNativeTerminal();
+const bodyEl = ref<HTMLElement | null>(null);
+useTerminalArea('tabs', bodyEl, () => !store.open.value || props.layoutMoving);
 const { t } = useI18n();
 const { confirm } = useConfirmDialog();
 const approveClose = createTerminalCloseGuard({ inspect: ids => store.inspect(ids), confirm, t });
@@ -40,13 +44,28 @@ const activeTab = computed<NativeTerminalTab | null>(
   () => store.tabs.value.find((tab) => tab.id === store.activeTabId.value) ?? null,
 );
 
-function newTab(): void {
+const errorVisible = ref(false);
+let errorTimer: ReturnType<typeof setTimeout> | null = null;
+watch(store.error, (message) => {
+  if (errorTimer !== null) {
+    clearTimeout(errorTimer);
+    errorTimer = null;
+  }
+  errorVisible.value = message !== null && message !== '';
+  if (!errorVisible.value) return;
+  errorTimer = setTimeout(() => {
+    errorVisible.value = false;
+    errorTimer = null;
+  }, 4000);
+}, { immediate: true });
+
+function newTab(profile?: TerminalProfile): void {
   if (store.tabs.value.length === 0) {
-    store.ensureTab(props.cwd ?? undefined);
+    store.ensureTab(props.cwd ?? undefined, profile);
     focusFirstTabWhenLanded();
     return;
   }
-  void store.newTab(props.cwd ?? undefined).then((tab) => {
+  void store.newTab(props.cwd ?? undefined, undefined, profile).then((tab) => {
     if (tab !== null) activateAndFocus(tab.id);
   });
 }
@@ -68,11 +87,28 @@ function focusFirstTabWhenLanded(): void {
 onUnmounted(() => {
   focusFirstTabStop?.();
   focusFirstTabStop = null;
+  if (errorTimer !== null) clearTimeout(errorTimer);
 });
 
 function restartActive(): void {
   const tab = activeTab.value;
-  if (tab !== null) void store.restartTab(tab.id);
+  if (tab === null || tab.status !== 'exited') return;
+  void store.restartTab(tab.id).then(() => {
+    const id = store.activeTabId.value;
+    return id && id !== tab.id ? activateAndFocus(id) : undefined;
+  });
+}
+
+function clearActive(): void {
+  const tab = activeTab.value;
+  if (tab === null) return;
+  viewRefs.get(tab.id)?.clear?.();
+}
+
+function moveActiveToPanel(): void {
+  const tab = activeTab.value;
+  if (tab === null) return;
+  emit('moveToPanel', tab.id, Number.MAX_SAFE_INTEGER);
 }
 
 const toolbarEl = ref<HTMLElement | null>(null);
@@ -120,7 +156,10 @@ function viewsInStableOrder(tabs: readonly NativeTerminalTab[]): NativeTerminalT
 }
 
 const tabEls = new Map<string, HTMLElement>();
-const viewRefs = new Map<string, { focus: () => void }>();
+const viewRefs = new Map<string, { focus: () => void; clear?: () => void }>();
+watch(store.activeTabId, id => {
+  if (id) tabEls.get(id)?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+}, { flush: 'post' });
 
 function setTabRef(id: string): (el: unknown) => void {
   return (el: unknown) => {
@@ -135,7 +174,7 @@ function setTabRef(id: string): (el: unknown) => void {
 function setViewRef(id: string): (el: unknown) => void {
   return (el: unknown) => {
     if (el !== null && typeof el === 'object' && typeof (el as { focus?: unknown }).focus === 'function') {
-      viewRefs.set(id, el as { focus: () => void });
+      viewRefs.set(id, el as { focus: () => void; clear?: () => void });
     } else {
       viewRefs.delete(id);
     }
@@ -152,6 +191,13 @@ function activateAndFocus(id: string): void {
 function onTabKeydown(event: KeyboardEvent, index: number): void {
   const tabs = store.tabs.value;
   if (event.isComposing) return;
+  if (event.key === 'Delete' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const tab = tabs[index];
+    if (tab === undefined) return;
+    event.preventDefault();
+    void closeTab(tab);
+    return;
+  }
   if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
     const tab = tabs[index];
     if (tab === undefined) return;
@@ -184,7 +230,7 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
 </script>
 
 <template>
-  <div class="tp">
+  <div class="tp" data-testid="lowerTerm">
     <PanelContextMenu ref="contextMenuRef" :items="contextMenu.items.value" @select="contextMenu.select" />
     <div ref="toolbarEl" class="tp-toolbar" :class="{ 'is-drop-target': externalDropLeft !== null }" role="toolbar" :aria-label="t('terminal.toolbarAria')">
       <div ref="tabsEl" class="tp-tabs" :class="{ 'is-reordering': drag.draggingId.value !== null }" role="tablist">
@@ -204,8 +250,12 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
               :ref="setTabRef(tab.id)"
               type="button"
               class="tp-tab-main"
+              :title="nativePath(tab.cwd)"
               role="tab"
               :aria-selected="tab.id === store.activeTabId.value"
+              :aria-keyshortcuts="'Delete'"
+              :data-state="tab.status"
+              :data-state-label="tab.status === 'exited' ? t('terminal.tabExited') : undefined"
               :tabindex="tab.id === store.activeTabId.value ? 0 : -1"
               @click="activateFromClick(tab.id)"
               @pointerdown="drag.onPointerDown($event, tab.id)"
@@ -227,30 +277,42 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
             </button>
           </Tooltip>
         </div>
-        <Tooltip :text="t('terminal.newTab')">
-          <IconButton
-            size="sm"
-            :label="t('terminal.newTab')"
-            @click="newTab"
-          >
-            <Icon name="plus" size="sm" />
-          </IconButton>
-        </Tooltip>
+        <TerminalControls :tab="activeTab" @create="newTab" />
       </div>
-      <span v-if="store.error.value" class="tp-error">{{ store.error.value }}</span>
       <div class="tp-tail">
+        <span v-if="errorVisible && store.error.value" class="tp-error" data-testid="termError" role="alert">{{ store.error.value }}</span>
         <Tooltip v-if="activeTab?.status === 'exited'" :text="t('terminal.restartTab')">
           <IconButton
-            size="sm"
+            size="md"
             :label="t('terminal.restartTab')"
             @click="restartActive"
           >
             <Icon name="undo" size="sm" />
           </IconButton>
         </Tooltip>
+        <Tooltip :text="t('terminal.clear')">
+          <IconButton
+            size="md"
+            :label="t('terminal.clear')"
+            :disabled="activeTab === null"
+            @click="clearActive"
+          >
+            <Icon name="trash" size="sm" />
+          </IconButton>
+        </Tooltip>
+        <Tooltip :text="t('terminal.moveToRightPanel')">
+          <IconButton
+            size="md"
+            :label="t('terminal.moveToRightPanel')"
+            :disabled="activeTab === null"
+            @click="moveActiveToPanel"
+          >
+            <Icon name="arrow-right" size="sm" />
+          </IconButton>
+        </Tooltip>
         <Tooltip :text="t('terminal.collapse')">
           <IconButton
-            size="sm"
+            size="md"
             :label="t('terminal.collapse')"
             @click="store.closePanel()"
           >
@@ -259,7 +321,8 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
         </Tooltip>
       </div>
     </div>
-    <div class="tp-body">
+    <div ref="bodyEl" class="tp-body">
+      <span v-if="store.starting.value && !activeTab" class="tp-empty" role="status">{{ t('terminal.starting') }}</span>
       <template v-for="bucket in store.bucketsWithTabs.value" :key="bucket.key">
         <TerminalView
           v-for="tab in viewsInStableOrder(bucket.tabs)"
@@ -272,11 +335,13 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
         />
       </template>
       <button
-        v-if="store.tabs.value.length === 0"
+        v-if="store.tabs.value.length === 0 && !store.starting.value"
         type="button"
         class="tp-empty"
-        @click="newTab"
+        data-testid="termEmpty"
+        @click="newTab()"
       >
+        <span v-if="store.error.value" role="alert">{{ store.error.value }}</span>
         {{ t('terminal.empty') }}
       </button>
     </div>
@@ -290,14 +355,25 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   display: flex;
   flex-direction: column;
   background: var(--color-bg);
+  container: tp / inline-size;
+  --tp-hit: 32px;
+  --tp-inset: 16px;
+  --term-pad-block: 12px;
+  --term-pad-inline: var(--tp-inset);
+}
+@media (pointer: coarse) {
+  .tp {
+    --tp-hit: 44px;
+  }
 }
 .tp-toolbar {
   flex: none;
-  height: var(--space-8);
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-2);
+  gap: var(--space-3);
+  padding: 0 var(--space-2) 6px var(--tp-inset);
+  background: var(--color-sidebar-bg);
   border-bottom: var(--p-hairline) solid var(--color-line);
 }
 .tp-toolbar.is-drop-target {
@@ -306,11 +382,10 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
 .tp-tabs {
   position: relative;
   isolation: isolate;
-  height: 100%;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-05);
+  gap: var(--space-1);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -346,8 +421,7 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   display: flex;
   align-items: center;
   gap: 0;
-  height: var(--space-6);
-  padding: 0 var(--space-1) 0 var(--space-2);
+  height: var(--tp-hit);
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
@@ -358,6 +432,7 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
 .tp-tab.active {
   background: var(--color-selected);
   color: var(--color-text);
+  box-shadow: inset 0 0 0 1px var(--color-line);
 }
 .tp-tab.is-drag-ghost {
   background: var(--color-surface-raised);
@@ -370,13 +445,29 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   align-items: center;
   gap: var(--space-1);
   height: 100%;
-  padding: 0;
+  padding: 0 3px 0 11px;
   border: none;
   background: transparent;
   color: inherit;
-  font-family: var(--font-ui);
+  font-family: var(--font-mono);
   font-size: inherit;
   cursor: pointer;
+}
+.tp-tab-main[aria-selected='true'] {
+  font-weight: 600;
+}
+.tp-tab-main[data-state='running']::after {
+  content: ' ●';
+  flex: none;
+  color: var(--color-accent);
+  font-size: 10px;
+}
+.tp-tab-main[data-state='exited']::after {
+  content: ' ' attr(data-state-label);
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: 10px;
+  font-weight: 400;
 }
 .tp-tab-icon {
   flex: none;
@@ -398,8 +489,8 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--space-4);
-  height: var(--space-4);
+  width: var(--tp-hit);
+  height: var(--tp-hit);
   padding: 0;
   border: none;
   border-radius: var(--radius-xs);
@@ -408,15 +499,16 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   cursor: pointer;
 }
 .tp-tab-close :deep(svg) {
-  width: var(--space-3);
-  height: var(--space-3);
+  width: 14px;
+  height: 14px;
 }
 .tp-tab-close:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
 }
 .tp-error {
   min-width: 0;
+  max-width: 190px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -424,10 +516,33 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   font-size: var(--text-xs);
 }
 .tp-tail {
-  margin-left: auto;
   display: flex;
   align-items: center;
   gap: var(--space-05);
+  min-width: 0;
+}
+.tp :deep(.ui-icon-button) {
+  width: var(--tp-hit);
+  height: var(--tp-hit);
+  min-height: var(--tp-hit);
+}
+@container tp (max-width: 540px) {
+  .tp-toolbar {
+    padding: 5px 4px 5px 8px;
+    gap: 3px 6px;
+  }
+  .tp-tabs {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .tp-tail {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .tp-body {
+    --term-pad-block: 10px;
+    --term-pad-inline: 10px;
+  }
 }
 .tp-body {
   position: relative;
@@ -440,9 +555,12 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-direction: column;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
   border: none;
   background: transparent;
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   cursor: pointer;

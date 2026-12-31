@@ -94,6 +94,22 @@ describe('SessionEventHandler compaction cache bookkeeping', () => {
     expect(host.noteCompactionFinished).toHaveBeenCalledTimes(1);
   });
 
+  it('refreshes context tokens and the footer ratio on completion alone, and keeps them on cancel', () => {
+    const { host } = makeHost();
+    const state = host.state.appState;
+    Object.assign(state, { contextTokens: 315_000, maxContextTokens: 977_000, contextUsage: 315 / 977 });
+    const handler = new SessionEventHandler(host);
+    handler.handleEvent(compactionCancelled, mock());
+    expect(state.contextTokens).toBe(315_000);
+    handler.handleEvent({
+      ...compactionCompleted,
+      result: { ...compactionCompleted.result, tokensBefore: 315_000, tokensAfter: 21_000 },
+    }, mock());
+    expect(state.contextTokens).toBe(21_000);
+    expect(state.contextUsage).toBeCloseTo(21 / 977);
+    expect(state.maxContextTokens).toBe(977_000);
+  });
+
   it('keeps both baselines after a cancelled compaction (context was not cut)', () => {
     const { host } = makeHost();
     const handler = new SessionEventHandler(host);

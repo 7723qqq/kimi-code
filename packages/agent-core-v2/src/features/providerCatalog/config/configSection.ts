@@ -67,6 +67,10 @@ export const ProviderConfigSchema = z.object({
   env: StringRecordSchema.optional(),
   registry: z.string().optional(),
   toolMessageConversion: ToolMessageConversionSchema.optional(),
+  maxModelTurns: z.number().int().positive().optional(),
+  compactTurnRatio: z.number().positive().lt(1).optional(),
+  compactionMode: z.enum(['summary', 'responses', 'local']).optional(),
+  compactionMetadata: z.boolean().optional(),
 });
 
 export const ProvidersSectionSchema = z.record(z.string(), ProviderConfigSchema);

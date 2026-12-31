@@ -56,6 +56,7 @@ const itemsQuerySchema = z.object({
   role: z.union([z.string(), z.array(z.string())]).optional(),
   offset: z.coerce.number().int().nonnegative().optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
+  include_search_text: z.enum(['true', 'false']).optional(),
 }).strict();
 
 const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
@@ -370,9 +371,10 @@ function readAgentContextSources(agent: IAgentScopeHandle) {
   const request = loop.previewRequestContent();
   const systemPrompt = request.systemPrompt || profile.getSystemPrompt();
   const tools = request.tools.filter((tool) => tool.deferred !== true);
-  const outlines = outlineMessages(request.messages, tokenCounting);
-  const segments = outlines.map((outline, index) =>
-    messageSegments(request.messages[index]!, index, outline, tokenCounting),
+  const messages = loop.rawHistory();
+  const outlines = outlineMessages(messages, tokenCounting);
+  const segments = messages.map((message, index) =>
+    messageSegments(message, index, outlines[index]!, tokenCounting),
   );
   const systemTokens = tokenCounting.estimateText(systemPrompt);
   const toolTokens = tools.map((tool) => tokenCounting.estimateTools([tool]));
@@ -386,7 +388,7 @@ function readAgentContextSources(agent: IAgentScopeHandle) {
   return {
     systemPrompt,
     tools,
-    messages: request.messages,
+    messages,
     outlines: outlines.map((outline) => ({ ...outline, tokens: allocate(outline.tokens) })),
     segments: segments.map((list) => list.map((segment) => ({ ...segment, tokens: allocate(segment.tokens) }))),
     systemTokens: allocate(systemTokens),
@@ -413,11 +415,13 @@ function buildContextSummary(sessionId: string, agentId: string, sources: Contex
   for (const tokens of sources.toolTokens) addGroup('definition', tokens, 1);
   for (const outline of sources.outlines) addGroup(outline.role, outline.tokens, outline.count);
 
+  const lastReply = sources.messages.findLast((message) => message.role === 'assistant');
   return {
     session_id: sessionId,
     agent_id: agentId,
     captured_at: Date.now(),
     model: sources.modelAlias,
+    response_model: lastReply?.attributes?.responseModel,
     tokens: sources.tokens,
     groups: [...groups.values()],
   };
@@ -450,17 +454,26 @@ function listContextItems(sources: ContextSources): {
           },
         ]
       : [];
-  const messageItems = sources.segments.flatMap((segments, index) =>
-    segments.map((segment): ContextItemSummary => ({
-      id: segment.id,
-      role: segment.role,
-      segment: segment.segment,
-      name: segment.name,
-      sequence: index + 1,
-      preview: segment.preview,
-      tokens: segment.tokens,
-      has_media: segment.hasMedia,
-    })),
+  const messageItems = sources.messages.flatMap((message, index) =>
+    sources.segments[index]?.map((segment): ContextItemSummary => {
+      const result = message.role === 'tool' ? message : undefined;
+      const call = message.role === 'assistant' && segment.source.kind === 'call'
+        ? message.toolCalls[segment.source.index]
+        : undefined;
+      return {
+        id: segment.id,
+        role: segment.role,
+        segment: segment.segment,
+        name: segment.name,
+        sequence: index + 1,
+        preview: segment.preview,
+        tokens: segment.tokens,
+        has_media: segment.hasMedia,
+        tool_call_id: call?.id ?? result?.toolCallId,
+        is_error: result ? result.attributes?.isError === true : undefined,
+        duration_ms: result?.attributes?.durationMs,
+      };
+    }) ?? [],
   );
   return { toolItems, otherItems: [...systemItems, ...messageItems] };
 }
@@ -582,6 +595,16 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
         const { toolItems, otherItems } = listContextItems(sources);
         const selection = selectContextItems(otherItems, toolItems, filterRoles);
         const pagedItems = selection.items.slice(offset, offset + limit);
+        if (req.query.include_search_text === 'true') {
+          const targets = new Set([...pagedItems, ...selection.tools]);
+          for (const item of targets) {
+            const detail = readContextItem(sources, item.id);
+            if (!detail) continue;
+            const raw = typeof detail.raw === 'string' ? detail.raw : JSON.stringify(detail.raw) ?? '';
+            const text = detail.parts.map((part) => part.text ?? JSON.stringify(part.data)).join('\n');
+            item.search_text = raw.includes(text) ? raw : `${raw}\n${text}`;
+          }
+        }
         reply.send(
           okEnvelope(
             {

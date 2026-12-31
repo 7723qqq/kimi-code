@@ -10,12 +10,19 @@ import {
   prepareSystemPromptContext,
 } from '#/agent/profile/context';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import type { HostDirEntry, IHostFileSystem } from '#/os/interface/hostFileSystem';
 
 import { SYMLINKS } from '../../_support/symlinkSupport';
 
 function createFs(): IHostFileSystem {
   return new HostFileSystem();
+}
+
+function listingReader(
+  root: readonly HostDirEntry[],
+  children: readonly HostDirEntry[],
+): (path: string) => Promise<readonly HostDirEntry[]> {
+  return (path) => Promise.resolve(path === workDir ? root : children);
 }
 
 let fs: IHostFileSystem;
@@ -321,6 +328,28 @@ describe('loadAgentsMdDetailed discovered paths', () => {
 });
 
 describe('prepareSystemPromptContext directory listing', () => {
+  it('keeps the stable directories-first prefix and exact overflow counts at both widths', async () => {
+    const file = (name: string) => ({ name, isDirectory: false, isFile: true });
+    const files = Array.from({ length: 100 }, (_, i) => file(`z-${(i * 73) % 100}.ts`));
+    const children = [...files, file('é.ts'), file('e\u0301.ts'), file('.DS_Store')];
+    const root = [...children, { name: 'src', isDirectory: true, isFile: false }];
+    fs.readdir = listingReader(root, children);
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+    const sorted = children
+      .filter((entry) => entry.name !== '.DS_Store')
+      .toSorted((a, b) => a.name.localeCompare(b.name, 'en'));
+    expect(result.cwdListing).toBe(
+      [
+        '├── src/',
+        ...sorted.slice(0, 10).map((entry) => `│   ├── ${entry.name}`),
+        '│   └── ... and 92 more',
+        ...sorted.slice(0, 29).map((entry) => `├── ${entry.name}`),
+        '└── ... and 73 more entries',
+      ].join('\n'),
+    );
+  });
+
   it('keeps VCS metadata and node_modules collapsed to one line and omits .DS_Store in the working directory listing', async () => {
     for (const vcsDir of ['.git', '.hg', '.svn', '.jj', '.bzr', '.sl']) {
       await mkdir(join(workDir, vcsDir, 'metadata'), { recursive: true });

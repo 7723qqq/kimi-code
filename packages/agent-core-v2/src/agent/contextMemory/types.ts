@@ -138,6 +138,7 @@ export interface ContextContentTiming {
 export type ContextMessage = Message & {
   readonly id?: string;
   readonly providerMessageId?: string;
+  readonly responseModel?: string;
   readonly origin?: PromptOrigin | undefined;
   readonly isError?: boolean;
   toolCallDisplays?: Record<string, ToolInputDisplay>;

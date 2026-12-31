@@ -14,6 +14,31 @@ afterEach(() => {
   host.remove();
 });
 
+it('shows localized status text in the compact work grid and follows live changes', async () => {
+  const items: TodoView[] = [
+    { title: 'Build', status: 'done' },
+    { title: 'Test', status: 'in_progress' },
+    { title: 'Ship', status: 'pending' },
+  ];
+  const todos = ref(items);
+  host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({ render: () => h(TodoCard, { todos: todos.value, compact: true }) });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+  app.mount(host);
+  const labels = () => [...host.querySelectorAll('.tc-status')].map(el => el.textContent);
+  expect(labels()).toEqual(['完成', '进行中', '待开始']);
+  expect(host.querySelector('.s-in_progress .ui-spinner')).not.toBeNull();
+  todos.value[1]!.status = 'done';
+  await nextTick();
+  expect(labels()).toEqual(['完成', '完成', '待开始']);
+  todos.value = [];
+  await nextTick();
+  expect(labels()).toEqual([]);
+  expect(host.querySelector('.tc-empty')?.textContent).toContain('暂无待办事项');
+});
+
 it('shows each todo in order with its own pending, in-progress or done state', async () => {
   const todos = ref<TodoView[]>([
     { title: 'Build', status: 'done' },

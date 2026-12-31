@@ -160,7 +160,9 @@ export class AgentTaskPersistence {
   private serializeOutput<T>(taskId: string, operation: () => Promise<T>): Promise<T> {
     validateTaskId(taskId);
     const run = (this.outputTails.get(taskId) ?? Promise.resolve())
-      .catch(() => undefined)
+      .catch((error) => {
+        void error;
+      })
       .then(operation);
     this.outputTails.set(taskId, run);
     return run.finally(() => {
@@ -302,12 +304,26 @@ export class AgentTaskPersistence {
     validateTaskId(taskId);
     const start = Math.max(0, Math.trunc(offset));
     const limit = Math.max(0, Math.trunc(maxBytes));
-    const slice = await this.readPhysicalSlice(taskId, start, limit);
-    if (slice !== undefined) return slice;
     const size = await this.physicalFileSize(taskId);
-    return size === undefined
-      ? undefined
-      : { totalBytes: size, offset: start, data: new Uint8Array() };
+    if (size === undefined) return undefined;
+    if (limit === 0 || start >= size) {
+      return { totalBytes: size, offset: Math.min(start, size), data: new Uint8Array() };
+    }
+    const file = await open(this.taskOutputPhysicalFile(taskId), 'r').catch(
+      (error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        throw error;
+      },
+    );
+    if (file === undefined) return undefined;
+    try {
+      const end = Math.min(size, start + limit);
+      const data = Buffer.alloc(end - start);
+      const { bytesRead } = await file.read(data, 0, data.byteLength, start);
+      return { totalBytes: size, offset: start, data: data.subarray(0, bytesRead) };
+    } finally {
+      await file.close();
+    }
   }
 
   async readTaskOutputTailBytes(
@@ -436,7 +452,7 @@ export class AgentTaskPersistence {
     { readonly totalBytes: number; readonly offset: number; readonly data: Uint8Array } | undefined
   > {
     const file = await open(this.taskOutputPhysicalFile(taskId), 'r').catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
     });
     if (file === undefined) return undefined;

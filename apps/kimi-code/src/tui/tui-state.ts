@@ -79,6 +79,10 @@ export class TuiLayoutShell {
     this.completionMenu = undefined;
     this.imagePreview?.dispose();
     this.imagePreview = undefined;
+    const background = currentTheme.color('background');
+    state.ui.setScreenBackground(background);
+    state.ui.setScreenForeground(currentTheme.color('text'));
+    currentTheme.setTerminalBackground(background);
 
     const slotted = editorSlotComponent(state);
     const fullscreen = isViewportTUI(state.ui);

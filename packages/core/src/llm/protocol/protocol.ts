@@ -39,6 +39,7 @@ export interface DecodeSink {
   onDelta(part: StreamedMessagePart): void;
   onFinish(finish: FinishInfo): void;
   onMessageId(messageId: string): void;
+  onResponseModel?(model: string): void;
   onUsage(usage: Partial<TokenUsage>): void;
   onError(message: LlmRemoteErrorMessage): void;
   onToolCallEnd(index?: number | string): void;
@@ -52,6 +53,7 @@ export interface Decoder<TChunk = unknown> {
 export interface ProtocolReply<TBody> {
   readonly body: TBody;
   readonly headers?: Record<string, string>;
+  readonly additionalUsage?: TokenUsage;
 }
 
 export interface Protocol<

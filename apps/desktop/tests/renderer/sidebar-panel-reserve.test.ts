@@ -4,13 +4,35 @@ import { createApp, ref } from 'vue';
 import { usePanelTabs, useSidebarLayout } from '@moonshot-ai/app-client/composables';
 
 const SIDEBAR = 300;
-const TRANSCRIPT_MIN = 320;
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('panel width bound', () => {
+  it('initializes both sides of the desktop workbench before resolving their dependent limits', () => {
+    vi.stubGlobal('innerWidth', 1440);
+    const client = {
+      turns: ref([]), activeAppTasks: ref([]), activeSessionId: ref('workbench-layout'),
+      activeWorkspaceId: ref('workspace'), sideChatTargetsOfSession: () => [],
+    };
+    const app = createApp({
+      setup() {
+        const layout = useSidebarLayout({ previewOpen: () => panel.panelVisible.value });
+        const panel: ReturnType<typeof usePanelTabs> = usePanelTabs({
+          client: client as never, workbench: true, sideWidth: layout.sidebarOccupiedWidth, t: key => key,
+        });
+        expect(layout.sideWidth.value).toBe(271);
+        expect(panel.previewDefaultWidth.value).toBe(403);
+        expect(panel.previewMax.value).toBe(737);
+        expect(panel.activeTab.value?.type).toBe('activity');
+        return () => null;
+      },
+    });
+    app.mount(document.createElement('div'));
+    app.unmount();
+  });
+
   it.each([
     ['open', false, SIDEBAR],
     ['collapsed', true, 0],
@@ -41,7 +63,7 @@ describe('panel width bound', () => {
     });
     app.mount(document.createElement('div'));
 
-    expect(panel.previewMax.value).toBe(window.innerWidth - reserved - TRANSCRIPT_MIN);
+    expect(panel.previewMax.value).toBe(window.innerWidth - reserved - panel.PREVIEW_MIN);
     expect(panel.conversationWidth.value).toBe(window.innerWidth - reserved);
     panel.openFilesPanel();
     expect(panel.conversationWidth.value).toBe(window.innerWidth - reserved - panel.previewPanelWidth.value);

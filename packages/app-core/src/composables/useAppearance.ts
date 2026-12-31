@@ -5,12 +5,18 @@ export type ColorScheme = 'light' | 'dark' | 'system';
 
 export type FontScale = 'small' | 'medium' | 'large' | 'xlarge';
 
+/** 界面动效三档（基准 workbench.html:2/639/725-731）：full | light | off。 */
+export type MotionMode = 'full' | 'light' | 'off';
+
 const COLOR_SCHEME_VALUES: readonly string[] = ['light', 'dark', 'system'];
 const FONT_SCALE_VALUES: readonly string[] = ['small', 'medium', 'large', 'xlarge'];
+const MOTION_VALUES: ReadonlySet<string> = new Set(['full', 'light', 'off']);
 const FONT_SCALE_DEFAULT: FontScale = 'medium';
+const MOTION_DEFAULT: MotionMode = 'full';
 
 const KEY_COLOR_SCHEME = 'kimi-web.color-scheme';
 const KEY_FONT_SCALE = 'kimi-web.font-scale';
+const KEY_MOTION = 'kimi-web.motion';
 const KEY_MERMAID_ENABLED = 'kimi-web.mermaid-enabled';
 const LEGACY_KEY_UI_FONT_SIZE = 'kimi-web.ui-font-size';
 
@@ -89,9 +95,32 @@ function loadMermaidEnabled(): boolean {
   return storageGet(KEY_MERMAID_ENABLED) !== '0';
 }
 
+function loadMotion(): MotionMode {
+  const v = storageGet(KEY_MOTION);
+  return v && MOTION_VALUES.has(v) ? (v as MotionMode) : MOTION_DEFAULT;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** 系统「减少动态效果」优先于用户设置（基准 workbench.html:1527-1540）。 */
+function applyMotion(mode: MotionMode): void {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  document.documentElement.dataset['motion'] = prefersReducedMotion() ? 'off' : mode;
+}
+
 const colorScheme = ref<ColorScheme>(loadColorScheme());
 const fontScale = ref<FontScale>(loadFontScale());
+const motion = ref<MotionMode>(loadMotion());
 const mermaidEnabled = ref(loadMermaidEnabled());
+const KEY_DIFF_TINT = 'kimi-web.diff-tint';
+const diffTint = ref(storageGet(KEY_DIFF_TINT) !== '0');
+
+function setDiffTint(enabled: boolean): void {
+  diffTint.value = enabled;
+  storageSet(KEY_DIFF_TINT, enabled ? '1' : '0');
+}
 
 let started = false;
 function startDomSync(): void {
@@ -99,6 +128,20 @@ function startDomSync(): void {
   started = true;
   watch(colorScheme, applyColorScheme, { immediate: true });
   watch(fontScale, applyFontScale, { immediate: true });
+  watch(motion, applyMotion, { immediate: true });
+  watch(diffTint, (enabled) => {
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.dataset['diffStyle'] = enabled ? 'tinted' : 'plain';
+    }
+  }, { immediate: true });
+  if (typeof matchMedia === 'function') {
+    const query = matchMedia('(prefers-reduced-motion: reduce)');
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', () => {
+        applyMotion(motion.value);
+      });
+    }
+  }
 }
 
 function setColorScheme(c: ColorScheme): void {
@@ -118,6 +161,12 @@ function setMermaidEnabled(enabled: boolean): void {
   storageSet(KEY_MERMAID_ENABLED, enabled ? '1' : '0');
 }
 
+function setMotion(mode: MotionMode): void {
+  if (!MOTION_VALUES.has(mode)) return;
+  motion.value = mode;
+  storageSet(KEY_MOTION, mode);
+}
+
 export function useAppearance() {
   startDomSync();
   return {
@@ -125,7 +174,11 @@ export function useAppearance() {
     fontScale,
     setColorScheme,
     setFontScale,
+    motion,
+    setMotion,
     mermaidEnabled,
     setMermaidEnabled,
+    diffTint,
+    setDiffTint,
   };
 }

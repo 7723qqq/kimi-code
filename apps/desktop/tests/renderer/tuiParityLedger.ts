@@ -63,6 +63,7 @@ const COMMAND_NAMES = [
   'tasks',
   'cron',
   'superagent',
+  'edge',
   'mcp',
   'plugins',
   'add-dir',
@@ -487,6 +488,22 @@ const PANEL_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {  'compon
   },
 };
 
+const LAB_SELECTOR: DialogEquivalent = {
+  desktopChange: 'apps/desktop/src/renderer/components/settings/SettingsDialog.vue',
+  evidence: desktopEvidence(
+    'renderer/labExperimentalFlags.test.ts',
+    'renders the Beta group with its master switch and every server-driven row',
+  ),
+};
+
+const EDGE_DIRECTORY: DialogEquivalent = {
+  desktopChange: 'packages/app-components/src/settings/EdgeGuardPanel.vue',
+  evidence: desktopEvidence(
+    'renderer/labExperimentalFlags.test.ts',
+    'opens all four Edge & Guard pages and returns to the directory',
+  ),
+};
+
 const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
   'cache-hint-dialog': {
     desktopChange: 'packages/app-components/src/dialogs/CacheHintDialog.vue',
@@ -700,7 +717,7 @@ const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
     desktopChange: 'apps/desktop/src/renderer/components/chat/SessionInfoContext.vue',
     evidence: dialogEvidence(
       'apps/desktop/tests/renderer/sessionInfoPanel.test.ts',
-      'renders context composition, toggles collapse, and offers compact as the only context action',
+      'renders context composition, toggles collapse, and offers only compact without a panel host',
       'cd apps/desktop && bun --bun vitest run --configLoader native tests/renderer/sessionInfoPanel.test.ts',
     ),
   },
@@ -756,12 +773,13 @@ const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
       'keeps the catalog order stable: editors, Finder, terminals, Xcode last',
     ),
   },
-  'experiments-selector': {
-    desktopChange: 'apps/desktop/src/renderer/components/settings/SettingsDialog.vue',
-    evidence: desktopEvidence(
-      'renderer/labExperimentalFlags.test.ts',
-      'renders the Beta group with its master switch and every server-driven row',
-    ),
+  'edge-guard-selector': EDGE_DIRECTORY,
+  'experiments-selector': LAB_SELECTOR,
+  'experiments-selector-aligned': LAB_SELECTOR,
+  'experiments-selector-legacy': LAB_SELECTOR,
+  'experiments-selector-types': {
+    desktopChange: LAB_SELECTOR.desktopChange,
+    evidence: desktopEvidence('renderer/labExperimentalFlags.test.ts', 'writes a Lab toggle into the active profile bucket'),
   },
   'feedback-input-dialog': {
     desktopChange: 'apps/desktop/src/renderer/components/feedback/GlobalFeedbackDialog.vue',
@@ -838,6 +856,10 @@ const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
       'tasksBrowserDialog.test.ts',
       'watches the running task first and renders the streamed output',
     ),
+  },
+  'theme-settings': {
+    desktopChange: 'apps/desktop/src/renderer/components/settings/SettingsDialog.vue',
+    evidence: SETTINGS_PARITY_EVIDENCE,
   },
   'theme-selector': {
     desktopChange: 'apps/desktop/src/renderer/components/settings/SettingsDialog.vue',
@@ -937,7 +959,7 @@ const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
     desktopChange: 'apps/desktop/src/renderer/components/chat/SessionInfoPanel.vue',
     evidence: desktopEvidence(
       'renderer/sessionInfoPanel.test.ts',
-      'renders context composition, toggles collapse, and offers compact as the only context action',
+      'renders context composition, toggles collapse, and offers only compact without a panel host',
     ),
   },
 };
@@ -957,6 +979,14 @@ interface CommandEquivalent {
 }
 
 const EQUIVALENT_COMMANDS: Readonly<Record<string, CommandEquivalent>> = {
+  edge: {
+    desktopChange: 'apps/desktop/src/renderer/App.vue',
+    evidence: dialogEvidence(
+      'apps/desktop/e2e/workbench-layout.spec.ts',
+      'account menu lists the signed-in fixture workspaces; lab optimizer persists through the daemon',
+      'cd apps/desktop && bun x --bun playwright test -c e2e/playwright.config.ts --project=app-shell workbench-layout.spec.ts',
+    ),
+  },
   find: {
     desktopChange: 'apps/desktop/src/renderer/components/chat/TranscriptSearch.vue',
     evidence: {

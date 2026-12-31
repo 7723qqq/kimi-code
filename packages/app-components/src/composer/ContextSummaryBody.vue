@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { useI18n } from 'vue-i18n';
 import { Button, Skeleton, Spinner } from '@moonshot-ai/app-ui';
 import type { SessionContextSummary } from '@moonshot-ai/app-core/api';
@@ -15,6 +16,7 @@ const SKELETON_ROWS = [
 
 const props = withDefaults(defineProps<{
   snapshot: SessionContextSummary | null;
+  modelId?: string;
   ctxUsed?: number;
   ctxMax?: number;
   loopControl?: unknown;
@@ -33,9 +35,18 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   compact: [];
+  openDetail: [];
 }>();
 
 const { t } = useI18n();
+const panel = inject(panelApiKey, null);
+const canOpenDetail = computed(() => Boolean(panel?.openContext && props.snapshot?.session_id));
+
+function openDetail(role?: string): void {
+  if (!canOpenDetail.value) return;
+  emit('openDetail');
+  panel?.openContext?.(role);
+}
 
 const hasContent = computed(() => (props.snapshot?.groups ?? []).some((group) => group.tokens > 0));
 const compactLabel = computed(() => {
@@ -50,9 +61,12 @@ const compactLabel = computed(() => {
     <div class="ctx-summary-body">
       <ContextComposition
         :snapshot="snapshot"
+        :model-id="modelId"
         :ctx-used="ctxUsed"
         :ctx-max="ctxMax"
         :loop-control="loopControl"
+        :can-open-detail="canOpenDetail"
+        @toggle="openDetail"
       />
       <div v-if="loading && !snapshot" class="ctx-summary-loading" role="status">
         <Skeleton height="6px" />
@@ -74,6 +88,13 @@ const compactLabel = computed(() => {
     <div v-if="showDivider" class="ctx-summary-divider" />
 
     <div class="ctx-summary-actions">
+      <Button
+        v-if="canOpenDetail"
+        variant="secondary"
+        size="xs"
+        class="ctx-summary-btn ctx-details"
+        @click="openDetail()"
+      >{{ t('inspector.viewDetails') }}</Button>
       <Button
         variant="secondary"
         size="xs"

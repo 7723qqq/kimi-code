@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { Session, WorkspaceGroup as WorkspaceGroupView } from '@moonshot-ai/app-core/client/types';
 import { loadCollapsedWorkspaces, loadSidebarViewMode, saveCollapsedWorkspaces, saveSidebarViewMode } from '@moonshot-ai/app-core/lib';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 
 const fakes = vi.hoisted(() => ({
@@ -16,7 +17,7 @@ const fakes = vi.hoisted(() => ({
     pendingBySession: Record<string, { approvals: number; questions: number }>;
     unreadBySession: Record<string, boolean>;
   },
-  sessions: null as unknown as { activeSessionId: string | null },
+  sessions: null as unknown as { activeSessionId: string | null; sessions: Session[] },
   workspaces: null as unknown as {
     activeWorkspaceId: string | null;
     workspaceSortMode: string;
@@ -37,9 +38,13 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
   cliSessionImportStore: () => fakes.cliImport,
+  configStore: () => ({ config: { autoSessionTitle: true } }),
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
+  planAdminBatchToast: (direction: 'archive' | 'restore', outcome: { okIds: string[]; succeeded: number; failed: number }) => ({
+    direction, ids: outcome.okIds, succeeded: outcome.succeeded, failed: outcome.failed,
+  }),
   SESSIONS_EXPAND_BATCH: 20,
   useKimiWebClient: () => fakes.client,
 }));
@@ -134,7 +139,7 @@ beforeEach(() => {
     pendingBySession: {},
     unreadBySession: {},
   });
-  fakes.sessions = reactive({ activeSessionId: 's-0-0' });
+  fakes.sessions = reactive({ activeSessionId: 's-0-0', sessions: [] });
   fakes.workspaces = reactive({
     activeWorkspaceId: 'ws-0',
     workspaceSortMode: 'recent',
@@ -149,6 +154,13 @@ beforeEach(() => {
     doneSessionsHasMore: ref(false),
     doneSessionsLoadingMore: ref(false),
     initialized: ref(false),
+    loadAllSessions: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    archiveSessions: vi.fn<(ids: string[]) => Promise<{ okIds: string[]; succeeded: number; failed: number }>>()
+      .mockImplementation((ids) => Promise.resolve({ okIds: ids, succeeded: ids.length, failed: 0 })),
+    showActionToast: vi.fn<(toast: unknown) => void>(),
+    deleteSession: vi.fn<() => Promise<{ deleted: boolean }>>().mockResolvedValue({ deleted: true }),
+    deleteSessionWithToast: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    notify: vi.fn<(notice: unknown) => void>(),
     ensureFlatSessions: vi.fn(),
     ensureDoneSessions: vi.fn(),
     togglePinWorkspace: vi.fn(),
@@ -172,6 +184,112 @@ describe('SessionListPanel re-render scope', () => {
   it('renders every workspace group', () => {
     expect(host.querySelectorAll('[data-ws-id]')).toHaveLength(GROUPS);
     expect(rowOf('s-0-0')?.classList.contains('on')).toBe(true);
+  });
+
+  it('keeps three sessions and an out-of-range active row, with keyboard project folding', async () => {
+    fakes.views.workspaceGroups = [group(0, 6)];
+    fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
+    fakes.sessions.activeSessionId = 's-0-5';
+    await nextTick();
+    expect(host.querySelectorAll('.se')).toHaveLength(4);
+    const name = headerOf('ws-0').querySelector<HTMLElement>('.gh-name')!;
+    expect(name.dataset.count).toBe('6');
+    expect(name.tabIndex).toBe(0);
+    expect(name.getAttribute('aria-expanded')).toBe('true');
+    name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await nextTick();
+    expect(name.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('.group-sessions')?.hasAttribute('inert')).toBe(true);
+  });
+
+  it('searches across collapsed projects, accepts Windows separators and opens the keyboard pick', () => {
+    app?.unmount();
+    saveCollapsedWorkspaces(['ws-7']);
+    const select = vi.fn<(id: string) => void>();
+    app = installTestPlugins(createApp(SessionListPanel, {
+      statusTab: 'open', query: '\\repo\\7', onSelect: select,
+    }));
+    const panel = app.mount(host) as InstanceType<typeof SessionListPanel>;
+    expect(host.querySelectorAll('.se')).toHaveLength(PER_GROUP);
+    expect(host.querySelectorAll('.ws-dir-open')).toHaveLength(1);
+    panel.focusResult('ArrowDown');
+    panel.focusResult('ArrowDown');
+    panel.focusResult('Enter');
+    expect(select).toHaveBeenCalledExactlyOnceWith('s-7-1');
+    expect(loadCollapsedWorkspaces()).toEqual(['ws-7']);
+  });
+
+  it('scopes select-all and confirmation to the current results and preserves the manager selection', async () => {
+    app?.unmount();
+    const query = ref('session 2-');
+    app = installTestPlugins(createApp({ render: () => h(SessionListPanel, { statusTab: 'open', query: query.value }) }));
+    app.mount(host);
+    host.querySelector<HTMLButtonElement>('.multi')!.click();
+    await nextTick();
+    expect(fakes.client.loadAllSessions).toHaveBeenCalledTimes(1);
+    const all = host.querySelector<HTMLInputElement>('[data-testid="selectAll"]')!;
+    const first = host.querySelector<HTMLInputElement>('.batch-row input')!;
+    first.click();
+    await nextTick();
+    expect(all.indeterminate).toBe(true);
+    all.click();
+    await nextTick();
+    expect(host.querySelectorAll('.batch-row input:checked')).toHaveLength(3);
+    query.value = 'session 2-1';
+    await nextTick();
+    expect(host.querySelectorAll('.batch-row input:checked')).toHaveLength(1);
+    const confirm = useConfirmDialog();
+    host.querySelector<HTMLButtonElement>('[data-testid="batchArchive"]')!.click();
+    await nextTick();
+    expect(confirm.current.value?.initialFocus).toBe('cancel');
+    expect(fakes.client.archiveSessions).not.toHaveBeenCalled();
+    await confirm.runAction();
+    await vi.waitFor(() => {
+      expect(fakes.client.showActionToast).toHaveBeenCalledWith({
+        kind: 'adminBatch',
+        plan: { direction: 'archive', ids: ['s-2-1'], succeeded: 1, failed: 0 },
+      });
+    });
+    expect(fakes.client.archiveSessions).toHaveBeenCalledExactlyOnceWith(['s-2-1']);
+  });
+
+  it('isolates completed sessions and clears stale selection when changing tabs', async () => {
+    app?.unmount();
+    const statusTab = ref<'open' | 'done' | 'workspaces'>('done');
+    fakes.client.doneSessions = ref([{ ...session(1, 95), archived: true }]);
+    app = installTestPlugins(createApp({ render: () => h(SessionListPanel, { statusTab: statusTab.value }) }));
+    app.mount(host);
+    host.querySelector<HTMLButtonElement>('.multi')!.click();
+    await nextTick();
+    expect(host.querySelectorAll('.batch-row')).toHaveLength(1);
+    host.querySelector<HTMLInputElement>('[data-testid="selectAll"]')!.click();
+    await nextTick();
+    expect(host.querySelector('[data-testid="batchArchive"]')).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="batchRestore"]')?.disabled).toBe(false);
+    statusTab.value = 'workspaces';
+    await nextTick();
+    expect(host.querySelector('.batch')).toBeNull();
+    expect(host.querySelectorAll('.ws-dir-open')).toHaveLength(GROUPS);
+  });
+
+  it('does not bypass a worktree removal decision during bulk delete', async () => {
+    const project = group(0, 2);
+    project.sessions[0]!.environment = 'worktree';
+    fakes.views.workspaceGroups = [project];
+    fakes.views.unpinnedWorkspaceGroups = [project];
+    host.querySelector<HTMLButtonElement>('.multi')!.click();
+    await nextTick();
+    host.querySelector<HTMLInputElement>('[data-testid="selectAll"]')!.click();
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('[data-testid="batchDelete"]')!.click();
+    const confirm = useConfirmDialog();
+    expect(confirm.current.value?.variant).toBe('danger');
+    expect(fakes.client.deleteSession).not.toHaveBeenCalled();
+    await confirm.runAction();
+    await vi.waitFor(() => {
+      expect(fakes.client.deleteSession).toHaveBeenCalledExactlyOnceWith('s-0-1');
+    });
+    expect(fakes.client.deleteSessionWithToast).toHaveBeenCalledExactlyOnceWith('s-0-0');
   });
 
   it('keeps the workspace root tooltip when hover cards are disabled', async () => {
@@ -213,7 +331,7 @@ describe('SessionListPanel re-render scope', () => {
 
   it('uses the project title in grouped view and the session title in flat view', async () => {
     const title = () => host.querySelector('.side-section-title')?.textContent?.trim();
-    expect(title()).toBe('Projects');
+    expect(title()).toBe('Project sessions');
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
     await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
@@ -224,7 +342,7 @@ describe('SessionListPanel re-render scope', () => {
     flatItem!.click();
     await nextTick();
 
-    expect(title()).toBe('sessions');
+    expect(title()).toBe('Sessions');
   });
 
   it.each([
@@ -608,8 +726,9 @@ describe('SessionListPanel re-render scope', () => {
       'Collapse all projects',
       'New Project',
       'List options',
+      'Select',
     ]);
-    expect(sectionActionButtons.at(-1)?.classList.contains('side-section-view')).toBe(true);
+    expect(sectionActionButtons.at(-2)?.classList.contains('side-section-view')).toBe(true);
 
     const pinnedRowsNode = pinnedRoot.querySelector('.pinned-rows')!;
     const pinnedFold = pinnedRoot.querySelector('.pinned-fold')!;

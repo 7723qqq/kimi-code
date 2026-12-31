@@ -7,12 +7,16 @@ import { useComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
 import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserState } from '../../../shared/browser';
-import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../../shared/browser-device';
+import { browserDeviceViewBounds, DEFAULT_BROWSER_DEVICE_MODE, type BrowserDeviceModeRequest } from '../../../shared/browser-device';
 import { createBrowserFocusRequest } from '../../lib/browserFocusRequest';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
+import { useBrowserControl } from '../../lib/browserControlPresentation';
+import { registerBrowserOverlayDialog } from '../../lib/browserOverlayDialog';
+import { browserControllerLabel } from '../../../shared/browser-run';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { hasBrowserSeeThrough, setBrowserSeeThrough } from '../../lib/browserSeeThrough';
-import type { BrowserSettingsSection } from '../../../shared/browser-data';
+import type { BrowserPreferences, BrowserSettingsSection } from '../../../shared/browser-data';
+import { v4 as randomUUID } from 'uuid';
 import BrowserViewportResize from './BrowserViewportResize.vue';
 import BrowserDeviceToolbar from './BrowserDeviceToolbar.vue';
 import BrowserAddressBar from './BrowserAddressBar.vue';
@@ -71,11 +75,82 @@ const menuButton = ref<InstanceType<typeof IconButton> | null>(null);
 const findInput = ref<InstanceType<typeof Input> | null>(null);
 const findOpen = ref(false);
 const findQuery = ref('');
+const siteInfo = ref<{ open: () => void } | null>(null);
+const notice = ref('');
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+let errorTimer: ReturnType<typeof setTimeout> | undefined;
+const BANNER_VISIBLE_MS = 4000;
+const NOTICE_VISIBLE_MS = 1800;
 
 let resizeObserver: ResizeObserver | null = null;
 let offState: (() => void) | null = null;
 let boundsFrame: number | null = null;
 let deviceUpdateChain = Promise.resolve();
+
+const currentControl = useBrowserControl(props.browserId);
+const agentActive = computed(() => (currentControl()?.status ?? 'idle') !== 'idle');
+const controlStatus = computed(() => {
+  switch (currentControl()?.status) {
+    case 'running': return t('browser.controlOverlayRunning');
+    case 'paused': return t('browser.controlOverlayPaused');
+    case 'unknown': return t('browser.controlUnknown');
+    default: return t('browser.agentDetails.idle');
+  }
+});
+const agentSettings = ref<Pick<BrowserPreferences, 'agentControl' | 'subagentControl' | 'agentLocalFiles'> | null>(null);
+let detailsRevision = 0;
+const agentDialog = registerBrowserOverlayDialog({
+  id: `browser.agent.${randomUUID()}`,
+  onConfirm: closeAgentDetails,
+  onCancel: closeAgentDetails,
+});
+
+function closeAgentDetails(): void {
+  detailsRevision++;
+  agentSettings.value = null;
+  agentDialog.close();
+}
+
+async function openAgentDetails(): Promise<void> {
+  if (!bridge || !props.active || props.occluded) return;
+  const revision = ++detailsRevision;
+  const { preferences } = await bridge.browserGetData();
+  if (revision !== detailsRevision || unmounted || !props.active || props.occluded) return;
+  const { agentControl, subagentControl, agentLocalFiles } = preferences;
+  agentSettings.value = { agentControl, subagentControl, agentLocalFiles };
+}
+
+const agentMessage = computed(() => {
+  const settings = agentSettings.value;
+  if (!settings) return null;
+  const { title, url } = state.value;
+  const control = currentControl();
+  const lines = [controlStatus.value];
+  if (control?.controller) {
+    lines.push(t('browser.agentDetails.controller', { name: browserControllerLabel(control.controller) }));
+  }
+  if (control?.status === 'running') lines.push(t('browser.agentDetails.takeover'));
+  lines.push('', t('browser.settings.title'));
+  for (const key of ['agentControl', 'subagentControl', 'agentLocalFiles'] as const) {
+    lines.push(t('browser.agentDetails.setting', {
+      label: t(`browser.settings.${key}`),
+      value: t(settings[key] ? 'browser.agentDetails.on' : 'browser.agentDetails.off'),
+    }));
+  }
+  lines.push('', t('browser.agentDetails.page', { title: title || url || t('browser.empty.title') }));
+  if (title && url && title !== url) lines.push(url);
+  const text = lines.join('\n');
+  return text.length <= 4096 ? text : `${text.slice(0, 4095)}…`;
+});
+watch(agentMessage, message => {
+  if (message === null) return;
+  const close = t('common.close');
+  agentDialog.show({
+    title: t('browser.menu.agentDetails'), message,
+    confirmLabel: close, cancelLabel: close, closeLabel: close,
+    singleAction: true, variant: 'primary',
+  }, String(detailsRevision));
+});
 
 const browserMenu = registerBrowserOverlayMenu({
   id: `browser.toolbar.${props.browserId}`,
@@ -156,6 +231,19 @@ const browserMenu = registerBrowserOverlayMenu({
         label: t('browser.clearData'),
         icon: 'trash',
       },
+      {
+        kind: 'item',
+        id: 'site-permissions',
+        label: t('browser.menu.sitePermissions'),
+        icon: 'shield-question',
+        disabled: pageUnavailable,
+      },
+      {
+        kind: 'item',
+        id: 'agent-details',
+        label: t('browser.menu.agentDetails'),
+        icon: 'info',
+      },
       { kind: 'separator' },
       {
         kind: 'item',
@@ -166,9 +254,7 @@ const browserMenu = registerBrowserOverlayMenu({
     ];
   },
   onSelect: (itemId) => {
-    void runBrowserMenuAction(itemId).catch((error: unknown) => {
-      localError.value = error instanceof Error ? error.message : String(error);
-    });
+    void runBrowserMenuAction(itemId).catch(reportLocalError);
   },
 });
 
@@ -176,6 +262,7 @@ function adoptState(next: BrowserState): void {
   emit('stateChange', next);
   state.value = next;
   syncSeeThrough();
+  clearTimeout(errorTimer);
   localError.value = null;
   if (!addressFocused.value) address.value = next.url;
   emit('titleChange', next.title);
@@ -253,12 +340,17 @@ function syncVisibility(): void {
 }
 
 async function navigate(): Promise<void> {
+  await runNavigate('browser.invalidAddress');
+}
+
+async function runNavigate(errorKey: string): Promise<void> {
   if (bridge === null || address.value.trim() === '') return;
+  clearTimeout(errorTimer);
   localError.value = null;
   try {
     adoptState(await bridge.browserNavigate(props.browserId, address.value));
   } catch {
-    localError.value = t('browser.invalidAddress');
+    showError(t(errorKey));
   }
 }
 
@@ -271,7 +363,13 @@ async function goForward(): Promise<void> {
 }
 
 async function reload(): Promise<void> {
-  if (bridge !== null) adoptState(await bridge.browserReload(props.browserId));
+  if (bridge === null) return;
+  try {
+    adoptState(await bridge.browserReload(props.browserId));
+    showNotice(t('browser.notice.reloaded'));
+  } catch (error) {
+    reportLocalError(error);
+  }
 }
 
 async function runBrowserMenuAction(itemId: string): Promise<void> {
@@ -296,20 +394,13 @@ async function runBrowserMenuAction(itemId: string): Promise<void> {
     adoptState(await bridge.browserZoom(props.browserId, 'in'));
     browserMenu.refresh();
   } else if (itemId === 'device-mode') {
-    await updateDeviceMode(
-      state.value.device === undefined
-        ? {
-            enabled: true,
-            profileId: 'responsive',
-            orientation: 'portrait',
-            width: 393,
-            height: 852,
-            scaleMode: 'fit',
-          }
-        : { enabled: false },
-    );
+    await updateDeviceMode(state.value.device === undefined ? DEFAULT_BROWSER_DEVICE_MODE : { enabled: false });
   } else if (itemId === 'screenshot') {
     await bridge.browserCaptureScreenshot(props.browserId);
+  } else if (itemId === 'site-permissions') {
+    siteInfo.value?.open();
+  } else if (itemId === 'agent-details') {
+    await openAgentDetails();
   } else if (itemId === 'clear-data') {
     await requestClearData();
   } else if (itemId === 'downloads' || itemId === 'history' || itemId === 'settings') {
@@ -332,11 +423,12 @@ const canOpenInDefaultBrowser = computed(() => /^https?:\/\//i.test(state.value.
 
 async function openInDefaultBrowser(): Promise<void> {
   if (bridge === null || !canOpenInDefaultBrowser.value) return;
+  clearTimeout(errorTimer);
   localError.value = null;
   try {
     await bridge.browserTabCommand({ browserId: props.browserId, action: 'open-external' });
   } catch (error) {
-    localError.value = error instanceof Error ? error.message : String(error);
+    reportLocalError(error);
   }
 }
 
@@ -351,8 +443,20 @@ function toggleBrowserMenu(event: MouseEvent): void {
   if (trigger !== undefined) browserMenu.toggle(trigger);
 }
 
+function showError(message: string): void {
+  localError.value = message;
+  clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => { localError.value = null; }, BANNER_VISIBLE_MS);
+}
+
+function showNotice(message: string): void {
+  notice.value = message;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { notice.value = ''; }, NOTICE_VISIBLE_MS);
+}
+
 function reportLocalError(error: unknown): void {
-  localError.value = error instanceof Error ? error.message : String(error);
+  showError(error instanceof Error ? error.message : String(error));
 }
 
 async function runFind(forward: boolean, findNext: boolean): Promise<void> {
@@ -373,7 +477,7 @@ watch(findQuery, (query) => {
 
 async function retry(): Promise<void> {
   if (state.value.url !== '') address.value = state.value.url;
-  await navigate();
+  await runNavigate('browser.retryFailed');
 }
 
 async function requestClearData(): Promise<void> {
@@ -419,7 +523,10 @@ defineExpose({ focusAddress, navigateTo, reload, syncBoundsNow });
 
 watch(
   () => [props.active, props.occluded] as const,
-  () => syncVisibility(),
+  () => {
+    if (!props.active || props.occluded) closeAgentDetails();
+    syncVisibility();
+  },
   { flush: 'post' },
 );
 
@@ -453,6 +560,9 @@ onMounted(() => {
 
 onUnmounted(() => {
   unmounted = true;
+  agentDialog.dispose();
+  clearTimeout(errorTimer);
+  clearTimeout(noticeTimer);
   setBrowserSeeThrough(props.browserId, null);
   setOccluded(false);
   addressFocusRequest.cancel();
@@ -471,10 +581,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="panel-browser" :data-browser-id="browserId" :aria-label="t('browser.ariaLabel')">
+  <section class="panel-browser" data-testid="webSlot" :data-browser-id="browserId" :aria-label="t('browser.ariaLabel')">
     <form class="pb-toolbar" @submit.prevent="navigate">
       <div class="pb-navigation" role="group" :aria-label="t('browser.navigationAria')">
         <IconButton
+          class="pb-tool"
           size="sm"
           :label="t('browser.back')"
           :tooltip="t('browser.back')"
@@ -484,6 +595,7 @@ onUnmounted(() => {
           <Icon name="arrow-left" />
         </IconButton>
         <IconButton
+          class="pb-tool"
           size="sm"
           :label="t('browser.forward')"
           :tooltip="t('browser.forward')"
@@ -493,6 +605,7 @@ onUnmounted(() => {
           <Icon name="arrow-right" />
         </IconButton>
         <IconButton
+          class="pb-tool"
           size="sm"
           :label="t('browser.reload')"
           :tooltip="t('browser.reload')"
@@ -502,7 +615,7 @@ onUnmounted(() => {
           <Icon name="refresh" />
         </IconButton>
       </div>
-      <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
+      <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo ref="siteInfo" :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
       <Button
         v-if="expanded"
         class="pb-restore"
@@ -515,15 +628,16 @@ onUnmounted(() => {
       >
         {{ t('panel.collapse') }}
       </Button>
-      <BrowserDownloadButton :browser-id="browserId" :active="active && !occluded" @open-all="emit('openSettings', 'downloads')" />
-      <IconButton size="sm" :label="t('browser.openInDefaultBrowser')" :tooltip="t('browser.openInDefaultBrowser')" :disabled="!canOpenInDefaultBrowser" @click="openInDefaultBrowser">
+      <BrowserDownloadButton class="pb-tool" :browser-id="browserId" :active="active && !occluded" @open-all="emit('openSettings', 'downloads')" />
+      <IconButton class="pb-tool" size="sm" :label="t('browser.openInDefaultBrowser')" :tooltip="t('browser.openInDefaultBrowser')" :disabled="!canOpenInDefaultBrowser" @click="openInDefaultBrowser">
         <Icon name="external-link" />
       </IconButton>
-      <IconButton v-if="annotationHost" size="sm" :label="t(annotationPicking ? 'browserReference.cancelPick' : 'browserReference.title')" :tooltip="t(annotationPicking ? 'browserReference.cancelPick' : 'browserReference.title')" :pressed="annotationPicking" :disabled="state.url === ''" @click="toggleAnnotation">
+      <IconButton v-if="annotationHost" class="pb-tool" size="sm" :label="t(annotationPicking ? 'browserReference.cancelPick' : 'browserReference.title')" :tooltip="t(annotationPicking ? 'browserReference.cancelPick' : 'browserReference.title')" :pressed="annotationPicking" :disabled="state.url === ''" @click="toggleAnnotation">
         <Icon name="crosshair" />
       </IconButton>
       <IconButton
         ref="menuButton"
+        class="pb-tool"
         size="sm"
         :label="t('browser.menuButton')"
         :tooltip="t('browser.menuButton')"
@@ -540,13 +654,14 @@ onUnmounted(() => {
       {{ localError }}
     </Banner>
 
-    <form v-if="findOpen" class="pb-find" @submit.prevent="runFind(true, true)">
+    <form v-if="findOpen" class="pb-find" @submit.prevent="runFind(true, true)" @keydown.esc.stop.prevent="closeFind">
       <Input
         ref="findInput"
         v-model="findQuery"
         class="pb-find-input"
         size="sm"
         type="search"
+        data-testid="wbFindInput"
         autocomplete="off"
         :placeholder="t('browser.find.placeholder')"
         :aria-label="t('browser.find.placeholder')"
@@ -615,11 +730,24 @@ onUnmounted(() => {
         </EmptyState>
       </div>
     </div>
+
+    <div class="pb-foot" :class="{ 'is-empty': notice === '' && !agentActive }">
+      <button v-if="agentActive" type="button" class="pb-agent" aria-haspopup="dialog"
+        :aria-label="t('browser.menu.agentDetails')" :title="t('browser.menu.agentDetails')"
+        @click="openAgentDetails().catch(reportLocalError)">
+        <Icon name="robot" size="sm" />
+        <span>{{ controlStatus }}</span>
+        <Icon name="info" size="sm" />
+      </button>
+      <b role="status" class="pb-notice">{{ notice }}</b>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .panel-browser {
+  container-type: inline-size;
+  --pb-hit: 30px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -631,7 +759,7 @@ onUnmounted(() => {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 4px;
   flex: none;
   min-width: 0;
   padding: var(--space-2);
@@ -639,11 +767,20 @@ onUnmounted(() => {
   -webkit-app-region: no-drag;
 }
 
+.pb-toolbar .pb-tool {
+  width: var(--pb-hit);
+  height: var(--pb-hit);
+}
+
 .pb-loading {
   position: absolute;
   inset-inline: 0;
   bottom: 0;
   pointer-events: none;
+}
+
+.pb-loading :deep(.ui-progress-bar__indicator) {
+  background: var(--accent);
 }
 
 .pb-navigation {
@@ -662,20 +799,22 @@ onUnmounted(() => {
 .pb-find {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 4px;
   flex: none;
   min-width: 0;
-  min-height: 40px;
-  padding: var(--space-2);
-  border-bottom: var(--p-hairline) solid var(--color-line);
-  background: var(--color-bg);
+  margin: 0 10px 6px;
+  padding: 4px 6px;
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: 9px;
+  background: var(--color-surface-sunken);
   -webkit-app-region: no-drag;
 }
 
-.pb-find-input {
+.pb-find .pb-find-input {
   flex: 1;
   min-width: 0;
   box-shadow: none;
+  font-size: 12px;
 }
 
 .pb-address {
@@ -693,7 +832,7 @@ onUnmounted(() => {
   position: relative;
   flex: 1;
   min-width: 0;
-  min-height: 0;
+  min-height: 110px;
   overflow: hidden;
   background: var(--color-bg);
 }
@@ -803,6 +942,85 @@ onUnmounted(() => {
   padding-top: var(--space-2);
   color: var(--color-text-faint);
   font-size: var(--text-xs);
+}
+
+.pb-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  gap: 4px 10px;
+  min-height: 30px;
+  padding: 7px 12px calc(7px + env(safe-area-inset-bottom));
+  border-top: var(--p-hairline) solid var(--color-line);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.pb-foot.is-empty {
+  border-top-color: transparent;
+}
+
+.pb-agent {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pb-agent:hover {
+  color: var(--color-accent);
+}
+
+.pb-agent span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pb-notice {
+  margin-left: auto;
+  color: var(--sea);
+  font-weight: var(--weight-medium);
+}
+
+@container (max-width: 355px) {
+  .pb-toolbar {
+    gap: 2px;
+    padding-inline: var(--space-1);
+  }
+
+  .pb-address {
+    margin-left: 2px;
+  }
+
+  .pb-find {
+    margin-inline: var(--space-1);
+  }
+}
+
+@container (max-width: 290px) {
+  .pb-toolbar {
+    gap: 1px;
+  }
+
+  .pb-navigation {
+    gap: 0;
+  }
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .panel-browser {
+    --pb-hit: 44px;
+  }
 }
 
 @container (min-width: 640px) {

@@ -55,11 +55,14 @@ export interface WorkState {
   readonly readFiles: readonly string[];
   readonly blindWrites: readonly string[];
   readonly unverifiedLines: number;
+  readonly unverifiedEditCount?: number;
   readonly lastEditSeq: number;
   readonly lastVerifySeq: number;
   readonly lastVerifyExit: number | undefined;
   readonly lastVerifyCmd: string | undefined;
   readonly lastVerifyTail: string | undefined;
+  readonly verificationPending?: boolean;
+  readonly noTestsRan?: boolean;
   readonly lastErrorText: string | undefined;
   readonly invalidToolArgErrors: number;
   readonly repeatedAction: RepeatedActionInfo | undefined;
@@ -200,6 +203,7 @@ export interface GuardAuditEvent {
   readonly edgeConfidence?: number;
   readonly edgeSource?: 'deterministic' | 'npu' | 'gpu';
   readonly edgeEscalated?: boolean;
+  readonly edgeOnlyBlock?: boolean;
   readonly edgeFix?: string;
   readonly edgeSpinLoop?: boolean;
   readonly edgeSpinRedirect?: string;

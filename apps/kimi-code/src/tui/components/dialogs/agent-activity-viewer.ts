@@ -106,11 +106,36 @@ export class AgentActivityViewer {
       record.description !== undefined && record.description.length > 0
         ? `${record.agentName} › ${record.description}`
         : record.agentName;
-    const parts = [currentTheme.boldFg('text', label)];
+    const statusToken =
+      record.status === 'running'
+        ? 'primary'
+        : record.status === 'completed'
+          ? 'success'
+          : record.status === 'failed'
+            ? 'error'
+            : 'textMuted';
+    const statusGlyph =
+      record.status === 'running'
+        ? '●'
+        : record.status === 'completed'
+          ? '✓'
+          : record.status === 'failed'
+            ? '✗'
+            : '■';
+    const parts = [
+      `${currentTheme.fg(statusToken, statusGlyph)} ${currentTheme.boldFg('text', label)}`,
+    ];
+    if (record.model !== undefined && record.model.length > 0) {
+      parts.push(currentTheme.fg('textMuted', record.model));
+    }
     if (record.steps.length > 0) {
       const from = record.steps[0]!.step;
       const to = record.steps.at(-1)!.step;
-      parts.push(currentTheme.fg('textMuted', `step ${String(from)}–${String(to)}`));
+      const range =
+        record.totalSteps > to
+          ? `step ${String(from)}–${String(to)} / ${String(record.totalSteps)}`
+          : `step ${String(from)}–${String(to)}`;
+      parts.push(currentTheme.fg('textMuted', range));
     }
     return parts.join(' · ');
   }
@@ -123,14 +148,16 @@ export class AgentActivityViewer {
 
     const out: string[] = [];
     for (const step of record.steps) {
-      out.push(currentTheme.dim(`── step ${String(step.step)} ──`));
+      out.push(
+        `${currentTheme.fg('border', '── ')}${currentTheme.boldFg('primary', `step ${String(step.step)}`)}${currentTheme.fg('border', ' ──')}`,
+      );
       if (step.retrying !== undefined) {
         out.push(currentTheme.fg('warning', `${MESSAGE_INDENT}↻ ${step.retrying}`));
       }
       if (step.thinkingTail !== undefined && step.thinkingTail.trim().length > 0) {
         const thinking = new ThinkingComponent(step.thinkingTail);
         out.push(
-          currentTheme.dim(`${MESSAGE_INDENT}Thinking`),
+          currentTheme.fg('textMuted', `${MESSAGE_INDENT}Thinking`),
           ...thinking.renderRowDetail(innerWidth),
         );
       }

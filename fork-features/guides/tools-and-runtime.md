@@ -8,12 +8,14 @@
 - **已退役的上游机制**：`pnpm-workspace.yaml`、`pnpm-lock.yaml`、`.npmrc`、`.nvmrc`、Node SEA 打包链、根目录 vitest 配置（唯一保留 Node 的路径是 `flake.nix` / `nix-build.yml`）。
 - **相关脚本**：`scripts/run-tests.mjs`、`scripts/run-package-tests.mjs`、`scripts/run-split-suite.mjs`、`bun run check:bun-entrypoints`。
 
-## 2. Code Runtime 隔离代码执行沙箱（`code-runtime`）
+## 2. Code Graph 隔离代码执行与图谱工具（`code-graph`）
 
 - **定位**：`run_code` 工具的沙箱执行层，使用内存受限子进程（Windows 下带 Job Object 内存上限守卫）替代 Bun 中 `Worker.resourceLimits` 被静默忽略的退化路径。
-- **入口**：`tool:run_code`、隐藏子命令 `CODE_SHIM_SUBCOMMAND`。
-- **路径**：`packages/agent-core-v2/src/features/codeRuntime/`。
-- **CI 覆盖**：`ci.yml` 的 `test-code-runtime-windows` 专测 Windows Job Object。
+- **入口**：`tool:run_code`、隐藏子命令 `CODE_SHIM_SUBCOMMAND`、内置 skill `code-graph`。
+- **图谱集成**：工作区存在 `graphify-out/graph.json` 时，`run_code` 沙箱内提供只读 `graphify` 对象（`info`、`search`、`node`、`neighbors`、`path`、`affected`、`query`、`god_nodes`、`communities`）。图谱引擎运行在独立 worker 线程（`graphEngineCore.ts` 经 `eval` worker 启动），主线程只做轻量 RPC，实测 204MB 图谱加载期间主线程事件循环滞后 <1ms；worker 内按 mtime+size 与 256MB 字节预算 LRU 缓存（最多 2 条），解析与邻接索引分块异步构建，节点别名/源文件索引首次解析引用时懒加载。
+- **内置 Skill**：`skill/code-graph.md` 与 `skill/codeGraphSkill.ts` 提供内置 `code-graph` skill（注册进 `BUILTIN_SKILLS`），指导模型在架构/调用链/影响面问题上优先查图，并说明 `graphify.*` 方法与建图/刷新命令。
+- **路径**：`packages/agent-core-v2/src/features/codeGraph/`（图谱逻辑在 `graphRuntime.ts` / `graphEngineCore.ts`）。
+- **CI 覆盖**：`ci.yml` 的 `test-code-graph-windows` 专测 Windows Job Object。
 
 ## 3. LSP 语言服务器查询工具（`lsp-tool`）
 

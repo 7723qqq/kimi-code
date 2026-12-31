@@ -27,10 +27,12 @@ const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
   debugContextEnabled?: boolean;
   debugContextActive?: boolean;
+  tocEnabled?: boolean;
 }>(), {
   sessionInfoEnabled: true,
   debugContextEnabled: false,
   debugContextActive: false,
+  tocEnabled: false,
 });
 
 const emit = defineEmits<{
@@ -39,6 +41,7 @@ const emit = defineEmits<{
   togglePin: [id: string];
   toggleSessionInfo: [];
   toggleDebugContext: [];
+  toggleToc: [];
 }>();
 
 const sessionId = computed(() => client.activeSessionId.value);
@@ -89,6 +92,8 @@ const nativeMenu = registerBrowserOverlayMenu({
       ...(!archived.value || sidebarTabs.value ? [{ kind: 'separator' as const }] : []),
       ...(archived.value && sidebarTabs.value ? [{ kind: 'item' as const, id: 'restore', label: t('header.reopenSession'), icon: 'undo' }] : []),
       ...(!archived.value ? [{ kind: 'item' as const, id: 'archive', label: t(sidebarTabs.value ? 'header.markSessionDone' : 'header.archiveSession'), icon: sidebarTabs.value ? 'state-done' : 'archive' }] : []),
+      { kind: 'separator' as const },
+      { kind: 'item' as const, id: 'delete', label: t('sidebar.delete'), icon: 'trash' },
     ] : []),
     ...(props.debugContextEnabled ? [
       { kind: 'separator' as const },
@@ -112,6 +117,7 @@ const nativeMenu = registerBrowserOverlayMenu({
       'copy-all': onCopyAll, 'copy-summary': onCopyFinalSummary, 'copy-id': copySessionId, 'copy-link': copySessionLink,
       pin: togglePin, rename: () => { void startRename(); }, fork: forkSession,
       export: exportSession, reload: reloadSession, restore: startRestore, archive: startArchive,
+      delete: startDelete,
       'toggle-debug-context': onToggleDebugContext,
     };
     actions[action]?.();
@@ -330,6 +336,12 @@ function startRestore(): void {
   void client.restoreSessionWithToast(sessionId.value);
 }
 
+function startDelete(): void {
+  if (!sessionId.value) return;
+  closeMenu();
+  void client.deleteSessionWithToast(sessionId.value);
+}
+
 const isDev = import.meta.env.DEV;
 </script>
 
@@ -427,6 +439,11 @@ const isDev = import.meta.env.DEV;
             <Icon :name="sidebarTabs ? 'state-done' : 'archive'" size="sm" />
             {{ sidebarTabs ? t('header.markSessionDone') : t('header.archiveSession') }}
           </MenuItem>
+          <MenuItem separator />
+          <MenuItem danger @click="startDelete">
+            <Icon name="trash" size="sm" />
+            {{ t('sidebar.delete') }}
+          </MenuItem>
         </template>
         <template v-if="debugContextEnabled">
           <MenuItem separator />
@@ -454,6 +471,16 @@ const isDev = import.meta.env.DEV;
     <OpenInMenu v-if="panelRoot && workspacesStore().isLocalWorkspace" :work-dir="panelRoot" />
 
     <IconButton
+      v-if="tocEnabled"
+      class="ch-toc"
+      :label="t('conversation.toc')"
+      :tooltip="t('conversation.toc')"
+      @click="emit('toggleToc')"
+    >
+      <Icon name="list" size="sm" />
+    </IconButton>
+
+    <IconButton
       class="ch-session-info"
       :class="{ open: sessionInfoEnabled }"
       :label="sessionInfoTooltip"
@@ -475,7 +502,7 @@ const isDev = import.meta.env.DEV;
   display: flex;
   align-items: center;
   gap: 14px;
-  height: var(--panel-head-h, 48px);
+  height: var(--panel-head-h, 60px);
   padding: 0 16px;
   border-bottom: var(--p-hairline) solid var(--color-line);
   background: var(--color-bg);
@@ -503,14 +530,14 @@ const isDev = import.meta.env.DEV;
 :global(.app.fullscreen.sidebar-collapsed.macos-desktop .chat-header) {
   padding-left: var(--header-collapsed-clearance);
 }
-.ch-id { display: flex; align-items: center; gap: 6px; min-width: 0; flex: none; max-width: 46%; }
+.ch-id { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; max-width: 52%; }
 .ch-ws {
   color: var(--color-text-muted);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 45%;
+  max-width: 52%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -540,12 +567,14 @@ const isDev = import.meta.env.DEV;
 
 .chat-header .ch-session-info { width: var(--icon-button-sm); height: var(--icon-button-sm); border-radius: var(--radius-sm); }
 .chat-header .ch-session-info :deep(svg) { width: var(--p-ic-md); height: var(--p-ic-md); }
+.chat-header .ch-toc { width: var(--icon-button-sm); height: var(--icon-button-sm); border-radius: var(--radius-sm); }
+.chat-header .ch-toc :deep(svg) { width: var(--p-ic-md); height: var(--p-ic-md); }
 .ch-session-info.open { background: var(--color-well); color: var(--color-text); }
 .ch-spacer { flex: 1; min-width: 0; }
 .ch-menu-grow { flex: 1; min-width: 0; }
 .ch-menu-check { color: var(--color-accent); }
 
-@container (max-width: 720px) {
+@container (max-width: 580px) {
   .ch-ws,
   .ch-sep { display: none; }
   .ch-id { flex: 0 1 auto; max-width: none; }
@@ -572,7 +601,14 @@ const isDev = import.meta.env.DEV;
 @media (max-width: 980px) {
   .ch-act-label { display: none; }
 }
+@media (max-width: 859px) {
+  .chat-header { gap: 6px; padding-inline: 10px; }
+  .ch-id { flex: 1; max-width: none; }
+  .ch-spacer, .ch-dev { display: none; }
+  .ch-ses { font-size: 14px; font-weight: 600; }
+}
 @media (max-width: 640px) {
-  .chat-header { display: none; }
+  .chat-header { gap: 1px; padding-inline: 5px; }
+  .chat-header :deep(.ui-icon-button) { min-height: 44px; min-width: 36px; }
 }
 </style>

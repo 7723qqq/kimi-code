@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
@@ -489,10 +489,71 @@ describe('SessionMediaStoreService', () => {
     },
   );
 
-  it('keeps a same-size copy without re-reading the stream', async () => {
+  it('keeps an already saved screenshot without a second durable metadata write', async () => {
+    const documents = ix.get(IAtomicDocumentStore);
+    const save = spyOn(documents, 'set');
+    const shot = input({ name: 'layout.png', mimeType: 'image/png' });
+    const path = await store.materialize(shot);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    const reopened = new SessionMediaStoreService(
+      ix.get(ISessionContext),
+      ix.get(IFileSystemStorageService),
+      documents,
+    );
+    const read = mock(shot.stream);
+    expect(await reopened.materialize({ ...shot, stream: read })).toBe(path);
+    expect(read).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(await reopened.open(shot.fileId)).toMatchObject({
+      name: shot.name,
+      mediaType: shot.mimeType,
+      size: BYTES.length,
+    });
+    expect(await readFile(path!)).toEqual(BYTES);
+  });
+
+  it('repairs missing or unreadable metadata and updates a changed type on the same file', async () => {
+    const documents = ix.get(IAtomicDocumentStore);
+    const save = spyOn(documents, 'set');
+    const path = await store.materialize(input());
+    const [scope, key] = save.mock.calls[0]!;
+    await documents.delete(scope, key);
     await store.materialize(input());
+    expect((await store.open('f_1'))?.name).toBe('clip.mp4');
+
+    await writeFile(ix.get(IFileSystemStorageService).pathFor(scope, key)!, '{');
+    await store.materialize(input());
+    expect((await store.open('f_1'))?.name).toBe('clip.mp4');
+    await store.materialize(input({ mimeType: 'video/quicktime' }));
+    expect(await store.open('f_1')).toMatchObject({ name: 'clip.mp4', mediaType: 'video/quicktime' });
+    expect(await readFile(path!)).toEqual(BYTES);
+  });
+
+  it('does not report reuse after cancellation during the metadata read', async () => {
+    await store.materialize(input());
+    const controller = new AbortController();
+    const storage = ix.get(IFileSystemStorageService);
+    const read = storage.read.bind(storage);
+    spyOn(storage, 'read').mockImplementationOnce(async (scope, key) => {
+      const bytes = await read(scope, key);
+      controller.abort();
+      return bytes;
+    });
+    const save = spyOn(ix.get(IAtomicDocumentStore), 'set');
+    const error = await store.materialize(input({ signal: controller.signal })).catch(
+      (error: unknown) => error,
+    );
+    expect(error).toMatchObject({ name: 'AbortError' });
+    expect(save).not.toHaveBeenCalled();
+    expect((await store.open('f_1'))?.name).toBe('clip.mp4');
+  });
+
+  it('keeps a same-size copy without re-reading the stream or changing metadata on abort', async () => {
+    await store.materialize(input({ name: 'original.mp4' }));
     const again = await store.materialize(
       input({
+        name: 'renamed.mp4',
         stream: () => {
           throw new Error('must not be read');
         },
@@ -500,6 +561,20 @@ describe('SessionMediaStoreService', () => {
     );
     expect(again).toBe(pathFor('f_1', '.mp4'));
     expect(await readFile(again!)).toEqual(BYTES);
+
+    const controller = new AbortController();
+    controller.abort();
+    const error = await store.materialize(
+      input({
+        name: 'cancelled.mp4',
+        signal: controller.signal,
+        stream: () => {
+          throw new Error('must not be read');
+        },
+      }),
+    ).catch((error: unknown) => error);
+    expect(error).toMatchObject({ name: 'AbortError' });
+    expect((await store.open('f_1'))?.name).toBe('renamed.mp4');
   });
 
   it('overwrites a wrong-size copy', async () => {

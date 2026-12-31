@@ -1,4 +1,4 @@
-import { say } from '@moonshot-ai/testkit/model';
+import { say, withUsage } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
@@ -6,9 +6,18 @@ const summary = 'The user asked about the parser module, which tokenizes input a
 
 scenario(
   'keeps the prompt cache prefix after the user compacts the context by hand, also across a restart',
-  {},
+  {
+    config: {
+      extra: { auto_session_title: false },
+      models: { testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: 977 * 1024 } },
+    },
+  },
   async ({ product, model }) => {
-    model.script(say('The parser tokenizes the input.'), say('The emitter writes the files.'), say('The linker joins them.'));
+    model.script(
+      withUsage({ input: 315 * 1024 - 10, output: 10, cacheRead: 0 }, say('The parser tokenizes the input.')),
+      say('The emitter writes the files.'),
+      say('The linker joins them.'),
+    );
     model.lane('compaction').script(say(summary));
 
     await product.send('Describe the parser.');

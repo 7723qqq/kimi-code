@@ -120,6 +120,14 @@ export class OutputBody {
 
   preview(maxPreviewBytes = DEFAULT_PREVIEW_BYTES): ToolOutputSnapshot {
     const limit = byteCount(maxPreviewBytes, DEFAULT_PREVIEW_BYTES);
+    if (limit === 0) {
+      return this.withLocation({
+        totalBytes: this.totalBytes,
+        preview: '',
+        truncated: this.totalBytes > 0,
+        error: this.failure,
+      });
+    }
     const available = Buffer.from(this.chunks.join(''));
     const take = Math.min(limit, available.length);
     const preview = available.subarray(available.length - take).toString('utf8');

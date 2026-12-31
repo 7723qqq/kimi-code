@@ -42,9 +42,7 @@ export async function loadTerminal() {
       import('@xterm/addon-web-links'),
       import('@xterm/addon-webgl'),
     ]);
-  try {
-    await document.fonts?.ready;
-  } catch {}
+  // The document may still be fetching unrelated fonts. Fit again when they settle.
   return (host: HTMLElement): TerminalInstance => {
     const { terminalScreenReader } = useTerminalScreenReader();
     const { terminalFontFamily, terminalFontSize } = terminalFonts();
@@ -87,13 +85,16 @@ interface Area {
   element: HTMLElement;
   reserved: number;
 }
-const areas = shallowReactive(new Map<Target, Area>());
+const areas = shallowReactive(new Map<Target, Area | null>());
 
 export function useTerminalArea(target: Target, host: Ref<HTMLElement | null>, unavailable: () => boolean | undefined, inset?: Ref<number>): void {
   watchEffect((onCleanup) => {
-    if (!host.value || unavailable()) return;
-    areas.set(target, { element: host.value, reserved: inset?.value ?? 0 });
-    onCleanup(() => { areas.delete(target); });
+    const element = host.value;
+    const area = !element || unavailable() ? null : { element, reserved: inset?.value ?? 0 };
+    areas.set(target, area);
+    onCleanup(() => {
+      if (areas.get(target) === area) areas.delete(target);
+    });
   }, { flush: 'post' });
 }
 
@@ -106,11 +107,16 @@ export interface TerminalGrid {
 async function waitForArea(target: Target, valid: () => boolean): Promise<Area | null> {
   let stop: (() => void) | undefined;
   try {
-    return await new Promise<Area | null>((resolve) => {
+    return await new Promise<Area | null>((resolve, reject) => {
       stop = watchEffect((onCleanup) => {
         if (!valid()) return resolve(null);
         const area = areas.get(target);
-        if (!area) return;
+        // A registered, transitioning panel is temporary. A missing host after nextTick is not.
+        if (area === undefined) {
+          reject(new Error(`Missing terminal layout host: ${target}`));
+          return;
+        }
+        if (area === null) return;
         const { element, reserved } = area;
         const ready = () => element.clientWidth > 0 && element.clientHeight > reserved;
         if (ready()) return resolve(area);
@@ -136,6 +142,10 @@ export async function prepareTerminal(target: Target, valid: () => boolean): Pro
   host.className = 'terminal-startup';
   host.inert = true;
   host.style.cssText = 'position:fixed;visibility:hidden;overflow:hidden;inset:0 auto auto 0';
+  if (target === 'panelTabs') {
+    host.style.setProperty('--term-pad-inline', '10px');
+    host.style.setProperty('--term-pad-block', '10px');
+  }
   host.style.width = `${area.element.clientWidth}px`;
   host.style.height = `${area.element.clientHeight - area.reserved}px`;
   area.element.appendChild(host);

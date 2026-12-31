@@ -700,6 +700,10 @@ export function extractKeyArgumentDetail(
 function formatSubagentLabel(agentName: string | undefined): string {
   const raw = agentName?.trim();
   if (raw === undefined || raw.length === 0) return t('tui.messages.toolCall.subAgentDefault');
+  // Custom agent ids such as `wb-software-company-lead` are protocol-style
+  // names; title-casing them turns a recognizable expert id into a long
+  // "Wb Software Company Lead Agent" label and pushes the description out.
+  if (/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+$/.test(raw)) return raw;
   const label = raw
     .split(/[-_\s]+/)
     .filter((part) => part.length > 0)
@@ -3089,7 +3093,10 @@ export class ToolCallComponent extends Container implements DomComponent {
     const isDone = phase === 'done';
     const marker = this.buildSingleSubagentMarker(phase);
     const labelText = formatSubagentLabel(this.subagentAgentName);
-    const label = currentTheme.boldFg('primary', labelText);
+    const label =
+      phase === 'failed'
+        ? currentTheme.boldFg('error', labelText)
+        : currentTheme.boldFg('primary', labelText);
     const status = this.formatSingleSubagentStatus(phase);
     const rawDescription = str(this.toolCall.args['description']);
     const description =
@@ -3122,7 +3129,7 @@ export class ToolCallComponent extends Container implements DomComponent {
       case 'running':
         return currentTheme.fg('primary', t('tui.messages.toolCall.singleSubagent.running'));
       case 'backgrounded':
-        return t('tui.messages.toolCall.singleSubagent.backgrounded');
+        return currentTheme.fg('textDim', t('tui.messages.toolCall.singleSubagent.backgrounded'));
       case 'queued':
         return currentTheme.fg('primary', t('tui.messages.toolCall.singleSubagent.queued'));
       case 'spawning':
@@ -3241,14 +3248,21 @@ export class ToolCallComponent extends Container implements DomComponent {
       prefix: { width: 2, build: () => [styledToolSpan('· ', { dim: true })] },
       build: () => {
         const toolCount = this.subToolActivities.size;
-        const countLabel = `${String(toolCount)} tool${toolCount === 1 ? '' : 's'}`;
+        const countLabel = t(
+          toolCount === 1
+            ? 'tui.messages.toolCall.toolCount_one'
+            : 'tui.messages.toolCall.toolCount_other',
+          { count: toolCount },
+        );
         const current = this.getCurrentSubToolActivity();
         if (current === undefined) return [styledToolSpan(countLabel, { dim: true })];
-        const verb = current.phase === 'ongoing' ? 'Using' : 'Used';
+        const verb =
+          current.phase === 'ongoing'
+            ? t('tui.messages.toolCall.using')
+            : t('tui.messages.toolCall.used');
         const keyArg = extractKeyArgument(current.name, current.args, this.workspaceDir);
         const nodes: (Span | string)[] = [
-          styledToolSpan(`${countLabel} · `, { dim: true }),
-          `${verb} `,
+          styledToolSpan(`${countLabel} · ${verb} `, { color: themeColor('textDim') }),
           styledToolSpan(current.name, { color: themeColor('primary') }),
         ];
         if (keyArg) nodes.push(styledToolSpan(` (${keyArg})`, { dim: true }));
@@ -3287,14 +3301,12 @@ export class ToolCallComponent extends Container implements DomComponent {
         : current.phase === 'done'
           ? currentTheme.fg('success', ' ✓')
           : '';
-    return `${currentTheme.fg('textDim', `  · ${countLabel} · `)}${verb} ${nameCol}${argCol}${mark}`;
+    return `${currentTheme.fg('textDim', `  · ${countLabel} · ${verb} `)}${nameCol}${argCol}${mark}`;
   }
 
   private buildSingleSubagentActiveWindow(): Component {
-    const gutter = currentTheme.fg('textDim', '│');
+    const gutter = currentTheme.fg('border', '│');
     const content = this.getActiveSubagentContent();
-    // Keep both tones muted: a bright `fg('text')` here flashed white whenever
-    // the window flipped between thinking and a brief text/tool-output segment.
     const text =
       content === undefined ? '…' : tailSourceLines(content.text, THINKING_PREVIEW_LINES * 4);
     const styled =
@@ -3302,7 +3314,7 @@ export class ToolCallComponent extends Container implements DomComponent {
         ? currentTheme.fg('textDim', text)
         : content.tone === 'thinking'
           ? currentTheme.fg('textDim', text)
-          : currentTheme.fg('textDim', text);
+          : currentTheme.fg('text', text);
     // Always exactly two rows (padded when short) so the live window matches
     // the finished card's height.
     return new PrefixedWrappedLine(
@@ -3315,7 +3327,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   }
 
   private buildSingleSubagentResultWindow(kind: 'output' | 'error'): Component {
-    const gutter = currentTheme.fg('textDim', '│');
+    const gutter = currentTheme.fg(kind === 'error' ? 'error' : 'success', '│');
     const source = kind === 'error' ? this.subagentError : this.subagentText;
     const text = source === undefined ? '' : tailNonEmptyLines(source, 2).join('\n');
     const styled =

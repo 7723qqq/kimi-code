@@ -23,6 +23,7 @@ const WHITELIST = [
   'browserOverlaySupported',
   'sessionLinksSupported',
   'inspectNativeTerminals',
+  'getNativeTerminalRuntimes',
   'browserOverlayCloseMenu',
   'browserOverlayOpenMenu',
   'onBrowserOverlayAction',
@@ -108,6 +109,7 @@ const WHITELIST = [
   'captureScreenshot',
   'checkForUpdates',
   'closeNativeTerminal',
+  'collectFeedbackDiagnostics',
   'createNativeTerminal',
   'downloadUpdate',
   'fetchProviderModels',
@@ -290,6 +292,15 @@ describe('kimiDesktop preload bridge', () => {
     for (const key of Object.keys(exposed)) {
       expect(typeof exposed[key]).toBe(key === 'browserOverlaySupported' || key === 'sessionLinksSupported' ? 'boolean' : 'function');
     }
+  });
+
+  it('collects the feedback archive through the dedicated channel without forwarding renderer arguments', async () => {
+    await import('../../../src/main/ipc/preload');
+    const [, exposed] = expose.mock.calls[0]!;
+    const archive = { fileName: 'diagnostics.zip', bytes: new ArrayBuffer(8) };
+    invoke.mockResolvedValueOnce(archive);
+    expect(await exposed.collectFeedbackDiagnostics({ path: 'ignored' })).toBe(archive);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('kimi:feedback-diagnostics-collect');
   });
 
   it('wires prevent system sleep methods to their IPC channels', async () => {
@@ -1251,6 +1262,20 @@ describe('kimiDesktop preload bridge', () => {
     await import('../../../src/main/ipc/preload');
     const [, exposed] = expose.mock.calls[0]!;
 
+    const profile = { shell: 'bash', source: 'internal', exact: true };
+    const runtime = { ...profile, name: 'MSYS2 Bash', path: 'C:\\app\\bash.exe', version: '5.3.1' };
+    const catalog = { windows: true, runtimes: [runtime] };
+    invoke.mockResolvedValueOnce(catalog);
+    expect(await exposed.getNativeTerminalRuntimes()).toEqual(catalog);
+    expect(invoke).toHaveBeenLastCalledWith('kimi:terminal-runtimes');
+    invoke.mockResolvedValueOnce({ windows: true, runtimes: [{ ...runtime, version: 5 }] });
+    await expect(exposed.getNativeTerminalRuntimes()).rejects.toThrow('terminal-runtimes');
+    invoke.mockResolvedValueOnce({ id: 'b', shell: 'bash', cwd: '/', runtime });
+    expect(await exposed.createNativeTerminal({ profile: { ...profile, path: 'ignored' } }))
+      .toMatchObject({ runtime });
+    expect(invoke).toHaveBeenLastCalledWith('kimi:terminal-create', { profile });
+    await expect(exposed.createNativeTerminal({ profile: { ...profile, shell: 'other' } }))
+      .rejects.toThrow('invalid profile');
     invoke.mockResolvedValueOnce({ id: 't1', shell: 'zsh', cwd: '/work' });
     await expect(
       exposed.createNativeTerminal({ cwd: '/work', cols: 120, rows: 30 }),

@@ -119,6 +119,20 @@ describe('completionGuard edgeJudge', () => {
     expect(await judgeAntiLazyStop({ ...sidecarOpts, mode: 'llama-server' }, 'diff', ['src/a.ts:1-2'], mockOk)).toBeUndefined();
   });
 
+  it('abstains on weak, conflicting or ungrounded sidecar verdicts', async () => {
+    const judge = (confidence: number, severity: string, ref: string) => {
+      const fetchReply = Object.assign(() => Promise.resolve(Response.json({
+        gate: { selected: 1, confidence },
+        review: { value: { severity }, verifiedSourceRefs: [ref] },
+      })), { preconnect: globalThis.fetch.preconnect });
+      return judgeAntiLazyStop(sidecarOpts, 'diff', ['known'], fetchReply);
+    };
+    expect(await judge(0.56, 'error', 'known')).toBeUndefined();
+    expect(await judge(1.5, 'error', 'known')).toBeUndefined();
+    expect(await judge(0.99, 'ok', 'known')).toBeUndefined();
+    expect(await judge(0.99, 'error', 'unknown')).toBeUndefined();
+  });
+
   it('computes shaped anti-lazy and anti-marathon rewards', () => {
     expect(
       computeShapedReward({
@@ -260,6 +274,9 @@ describe('completionGuard edgeJudge', () => {
       expect(clean?.risky).toBe(false);
       expect(clean?.verifiedSourceRefs).toEqual([]);
 
+      noulProbs = [0.45, 0.55];
+      expect(await judgeAntiLazyStop(nativeOpts, 'uncertain', ['src/real.ts:1'])).toBeUndefined();
+      expect(capturedGrammar).toBe('');
       noulProbs = [0.1, 0.9];
       const rejected = await judgeAntiLazyStop(nativeOpts, 'exit=1 fail', ['src/real.ts:1']);
       expect(rejected).toBeUndefined();
@@ -269,6 +286,12 @@ describe('completionGuard edgeJudge', () => {
       const verified = await judgeAntiLazyStop(nativeOpts, 'exit=1 fail', ['src/real.ts:1']);
       expect(verified?.risky).toBe(true);
       expect(verified?.verifiedSourceRefs).toEqual(['src/real.ts:1']);
+      const current = host[EDGE_NATIVE_RUNTIME_GLOBAL];
+      host[EDGE_NATIVE_RUNTIME_GLOBAL] = Object.assign({}, current, { guardTemperature: 2 });
+      expect(await judgeAntiLazyStop(nativeOpts, 'weak', ['src/real.ts:1'])).toBeUndefined();
+      host[EDGE_NATIVE_RUNTIME_GLOBAL] = current;
+      genText = '{"severity":"ok","summary":"ok","fix":"","sourceRefs":["src/real.ts:1"]}';
+      expect(await judgeAntiLazyStop(nativeOpts, 'contradiction', ['src/real.ts:1'])).toBeUndefined();
     } finally {
       if (previous === undefined) delete host[EDGE_NATIVE_RUNTIME_GLOBAL];
       else host[EDGE_NATIVE_RUNTIME_GLOBAL] = previous;

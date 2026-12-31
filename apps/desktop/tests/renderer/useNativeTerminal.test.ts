@@ -96,6 +96,46 @@ describe('createNativeTerminalStore', () => {
     expect(bridge.closeNativeTerminal).not.toHaveBeenCalled();
   });
 
+  it('keeps a temporary exact profile across moves and restart without replacing the default', async () => {
+    const runtime = { shell: 'bash', source: 'system', path: '/bin/bash', name: 'Bash', version: '5.2.0' } as const;
+    const { bridge } = makeBridge({
+      createNativeTerminal: vi.fn<NativeTerminalBridge['createNativeTerminal']>(() =>
+        Promise.resolve({ id: 'bash-1', shell: 'bash', runtime, cwd: '/work' }),
+      ),
+    });
+    const store = createNativeTerminalStore(bridge);
+    store.preferences.value = { dock: 'right', profile: { shell: 'pwsh', source: 'internal' } };
+    const profile = { shell: 'bash', source: 'system', exact: true } as const;
+    const { tab } = await store.newPanelTab('/work', undefined, { profile });
+    expect(tab?.runtime).toEqual(runtime);
+    expect(bridge.createNativeTerminal).toHaveBeenCalledWith(expect.objectContaining({ profile }));
+    store.moveTabToBottom('bash-1', 0);
+    vi.mocked(bridge.createNativeTerminal).mockResolvedValueOnce({ id: 'bash-2', shell: 'bash', runtime, cwd: '/work' });
+    await store.restartTab('bash-1');
+    expect(bridge.createNativeTerminal).toHaveBeenLastCalledWith(expect.objectContaining({ profile }));
+    expect(store.activeTabId.value).toBe('bash-2');
+    await store.newTab('/work');
+    expect(bridge.createNativeTerminal).toHaveBeenLastCalledWith(expect.objectContaining({ profile: store.preferences.value.profile }));
+  });
+
+  it('routes toggle through the default dock without hijacking an explicit bottom command', async () => {
+    const { bridge } = makeBridge();
+    const store = createNativeTerminalStore(bridge);
+    const toggleRight = vi.fn<() => boolean>(() => true);
+    const detach = store.bindDockToggle(toggleRight);
+    store.toggle('/work');
+    expect(toggleRight).toHaveBeenCalledOnce();
+    expect(store.open.value).toBe(false);
+    store.openPanel('/work');
+    expect(store.open.value).toBe(true);
+    await vi.waitFor(() => {
+      expect(store.tabs.value).toHaveLength(1);
+    });
+    detach();
+    store.toggle();
+    expect(store.open.value).toBe(false);
+  });
+
   it('is an inert no-op without a bridge', async () => {
     const store = createNativeTerminalStore(undefined);
     expect(store.available).toBe(false);

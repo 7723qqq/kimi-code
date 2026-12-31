@@ -156,6 +156,10 @@ Each entry in the `providers` table defines an API provider, keyed by a unique n
 | `oauth` | `table` | No | OAuth credential reference (`storage`, `key`, and an optional `oauth_host`); injected automatically by the login flow, so you normally never write this by hand |
 | `env` | `table<string, string>` | No | Fallback source for provider credentials; see the `env` sub-table |
 | `custom_headers` | `table<string, string>` | No | Custom HTTP headers attached to each request |
+| `max_model_turns` | `integer` | No | Positive limit on model replies per context window. A reply that calls tools counts once. No preset limit by default |
+| `compact_turn_ratio` | `number` | No | Fraction of the reply limit that triggers early compression. Must be greater than `0` and less than `1`. With the default `0.8` and a limit of `100`, compression runs before the next request after `80` replies |
+| `compaction_mode` | `string` | No | `summary` (default) asks the model for a summary. `local` builds a handoff on your machine. With `openai_responses`, `responses` calls `/responses/compact` and then requests a text summary using the returned window. Both requests may incur charges. Other protocols use `summary` for this option |
+| `compaction_metadata` | `boolean` | No | Defaults to `false`. For `openai_responses` providers that support these headers, send `x-codex-window-id` and `x-codex-turn-metadata` with `kimi-code` as the client. The window ID changes when compression takes effect or the context is cleared |
 | `tool_message_conversion` | `string` | No | Format sent to the provider for tool results. `extract_text` sends plain text; `keep_parts` sends structured blocks. By default, `openai_responses` sends plain text for text-only results and structured blocks for results with media. If the provider rejects the structured format, Kimi Code CLI retries with plain text and replaces media in tool results with omission notices. `openai` defaults to plain text. |
 | `registry` | `string` | No | Id of the [`provider_registries`](#provider-registries) entry this provider was imported from. Written by the api.json import; the provider then reads its credential from that registry. Its own `api_key` and `api_key_env` are only a copy for older versions and are ignored; it must not set `oauth` |
 
@@ -421,8 +425,10 @@ Every spawn checks the current configuration, so edits made mid-session take eff
 | `max_steps_per_turn` | `integer` | — | Maximum steps per turn; unset or `0` means unlimited |
 | `max_attempts_per_step` | `integer` | `10` | Maximum total attempts for a failing step, including the initial attempt |
 | `max_ralph_iterations` | `integer` | — | Accepted by the schema but not consumed by the v2 engine; `-1` means unlimited |
-| `reserved_context_size` | `integer` | — | Number of tokens reserved for model output; automatic compaction is triggered when the remaining context window falls below this value |
-| `compaction_trigger_ratio` | `number` | `0.85` | Fraction of the context window at which automatic compaction triggers; must be between `0.5` and `0.99` |
+| `compaction_trigger_mode` | `string` | — | `tokens` triggers only on context usage. `turns` triggers only on the number of model replies. Omitting this field preserves the token thresholds and any configured provider turn limit |
+| `compaction_trigger_turns` | `integer` | `80` | Positive number of model replies between compactions in `turns` mode. Each reply counts once, including replies that call tools. The count resets after successful compaction |
+| `reserved_context_size` | `integer` | `50000` | Tokens reserved for model output. In token mode, reaching this amount of remaining space also triggers compaction. Set to `0` to disable this threshold |
+| `compaction_trigger_ratio` | `number` | `0.85` | Fraction of the context window that triggers compaction in token mode, from `0.5` to `0.99` |
 | `compaction_max_attempts` | `integer` | `5` | Maximum total attempts for a failing compaction request, including the initial attempt |
 
 `max_steps_per_turn` can be overridden by the `KIMI_LOOP_MAX_STEPS_PER_TURN` environment variable, and `max_attempts_per_step` by `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP`; both take higher priority than the config file. The former `KIMI_LOOP_MAX_RETRIES_PER_STEP` variable is deprecated but still honored (with a startup warning) when the new one is unset.
@@ -431,11 +437,11 @@ Retries only apply to transient failures: connection errors, timeouts, HTTP 429 
 
 ## `token_counting`
 
-`token_counting` selects which context token count is reported externally, the value behind the context-size display. Internal logic (automatic compaction triggers, budgets, and overflow backoff) always uses both provider-reported usage and estimates, regardless of this setting.
+`token_counting` selects the context token count to display and report. It does not affect the automatic compaction trigger, context budgets, or overflow recovery.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `strategy` | `"measured+estimated" \| "measured" \| "estimated"` | `"measured+estimated"` | `measured+estimated` combines measured usage with an estimate of the unmeasured tail; `measured` reports provider usage alone, updated when a request completes; `estimated` is a pure estimate, for providers that do not report usage |
+| `strategy` | `"measured+estimated" \| "measured" \| "estimated"` | `"measured+estimated"` | `measured+estimated` combines measured usage with an estimate of the unmeasured tail; `measured` reports provider usage, temporarily estimating the new window after compression until the provider reports usage again; `estimated` is a pure estimate, for providers that do not report usage |
 
 `strategy` can be overridden by the `KIMI_TOKEN_COUNTING_STRATEGY` environment variable, which takes higher priority than `config.toml`.
 
@@ -1063,6 +1069,7 @@ Alongside `config.toml`, the CLI keeps terminal-UI and client preferences in a c
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `theme` | `string` | `auto` | Color theme: `auto` (follow the terminal), `dark`, `light`, or the name of a [custom theme](../customization/themes.md) |
+| `diff_style` | `string` | `tinted` | File-change `+`/`-` colors: `tinted` adds a soft green/red background, `plain` keeps text-only coloring |
 | `locale` | `string` | auto-detected | UI language for the terminal: `en` or `zh`. The `/settings` dialog writes it for you. Unset, the CLI picks `zh` when `KIMI_LANG` or the system `LANG` / `LC_ALL` / `LC_MESSAGES` says Chinese, and `en` otherwise; set it explicitly to pin one language |
 | `tui_mode` | `string` | `fullscreen` | UI layout: `regular` renders into the terminal scrollback; `fullscreen` takes over the mouse — wheel scrolling, drag-to-copy, click-to-pick rows and tabs, and clickable question-dialog options; `textual` (experimental) runs the Rust textual-rs frontend as a separate sidecar process, so pi-tui never starts and the sidecar owns the terminal — it needs `cargo build` once in `apps/kimi-code/rust`; a switch takes effect after a restart |
 | `copy_on_select` | `boolean` | `true` | Fullscreen mode only: copy text as soon as you select it; you can also press `Ctrl-C` to copy |
@@ -1092,6 +1099,7 @@ Model, cwd, git branch, permission mode, plan mode, spec mode, swarm mode, hello
 ```toml
 # ~/.kimi-code/tui.toml
 theme = "auto" # "auto" | "dark" | "light" | custom theme name
+# diff_style = "tinted" # "plain" | "tinted"
 # tui_mode = "fullscreen" # "fullscreen" | "regular" | "textual" (textual is experimental)
 copy_on_select = true # fullscreen only: false copies only when you press Ctrl-C
 wheel_scroll_lines = "auto" # fullscreen only: "auto" or lines per wheel event (e.g. 1, 2, 3, 5, 10)

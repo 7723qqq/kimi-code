@@ -513,6 +513,63 @@ export const optimizePromptSessionResponseSchema = z.object({
 });
 export type OptimizePromptSessionResponse = z.infer<typeof optimizePromptSessionResponseSchema>;
 
+export const optimizeGoalSessionRequestSchema = z
+  .object({
+    objective: z.string(),
+    completion_criterion: z.string().optional(),
+    answers: z
+      .array(
+        z
+          .object({
+            question_id: z.string(),
+            answers: z.array(z.string()),
+          })
+          .strict(),
+      )
+      .optional(),
+    timeout_ms: z.number().int().positive().optional(),
+    thinking: z.string().optional(),
+  })
+  .strict();
+export type OptimizeGoalSessionRequest = z.infer<typeof optimizeGoalSessionRequestSchema>;
+
+export const optimizeGoalQuestionSchema = z
+  .object({
+    id: z.string(),
+    question: z.string(),
+    header: z.string().optional(),
+    multi_select: z.boolean().optional(),
+    allow_other: z.boolean().optional(),
+    options: z.array(
+      z
+        .object({
+          id: z.string(),
+          label: z.string(),
+          description: z.string().optional(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type OptimizeGoalQuestion = z.infer<typeof optimizeGoalQuestionSchema>;
+
+export const optimizeGoalSessionResponseSchema = z.union([
+  z
+    .object({
+      kind: z.literal('questions'),
+      questions: z.array(optimizeGoalQuestionSchema),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('result'),
+      objective: z.string(),
+      completion_criterion: z.string().optional(),
+    })
+    .strict(),
+]);
+export type OptimizeGoalSessionResponse = z.infer<typeof optimizeGoalSessionResponseSchema>;
+
 export const shellCommandSessionRequestSchema = z
   .object({
     command: z.string().min(1),
@@ -577,6 +634,7 @@ export type GetSessionGoalResponse = z.infer<typeof getSessionGoalResponseSchema
 export const editSessionGoalRequestSchema = z
   .object({
     objective: z.string(),
+    completion_criterion: z.string().optional(),
   })
   .strict();
 export type EditSessionGoalRequest = z.infer<typeof editSessionGoalRequestSchema>;

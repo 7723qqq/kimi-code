@@ -19,6 +19,7 @@ import { canUndoTurn, undoChoicePayloadOf, undoTurnSnapshotOf } from '@moonshot-
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
 import {
   SELECTION_QUOTE_ENABLED,
+  buildQuoteBlock,
   isContextClick,
   selectionHitByPointer,
   selectionOwnedByRoot,
@@ -137,7 +138,6 @@ import {
 } from '../composer/browserReferences';
 import { editedFileCount } from '../lib/fileStaleness';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
-import ActivityNotice from './ActivityNotice.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
 import ActivityRun from './ActivityRun.vue';
 import BlockList from './BlockList.vue';
@@ -222,6 +222,7 @@ const worktreeHoldsPrompts = computed(() =>
 );
 
 defineSlots<{
+  'assistant-mark'?: () => unknown;
   'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
   'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
 }>();
@@ -255,10 +256,14 @@ const props = withDefaults(
     undoable?: boolean;
     selectionActions?: boolean;
     inspector?: boolean;
+    workbench?: boolean;
+    compactReplies?: boolean;
     windowHistory?: boolean;
     renderAllHistory?: boolean;
     historyState?: Map<string, unknown>;
     queued?: QueuedPromptView[];
+    queueHost?: HTMLElement | null;
+    queueBusy?: boolean;
     interruptedTurnId?: string | null;
     turnFailed?: boolean;
     turnError?: {
@@ -530,7 +535,9 @@ onUnmounted(() => {
   if (sessionLoadingTimer) clearTimeout(sessionLoadingTimer);
 });
 const isCompacting = computed(() => props.compaction?.status === 'running');
-const showMascot = computed(() => showWorking.value || isCompacting.value || props.turns.length > 0);
+const showMascot = computed(() =>
+  !isCompacting.value && (showWorking.value || (!props.workbench && !props.compactReplies && props.turns.length > 0)),
+);
 const showLiveCompaction = computed(
   () => isCompacting.value || (props.pendingCompaction !== null && props.pendingCompaction !== undefined),
 );
@@ -710,9 +717,7 @@ const emit = defineEmits<{
     },
   ];
   loadOlderMessages: [options?: { manual?: boolean }];
-  editQueued: [index: number];
-  reorderQueue: [payload: { from: number; to: number }];
-  steerQueued: [index: number];
+  queueAction: [id: string, action: 'edit' | 'remove' | 'insert'];
   resumeTurn: [];
   forkTurn: [payload: { turnIndex: number }];
   quoteAction: [payload: SelectionActionPayload];
@@ -735,7 +740,9 @@ let selectionDismissed = false;
 function refreshSelectionBubble(pointer?: { x: number; y: number }): void {
   if (!SELECTION_QUOTE_ENABLED) return;
   setTimeout(() => {
-    const anchor = selectionDismissed ? null : selectionQuoteAnchor(window.getSelection());
+    const selection = window.getSelection();
+    const anchor = !selectionDismissed && selectionOwnedByRoot(selection, chatRootRef.value)
+      ? selectionQuoteAnchor(selection) : null;
     if (anchor !== null) {
       const prev = selectionBubble.value;
       const carry =
@@ -849,6 +856,32 @@ function onSelectionBubbleClose(): void {
   }
 }
 
+function askSideChat(quote: string): void {
+  onSelectionBubbleClose();
+  window.getSelection()?.removeAllRanges();
+  panelApi?.openSideChatDraft?.(buildQuoteBlock(quote));
+}
+
+function openSelectionPeek(anchor: SelectionQuoteAnchor | null, origin: HTMLElement | null): void {
+  if (!anchor || !origin) {
+    client.notify({ severity: 'info', title: t('selection.selectFirst') });
+    return;
+  }
+  onSelectionBubbleClose();
+  window.getSelection()?.removeAllRanges();
+  panelApi?.openSideChatPeek?.(anchor, origin);
+}
+
+function askAboutSelection(event: MouseEvent): void {
+  const selection = window.getSelection();
+  const anchor = selectionOwnedByRoot(selection, chatRootRef.value) ? selectionQuoteAnchor(selection) : null;
+  openSelectionPeek(anchor, event.currentTarget instanceof HTMLElement ? event.currentTarget : chatRootRef.value);
+}
+
+function askFromBubble(): void {
+  openSelectionPeek(selectionBubble.value, chatRootRef.value);
+}
+
 function onSelectionAction(payload: SelectionActionPayload): void {
   selectionBubble.value = null;
   window.getSelection()?.removeAllRanges();
@@ -859,8 +892,15 @@ function onTableSelectionQuote(markdown: string): void {
   onSelectionAction({ action: 'quote', quote: markdown });
 }
 
-const dragFrom = ref<number | null>(null);
-const dragOver = ref<{ index: number; position: 'before' | 'after' } | null>(null);
+const queueCollapsed = ref(false);
+const dragFrom = ref<QueuedPromptView | null>(null);
+const dragOver = ref<{ id: string; after: boolean } | null>(null);
+watch(() => props.queued.length, (count) => {
+  if (count === 0) {
+    queueCollapsed.value = false;
+    onQueueDragEnd();
+  }
+});
 
 const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([client.activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
 const queueSnapshotCache = new WeakMap<QueuedPromptView, ComposerDocumentSnapshot | null>();
@@ -1002,44 +1042,74 @@ function stripSnapshotAttachments(snapshot: ComposerDocumentSnapshot, atts: Turn
   return atts.filter((att) => !hidden.has(att));
 }
 
-function onQueueEdit(index: number): void {
-  emit('editQueued', index);
+function queueDisabled(item: QueuedPromptView): boolean {
+  return props.queueBusy || item.source === 'sending';
 }
 
-function onQueueBodyTap(index: number): void {
-  if (typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches) return;
-  onQueueEdit(index);
+function onQueueBodyTap(item: QueuedPromptView): void {
+  if (!window.matchMedia('(hover: none)').matches) emit('queueAction', item.id, 'edit');
 }
 
-function onQueueDragStart(index: number, event: DragEvent): void {
-  dragFrom.value = index;
-  if (!event.dataTransfer) return;
+function onQueueDragStart(item: QueuedPromptView, event: DragEvent): void {
+  if (queueDisabled(item) || !event.dataTransfer) return event.preventDefault();
+  dragFrom.value = item;
   event.dataTransfer.effectAllowed = 'move';
-  event.dataTransfer.setData('text/plain', String(index));
-  const row = (event.currentTarget as HTMLElement | null)?.closest<HTMLElement>('.q-turn');
-  if (row) event.dataTransfer.setDragImage(row, 24, 24);
+  event.dataTransfer.setData('application/x-kimi-queued-prompt', item.id);
+  const row = (event.currentTarget as HTMLElement).closest<HTMLElement>('.q-turn');
+  if (row) event.dataTransfer.setDragImage(row, 16, 16);
 }
 
-function onQueueDragOver(index: number, event: DragEvent): void {
-  if (dragFrom.value === null) return;
+function onQueueDragOver(item: QueuedPromptView, event: DragEvent): void {
+  if (!dragFrom.value || queueDisabled(item) || dragFrom.value.source !== item.source) {
+    dragOver.value = null;
+    return;
+  }
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-  dragOver.value = { index, position };
+  dragOver.value = { id: item.id, after: event.clientY >= rect.top + rect.height / 2 };
 }
 
-function onQueueDrop(index: number, event: DragEvent): void {
-  event.preventDefault();
+function moveQueueItem(from: QueuedPromptView, target: QueuedPromptView, after: boolean): void {
+  if (queueDisabled(from) || target.source !== from.source || target.id === from.id) return;
+  if (client.activeSessionId.value !== props.sessionId) return;
+  const group = props.queued.filter((entry) => entry.source === from.source);
+  const start = group.findIndex((entry) => entry.id === from.id);
+  const end = group.findIndex((entry) => entry.id === target.id);
+  if (start < 0 || end < 0) return;
+  const before = group[after ? end + 1 : end];
+  if (before === group[start] || before === group[start + 1]) return;
+  void client.reorderQueue(from.id, before?.id);
+}
+
+function queueNeighbor(item: QueuedPromptView, offset: number): QueuedPromptView | undefined {
+  const group = props.queued.filter((entry) => entry.source === item.source);
+  return group[group.findIndex((entry) => entry.id === item.id) + offset];
+}
+
+function moveByOffset(item: QueuedPromptView, offset: number): void {
+  const target = queueNeighbor(item, offset);
+  if (target === undefined) return;
+  moveQueueItem(item, target, offset > 0);
+}
+
+function moveByKey(item: QueuedPromptView, offset: number, event: KeyboardEvent): void {
+  const target = props.queued[props.queued.indexOf(item) + offset];
+  if (!target) return;
+  const handle = event.currentTarget as HTMLElement;
+  moveQueueItem(item, target, offset > 0);
+  void nextTick(() => {
+    handle.focus();
+    handle.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function onQueueDrop(item: QueuedPromptView, event: DragEvent): void {
   const from = dragFrom.value;
-  const position = dragOver.value?.position ?? 'before';
-  dragFrom.value = null;
-  dragOver.value = null;
-  if (from === null) return;
-  let to = position === 'before' ? index : index + 1;
-  if (from < to) to -= 1;
-  if (from === to) return;
-  emit('reorderQueue', { from, to });
+  if (!from) return;
+  onQueueDragOver(item, event);
+  if (dragOver.value) moveQueueItem(from, item, dragOver.value.after);
+  onQueueDragEnd();
 }
 
 function onQueueDragEnd(): void {
@@ -1370,8 +1440,7 @@ function copyUserMessage(turn: ChatTurn): void {
   }).catch(() => {/* ignore */});
 }
 
-const USER_TEXT_CLAMP_LINES = 10;
-const QUEUE_TEXT_CLAMP_LINES = 3;
+const USER_TEXT_CLAMP_LINES = 6;
 
 const clampableUserTurns = reactive(new Set<string>());
 const expandedUserTurns = reactive(new Set<string>());
@@ -1395,8 +1464,7 @@ function measureUserText(turnId: string, el: HTMLElement): void {
   const text = el.textContent ?? '';
   const trailingBlanks = text.match(/\n+$/)?.[0].length ?? 0;
   const contentHeight = el.scrollHeight - Math.max(0, trailingBlanks - 1) * lineHeight;
-  const maxLines = turnId.startsWith('queue:') ? QUEUE_TEXT_CLAMP_LINES : USER_TEXT_CLAMP_LINES;
-  if (contentHeight > lineHeight * maxLines + 1) {
+  if (contentHeight > lineHeight * USER_TEXT_CLAMP_LINES + 1) {
     clampableUserTurns.add(turnId);
   } else {
     clampableUserTurns.delete(turnId);
@@ -1424,10 +1492,9 @@ function queueClampId(item: QueuedPromptView): string {
 }
 
 watch(
-  [() => props.turns, () => props.queued],
+  () => props.turns,
   () => {
     const ids = new Set(props.turns.map((t) => t.id));
-    for (const item of props.queued) ids.add(queueClampId(item));
     for (const [id, el] of userTextEls) {
       if (ids.has(id)) continue;
       userTextObserver.unobserve(el);
@@ -1609,7 +1676,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
+  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory, workbench }" data-testid="chat" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
     <BrowserReferenceDetails :state="browserDetails.state.value" @resolve="browserDetails.finish" />
     <div v-if="sessionLoadingVisible" :ref="transcriptAux('loading')" class="chat-loading">
       <Spinner size="sm" />
@@ -1878,10 +1945,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
       <GoalNotice v-else-if="turn.role === 'goal'" :text="turn.text" :turn-id="turn.id" :created-at="turn.createdAt" />
 
-      <!-- Assistant turn → left-aligned, no name/role label. Everything before
+      <!-- Assistant turn → left-aligned with a byline. Everything before
            the final text block folds into a TurnFold row once the turn
            settles; the final text (and any trailing blocks) stays visible. -->
       <div v-else class="a-msg turn-anchor" :data-turn-id="turn.id">
+        <!-- 基准 .byline（workbench.html:14）：助手署名行 = 29px 标记 + 16px 名称。
+             页脚 meta 保留时间与操作；回合折叠由下方 TurnFold 承担，不新增重复开关。 -->
+        <div v-if="!inspector && !compactReplies" class="byline">
+          <slot name="assistant-mark"><Icon class="byline-mark" name="kimi" size="lg" aria-hidden="true" /></slot>
+          <strong class="byline-name">Kimi Code</strong>
+        </div>
         <TurnFold
           v-if="!inspector && turnFolding && assistantFold(turn).folded.length > 0"
           data-block-key="fold"
@@ -1902,7 +1975,17 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         />
         <BlockList :items="assistantVisibleBlocks(turn)" :item-key="renderBlockKey" :enabled="windowHistory" scope="visible-blocks"><template #default="{ item: blk, index: bi }">
           <ThinkingBlock v-if="blk.kind === 'thinking'" :data-block-key="renderBlockKey(blk, bi)" :text="blk.thinking" mobile :streaming="isStreamingRenderBlock(turn, blk)" :started-at="blk.startedAt" :duration-ms="blk.durationMs" :instant-reveal="inspector" />
-          <div v-else-if="blk.kind === 'text' && blk.text" class="msg" :data-block-key="renderBlockKey(blk, bi)"><Markdown :text="blk.text" :streaming="isStreamingRenderBlock(turn, blk)" :state-key="renderBlockKey(blk, bi)" :open-file="panelApi?.openFile" :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" /></div>
+          <div v-else-if="blk.kind === 'text' && blk.text" class="msg" :data-block-key="renderBlockKey(blk, bi)">
+            <Markdown
+              :text="blk.text"
+              :workbench="workbench"
+              :streaming="isStreamingRenderBlock(turn, blk)"
+              :state-key="renderBlockKey(blk, bi)"
+              :open-file="panelApi?.openFile"
+              :resolve-file-path="turnFilePathResolver(turn)"
+              :resolve-image="turnImageResolver(turn)"
+            />
+          </div>
           <ActivityRun
             v-else-if="blk.kind === 'activity-run'"
             :data-block-key="renderBlockKey(blk, bi)"
@@ -1957,17 +2040,31 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               data-block-key="footer"
             >
               <div class="a-msg-meta">
-                <Tooltip :text="t('filePreview.copy')">
+                <template v-if="assistantRunFinalText(ti).trim().length > 0">
                   <button
-                    v-if="assistantRunFinalText(ti).trim().length > 0"
-                    class="a-cpbtn"
-                    :aria-label="t('filePreview.copy')"
-                    @click="copyAssistantRun(ti)"
+                    v-if="selectionActionsOn && !readOnly && panelApi?.openSideChatPeek"
+                    type="button"
+                    class="a-cpbtn a-ask"
+                    :aria-label="t('selection.askSelection')"
+                    @mousedown.prevent.stop
+                    @click="askAboutSelection"
                   >
-                    <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
-                    <Icon v-else name="check" size="sm" />
+                    <Icon name="message" size="sm" />
+                    {{ t('selection.askSelection') }}
                   </button>
-                </Tooltip>
+                  <Tooltip :text="t('filePreview.copy')">
+                    <button
+                      type="button"
+                      class="a-cpbtn"
+                      :aria-label="t('filePreview.copy')"
+                      @click="copyAssistantRun(ti)"
+                    >
+                      <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
+                      <Icon v-else name="check" size="sm" />
+                      <span v-if="selectionActionsOn && panelApi?.openSideChatDraft">{{ t('selection.copyReply') }}</span>
+                    </button>
+                  </Tooltip>
+                </template>
                 <Tooltip v-if="forkEntryAvailable(turn)" :text="t('conversation.forkFromHere')">
                   <button
                     class="a-cpbtn"
@@ -2053,13 +2150,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     >
       <Tooltip :text="retryTooltip" :max-lines="8">
         <WorkingIndicator
-          :label="isCompacting ? t('conversation.compacting') : showWorking ? workingLabel : ''"
-          :label-detail="isCompacting || !showWorking ? null : workingLabelDetail"
-          :idle="!showWorking && !isCompacting"
-          :static-label="isCompacting"
+          :label="showWorking ? workingLabel : ''"
+          :label-detail="showWorking ? workingLabelDetail : null"
+          :idle="!showWorking"
         >
-          <ActivityNotice v-if="isCompacting" :started-at="compaction?.startedAt" />
-          <span v-else-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
+          <span v-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
         </WorkingIndicator>
       </Tooltip>
     </div>
@@ -2073,119 +2168,92 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       @cancel="void client.cancelScheduledCompaction()"
     />
 
-    <!-- Inline queue — pending user messages shown after the running turn.
-         The head row steers into the running turn; click to edit, × to
-         remove, drag the grip to reorder. -->
-    <div v-if="queued.length > 0" :ref="transcriptAux('queue')" class="q-stack">
-      <div class="q-head">
-        <span class="q-title">
+    <Teleport v-if="queueHost && queued.length" :to="queueHost">
+      <section class="q-stack" :aria-label="t('composer.queueLabel')">
+        <button type="button" class="q-head" :aria-expanded="!queueCollapsed" @click="queueCollapsed = !queueCollapsed">
           <Icon name="mail" size="sm" />
-          {{ t('composer.queueLabel') }} · <b>{{ t('composer.queuePending', { n: queued.length }) }}</b>
-        </span>
-      </div>
-      <div
-        v-for="(item, qi) in queued"
-        :key="item.id"
-        class="u-turn q-turn"
-        :class="{
-          'q-dragging': dragFrom === qi,
-          'drop-before': dragOver?.index === qi && dragOver.position === 'before',
-          'drop-after': dragOver?.index === qi && dragOver.position === 'after',
-        }"
-        @dragover="onQueueDragOver(qi, $event)"
-        @drop="onQueueDrop(qi, $event)"
-      >
-        <Tooltip v-if="qi === 0 && item.kind !== 'compact' && !worktreeHoldsPrompts" :text="queueSteerLabel">
-          <button
-            type="button"
-            class="q-send"
-            :aria-label="queueSteerLabel"
-            @click.stop="emit('steerQueued', qi)"
+          <span>{{ t('composer.queuePending', { n: queued.length }) }}</span>
+          <Icon :name="queueCollapsed ? 'chevron-down' : 'chevron-up'" size="sm" />
+        </button>
+        <div v-show="!queueCollapsed" class="q-list" :aria-busy="queueBusy">
+          <div
+            v-for="(item, qi) in queued"
+            :key="item.id"
+            class="q-turn"
+            :class="{
+              'q-dragging': dragFrom?.id === item.id,
+              'drop-before': dragOver?.id === item.id && !dragOver.after,
+              'drop-after': dragOver?.id === item.id && dragOver.after,
+            }"
+            @dragover="onQueueDragOver(item, $event)"
+            @drop="onQueueDrop(item, $event)"
           >
-            <Icon name="send" size="lg" />
-          </button>
-        </Tooltip>
-        <div class="u-bub q-bub">
-          <span
-            class="q-grip"
-            :title="t('composer.queueDragTitle')"
-            draggable="true"
-            @dragstart="onQueueDragStart(qi, $event)"
-            @dragend="onQueueDragEnd"
-          >
-            <Icon name="grip" size="sm" />
-          </span>
-          <div class="q-content">
+            <button
+              type="button" class="q-grip" :title="t('composer.queueDragTitle')"
+              :aria-label="t('composer.queueDragTitle')" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+              :disabled="queueDisabled(item) || queued.length < 2"
+              :draggable="!queueDisabled(item) && queued.length > 1"
+              @dragstart="onQueueDragStart(item, $event)" @dragend="onQueueDragEnd"
+              @keydown.alt.up.stop.prevent="moveByKey(item, -1, $event)"
+              @keydown.alt.down.stop.prevent="moveByKey(item, 1, $event)"
+            >
+              <Icon name="grip" size="sm" />
+            </button>
             <MediaRail
-              v-if="queueMediaAttachments(item).length > 0"
-              class="q-media-rail"
-              :attachments="queueMediaAttachments(item)"
-              :label="t('composer.mediaAttachments')"
+              v-if="queueMediaAttachments(item).length" class="q-media-rail"
+              :attachments="queueMediaAttachments(item)" :label="t('composer.mediaAttachments')"
               @activate="(att, img) => openRailMedia(att, img, queueClampId(item))"
             />
-            <div class="q-clamp u-text-wrap" :class="{ 'is-clamped': isUserTextClamped(queueClampId(item)) }">
-              <Tooltip :text="t('composer.editQueued')">
-                <button
-                  type="button"
-                  class="q-body"
-                  :ref="(el) => registerUserTextEl(queueClampId(item), el)"
-                  @click="onQueueBodyTap(qi)"
-                >
-                  <span v-if="item.text" class="u-text q-text"><ComposerText :text="item.text" :snapshot="queueSnapshot(item)" :interactive="false" :attachments="item.attachments" :media-labels="mediaLabels" :pasted-text-meta="pastedTextMeta" /></span>
-                  <span v-else class="q-text q-text-placeholder">
-                    <Icon name="file" size="sm" />
-                    {{ t('composer.queuedAttachments', { n: item.attachments?.length ?? 0 }) }}
-                  </span>
-                </button>
-              </Tooltip>
-              <button
-                v-if="clampableUserTurns.has(queueClampId(item))"
-                type="button"
-                class="u-text-toggle"
-                :aria-expanded="!isUserTextClamped(queueClampId(item))"
-                @click="toggleUserText(queueClampId(item), $event)"
-              >
-                <span>{{
-                  isUserTextClamped(queueClampId(item))
-                    ? t('conversation.userMessage.expand')
-                    : t('conversation.userMessage.collapse')
-                }}</span>
-                <Icon class="u-text-toggle-car" name="chevron-down" size="sm" aria-hidden="true" />
+            <button
+              type="button" class="q-body" :disabled="queueDisabled(item)"
+              :title="item.editText ?? item.text" @click="onQueueBodyTap(item)"
+            >
+              <ComposerText v-if="item.text" :text="item.text" :snapshot="queueSnapshot(item)"
+                :interactive="false" :attachments="item.attachments" :media-labels="mediaLabels"
+                :pasted-text-meta="pastedTextMeta" />
+              <span v-else>{{ t('composer.queuedAttachments', { n: item.attachmentCount }) }}</span>
+              <span v-for="(att, ai) in queueFileAttachments(item)" :key="ai" class="q-file">
+                <Icon name="file" size="sm" />{{ att.name ?? att.fileId }}
+              </span>
+            </button>
+            <button
+              type="button" class="q-move"
+              :disabled="queueDisabled(item) || queueNeighbor(item, -1) === undefined"
+              :title="t('composer.queueMoveUp')" :aria-label="t('composer.queueMoveUp')"
+              @click="moveByOffset(item, -1)"
+            >
+              <Icon name="chevron-up" size="sm" />
+            </button>
+            <button
+              type="button" class="q-move"
+              :disabled="queueDisabled(item) || queueNeighbor(item, 1) === undefined"
+              :title="t('composer.queueMoveDown')" :aria-label="t('composer.queueMoveDown')"
+              @click="moveByOffset(item, 1)"
+            >
+              <Icon name="chevron-down" size="sm" />
+            </button>
+            <span v-if="item.source === 'sending'" class="q-sending" role="status">
+              <Spinner size="sm" />{{ t('composer.starting') }}
+            </span>
+            <template v-else>
+              <button v-if="item.kind !== 'compact' && !worktreeHoldsPrompts" type="button" class="q-send"
+                :disabled="queueBusy" :title="qi === 0 ? queueSteerLabel : t('composer.queueSteerMobile')"
+                :aria-label="t('composer.queueInsert')" @click="emit('queueAction', item.id, 'insert')">
+                <Icon name="arrow-up-right" size="sm" /><span>{{ t('composer.queueInsert') }}</span>
               </button>
-            </div>
-            <div v-if="queueFileAttachments(item).length > 0" class="q-imgs">
-              <template v-for="(att, ai) in queueFileAttachments(item)" :key="ai">
-                <span class="q-file">
-                  <Icon name="file" size="sm" />
-                  {{ att.name ?? att.fileId }}
-                </span>
-              </template>
-            </div>
+              <button type="button" class="q-edit" :disabled="queueBusy" :title="t('composer.editQueued')"
+                :aria-label="t('composer.queueEdit')" @click="emit('queueAction', item.id, 'edit')">
+                <Icon name="pencil" size="sm" /><span>{{ t('composer.queueEdit') }}</span>
+              </button>
+              <button type="button" class="q-rm" :disabled="queueBusy" :title="t('composer.queueWithdraw')"
+                :aria-label="t('composer.queueWithdraw')" @click="emit('queueAction', item.id, 'remove')">
+                <Icon name="close" size="sm" />
+              </button>
+            </template>
           </div>
-          <!-- Touch-only explicit edit: on hover devices the body itself is
-               tap-to-edit; on touch a stray tap must not dequeue the draft. -->
-          <IconButton
-            class="q-edit"
-            size="xs"
-            :label="t('composer.editQueued')"
-            @click.stop="onQueueEdit(qi)"
-          >
-            <Icon name="pencil" size="sm" />
-          </IconButton>
-          <Tooltip :text="t('composer.remove')">
-          <IconButton
-            class="q-rm"
-            size="xs"
-            tone="danger"
-            :label="t('composer.remove')"
-            @click.stop="void client.unqueue(qi)"
-          >
-            <Icon name="close" size="sm" />
-          </IconButton>
-          </Tooltip>
         </div>
-      </div>
-    </div>
+      </section>
+    </Teleport>
   </div>
 
   <!-- Floating preview for user-bubble media thumbnails (image/video). -->
@@ -2215,6 +2283,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     :px="selectionBubble?.px"
     :py="selectionBubble?.py"
     :quote="selectionBubble?.quote ?? ''"
+    :ask-selection="!readOnly && panelApi?.openSideChatPeek ? askFromBubble : undefined"
+    :ask-side-chat="!readOnly && panelApi?.openSideChatDraft ? askSideChat : undefined"
     :focus-on-open="selectionKeyboard"
     :focus-return-el="chatRootRef"
     :boundary-el="chatRootRef"
@@ -2254,6 +2324,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   text-autospace: normal;
   --markdown-image-max-height: 22.5rem;
   --chat-turn-gap: 16px;
+  /* 基准 .question margin-bottom 26px（workbench.html:14）。 */
+  --chat-question-gap: 26px;
   --chat-assistant-gap: 10px;
   --chat-block-gap: 10px;
   --chat-strip-gap: 12px;
@@ -2288,6 +2360,12 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .chat-row[data-row-kind='assistant'] {
   padding-top: var(--chat-assistant-gap);
+}
+.chat-row[data-row-kind='user'] {
+  padding-bottom: var(--chat-question-gap);
+}
+.chat-row[data-row-kind='user']:has(.u-meta) {
+  padding-bottom: 0;
 }
 .chat > .chat-row:first-child {
   padding-top: 0;
@@ -2325,15 +2403,18 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   align-items: flex-end;
   align-self: flex-start;
   width: 100%;
+  /* 基准 .question-wrap（workbench.html:230）：右对齐列 + 4px 间距。 */
+  gap: 4px;
 }
 
 .u-bub {
   align-self: flex-end;
-  max-width: min(640px, 78%);
+  /* 基准 .question（workbench.html:14）：86% 上限 / 12px 18px 内边距。 */
+  max-width: 86%;
   background: var(--color-user-bubble-bg);
   color: var(--color-text);
-  border-radius: var(--radius-lg);
-  padding: 10px 12px;
+  border-radius: var(--r-bubble);
+  padding: 12px 18px;
   font-size: var(--content-font-size);
   line-height: var(--leading-normal);
 }
@@ -2343,9 +2424,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  gap: 6px;
-  max-width: 78%;
-  margin-top: 6px;
+  /* 基准 .msg-actions（workbench.html:227/232）：gap 2px / margin-top 0。 */
+  gap: 2px;
+  max-width: 86%;
+  margin-top: 0;
   user-select: none;
 }
 .u-steer-receipt {
@@ -2359,14 +2441,26 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .u-steer-receipt.is-accepted { color: var(--color-accent); }
 .u-meta .u-edit {
-  min-height: 20px;
+  min-height: 22px;
   box-sizing: border-box;
+}
+/* 基准 .msg-actions button（workbench.html:228-229）：22px 迷你按钮 / muted /
+   aria-pressed 强调。 */
+.u-meta :deep(.ui-icon-button) {
+  width: 22px;
+  height: 22px;
+  color: var(--muted);
+}
+.u-meta :deep(.ui-icon-button[aria-pressed='true']) {
+  color: var(--accent);
+  background: var(--highlight);
 }
 .u-meta :deep(.msg-time) {
   min-height: 20px;
   padding: 0 0 0 3px;
-  color: var(--color-text-muted);
-  font-size: var(--text-base);
+  /* 基准 .msg-time（workbench.html:14）：11px / muted。 */
+  color: var(--muted);
+  font-size: 11px;
   font-weight: var(--weight-regular);
   line-height: 20px;
   opacity: 1;
@@ -2391,16 +2485,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .u-text-wrap.is-clamped > .u-text,
 .u-text-wrap.is-clamped > .skill-act-args {
-  max-height: calc(10 * 1lh);
+  /* 基准 .question.clamp（workbench.html:780）：6 行截断。 */
+  max-height: calc(6 * 1lh);
   overflow: hidden;
-  mask-image: linear-gradient(to bottom, black calc(100% - 5lh), transparent calc(100% - 1lh));
-  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 5lh), transparent calc(100% - 1lh));
-}
-.u-text-wrap.is-clamped > .ui-tip > .q-body {
-  max-height: calc(3 * 1lh);
-  overflow: hidden;
-  mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent calc(100% - 0.2lh));
-  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent calc(100% - 0.2lh));
+  mask-image: linear-gradient(to bottom, black calc(100% - 2lh), transparent calc(100% - 0.5lh));
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 2lh), transparent calc(100% - 0.5lh));
 }
 .u-text-toggle {
   margin-top: var(--space-2);
@@ -2583,6 +2672,29 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   min-width: 0;
   max-width: 94%;
   width: 94%;
+  /* 基准 .response{padding:10px 0 23px}（workbench.html:14）；顶部 10px 由
+     .chat-row[data-row-kind='assistant'] 的 --chat-assistant-gap 承担。 */
+  padding-bottom: 23px;
+}
+/* 基准 .byline / .response .byline（workbench.html:14）：14px / gap 9px /
+   名称 16px / 标记 29px / margin-bottom 5px。 */
+.byline {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 5px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.byline-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.byline-mark {
+  width: 29px;
+  height: 29px;
+  flex: none;
 }
 .a-msg-ft {
   display: flex;
@@ -2596,8 +2708,18 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .a-msg-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.a-msg-meta:has(.a-ask) .a-cpbtn {
+  gap: 6px;
+  padding: 5px 6px;
+  font-size: var(--text-sm);
+}
+.a-ask { color: var(--accent); }
+@container (width < 400px) {
+  .a-cpbtn > span { display: none; }
 }
 .a-msg-meta:has(> .a-reply-actions > *) {
   gap: 2px;
@@ -2645,13 +2767,21 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
 }
 .a-msg .msg {
-  font-size: var(--text-base);
-  line-height: var(--leading-prose);
-  color: var(--color-text);
-  font-weight: 500;
+  font-size: var(--reading-size);
+  line-height: var(--lh);
+  color: var(--fg);
+  font-weight: 400;
 }
-.a-msg .msg :deep(p) { margin: 0; }
-.a-msg .msg :deep(p + p) { margin-top: 8px; }
+.a-msg .msg :deep(h2) {
+  font-size: calc(var(--reading-size) + 5px);
+  letter-spacing: -0.03em;
+}
+.a-msg .msg :deep(h3) {
+  font-size: calc(var(--reading-size) + 1px);
+}
+@media (max-width: 640px) {
+  .a-msg .msg :deep(h2) { font-size: calc(var(--reading-size) + 3px); }
+}
 .a-msg > :deep(.think),
 .a-msg > :deep(.block-list > .history-row > .think),
 .a-msg > :deep(.tool-group),
@@ -2778,10 +2908,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
 }
 
+/* 基准 .question-attachments（workbench.html:233-234）：右对齐 / gap 4px，
+   小标 11px / 5px 圆角 / 1px 5px / soft 底 + 1px 线。 */
 .u-atts {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1-5);
+  justify-content: flex-end;
+  gap: 4px;
   margin-bottom: var(--space-2);
 }
 .u-media-rail {
@@ -2794,6 +2927,15 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   padding-block: 0;
   font-family: inherit;
   font-size: inherit;
+}
+.u-atts .attachment-pill,
+.u-atts button.attachment-pill {
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--soft);
+  border: var(--p-hairline) solid var(--line);
+  border-radius: 5px;
+  padding: 1px 5px;
 }
 
 .sending-placeholder {
@@ -2874,7 +3016,12 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     padding: 14px max(12px, var(--safe-right)) 18px max(12px, var(--safe-left));
   }
   .u-bub {
-    max-width: min(88%, calc(100vw - 52px));
+    /* 基准 ≤640：.reading .question{max-width:96%}。 */
+    max-width: min(96%, calc(100vw - 52px));
+  }
+  .chat-row[data-row-kind='user'] {
+    /* 基准 ≤640：.reading .question{margin-bottom:18px}。 */
+    padding-bottom: 18px;
   }
   .a-msg {
     width: 100%;
@@ -2945,221 +3092,193 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat { background: transparent; }
 .chat {
   gap: 0;
-  padding: 22px 20px 26px;
+  padding: 30px var(--chat-inline, 20px) 28px;
+  --content-font-size: var(--reading-size);
+  --markdown-body-font-size: var(--reading-size);
+  --markdown-body-line-height: var(--lh, 1.78);
+  --markdown-block-space-before: 8px;
+  --markdown-heading-space-before: 14px;
+  --markdown-paragraph-gap: 13px;
+  --markdown-text-color: var(--fg);
+}
+.chat.workbench {
+  --chat-assistant-gap: 0px;
+}
+.workbench .a-msg .msg {
+  --markdown-h2-line-height: var(--lh);
+  --markdown-h3-line-height: var(--lh);
+  --markdown-heading-space-before: 18px;
+  --markdown-code-line-height: 1.72;
+  --markdown-code-font-family: var(--user-font-mono, Consolas), var(--mono);
+  --markdown-code-header-font-size: calc(13px * var(--markdown-font-scale));
+  --markdown-code-header-min-height: 42px;
+  --markdown-code-header-padding-end: 10px;
+  --markdown-code-action-size: 32px;
+  --markdown-syntax-keyword-color: var(--accent);
+  --markdown-syntax-function-color: var(--sea);
+}
+.workbench .msg :deep(.node-slot:has(> .node-content > h2)) { padding-top: 8px; }
+.workbench .msg :deep(.node-slot:has(> .node-content > h3) + .node-slot:has(> .node-content > p)) {
+  padding-top: 7px;
+}
+.workbench .msg :deep(.node-slot:has(> .node-content > .code-block-container)) {
+  padding-top: 16px;
+}
+.workbench .msg :deep(.code-block-container) {
+  --markdown-border-color: var(--line);
+  --markdown-secondary-icon-color: var(--muted);
+  background: var(--side);
+  border-color: var(--line);
+}
+.workbench .msg :deep(.code-block-header) {
+  box-shadow: inset 0 -1px var(--line);
+}
+@media (hover: hover) {
+  .workbench .msg :deep(.code-block-container:not(:hover, :focus-within) .code-block-header:has(.code-open-file) .code-action-btn) {
+    opacity: 0;
+  }
+}
+.workbench .msg :deep(.code-block-shell-content) {
+  padding-top: var(--markdown-code-padding-bottom);
+  background: var(--side);
+}
+.workbench .msg :deep(.code-block-header .code-header-title) {
+  font-size: var(--markdown-code-header-font-size);
+  font-weight: 600;
+}
+.workbench .a-msg-ft { margin-top: 13px; }
+.workbench .a-msg-meta .a-cpbtn { min-height: 33px; font-size: 13px; }
+.workbench .a-time { font-size: 12px; }
+@media (max-width: 640px) {
+  .workbench .a-msg .msg {
+    --markdown-code-font-size: calc(13px * var(--markdown-font-scale));
+    --markdown-code-padding-inline: 10px;
+    --markdown-code-padding-bottom: 10px;
+    --markdown-code-header-padding-start: 10px;
+    --markdown-code-header-padding-end: 5px;
+  }
 }
 .u-bub {
-  background: var(--color-user-bubble-bg);
-  border-radius: var(--radius-lg);
-  padding: 10px 12px;
+  border-radius: 16px 16px 4px 16px;
+  line-height: var(--lh, 1.78);
+}
+@media (max-width: 859px) {
+  .chat { padding-top: 20px; }
 }
 .a-msg {
   max-width: 100%;
   width: 100%;
 }
 
-.chat > .q-stack {
-  margin-top: var(--chat-turn-gap);
-}
-.chat > .q-stack:first-child {
-  margin-top: 0;
-}
 .q-stack {
-  align-self: flex-end;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.q-head {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 0 6px;
-  color: var(--color-text-faint);
+  --queue-row: max(34px, calc(var(--text-sm) * 2.4));
+  container: pending-queue / inline-size;
+  padding: 3px 6px;
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-2xl);
+  background: var(--color-dock-panel-bg);
+  backdrop-filter: var(--p-menu-backdrop);
+  box-shadow: var(--shadow-xs);
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
-  user-select: none;
 }
-.q-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.q-title b {
-  color: var(--color-accent-hover);
-  font-weight: var(--weight-medium);
-}
-.q-turn {
-  position: relative;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-.q-send {
-  flex: none;
-  width: var(--space-6);
-  height: var(--space-6);
+.q-stack button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
+  gap: 4px;
+  min-height: 24px;
+  min-width: 24px;
+  padding: 2px 5px;
   border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-  color: var(--color-text-on-accent);
-  box-shadow: var(--shadow-xs);
-  cursor: pointer;
-  user-select: none;
-  transition: background var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
-}
-.q-send:hover {
-  background: var(--color-accent-hover);
-}
-.q-send:active {
-  transform: scale(0.92);
-}
-.q-send:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-.q-send svg {
-  display: block;
-  flex: none;
-}
-.q-bub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  background: var(--color-user-bubble-bg);
-  padding: 8px 8px 8px 6px;
-  transition: background var(--duration-fast) var(--ease-out);
-}
-.q-bub:hover {
-  background: var(--color-hover);
-}
-.q-content {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-.q-media-rail {
-  width: min(100%, 320px);
-}
-.q-grip {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  color: var(--color-text-faint);
-  cursor: grab;
-  opacity: 0.7;
-  user-select: none;
-}
-.q-grip:hover {
-  opacity: 1;
-}
-.q-grip:active {
-  cursor: grabbing;
-}
-.q-clamp {
-  flex: 1;
-  min-width: 0;
-  max-width: 100%;
-}
-.q-body {
-  flex: 1;
-  min-width: 0;
-  background: none;
-  border: none;
-  padding: 0;
-  margin: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
   font: inherit;
-  color: var(--color-text);
-  text-align: left;
+  color: inherit;
   cursor: pointer;
-  opacity: 0.82;
-}
-.q-bub:hover .q-body {
-  opacity: 1;
-}
-.q-body:disabled {
-  cursor: default;
-}
-.q-body :deep(.attachment-pill) {
-  cursor: default;
-}
-.q-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.q-text-placeholder {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--color-text-muted);
-}
-.q-imgs {
-  display: flex;
-  gap: 4px;
-  flex: none;
-}
-.q-file {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 6px;
-  border-radius: var(--radius-sm);
-  border: var(--p-hairline) solid var(--color-line);
-  color: var(--color-text-muted);
-  font-size: calc(var(--text-base) - 3px);
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.q-bub .q-rm,
-.q-bub .q-edit {
-  width: 22px;
-  height: 22px;
+.q-stack button:disabled { opacity: 0.55; cursor: default; }
+.q-stack button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.q-stack button:hover:not(:disabled, .q-body) { background: var(--color-hover); }
+.q-stack .q-head {
+  width: 100%;
+  min-height: 30px;
+  gap: 7px;
+  padding-inline: 9px;
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.q-head span { margin-right: auto; }
+.q-list {
+  max-height: calc(2 * var(--queue-row));
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+/* 基准 .queue-item（workbench.html:221-222）：8px 圆角 / 3px 4px 3px 9px /
+   12px muted / 1px 线 + soft 底；按钮 24px 迷你键。 */
+.q-turn {
+  display: flex;
+  position: relative;
+  height: var(--queue-row);
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 9px;
+  border: var(--p-hairline) solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+.q-turn:hover, .q-turn:focus-within { background: var(--color-hover); }
+.q-stack .q-body {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  color: var(--color-text);
+  font-size: 12px;
+}
+.q-stack .q-send {
+  color: var(--color-accent);
+  user-select: none;
+}
+.q-stack .q-grip {
+  cursor: grab;
   color: var(--color-text-faint);
+  user-select: none;
 }
-.q-bub .q-rm {
-  opacity: 0;
-  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+.q-grip svg { pointer-events: none; }
+.q-stack .q-grip:active { cursor: grabbing; }
+.q-stack .q-move { color: var(--color-text-faint); }
+.q-stack .q-rm:hover { color: var(--color-danger); }
+.q-media-rail {
+  --p-composer-media-thumb: 24px;
+  max-width: 24%;
 }
-.q-bub:hover .q-rm,
-.q-bub:focus-within .q-rm,
-.q-bub .q-rm:focus-visible {
-  opacity: 1;
+.q-file, .q-sending {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline: 5px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  vertical-align: middle;
 }
-.q-bub .q-edit {
-  display: none;
+@container pending-queue (width < 420px) {
+  .q-edit span, .q-send span { display: none; }
+  .q-turn { gap: 0; }
 }
-
 @media (hover: none) {
-  .q-grip { display: none; }
-  .q-bub .q-edit { display: inline-flex; }
-  .q-bub .q-rm,
-  .q-bub .q-edit {
-    opacity: 1;
-    position: relative;
-  }
-  .q-rm::before,
-  .q-edit::before {
-    content: '';
-    position: absolute;
-    inset: -11px;
-  }
+  .q-stack { --queue-row: 42px; }
+  .q-stack button { min-height: 36px; min-width: 34px; }
+  .q-stack .q-grip { display: none; }
 }
-.q-turn.q-dragging .q-bub {
-  opacity: 0.45;
-}
+.q-turn.q-dragging { opacity: 0.5; }
 .q-turn.drop-before::before,
 .q-turn.drop-after::after {
   content: '';
@@ -3172,10 +3291,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   z-index: 1;
 }
 .q-turn.drop-before::before {
-  top: -5px;
+  top: 0;
 }
 .q-turn.drop-after::after {
-  bottom: -5px;
+  bottom: 0;
 }
 
 </style>

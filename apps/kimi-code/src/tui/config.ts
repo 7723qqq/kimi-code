@@ -15,6 +15,7 @@ import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
 import { t } from '#/i18n';
+import { DIFF_STYLES, type DiffStyle } from '#/tui/theme/diff-style';
 import type { MermaidRenderMode } from '#/tui/utils/markdown-options';
 import { getDataDir } from '#/utils/paths';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
@@ -127,6 +128,10 @@ export function resolveAnimationFrameRate(
 }
 
 export const TuiThemeSchema = z.string();
+
+export const DiffStyleSchema = z.enum(DIFF_STYLES);
+export type { DiffStyle };
+export const DEFAULT_DIFF_STYLE: DiffStyle = 'tinted';
 
 export const NotificationConditionSchema = z.enum(['unfocused', 'always']);
 
@@ -246,6 +251,7 @@ export function resolveWheelScrollLines(value: WheelScrollLines | undefined): Wh
 
 export const TuiConfigFileSchema = z.object({
   theme: TuiThemeSchema.optional(),
+  diff_style: z.unknown().optional(),
   tui_mode: z.string().optional(),
   copy_on_select: z.boolean().optional(),
   wheel_scroll_lines: z.unknown().optional(),
@@ -289,6 +295,7 @@ export const TuiConfigFileSchema = z.object({
 
 export const TuiConfigSchema = z.object({
   theme: TuiThemeSchema,
+  diffStyle: DiffStyleSchema.optional(),
   tuiMode: TuiModeSchema.optional(),
   /** Fullscreen selection copy; defaults to true when absent from older fixtures. */
   copyOnSelect: z.boolean().optional(),
@@ -522,8 +529,23 @@ export function normalizeTuiConfig(
       warn(`[tui.toml] ignoring unknown tui_mode value: ${tuiModeValue}`);
     }
   }
+  const diffStyleValue = config.diff_style;
+  let diffStyle: DiffStyle | undefined;
+  if (diffStyleValue !== undefined) {
+    const parsed = DiffStyleSchema.safeParse(diffStyleValue);
+    if (parsed.success) {
+      diffStyle = parsed.data;
+    } else {
+      warn(
+        t('tui.statusMessages.invalidDiffStyle', {
+          value: JSON.stringify(diffStyleValue),
+        }),
+      );
+    }
+  }
   return TuiConfigSchema.parse({
     theme: config.theme ?? DEFAULT_TUI_CONFIG.theme,
+    ...(diffStyle === undefined ? {} : { diffStyle }),
     tuiMode,
     copyOnSelect: config.copy_on_select ?? DEFAULT_TUI_CONFIG.copyOnSelect,
     wheelScrollLines,
@@ -596,6 +618,10 @@ export function renderTuiConfig(config: TuiConfig): string {
       ? `# wheel_scroll_lines = "auto" # ${wheelScrollLinesComment}`
       : `wheel_scroll_lines = ${config.wheelScrollLines === 'auto' ? '"auto"' : String(config.wheelScrollLines)} # ${wheelScrollLinesComment}`;
   const followUpLine = `follow_up_behavior = "${resolveFollowUpBehavior(config.followUpBehavior)}" # "queue" | "steer"`;
+  const diffStyleLine =
+    config.diffStyle === undefined
+      ? `# diff_style = "${DEFAULT_DIFF_STYLE}" # "plain" | "tinted"`
+      : `diff_style = "${config.diffStyle}" # "plain" | "tinted"`;
   const markdownLive =
     config.markdown?.mermaid === 'off' || config.markdown?.tool_results === 'plain';
   const markdownSection = markdownLive
@@ -634,6 +660,7 @@ export function renderTuiConfig(config: TuiConfig): string {
 # Agent/runtime settings stay in ~/.kimi-code/config.toml.
 
 theme = "${escapeTomlBasicString(config.theme)}" # "auto" | "dark" | "light" | custom theme name
+${diffStyleLine}
 ${tuiModeLine}
 copy_on_select = ${String(config.copyOnSelect !== false)} # ${t('tui.configFile.copyOnSelectComment')}
 ${wheelScrollLinesLine}

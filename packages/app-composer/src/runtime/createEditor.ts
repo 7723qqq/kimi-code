@@ -29,7 +29,7 @@ import { setAttachmentTooltipResolver } from '../features/attachment/tooltipReso
 import { buildWorkModePill, workModePillLayout, type WorkModePillSpec } from './workModePill';
 import { buildComposerPlaceholderOverlay, commandArgumentPlaceholderAnchor, composerPlaceholderAnchor, composerPlaceholderLayout, isEmptyComposerDoc, setComposerPlaceholderOverlayText } from './composerPlaceholder';
 import { stashEditorState, takeEditorState } from './editorStateCache';
-import type { ComposerEditorApi, ComposerEditorOptions } from './contracts';
+import type { ComposerEditorApi, ComposerEditorOptions, ComposerMentionRef } from './contracts';
 import { notifyAttachmentEntryWatchers, notifyComposerSelectionWatchers, registerComposerEditorView } from './editorRegistry';
 import { clipboardHasFiles, composerClipboardSerializer, composerPlugins, writeComposerClipboard } from './plugins';
 import { takeComposerClipboardFlavor } from '../transcript/clipboardBridge';
@@ -850,6 +850,25 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
 
     getSkillMentions(): SkillMentionRef[] {
       return collectSkillMentions(view.state.doc);
+    },
+
+    getMentions(): ComposerMentionRef[] {
+      const mentions: ComposerMentionRef[] = [];
+      view.state.doc.descendants((node, pos) => {
+        if (node.type.name !== 'mention') return true;
+        const attrs = node.attrs as MentionAttrs;
+        mentions.push({ pos, kind: attrs.kind, name: attrs.name, path: attrs.path });
+        return false;
+      });
+      return mentions;
+    },
+
+    removeMention(pos: number): boolean {
+      const node = view.state.doc.nodeAt(pos);
+      if (node?.type.name !== 'mention') return false;
+      view.dispatch(view.state.tr.delete(pos, pos + node.nodeSize));
+      view.focus();
+      return true;
     },
 
     insertAttachment(attrs: AttachmentAttrs, target?: number | { start: number; end: number }): void {

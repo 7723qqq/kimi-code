@@ -254,12 +254,14 @@ export function toConfigResponse(
   for (const [domain, value] of Object.entries(resolved)) {
     if (domain === PROVIDER_REGISTRIES_SECTION) continue;
     let output = value;
-    if (domain === 'hosts') {
+    const key = camelToSnake(domain);
+    if (domain === 'hosts' || domain === 'promptOptimizer' || domain === 'advisor' ||
+        domain === 'completionGuard' || domain === 'edge') {
       const section: Record<string, unknown> = {};
       applySectionToToml(section, domain, value, registry);
-      output = section['hosts'];
+      output = section[key];
     }
-    wire[camelToSnake(domain)] =
+    wire[key] =
       domain === 'providers'
         ? toProviderResponses(value, registries)
         : domain === 'models'

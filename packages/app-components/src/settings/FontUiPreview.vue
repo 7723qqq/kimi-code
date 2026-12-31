@@ -49,6 +49,7 @@ onBeforeUnmount(() => observer?.disconnect());
   <div
     ref="frameRef"
     class="fup"
+    data-testid="pfSample"
     role="img"
     :aria-label="t('settings.fontPreview')"
     :style="{ height: `${Math.round(WINDOW_HEIGHT * scale)}px` }"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Spinner } from '@moonshot-ai/app-ui';
+import { Icon, Spinner, StatusDot } from '@moonshot-ai/app-ui';
 
 import { usePanelScroll } from '@moonshot-ai/app-client/composables';
 import { ModelDisplayKey, PinScrollKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
@@ -203,7 +203,8 @@ const modelDisplay = inject(ModelDisplayKey);
 const subagentEffort = inject(SubagentEffortKey);
 const typeLabel = computed(() => {
   const type = props.member.subagentType?.trim();
-  return type ? type.charAt(0).toUpperCase() + type.slice(1) : undefined;
+  if (!type) return;
+  return /^[a-z]+$/.test(type) ? type.charAt(0).toUpperCase() + type.slice(1) : type;
 });
 const modelLabel = computed(() => {
   const parts = [
@@ -212,27 +213,54 @@ const modelLabel = computed(() => {
   ].filter((part): part is string => Boolean(part));
   return parts.length > 0 ? parts.join(' · ') : undefined;
 });
-const metaLabel = computed(() => {
-  const parts = [typeLabel.value, modelLabel.value].filter((part): part is string => Boolean(part));
-  return parts.length > 0 ? parts.join(' · ') : undefined;
+const hasMeta = computed(() => Boolean(typeLabel.value || modelLabel.value));
+const stateLabel = computed(() => {
+  switch (props.member.status) {
+    case 'running':
+      return t('tasks.running');
+    case 'completed':
+      return t('tasks.stateDone');
+    case 'failed':
+      return t('tasks.stateFail');
+    case 'cancelled':
+      return t('tasks.stateCancelled');
+  }
 });
 </script>
 
 <template>
   <div class="agent-panel">
-    <div ref="scroller" class="agent-transcript" data-panel-content @scroll.passive="onTranscriptScroll">
+    <div ref="scroller" class="agent-transcript" data-testid="adTranscript" data-panel-content @scroll.passive="onTranscriptScroll">
       <div class="agent-transcript-inner">
-        <div v-if="metaLabel" class="agent-meta" data-row-key="meta">
-          <span class="agent-meta-text">{{ metaLabel }}</span>
-        </div>
-        <section v-if="promptText" class="agent-prompt" data-row-key="prompt">
-          <div class="agent-prompt-bubble">
-            <div class="agent-prompt-wrap" :class="{ 'is-clamped': isPromptClamped }">
-              <div
-                ref="promptTextEl"
-                class="agent-prompt-text"
-                :class="{ 'is-command': isBash }"
-              ><ComposerText v-if="!isBash" :text="promptText ?? ''" :open-file="panelApi?.openFile" :attachments="promptAttachments" :media-labels="mediaLabels" /><template v-else>{{ promptText }}</template></div>
+        <header v-if="member.name || hasMeta" class="agent-meta" data-row-key="meta">
+          <span class="agent-avatar" aria-hidden="true"><Icon name="robot" size="sm" /></span>
+          <div class="agent-heading">
+            <div class="agent-heading-top">
+              <span class="agent-name">{{ member.name }}</span>
+              <span class="agent-state" :class="`is-${member.status}`">
+                <StatusDot v-if="member.status === 'running'" status="running" />
+                <Icon v-else-if="member.status === 'completed'" name="circle-check" size="sm" />
+                <Icon v-else-if="member.status === 'cancelled'" name="stop" size="sm" />
+                <Icon v-else name="close" size="sm" />
+                <span>{{ stateLabel }}</span>
+              </span>
+            </div>
+            <div v-if="hasMeta" class="agent-meta-chips">
+              <span v-if="typeLabel" class="agent-chip">
+                <Icon name="sparkles" size="sm" /><span>{{ typeLabel }}</span>
+              </span>
+              <span v-if="modelLabel" class="agent-chip">
+                <Icon name="robot" size="sm" /><span>{{ modelLabel }}</span>
+              </span>
+            </div>
+          </div>
+        </header>
+        <section v-if="promptText" class="agent-prompt" data-testid="adPrompt" data-row-key="prompt">
+          <div class="agent-prompt-card">
+            <div class="agent-prompt-head">
+              <span class="agent-prompt-label">
+                <Icon name="message" size="sm" />{{ t('tasks.promptLabel') }}
+              </span>
               <button
                 v-if="promptClampable"
                 type="button"
@@ -249,6 +277,13 @@ const metaLabel = computed(() => {
                   aria-hidden="true"
                 />
               </button>
+            </div>
+            <div class="agent-prompt-wrap" :class="{ 'is-clamped': isPromptClamped }">
+              <div
+                ref="promptTextEl"
+                class="agent-prompt-text"
+                :class="{ 'is-command': isBash }"
+              ><ComposerText v-if="!isBash" :text="promptText ?? ''" :open-file="panelApi?.openFile" :attachments="promptAttachments" :media-labels="mediaLabels" /><template v-else>{{ promptText }}</template></div>
             </div>
           </div>
         </section>
@@ -305,43 +340,134 @@ const metaLabel = computed(() => {
 .agent-meta {
   flex: none;
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
+  align-items: flex-start;
+  gap: var(--space-2);
+  position: sticky;
+  top: 0;
+  z-index: 2;
   padding: var(--space-3) var(--space-3) var(--space-2);
+  background: color-mix(in srgb, var(--color-bg) 92%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   user-select: none;
 }
-.agent-meta::before,
-.agent-meta::after {
-  content: '';
-  flex: 1;
-  height: var(--p-hairline);
-  background: var(--color-line);
+.agent-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--color-selected);
+  color: var(--color-text);
 }
-.agent-meta-text {
-  font-size: var(--text-xs);
-  line-height: 1;
-  color: var(--color-text-muted);
-  white-space: nowrap;
+.agent-heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
   min-width: 0;
+}
+.agent-heading-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.agent-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-autospace: normal;
+}
+.agent-state.is-running {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.agent-state.is-completed {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+.agent-state.is-failed {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.agent-state.is-cancelled {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+}
+.agent-meta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   max-width: 100%;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  text-autospace: normal;
+}
+.agent-chip span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-prompt {
   flex: none;
   display: flex;
   flex-direction: column;
-  padding: 0 var(--space-3) var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
 }
-.agent-prompt-bubble {
+.agent-prompt-card {
   display: flex;
   flex-direction: column;
-  align-self: flex-end;
-  max-width: 78%;
-  padding: 10px 12px;
-  background: var(--color-user-bubble-bg);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-line) 55%, transparent);
   border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.agent-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 20px;
+}
+.agent-prompt-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  user-select: none;
 }
 .agent-prompt-wrap {
   position: relative;
@@ -351,7 +477,7 @@ const metaLabel = computed(() => {
 .agent-prompt-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: var(--content-font-size);
+  font-size: var(--text-sm);
   line-height: var(--leading-normal);
   color: var(--color-text);
 }
@@ -366,15 +492,25 @@ const metaLabel = computed(() => {
 }
 
 .agent-prompt-toggle {
-  margin-top: var(--space-1);
-  padding: var(--space-1) var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
 }
-.agent-prompt-wrap.is-clamped .agent-prompt-toggle {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-top: 0;
+.agent-prompt-toggle:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.agent-prompt-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
 }
 .agent-prompt-toggle-car {
   transition: transform var(--duration-base) var(--ease-out);
@@ -421,7 +557,11 @@ const metaLabel = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  margin: var(--space-2) var(--space-3) var(--space-3);
   padding: var(--space-4);
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-line) 55%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
 }
 .agent-fallback.prose :deep(.op) {
   font-family: var(--font-ui);

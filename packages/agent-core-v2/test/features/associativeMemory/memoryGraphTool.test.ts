@@ -148,6 +148,27 @@ describe('MemoryGraph tool', () => {
     expect(harness.forgot).toEqual(['a2']);
   });
 
+  it('restricts corrections to the requested scope', async () => {
+    const calls: unknown[][] = [];
+    const memory = service({
+      writeNote: () => Promise.resolve({ noteId: '', atomIds: [], blockedByCode: false }),
+      recallItems: [],
+      pinned: [],
+      forgot: [],
+    });
+    memory.reconsolidate = (...args) => {
+      calls.push(args);
+      return Promise.resolve({ noteId: '', atomIds: [], superseded: false });
+    };
+    await run(new MemoryGraphTool(memory), {
+      action: 'reconsolidate',
+      text: 'cache ttl 60 seconds',
+      scope: 'project',
+      id: 'a1',
+    });
+    expect(calls).toEqual([['a1', 'cache ttl 60 seconds', 'project']]);
+  });
+
   it('lists atoms and concepts', async () => {
     const harness: Harness = {
       writeNote: async () => ({ noteId: '', atomIds: [], blockedByCode: false, scope: 'project' }),

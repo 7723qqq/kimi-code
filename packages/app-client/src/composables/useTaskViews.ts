@@ -1,4 +1,4 @@
-import { computed } from 'vue';
+import { computed, onScopeDispose, watch } from 'vue';
 import type { AppTask } from '@moonshot-ai/app-core/api';
 import {
   buildSwarmGroups,
@@ -11,11 +11,45 @@ import type { TaskItem, TaskState } from '@moonshot-ai/app-core/client/types';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
 import { t, clientLocale } from '../client/deps';
 import { useTaskClock } from '../client/useTaskClock';
+import { agentStatesStore } from '../stores/agentStates';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
 import { tasksStore } from '../stores/tasks';
+import { useConversations } from './useConversations';
 import { useMainConversation } from './useMainConversation';
 import { useSideChat } from './useSideChat';
+
+function childAgentId(task: AppTask): string | undefined {
+  return task.kind === 'subagent' && task.agentId !== 'main' ? task.agentId : undefined;
+}
+
+export function useActivityTaskFeeds(): void {
+  const { activeAppTasks } = useTaskViews();
+  const { auxiliaryConversations } = useConversations();
+  const held = new Map<string, string>();
+
+  // Task checklist frames follow conversation subscriptions. Keep one holder per visible running agent.
+  function sync(tasks: readonly AppTask[]): void {
+    const wanted = new Map<string, string>();
+    for (const task of tasks) {
+      const id = childAgentId(task);
+      if (id && task.status === 'running') wanted.set(id, task.sessionId);
+    }
+    for (const [id, sid] of held) {
+      if (wanted.get(id) === sid) continue;
+      auxiliaryConversations.deactivate(sid, id);
+      held.delete(id);
+    }
+    for (const [id, sid] of wanted) {
+      if (held.has(id)) continue;
+      auxiliaryConversations.activate(sid, id);
+      held.set(id, sid);
+    }
+  }
+
+  watch(activeAppTasks, sync, { immediate: true });
+  onScopeDispose(() => sync([]));
+}
 
 function createTaskViews() {
   const { activeMainConversation } = useMainConversation();
@@ -81,27 +115,25 @@ function createTaskViews() {
       state = 'fail';
     }
 
-    let timing = '';
-    let durationMs: number | undefined;
-    if (task.status === 'running' && task.startedAt) {
-      durationMs = Date.now() - new Date(task.startedAt).getTime();
+    const end = state === 'run' ? Date.now() : Date.parse(task.completedAt ?? '');
+    const elapsedMs = end - Date.parse(task.startedAt ?? '');
+    const durationMs = Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : undefined;
+    let timing: string = task.status;
+    if (durationMs !== undefined && state === 'run') {
       const elapsed = Math.round(durationMs / 1000);
       const m = Math.floor(elapsed / 60);
       const s = elapsed % 60;
       timing = t('tasks.timingRunning', { time: `${m}:${String(s).padStart(2, '0')}` });
-    } else if (task.completedAt && task.startedAt) {
-      durationMs = new Date(task.completedAt).getTime() - new Date(task.startedAt).getTime();
+    } else if (durationMs !== undefined) {
       timing = t('tasks.timingDone', {
         time: formatTaskDuration(durationMs, clientLocale()),
       });
-    } else {
-      timing = task.status;
     }
 
-    const output: string[] | undefined =
-      task.outputLines && task.outputLines.length > 0 ? task.outputLines : undefined;
+    const output = task.outputLines?.length ? task.outputLines : task.text?.split(/\r?\n/);
 
-    const command = task.command ?? findBashCommandForTask(task);
+    const command =
+      task.kind === 'bash' ? (task.command ?? findBashCommandForTask(task)) : undefined;
     const meta =
       task.kind === 'bash' && command
         ? `$ ${command}`
@@ -112,9 +144,11 @@ function createTaskViews() {
     return {
       id: task.id,
       agentId: task.agentId,
-      name: task.description,
+      name: task.description || command || task.agentId || task.id,
       kind: task.kind,
       state,
+      suspended: task.subagentPhase === 'suspended',
+      progress: progressByTask.value.get(task.id),
       timing,
       durationMs,
       meta,
@@ -141,6 +175,26 @@ function createTaskViews() {
     return sessionTasksToAppTasks(tasksStore().tasksOf(sid, 'main'), sid).filter(
       (task) => !hidesBtwRow(task.agentId ?? task.id),
     );
+  });
+
+  const progressByTask = computed(() => {
+    // Resuming an agent creates another task row. Its current list belongs to the live or last run.
+    const owners = new Map<string, AppTask>();
+    for (const task of activeAppTasks.value) {
+      const id = childAgentId(task);
+      if (id && owners.get(id)?.status !== 'running') owners.set(id, task);
+    }
+    const progress = new Map<string, TaskItem['progress']>();
+    for (const [agentId, task] of owners) {
+      const todos = agentStatesStore().todosOf(task.sessionId, agentId);
+      if (todos.length === 0) continue;
+      progress.set(task.id, {
+        done: todos.filter((todo) => todo.status === 'done').length,
+        total: todos.length,
+        current: todos.find((todo) => todo.status === 'in_progress')?.title,
+      });
+    }
+    return progress;
   });
 
   const taskClock = useTaskClock(activeAppTasks);

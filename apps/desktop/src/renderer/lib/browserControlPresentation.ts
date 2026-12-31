@@ -1,8 +1,15 @@
-import { watchEffect } from 'vue';
+import { computed, inject, provide, watchEffect, type InjectionKey } from 'vue';
 import { BROWSER_CONTROL_ACTIVITIES, type BrowserControlConfig, type BrowserControlDialogLabels, type BrowserControlOwnership, type BrowserControlPresentation } from '../../shared/browser-control';
 import { BROWSER_DIALOG_RECORD_ANSWERERS, BROWSER_DIALOG_RECORD_KINDS, BROWSER_DIALOG_RECORD_OUTCOMES } from '../../shared/browser-dialogs';
 
 type Translate = (key: string, named?: Record<string, string>) => string;
+
+const controlSource: InjectionKey<() => BrowserControlPresentation[]> = Symbol('browserControls');
+
+export function useBrowserControl(browserId: string) {
+  const controls = inject(controlSource, () => []);
+  return () => controls().find(control => control.browserId === browserId);
+}
 
 function labelMap<T extends string>(names: readonly T[], t: Translate, prefix: string): Record<T, string> {
   return Object.fromEntries(names.map(name => [name, t(`${prefix}.${name}`)])) as Record<T, string>;
@@ -29,13 +36,15 @@ export function watchBrowserControlPresentation(
     onBrowserControlOwnership?: (cb: (state: BrowserControlOwnership) => void) => () => void;
   } }).kimiDesktop;
   if (!bridge?.browserSetControls) return () => {};
+  const presentation = computed(controls);
+  provide(controlSource, () => presentation.value);
   const offOwnership = bridge.onBrowserControlOwnership?.(onOwnership);
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const color = window.matchMedia('(prefers-color-scheme: dark)');
   const update = (): void => {
     const scheme = document.documentElement.dataset.colorScheme;
     bridge.browserSetControls?.({
-      controls: controls(),
+      controls: presentation.value,
       labels: {
         running: t('browser.controlOverlayRunning'), elapsed: t('browser.controlElapsed', { time: '{time}' }),
         takeover: t('browser.controlTakeover'), takeoverHint: t('browser.controlTakeoverHint'),

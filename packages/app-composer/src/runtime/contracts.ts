@@ -44,6 +44,13 @@ export interface ComposerEditorOptions {
   };
 }
 
+export interface ComposerMentionRef {
+  pos: number;
+  kind: MentionAttrs['kind'];
+  name: string;
+  path: string;
+}
+
 export interface ComposerEditorApi extends TextFieldLike {
   readonly dom: HTMLElement;
   getText(): string;
@@ -64,6 +71,8 @@ export interface ComposerEditorApi extends TextFieldLike {
   insertTextAt(offset: number, text: string, opts?: { reviveMentions?: boolean }): void;
   replaceTextRange(range: { start: number; end: number }, text: string, opts?: { focus?: boolean }): void;
   getSkillMentions(): SkillMentionRef[];
+  getMentions(): ComposerMentionRef[];
+  removeMention(pos: number): boolean;
   insertAttachment(attrs: AttachmentAttrs, target?: number | { start: number; end: number }): void;
   insertAttachments(
     items: readonly {

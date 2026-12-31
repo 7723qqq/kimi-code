@@ -827,6 +827,42 @@ export const KIMI_ERROR_INFO = {
     public: true,
     action: 'Try again; if it keeps timing out, shorten the draft.',
   },
+  'goal_optimizer.busy': {
+    title: 'Goal improvement already in progress',
+    retryable: true,
+    public: true,
+    action: 'Wait for the current improvement to finish before starting another.',
+  },
+  'goal_optimizer.disabled': {
+    title: 'Goal optimizer is disabled',
+    retryable: false,
+    public: true,
+    action: 'Turn on the prompt_optimizer experimental flag to use it.',
+  },
+  'goal_optimizer.empty_objective': {
+    title: 'Goal objective is empty',
+    retryable: false,
+    public: true,
+    action: 'Write a goal objective first, then improve it.',
+  },
+  'goal_optimizer.input_too_long': {
+    title: 'Goal objective is too long',
+    retryable: false,
+    public: true,
+    action: 'Shorten the objective, then improve it again.',
+  },
+  'goal_optimizer.invalid_output': {
+    title: 'Goal optimizer returned an unusable answer',
+    retryable: true,
+    public: true,
+    action: 'Retry the improvement.',
+  },
+  'goal_optimizer.timeout': {
+    title: 'Goal improvement timed out',
+    retryable: true,
+    public: true,
+    action: 'Try again, or raise the optimizer timeout in settings.',
+  },
   'provider.not_found': {
     title: 'Provider not found',
     retryable: false,

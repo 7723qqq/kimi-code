@@ -22,6 +22,29 @@ afterEach(() => {
 });
 
 describe('useConversationStatus', () => {
+  it('distinguishes measured line totals from missing, failed or invalid git stats', () => {
+    const { gitDiffStats, changes } = useConversationStatus();
+    sessionsStore().setActiveSessionId('s1');
+    expect(gitDiffStats.value).toBeNull();
+    const status = {
+      branch: 'main', ahead: 1, behind: 0, entries: { 'a.ts': 'M' },
+      additions: 12, deletions: 0, pullRequest: null,
+    };
+    filesStore().setSessionGitStatus('s1', status);
+    expect(gitDiffStats.value).toEqual({ totalAdditions: 12, totalDeletions: 0 });
+    filesStore().setSessionGitStatus('s1', { ...status, statsError: 'numstat failed' });
+    expect(gitDiffStats.value).toBeNull();
+    expect(changes.value).toEqual([{ path: 'a.ts', status: 'M' }]);
+    filesStore().setSessionGitStatus('s1', { ...status, deletions: -1 });
+    expect(gitDiffStats.value).toBeNull();
+    filesStore().setSessionGitStatus('s1', { ...status, additions: Number.NaN });
+    expect(gitDiffStats.value).toBeNull();
+    filesStore().setSessionGitStatus('s1', { ...status, additions: 0 });
+    expect(gitDiffStats.value).toEqual({ totalAdditions: 0, totalDeletions: 0 });
+    sessionsStore().setActiveSessionId('another-session');
+    expect(gitDiffStats.value).toBeNull();
+  });
+
   it('describes the open session with its model display name, git branch and sorted changes', () => {
     showOnlyWorkspace('ws');
     modelsStore().models = [

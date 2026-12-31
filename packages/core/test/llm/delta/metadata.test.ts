@@ -1,12 +1,38 @@
 // Historical coverage: PR #2, #101, #1349, #1448 and #5017.
 import { describe, expect, it } from 'bun:test';
 
+import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
+import { googleAIPlanProtocol } from '#/llm/builtin/protocol/google-ai-plan/index';
+import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
+import { openAIResponsesProtocol } from '#/llm/builtin/protocol/openai-responses/index';
 import { llmErrorName, llmErrorRequestId } from '#/llm/response';
 
 import { asyncChunks, doneOutcome, openAIChunk, runGenerate, testModule } from '../harness';
 
 describe('LLM response metadata', () => {
+  it('reads the model from each provider response envelope', () => {
+    const models: string[] = [];
+    const ignore = () => undefined;
+    const sink = {
+      onResponseModel: (model: string) => models.push(model),
+      onDelta: ignore, onMessageId: ignore, onUsage: ignore, onFinish: ignore,
+      onError: ignore, onToolCallEnd: ignore,
+    };
+    const anthropic = anthropicProtocol.decoder(testModule(), sink);
+    for (const event of anthropicProtocol.replay({ model: 'anthropic-version' })) {
+      anthropic.push(event);
+    }
+    openAIResponsesProtocol.decoder(testModule(), sink).push({
+      type: 'response.completed', response: { model: 'responses-version' },
+    });
+    googleGenAIProtocol.decoder(testModule(), sink).push({ modelVersion: 'gemini-version' });
+    googleAIPlanProtocol.decoder(testModule(), sink).push({
+      event_type: 'interaction.created', interaction: { model: 'plan-version' },
+    });
+    expect(models).toEqual(['anthropic-version', 'responses-version', 'gemini-version', 'plan-version']);
+  });
+
   it('as an API consumer, I want response headers, provider ids, usage and timing preserved in the final outcome', async () => {
     const finish = { finishReason: 'completed', rawFinishReason: 'stop' } as const;
     const usage = {
@@ -19,8 +45,8 @@ describe('LLM response metadata', () => {
       ...openAIProtocol,
       sendStream: async () => ({
         body: asyncChunks([
-          openAIChunk({ content: 'hello' }, { id: 'msg-1' }),
-          openAIChunk({}, { finishReason: 'stop', usage }),
+          { ...openAIChunk({ content: 'hello' }, { id: 'msg-1' }), model: 'served-v2' },
+          { ...openAIChunk({}, { finishReason: 'stop', usage }), model: undefined },
         ]),
         headers: { 'x-request-id': 'req-success' },
       }),
@@ -67,7 +93,7 @@ describe('LLM response metadata', () => {
     expect(done).toMatchObject({
       requestId: 'req-success',
       usage: { inputOther: 8, output: 2 },
-      message: { attributes: { messageId: 'msg-1', finish } },
+      message: { attributes: { messageId: 'msg-1', finish, responseModel: 'served-v2', model: { model: 'test-model' } } },
     });
   });
 

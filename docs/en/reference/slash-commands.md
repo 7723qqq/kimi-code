@@ -193,6 +193,7 @@ Kimi Code CLI ships with a set of built-in Skills that appear directly as `/<nam
 | `/import-from-cc-codex` | Import Claude Code and Codex instructions, skills, and MCP settings into Kimi Code |
 | `/sub-skill` | Discover and reorganize the local skill inventory into hierarchical sub-skill bundles. Includes `/sub-skill.review` (read-only proposal) and `/sub-skill.consolidate` (apply the reorganization) |
 | `/write-goal` | Turn a rough intention into a well-specified `/goal` objective — a completion contract with a finish line, proof, boundaries, and a stop rule. See [Goal mode](../guides/interaction.md#goal-mode) |
+| `/code-graph` | Query the workspace code graph (`graphify-out/graph.json`) from `run_code` for architecture, call-chain, and impact questions; also covers building and refreshing the graph |
 
 All built-in Skill commands are only available in the idle state.
 

@@ -4,6 +4,42 @@ export async function* readUtf8Lines(
   source: AsyncIterable<Uint8Array>,
   errors: TextDecodeErrors = 'strict',
 ): AsyncGenerator<string> {
+  if (errors === 'ignore') {
+    yield* readUtf8LinesIgnoringInvalid(source);
+    return;
+  }
+  const decoder = new TextDecoder('utf-8', { fatal: errors === 'strict', ignoreBOM: false });
+  let carry = '';
+  for await (const bytes of source) {
+    const text = decoder.decode(bytes, { stream: true });
+    if (text.length === 0) continue;
+    let start = 0;
+    let newline = text.indexOf('\n');
+    if (newline === -1) {
+      carry += text;
+      continue;
+    }
+    if (carry.length > 0) {
+      yield carry + text.slice(0, newline + 1);
+      carry = '';
+      start = newline + 1;
+      newline = text.indexOf('\n', start);
+    }
+    while (newline !== -1) {
+      yield text.slice(start, newline + 1);
+      start = newline + 1;
+      newline = text.indexOf('\n', start);
+    }
+    if (start < text.length) carry = text.slice(start);
+  }
+  const rest = decoder.decode();
+  if (rest.length > 0) carry += rest;
+  if (carry.length > 0) yield carry;
+}
+
+async function* readUtf8LinesIgnoringInvalid(
+  source: AsyncIterable<Uint8Array>,
+): AsyncGenerator<string> {
   let pending: Buffer[] = [];
   let offset = 0;
   let pendingOffset = 0;
@@ -15,7 +51,7 @@ export async function* readUtf8Lines(
       const piece = chunk.subarray(start, i + 1);
       const lineOffset = pending.length === 0 ? offset + start : pendingOffset;
       const line = pending.length === 0 ? piece : Buffer.concat([...pending, piece]);
-      yield decodeTextWithErrors(line, 'utf-8', errors, lineOffset !== 0);
+      yield decodeTextWithErrors(line, 'utf-8', 'ignore', lineOffset !== 0);
       pending = [];
       start = i + 1;
     }
@@ -26,7 +62,7 @@ export async function* readUtf8Lines(
     offset += chunk.length;
   }
   if (pending.length > 0)
-    yield decodeTextWithErrors(Buffer.concat(pending), 'utf-8', errors, pendingOffset !== 0);
+    yield decodeTextWithErrors(Buffer.concat(pending), 'utf-8', 'ignore', pendingOffset !== 0);
 }
 
 function isUtf8Continuation(byte: number): boolean {

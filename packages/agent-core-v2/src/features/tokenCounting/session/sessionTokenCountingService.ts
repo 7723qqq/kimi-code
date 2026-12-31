@@ -78,31 +78,38 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     for (let i = history.length - 1; i >= 0; i--) {
       const usage = assistantUsageOf(history[i]!);
       if (usage !== undefined && usageSourceOf(usage) !== 'estimated') {
-        return messageUsageTotal(history[i]!);
+        const total = messageUsageTotal(history[i]!);
+        if (total > 0) return total;
       }
     }
     return 0;
   }
 
   statusSize(agent: AgentContext): number {
-    if (this.strategy === 'measured') return this.latestMeasured(agent);
     const history = this.historyOf(agent);
-    const rebased = this.rebasedSize(agent, history);
-    if (rebased !== undefined) return rebased.tokens;
-    if (this.strategy === 'estimated') return estimateMessagesTokens(history);
     if (history.length === 0) return 0;
-    const projected = this.get(agent);
-    if (projected.measured > 0) return projected.size;
+    const strategy = this.strategy;
+    if (strategy === 'estimated') return estimateMessagesTokens(history);
+    let historyTokens: number;
+    if (strategy === 'measured') {
+      const measured = this.latestMeasured(agent);
+      if (measured > 0 || !history.some((message) => (message as ContextMessage).origin?.kind === 'compaction_summary')) {
+        return measured;
+      }
+      historyTokens = estimateMessagesTokens(history);
+    } else {
+      const projected = this.get(agent);
+      if (projected.measured > 0) return projected.size;
+      historyTokens = projected.estimated;
+    }
     const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
-    if (loop === undefined) return estimateMessagesTokens(history);
-    const systemPrompt = loop.getSystemPrompt();
-    const tools = loop.previewRequestContent().tools.filter((tool) => tool.deferred !== true);
-    return (
-      BASE_REQUEST_SCAFFOLD_TOKENS +
-      (systemPrompt.length > 0 ? SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(systemPrompt) : 0) +
-      estimateToolsTokens(tools) +
-      estimateMessagesTokens(history)
-    );
+    if (loop === undefined) return historyTokens;
+    const preview = loop.previewRequestContent();
+    return historyTokens + this.requestSize({
+      systemPrompt: preview.systemPrompt,
+      tools: preview.tools.filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
   }
 
   recordTruncation(_agent: AgentContext, _cutIndex: number): void {}

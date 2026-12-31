@@ -24,10 +24,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const { width, dragging, cursor, setWidth, onPointerDown } = useResizable({
+const { width, dragging, cursor, setWidth, resetWidth, onPointerDown } = useResizable({
   storageKey: props.storageKey,
-  defaultWidth: props.defaultWidth,
-  min: props.min,
+  defaultWidth: () => props.defaultWidth,
+  min: () => props.min,
   max: () => props.max,
   reverse: () => props.reverse,
   applyLive: props.applyLive,
@@ -59,6 +59,8 @@ function onKeydown(event: KeyboardEvent): void {
     :aria-valuemax="max"
     tabindex="0"
     @pointerdown="onPointerDown"
+    @dblclick="resetWidth"
+    @keydown.enter.prevent="resetWidth"
     @keydown="onKeydown"
   >
     <span class="rh-bar" aria-hidden="true"></span>

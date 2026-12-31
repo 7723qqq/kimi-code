@@ -8,6 +8,7 @@ import { type Readable } from 'node:stream';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import { nativeOwnedSpawn, NATIVE_PROCESS_OWNER_ENV } from '#/os/backends/node-local/nativeProcessOwnership';
 import {
   HostProcessError,
   HostProcessErrorCode,
@@ -108,6 +109,22 @@ function raceWithDeadline<T>(work: Promise<T>, timeoutMs: number, onTimeout: T):
     }),
   ]);
 }
+
+describe('native detached process ownership', () => {
+  it('wraps Unix detached commands with the authenticated original host and preserves argv', () => {
+    const executable = process.platform === 'win32' ? 'D:\\native\\host.exe' : '/native/host';
+    const env = { [NATIVE_PROCESS_OWNER_ENV]: JSON.stringify({ protocol: 1, executable, address: '127.0.0.1:43210', token: 'a'.repeat(64) }) };
+    expect(nativeOwnedSpawn(['sh', '-c', 'printf "%s" "quoted value"'], true, env, 'linux')).toEqual({ cmd: [executable, '--native-owned-process', '--', 'sh', '-c', 'printf "%s" "quoted value"'], detached: true });
+    expect(nativeOwnedSpawn(['sh'], false, env, 'linux')).toEqual({ cmd: ['sh'], detached: false });
+    expect(nativeOwnedSpawn(['cmd.exe'], true, env, 'win32')).toEqual({ cmd: ['cmd.exe'], detached: true });
+    expect(nativeOwnedSpawn(['sh'], true, {}, 'linux')).toEqual({ cmd: ['sh'], detached: true });
+  });
+  it('rejects malformed owner credentials before spawning a command', () => {
+    for (const value of ['{}', 'null', 'broken', JSON.stringify({ protocol: 1, executable: process.execPath, address: '192.0.2.1:4000', token: 'a'.repeat(64) })]) {
+      expect(() => nativeOwnedSpawn(['sh'], true, { [NATIVE_PROCESS_OWNER_ENV]: value }, 'linux')).toThrow();
+    }
+  });
+});
 
 describe('HostProcessService', () => {
   let disposables: DisposableStore;

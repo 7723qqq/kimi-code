@@ -87,5 +87,11 @@ export default {
     objectiveTooLong: '目标描述太长了，请精简后重试。',
     objectiveEmpty: '目标描述不能为空。',
     editComplete: '这个目标已经完成，无法再修改目标描述。',
+    optimizeBusy: '目标优化器正在运行，请等它结束后再试。',
+    optimizeDisabled: '当前会话没有开启目标优化。',
+    optimizeEmptyObjective: '目标描述不能为空。',
+    optimizeInputTooLong: '目标描述太长，无法优化，请精简后重试。',
+    optimizeInvalidOutput: '优化器返回的结果无法使用，请重试。',
+    optimizeTimeout: '目标优化超时，请重试。',
   },
 };

@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { isMarkdownCodeHeader, markdownFenceSources } from './codePreview';
+import { codeFileReferences, isMarkdownCodeHeader, markdownFenceSources } from './codePreview';
+
+describe('codeFileReferences', () => {
+  it('keeps top-level code positions and normalizes explicit file and line references', () => {
+    const text = [
+      '```js\nplain\n```', '- item\n\n  ```ts hidden.ts\nnested\n  ```',
+      '```mermaid\ngraph TD\n```', '~~~ts filename="src/my file.ts:36"\nexample\n~~~',
+      '```vue src\\Preview.vue#L42\nexample\n```',
+    ].join('\n\n');
+    expect(codeFileReferences(text)).toEqual([
+      null, null, { path: 'src/my file.ts', line: 36 }, { path: 'src/Preview.vue', line: 42 },
+    ]);
+  });
+
+  it('rejects absolute paths, traversal, URLs and invalid locations', () => {
+    const refs = ['../out.ts', 'dir\\..\\out.ts', '~/f.ts', '/f.ts', 'C:/f.ts', 'https://example.org/f.ts',
+      'f.ts:0', 'f.ts#L-4', 'f.ts:9999999999999999999', 'f.ts extra'];
+    expect(codeFileReferences(refs.map(ref => `~~~ts ${ref}\nx\n~~~`).join('\n\n'))).toEqual(refs.map(() => null));
+  });
+});
 
 describe('markdownFenceSources', () => {
   it('accepts whitespace before the language and keeps source order', () => {

@@ -27,6 +27,9 @@ let app: App;
 let host: HTMLDivElement;
 const close = vi.fn();
 const action = vi.fn();
+const askSelection = vi.fn();
+const askSideChat = vi.fn();
+const enableSideChat = ref(false);
 const keepOnContextClick = ref(false);
 
 async function settle(): Promise<void> {
@@ -57,6 +60,7 @@ function mouse(target: Element, detail: number, button = 0, clientX = 0, clientY
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  enableSideChat.value = false;
   keepOnContextClick.value = false;
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   host = document.createElement('div');
@@ -77,6 +81,8 @@ beforeEach(() => {
           bottom: q.selectionBubble.value?.bottom ?? 0,
           quote: q.selectionBubble.value?.quote ?? '',
           keepOnContextClick: keepOnContextClick.value,
+          askSelection: enableSideChat.value ? askSelection : undefined,
+          askSideChat: enableSideChat.value ? askSideChat : undefined,
           onClose: () => { close(); q.onBubbleClose(); },
           onAction: q.onBubbleAction,
         }),
@@ -99,11 +105,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('selection bubble follow-up choices', () => {
+  it('keeps the peek and direct side-chat actions independently keyboard reachable', async () => {
+    enableSideChat.value = true;
+    select(0, 18);
+    await settle();
+    const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.sab [role="menuitem"]'));
+    const peek = items.find(item => item.textContent?.includes('Ask about selection'));
+    const direct = items.find(item => item.textContent?.includes('Ask in side chat'));
+    expect(peek?.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(direct).toBeDefined();
+    peek?.focus();
+    peek?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+    expect(document.activeElement).toBe(direct);
+    direct?.click();
+    expect(askSideChat).toHaveBeenCalledWith('Selected paragraph');
+    expect(askSelection).not.toHaveBeenCalled();
+    direct?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(document.activeElement).toBe(peek);
+    peek?.click();
+    expect(askSelection).toHaveBeenCalledOnce();
+    expect(action).not.toHaveBeenCalled();
+  });
+});
+
 describe('selection bubble multi-click selection', () => {
   it('keeps an already visible bubble when triple click does not change the selection', async () => {
     select(0, 18);
     await settle();
     expect(document.querySelector('.sab')).not.toBeNull();
+    expect(document.querySelector('.sab')?.textContent).not.toContain('Ask in side chat');
     mouse(host.querySelector('p')!, 3);
     await settle();
     expect(close).not.toHaveBeenCalled();

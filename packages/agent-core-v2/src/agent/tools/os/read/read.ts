@@ -40,26 +40,6 @@ export const ReadInputSchema = z.object({
     .describe(
       'Maximum number of lines to return, counted forward from line_offset; with a negative line_offset, counting starts at the computed tail-window start. Omit to read toward the end of the file. This limits line count only: max_chars can further shorten the selected range or a long line. Incomplete ranges include continuation arguments.',
     ),
-  region: z
-    .object({
-      x: z.number().int().min(0).describe('Left edge of the crop, in original-image pixels.'),
-      y: z.number().int().min(0).describe('Top edge of the crop, in original-image pixels.'),
-      width: z.number().int().min(1).describe('Crop width, in original-image pixels.'),
-      height: z.number().int().min(1).describe('Crop height, in original-image pixels.'),
-    })
-    .optional()
-    .describe(
-      'Images only: view just this rectangle of the image (original-image pixel coordinates). ' +
-        'Use after a downsampled or re-encoded full view to inspect fine detail. A large crop may also be downsampled; check its reported dimensions.',
-    ),
-  full_resolution: z
-    .boolean()
-    .optional()
-    .describe(
-      'Images only: skip the default downscaling and re-encoding and view the original image at native ' +
-        'resolution. Fails with an explicit error when the payload would exceed the per-image byte limit; ' +
-        'use region for files that large.',
-    ),
   max_chars: z
     .number()
     .int()

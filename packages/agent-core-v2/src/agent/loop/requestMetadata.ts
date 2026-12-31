@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
+
 import type { IDisposable } from '#/_base/di/lifecycle';
+import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
 import { registerEvent2Class } from '#/app/event/event2';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
@@ -130,9 +133,16 @@ export function createRequestMetadataResolver(
   return {
     id: 'agent-request-metadata',
     resolve: async (request) => {
-      if (!enabled(request)) return request;
+      const msh = enabled(request);
+      const windows = request.attributes?.compactionMetadata === true &&
+        request.protocol.name === 'openai_responses' &&
+        (request.attributes.kind === 'loop' || request.attributes.kind === 'compaction');
+      if (!msh && !windows) return request;
       await tracker.ready;
-      const headers = requestMetadataHeaders(tracker.resolve(requestSourceOf(request.attributes)));
+      const headers = {
+        ...(msh ? requestMetadataHeaders(tracker.resolve(requestSourceOf(request.attributes))) : {}),
+        ...(windows ? tracker.windowHeaders(request) : {}),
+      };
       return {
         ...request,
         endpoint: {
@@ -145,6 +155,7 @@ export function createRequestMetadataResolver(
 }
 
 interface AttributionState {
+  readonly windowNumber?: number;
   readonly userInputId?: string;
   readonly parentRequestId?: string;
   readonly lastRequestId?: string;
@@ -173,7 +184,7 @@ export class RequestMetadataTracker implements IDisposable {
     });
     const participant = {
       id: 'llm.requestMetadata',
-      events: [TurnPrompt, TurnEnded],
+      events: [TurnPrompt, TurnEnded, ContextApplyCompaction, ContextClear],
       undoable: false,
       getState: () => this.state,
       commit: (next: AttributionState) => {
@@ -190,6 +201,9 @@ export class RequestMetadataTracker implements IDisposable {
         }
       },
       transition: (state: AttributionState, event: unknown, ctx: { readonly silent: boolean }) => {
+        if (event instanceof ContextApplyCompaction || event instanceof ContextClear) {
+          return { ...state, windowNumber: (state.windowNumber ?? 0) + 1 };
+        }
         if (event instanceof TurnPrompt) {
           const dispatched =
             !ctx.silent &&
@@ -202,6 +216,7 @@ export class RequestMetadataTracker implements IDisposable {
                 )
               : undefined;
           return {
+            windowNumber: state.windowNumber,
             userInputId:
               userInputIdOf(event.origin, event.promptId) ??
               dispatched?.userInputId ??
@@ -275,6 +290,25 @@ export class RequestMetadataTracker implements IDisposable {
         agentRole === 'main' || agentRole === 'btw'
           ? undefined
           : (this.state.parentRequestId ?? recorded?.parentRequestId),
+    };
+  }
+
+  windowHeaders(request: LlmRequest): Record<string, string> {
+    const ordinal = this.state.windowNumber ?? 0;
+    const windowId = createHash('sha256')
+      .update(JSON.stringify([this.scopeContext.scope(), this.scopeContext.agentId, ordinal]))
+      .digest('hex').slice(0, 32);
+    const compact = request.attributes?.kind === 'compaction';
+    const trigger = request.attributes?.logFields?.['compactionSource'];
+    return {
+      'x-codex-window-id': windowId,
+      'x-codex-turn-metadata': JSON.stringify({
+        originator: 'kimi-code',
+        request_kind: compact ? 'compaction' : 'turn',
+        window_id: windowId,
+        window_number: ordinal,
+        compaction: compact ? { trigger: trigger === 'manual' ? 'manual' : 'auto' } : undefined,
+      }),
     };
   }
 

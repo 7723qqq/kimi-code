@@ -554,6 +554,9 @@ describe('buildSlashItems — plugin commands and TUI parity commands', () => {
     expect(items.some((i) => i.name === '/hello-world')).toBe(true);
     expect(items.some((i) => i.name === '/mcp')).toBe(true);
     expect(items.some((i) => i.name === '/experiments')).toBe(true);
+    expect(items.find((i) => i.name === '/edge')).toMatchObject({
+      desc: 'commands.edge.desc', noArgs: true,
+    });
     expect(items.some((i) => i.name === '/import-sessions')).toBe(true);
     const pluginCmd = items.find((i) => i.name === '/git:commit');
     expect(pluginCmd).toMatchObject({
@@ -599,5 +602,50 @@ describe('buildSlashItems — plugin commands and TUI parity commands', () => {
     expect(normalizeSlashAlias('/unknown')).toBe('/unknown');
     expect(matchSlashItem(items, '/resume')?.name).toBe('/sessions');
     expect(analyzeLeadingSlashCommand('/rename sprint review', items)?.item.name).toBe('/title');
+  });
+});
+
+describe('short slash aliases', () => {
+  const items = buildSlashItems();
+
+  it('maps every short alias to its command', () => {
+    expect(SLASH_COMMAND_ALIASES['/c']).toBe('/compact');
+    expect(SLASH_COMMAND_ALIASES['/m']).toBe('/model');
+    expect(SLASH_COMMAND_ALIASES['/p']).toBe('/permission');
+    expect(SLASH_COMMAND_ALIASES['/ls']).toBe('/sessions');
+    expect(SLASH_COMMAND_ALIASES['/st']).toBe('/status');
+    expect(SLASH_COMMAND_ALIASES['/cfg']).toBe('/settings');
+    expect(SLASH_COMMAND_ALIASES['/ver']).toBe('/version');
+    expect(SLASH_COMMAND_ALIASES['/t']).toBe('/title');
+    expect(SLASH_COMMAND_ALIASES['/u']).toBe('/usage');
+    expect(normalizeSlashAlias('/ls')).toBe('/sessions');
+    expect(normalizeSlashAlias('/cfg')).toBe('/settings');
+    expect(normalizeSlashAlias('/LS')).toBe('/LS');
+    expect(matchSlashItem(items, '/ls')?.name).toBe('/sessions');
+  });
+
+  it('surfaces an alias target that fuzzy search alone would miss', () => {
+    expect(filterCommandMatches('ls', items, passThrough).map((m) => m.item.name)).toContain(
+      '/sessions',
+    );
+    expect(filterCommandMatches('cfg', items, passThrough).map((m) => m.item.name)).toContain(
+      '/settings',
+    );
+    expect(filterCommandMatches('/LS', items, passThrough).map((m) => m.item.name)).toContain(
+      '/sessions',
+    );
+  });
+
+  it('ranks a name prefix hit above an alias hit', () => {
+    const aliasItems: SlashCommand[] = [
+      { name: '/sessions', desc: '浏览和搜索历史会话' },
+      { name: '/lsx', desc: 'other' },
+    ];
+    const names = filterCommandMatches('ls', aliasItems, passThrough).map((m) => m.item.name);
+    expect(names).toEqual(['/lsx', '/sessions']);
+  });
+
+  it('keeps unknown queries empty', () => {
+    expect(filterCommandMatches('zzzzzz', items, passThrough)).toEqual([]);
   });
 });

@@ -261,6 +261,80 @@ it('shows each archived project path beside its name so two projects named alike
   workspacesStore().workspaces = [];
 }, 60_000);
 
+it('previews scale and font changes without persisting, then guards and rolls back a cancelled draft', async () => {
+  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+  const { KimiI18nKey, createKimiI18n } = await import('@moonshot-ai/app-i18n');
+  const { setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { useConfirmDialog } = await import('@moonshot-ai/app-client/composables');
+  const { clientPinia } = await import('@moonshot-ai/app-client/stores');
+  const { useAppearance, useFontPrefs } = await import('@moonshot-ai/app-core');
+  const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
+  setKimiClientDeps({ api: () => ({}), t: (key: string) => key } as never);
+  const appearance = useAppearance();
+  const fonts = useFontPrefs();
+  appearance.setFontScale('medium');
+  appearance.setMotion('full');
+  fonts.setFontPref('ui', { mode: 'kimi', families: [] });
+  const originalFonts = localStorage.getItem('kimi-web.fonts');
+  const closed = vi.fn<() => void>();
+  const savedScale = vi.fn<typeof appearance.setFontScale>();
+  const host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () => h(SettingsDialog, {
+      colorScheme: appearance.colorScheme.value,
+      fontScale: appearance.fontScale.value,
+      notify: false,
+      notifySound: false,
+      onFetchUsage: () => Promise.resolve({ kind: 'error' } as never),
+      onSetFontScale: savedScale,
+      onClose: closed,
+    }),
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.use(clientPinia);
+  app.provide(KimiI18nKey, { t: (key: string) => key });
+  app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+  app.mount(host);
+  await flush();
+  const save = document.querySelector<HTMLButtonElement>('[data-testid="pfSave"]')!;
+  const cancel = document.querySelector<HTMLButtonElement>('[data-testid="pfCancel"]')!;
+  expect(document.querySelector('.ui-dialog__head .settings-dialog-title')?.textContent).toBe('Settings');
+  expect(document.querySelector('.settings-tab-list [data-testid="pfSearch"]')).toBeNull();
+  expect(save.disabled).toBe(true);
+  document.querySelectorAll<HTMLButtonElement>('[data-pf="font"] button').item(2).click();
+  document.querySelectorAll<HTMLButtonElement>('[data-pf="motion"] button').item(1).click();
+  document.querySelector<HTMLButtonElement>('[data-settings-subpage-origin="ui"]')!.click();
+  await flush();
+  document.querySelectorAll<HTMLElement>('.settings-subpage [role="radio"]').item(1).click();
+  await flush();
+  expect(document.querySelector('[data-pf="uiFont"]')?.textContent).toContain('System default');
+  expect(fonts.fontPrefs.value.ui.mode).toBe('system');
+  expect(appearance.fontScale.value).toBe('large');
+  expect(appearance.motion.value).toBe('light');
+  expect(localStorage.getItem('kimi-web.fonts')).toBe(originalFonts);
+  expect(localStorage.getItem('kimi-web.font-scale')).toBe('medium');
+  expect(localStorage.getItem('kimi-web.motion')).toBe('full');
+  expect(save.disabled).toBe(false);
+  cancel.click();
+  await flush();
+  const guard = useConfirmDialog();
+  expect(guard.current.value?.initialFocus).toBe('cancel');
+  guard.settle(false);
+  await flush();
+  expect(closed).not.toHaveBeenCalled();
+  expect(appearance.fontScale.value).toBe('large');
+  cancel.click();
+  await flush();
+  guard.settle(true);
+  await flush();
+  expect(appearance.fontScale.value).toBe('medium');
+  expect(appearance.motion.value).toBe('full');
+  expect(fonts.fontPrefs.value.ui.mode).toBe('kimi');
+  expect(savedScale).not.toHaveBeenCalled();
+  expect(closed).toHaveBeenCalledTimes(1);
+});
+
 it('keeps window mode, appearance, language, rating prompts, and the default permission mode editable', async () => {
   localStorage.clear();
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
@@ -313,7 +387,22 @@ it('keeps window mode, appearance, language, rating prompts, and the default per
     (tab) => tab.textContent?.trim() === 'Moon dark',
   )!;
   dark.click();
+  await flush();
+  expect(useAppearance().colorScheme.value).toBe('dark');
+  expect(setColorScheme).not.toHaveBeenCalled();
+  expect(document.querySelector<HTMLElement>('[data-testid="pfSample"]')?.dataset['mode']).toBe('dark');
+  document.querySelector<HTMLButtonElement>('[data-testid="pfSave"]')!.click();
   expect(setColorScheme).toHaveBeenCalledWith('dark');
+
+  const tint = row('Tint changed lines').querySelector<HTMLButtonElement>('[role="switch"]')!;
+  expect(tint.getAttribute('aria-checked')).toBe('true');
+  tint.click();
+  await flush();
+  expect(document.documentElement.dataset['diffStyle']).toBe('plain');
+  expect(localStorage.getItem('kimi-web.diff-tint')).toBe('0');
+  tint.click();
+  await flush();
+  expect(document.documentElement.dataset['diffStyle']).toBe('tinted');
 
   const mermaid = row('Render Mermaid diagrams').querySelector<HTMLButtonElement>('[role="switch"]')!;
   expect(mermaid.getAttribute('aria-checked')).toBe('true');

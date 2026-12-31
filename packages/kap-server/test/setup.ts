@@ -3,6 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { isolateProcessEnv } from '@moonshot-ai/testkit/fixtures';
+
 import {
   drainQueryStoreDisposals,
   drainSessionIndexMirror,
@@ -14,14 +16,18 @@ import { fakeModelCatalog } from './helpers/fakeModelCatalog';
 import { fixedTokenAuth } from './helpers/fixedAuth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { setSharedServer } from './helpers/sharedServer';
+import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 
 export const SHARED_SERVER_TOKEN = 'test-token';
 
-for (const key of Object.keys(process.env)) {
-  if (key.startsWith('KIMI_CODE_')) {
-    delete process.env[key];
-  }
-}
+const restoreProcessEnv = isolateProcessEnv({
+  keep: Object.keys(process.env).filter((key) => key.startsWith('KIMI_TEST_')),
+  set: {
+    ...PRODUCT_DEFAULT_READ_MODEL,
+    KIMI_CODE_EDGE_LLM_MODE: 'off',
+    KIMI_CODE_EDGE_LLM_ENABLED: 'false',
+  },
+});
 
 const sharedHome = await mkdtemp(join(tmpdir(), 'kimi-kap-server-shared-home-'));
 
@@ -46,8 +52,12 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await sharedServerHandle.close();
-  await rm(sharedHome, { recursive: true, force: true, maxRetries: 25, retryDelay: 100 }).catch(
-    () => undefined,
-  );
+  try {
+    await sharedServerHandle.close();
+    await rm(sharedHome, { recursive: true, force: true, maxRetries: 25, retryDelay: 100 }).catch(
+      () => undefined,
+    );
+  } finally {
+    restoreProcessEnv();
+  }
 });

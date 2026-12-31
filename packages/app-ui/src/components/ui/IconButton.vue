@@ -59,8 +59,9 @@ defineExpose({ el });
 .ui-icon-button--danger:hover:not(:disabled) { background: var(--color-danger-soft); color: var(--color-danger); }
 .ui-icon-button.is-pressed { background: var(--color-selected); color: var(--color-text); }
 .ui-icon-button.is-pressed:hover:not(:disabled) { background: var(--color-selected-hover); }
-.ui-icon-button:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.ui-icon-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.ui-icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: none; }
+.ui-icon-button:disabled { opacity: 0.5; cursor: default; }
+.ui-icon-button:not(:disabled):active { transform: scale(0.98); }
 
 .ui-icon-button--xs { width: var(--icon-button-xs); height: var(--icon-button-xs); border-radius: var(--radius-xs); }
 .ui-icon-button--sm { width: var(--icon-button-sm); height: var(--icon-button-sm); border-radius: var(--radius-sm); }

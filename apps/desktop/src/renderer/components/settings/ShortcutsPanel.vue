@@ -67,13 +67,94 @@ function matchesQuery(action: ShortcutAction, q: string): boolean {
   return binding !== null && formatShortcutText(binding).join(' ').toLowerCase().includes(q);
 }
 
+const FIXED_ACTION_IDS: ReadonlySet<string> = new Set(['composer.send', 'composer.newline']);
+
+interface ShortcutGroupDef {
+  key: string;
+  ids: readonly ShortcutActionId[];
+}
+
+const SHORTCUT_GROUPS: readonly ShortcutGroupDef[] = [
+  {
+    key: 'settings.shortcutsGroups.sessions',
+    ids: [
+      'newSession',
+      'closeSessionView',
+      'searchSessions',
+      'archiveSession',
+      'toggleSideChat',
+      'openFolder',
+      'openInDefaultApp',
+      'navigateBack',
+      'navigateForward',
+      'toggleDebugContext',
+    ],
+  },
+  {
+    key: 'settings.shortcutsGroups.panels',
+    ids: [
+      'toggleSidebar',
+      'toggleRightPanel',
+      'toggleTerminal',
+      'nextPanelTab',
+      'previousPanelTab',
+      'openDiffTab',
+      'toggleFilesPanel',
+      'sidebarTabOpen',
+      'sidebarTabDone',
+      'sidebarTabWorkspaces',
+      'selectPrevSibling',
+      'selectNextSibling',
+    ],
+  },
+  {
+    key: 'settings.shortcutsGroups.composer',
+    ids: ['composer.send', 'composer.newline'],
+  },
+  {
+    key: 'settings.shortcutsGroups.app',
+    ids: ['openSettings', 'summonApp', 'captureScreenshot'],
+  },
+];
+
+function isFixedAction(action: ShortcutAction): boolean {
+  return FIXED_ACTION_IDS.has(action.id);
+}
+
+function gateReason(action: ShortcutAction): string {
+  if (action.id === 'captureScreenshot' && !screenshotSupported) {
+    return t('settings.shortcutsGating.screenshot');
+  }
+  if (action.id === 'summonApp' && !desktopBridge) {
+    return t('settings.shortcutsGating.bridge');
+  }
+  if (action.id === 'toggleDebugContext' && !isDebugModeEnabled()) {
+    return t('settings.shortcutsGating.debug');
+  }
+  return '';
+}
+
 const filteredActions = computed(() => {
   const q = query.value.trim().toLowerCase();
-  return SHORTCUT_ACTIONS.filter((action) =>
-    (action.id !== 'captureScreenshot' || screenshotSupported) &&
-    (action.id !== 'toggleDebugContext' || isDebugModeEnabled()) &&
-    (!isHistoryNavigationAction(action.id) || desktopBridge) &&
-    matchesQuery(action, q));
+  return SHORTCUT_ACTIONS.filter(
+    (action) =>
+      (!isHistoryNavigationAction(action.id) || desktopBridge) && matchesQuery(action, q),
+  );
+});
+
+const groupedActions = computed(() => {
+  const byId = new Map(filteredActions.value.map((action) => [action.id, action]));
+  const groups = SHORTCUT_GROUPS.map((group) => ({
+    key: group.key,
+    actions: group.ids
+      .map((id) => byId.get(id))
+      .filter((action): action is ShortcutAction => action !== undefined),
+  })).filter((group) => group.actions.length > 0);
+  const grouped = new Set(groups.flatMap((group) => group.actions.map((action) => action.id)));
+  const rest = filteredActions.value.filter((action) => !grouped.has(action.id));
+  const appGroup = groups.find((group) => group.key === 'settings.shortcutsGroups.app');
+  if (rest.length > 0 && appGroup) appGroup.actions.push(...rest);
+  return groups;
 });
 
 function bindingKeys(id: string): string[] {
@@ -254,67 +335,109 @@ onUnmounted(() => {
 
 <template>
   <div class="sc-panel">
-    <h3 class="sec-title">{{ t('settings.tabs.shortcuts') }}</h3>
-
-    <label class="sc-search">
+    <label class="sc-search" data-testid="pfKeys">
       <Icon name="search" size="md" />
-      <input v-model="query" :placeholder="t('shortcuts.searchPlaceholder')" />
+      <input v-model="query" data-testid="pfKeyQuery" :placeholder="t('shortcuts.searchPlaceholder')" />
     </label>
 
-    <section class="sec">
-      <div class="sc-group">
-        <div v-for="action in filteredActions" :key="action.id" class="sc-row">
-          <span class="rlabel">
-            {{ t(action.labelKey) }}
-            <span class="hint">{{ t(action.descKey) }}</span>
-            <span v-if="rowError?.id === action.id" class="hint sc-error">{{ rowError.message }}</span>
-            <span v-else-if="recordingId === action.id && recordError !== null" class="hint sc-error">{{ recordError }}</span>
-            <span v-else-if="osGlobalFailures[action.id]" class="hint sc-error">{{ osGlobalFailureMessage(action.id) }}</span>
-          </span>
-          <span class="sc-binding">
-            <template v-if="recordingId === action.id">
-              <span class="sc-record-box">
-                <Kbd v-if="liveKeys.length > 0" :keys="liveKeys" />
-                <span v-else>{{ t('shortcuts.recording') }}</span>
+    <section class="sec pf-keys">
+      <div v-for="group in groupedActions" :key="group.key" class="sc-section">
+        <h4 class="sc-group-title">{{ t(group.key) }}</h4>
+        <div class="settings-group">
+          <div
+            v-for="action in group.actions"
+            :key="action.id"
+            class="sc-row"
+            :data-pf="`shortcut:${action.id}`"
+            :class="{ 'is-off': gateReason(action) !== '' }"
+          >
+            <span class="rlabel">
+              {{ t(action.labelKey) }}
+              <span class="hint">
+                {{ t(action.descKey) }}<template v-if="isFixedAction(action)">
+                  · {{ t('settings.shortcutsGating.fixed') }}
+                </template>
               </span>
-              <Button variant="secondary" size="xs" @click="stopRecording">
-                {{ t('common.cancel') }}
-              </Button>
-            </template>
-            <template v-else>
-              <Kbd v-if="bindingKeys(action.id).length > 0" :keys="bindingKeys(action.id)" />
-              <span v-else class="sc-unassigned">{{ t('shortcuts.unassigned') }}</span>
-              <IconButton size="sm" :disabled="saving || recordingId !== null" :label="t('shortcuts.edit')" :tooltip="t('shortcuts.edit')" @click="startRecording(action)">
-                <Icon name="pencil" />
-              </IconButton>
-              <IconButton
-                v-if="isShortcutCustomized(action.id)"
-                size="sm"
-                :disabled="saving || recordingId !== null"
-                :label="t('shortcuts.reset')"
-                :tooltip="t('shortcuts.reset')"
-                @click="onReset(action)"
+              <span v-if="gateReason(action) !== ''" class="pf-locked">{{
+                gateReason(action)
+              }}</span>
+              <span
+                v-if="rowError?.id === action.id"
+                class="hint sc-error"
+                :data-sc-err="action.id"
+                >{{ rowError.message }}</span
               >
-                <Icon name="undo" />
-              </IconButton>
-              <IconButton
-                v-else-if="resolvedBinding(action.id) !== null"
-                size="sm"
-                :disabled="saving || recordingId !== null"
-                :label="t('shortcuts.unassign')"
-                :tooltip="t('shortcuts.unassign')"
-                @click="onClear(action)"
+              <span
+                v-else-if="recordingId === action.id && recordError !== null"
+                class="hint sc-error"
+                :data-sc-err="action.id"
+                >{{ recordError }}</span
               >
-                <Icon name="trash" />
-              </IconButton>
-            </template>
-          </span>
+              <span
+                v-else-if="osGlobalFailures[action.id]"
+                class="hint sc-error"
+                :data-sc-err="action.id"
+                >{{ osGlobalFailureMessage(action.id) }}</span
+              >
+            </span>
+            <span class="sc-binding">
+              <template v-if="recordingId === action.id">
+                <span class="sc-record-box">
+                  <Kbd v-if="liveKeys.length > 0" :keys="liveKeys" />
+                  <span v-else>{{ t('shortcuts.recording') }}</span>
+                </span>
+                <Button variant="secondary" size="xs" @click="stopRecording">
+                  {{ t('common.cancel') }}
+                </Button>
+              </template>
+              <template v-else-if="isFixedAction(action)">
+                <Kbd v-if="bindingKeys(action.id).length > 0" :keys="bindingKeys(action.id)" />
+                <span v-else class="sc-unassigned">{{ t('shortcuts.unassigned') }}</span>
+              </template>
+              <template v-else>
+                <Kbd v-if="bindingKeys(action.id).length > 0" :keys="bindingKeys(action.id)" />
+                <span v-else class="sc-unassigned">{{ t('shortcuts.unassigned') }}</span>
+                <IconButton
+                  size="sm"
+                  :data-shortcut-edit="action.id"
+                  :disabled="saving || recordingId !== null || gateReason(action) !== ''"
+                  :label="t('shortcuts.edit')"
+                  :tooltip="t('shortcuts.edit')"
+                  @click="startRecording(action)"
+                >
+                  <Icon name="pencil" />
+                </IconButton>
+                <IconButton
+                  v-if="isShortcutCustomized(action.id)"
+                  size="sm"
+                  :data-sc-reset="action.id"
+                  :disabled="saving || recordingId !== null || gateReason(action) !== ''"
+                  :label="t('shortcuts.reset')"
+                  :tooltip="t('shortcuts.reset')"
+                  @click="onReset(action)"
+                >
+                  <Icon name="undo" />
+                </IconButton>
+                <IconButton
+                  v-else-if="resolvedBinding(action.id) !== null"
+                  size="sm"
+                  :data-sc-clear="action.id"
+                  :disabled="saving || recordingId !== null || gateReason(action) !== ''"
+                  :label="t('shortcuts.unassign')"
+                  :tooltip="t('shortcuts.unassign')"
+                  @click="onClear(action)"
+                >
+                  <Icon name="trash" />
+                </IconButton>
+              </template>
+            </span>
+          </div>
         </div>
       </div>
     </section>
 
     <div class="sc-footer">
-      <Button variant="secondary" :disabled="saving || recordingId !== null" @click="onResetAll">
+      <Button variant="secondary" data-testid="pfResetKeys" :disabled="saving || recordingId !== null" @click="onResetAll">
         <Icon name="undo" size="sm" />
         <span>{{ t('shortcuts.resetAll') }}</span>
       </Button>
@@ -360,22 +483,36 @@ onUnmounted(() => {
 .sec {
   padding: var(--space-4) 0 0;
 }
-.sc-group {
-  overflow: hidden;
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
+.sc-section + .sc-section {
+  margin-top: 23px;
+}
+.sc-group-title {
+  margin: 0 0 7px 2px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
 }
 .sc-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  min-height: 52px;
-  padding: var(--space-4);
+  min-height: 42px;
+  padding: 9px 0;
   border-top: var(--p-hairline) solid var(--color-line);
 }
 .sc-row:first-child {
   border-top: none;
+}
+.sc-row.is-off {
+  color: var(--muted);
+}
+.sc-binding :deep(kbd) {
+  padding: 2px 7px;
+  background: var(--side);
+  color: var(--fg);
+  font-family: var(--mono);
 }
 .hint {
   font-size: var(--text-xs);
@@ -408,6 +545,14 @@ onUnmounted(() => {
 .sc-unassigned {
   font-size: var(--text-sm);
   color: var(--color-text-faint);
+}
+@media (max-width: 720px) {
+  .sc-row, .sc-binding {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .sc-binding { margin-left: auto; }
+  .sc-search { height: 44px; font-size: 16px; }
 }
 .sc-footer {
   display: flex;

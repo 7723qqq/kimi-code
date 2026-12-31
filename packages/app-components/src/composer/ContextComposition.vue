@@ -2,8 +2,7 @@
 import type { SessionContextGroup, SessionContextSummary } from '@moonshot-ai/app-core/api';
 import { formatTokenEstimate, formatTokens, formatTokenShare } from '@moonshot-ai/app-core/lib';
 
-const DEFAULT_COMPACTION_TRIGGER_RATIO = 0.85;
-const DEFAULT_RESERVED_CONTEXT_SIZE = 50_000;
+import { compactionSettings } from '../settings/compaction';
 
 export interface ContextUsageParts {
   used: string;
@@ -53,23 +52,12 @@ export function resolveContextWindowCapacity(
   );
   const used = Math.max(0, snapshot?.tokens.used ?? ctxUsed ?? groupSum);
 
-  const lc =
-    loopControl && typeof loopControl === 'object' && !Array.isArray(loopControl)
-      ? (loopControl as Record<string, unknown>)
-      : undefined;
-  const rawRatio = lc?.['compaction_trigger_ratio'] ?? lc?.['compactionTriggerRatio'];
-  const triggerRatio =
-    typeof rawRatio === 'number' && Number.isFinite(rawRatio) && rawRatio >= 0.5 && rawRatio <= 0.99
-      ? rawRatio
-      : DEFAULT_COMPACTION_TRIGGER_RATIO;
-  const rawReserved = lc?.['reserved_context_size'] ?? lc?.['reservedContextSize'];
-  const reservedSize =
-    typeof rawReserved === 'number' && Number.isFinite(rawReserved) && rawReserved >= 0
-      ? Math.floor(rawReserved)
-      : DEFAULT_RESERVED_CONTEXT_SIZE;
-
-  const ratioThreshold = Math.ceil(max * triggerRatio);
-  const reservedThreshold = reservedSize > 0 && reservedSize < max ? max - reservedSize : max;
+  const { mode, ratio, reserved } = compactionSettings(loopControl);
+  if (mode === 'turns') {
+    return { used, max, freeSpace: Math.max(0, max - used), autoCompactBuffer: 0 };
+  }
+  const ratioThreshold = Math.ceil(max * ratio);
+  const reservedThreshold = reserved > 0 && reserved < max ? max - reserved : max;
   const autoCompactThreshold = Math.min(ratioThreshold, reservedThreshold);
   const autoCompactBuffer = Math.max(0, max - autoCompactThreshold);
   const freeSpace = Math.max(0, autoCompactThreshold - used);
@@ -94,6 +82,9 @@ const props = withDefaults(defineProps<{
   ctxMax?: number;
   loopControl?: unknown;
   size?: 'compact' | 'expanded';
+  topGroups?: number;
+  modelId?: string;
+  canOpenDetail?: boolean;
   selectedRoles?: readonly string[];
 }>(), {
   size: 'compact',
@@ -105,7 +96,14 @@ const emit = defineEmits<{
 
 const { t, te } = useI18n();
 
-const selectable = computed(() => props.selectedRoles !== undefined);
+const selectable = computed(() => props.canOpenDetail || props.selectedRoles !== undefined);
+const headline = computed(() => resolveContextUsageParts(
+  props.snapshot, props.ctxUsed, props.ctxMax, props.loopControl, {
+    used: (n) => t('inspector.usedAmount', { n }),
+    usedShare: (pct) => t('inspector.usedShare', { pct }),
+    total: (n) => t('inspector.totalAmount', { n }),
+  },
+));
 const filtering = computed(() => (props.selectedRoles?.length ?? 0) > 0);
 const maxTokens = computed(() => props.snapshot?.tokens.max ?? props.ctxMax ?? 0);
 
@@ -126,6 +124,7 @@ const rows = computed(() => {
     const tokens = formatTokenEstimate(group.tokens);
     return {
       role: group.role,
+      amount: group.tokens,
       name,
       count: groupCountLabel(group),
       tokens,
@@ -135,6 +134,12 @@ const rows = computed(() => {
       selected: props.selectedRoles?.includes(group.role) ?? false,
     };
   });
+});
+
+const listedRows = computed(() => {
+  const limit = props.topGroups;
+  if (limit === undefined) return rows.value;
+  return rows.value.toSorted((a, b) => b.amount - a.amount).slice(0, limit);
 });
 
 const capacityInfo = computed(() => {
@@ -157,6 +162,10 @@ const capacityInfo = computed(() => {
   const freeTokensLabel = cap.freeSpace > 0 ? formatTokenEstimate(cap.freeSpace) : '0';
   const freeShareLabel = formatTokenShare(cap.freeSpace, cap.max);
   const freeName = t('inspector.freeSpace');
+  const { mode, turns } = compactionSettings(props.loopControl);
+  const freeHint = mode === 'turns'
+    ? t('inspector.freeSpaceTurnsHint', { n: turns })
+    : t('inspector.freeSpaceHint');
 
   const bufferTokensLabel =
     cap.autoCompactBuffer > 0 ? formatTokenEstimate(cap.autoCompactBuffer) : '0';
@@ -173,7 +182,7 @@ const capacityInfo = computed(() => {
     free: {
       key: 'free' as const,
       name: freeName,
-      hint: t('inspector.freeSpaceHint'),
+      hint: freeHint,
       tokens: freeTokensLabel,
       share: freeShareLabel,
       barLabel: `${freeName} · ${freeTokensLabel}`,
@@ -193,6 +202,16 @@ const capacityInfo = computed(() => {
 
 <template>
   <div v-if="snapshot" class="ctx-composition" :class="`is-${size}`">
+    <div v-if="size === 'expanded'" class="ctx-headline">
+      <span v-if="headline">{{ headline.used }}{{ headline.detail }}</span>
+      <slot name="headline-extra" />
+    </div>
+    <dl class="ctx-models">
+      <dt>{{ t('inspector.currentModel') }}</dt>
+      <dd>{{ modelId || snapshot.model || t('inspector.notReported') }}</dd>
+      <dt :title="t('inspector.responseModelHint')">{{ t('inspector.responseModel') }}</dt>
+      <dd>{{ snapshot.response_model || t('inspector.notReported') }}</dd>
+    </dl>
     <div class="ctx-composition-bar" :aria-label="t('inspector.composition')">
       <Tooltip v-for="row in rows" :key="row.role" :text="row.label">
         <button
@@ -203,7 +222,7 @@ const capacityInfo = computed(() => {
           :data-context-role="row.role"
           :style="{ width: row.width }"
           :aria-label="row.label"
-          :aria-pressed="row.selected"
+          :aria-pressed="canOpenDetail ? undefined : row.selected"
           @click="emit('toggle', row.role)"
         />
         <span v-else class="ctx-composition-seg" :data-context-role="row.role" :style="{ width: row.width }" />
@@ -222,15 +241,15 @@ const capacityInfo = computed(() => {
       </template>
       <span v-else class="ctx-composition-free" />
     </div>
-    <div v-if="rows.length > 0" class="ctx-role-list">
+    <div v-if="listedRows.length > 0" class="ctx-role-list">
       <template v-if="selectable">
-        <Tooltip v-for="row in rows" :key="row.role" :text="row.count">
+        <Tooltip v-for="row in listedRows" :key="row.role" :text="row.count">
           <button
             type="button"
             class="ctx-role-row ctx-role-toggle"
             :class="{ selected: row.selected, muted: filtering && !row.selected }"
             :data-context-role="row.role"
-            :aria-pressed="row.selected"
+            :aria-pressed="canOpenDetail ? undefined : row.selected"
             @click="emit('toggle', row.role)"
           >
             <span class="ctx-role-marker" />
@@ -241,7 +260,7 @@ const capacityInfo = computed(() => {
         </Tooltip>
       </template>
       <template v-else>
-        <div v-for="row in rows" :key="row.role" class="ctx-role-row" :data-context-role="row.role">
+        <div v-for="row in listedRows" :key="row.role" class="ctx-role-row" :data-context-role="row.role">
           <span class="ctx-role-marker" />
           <Tooltip :text="row.count">
             <span class="ctx-role-name" tabindex="0">{{ row.name }}</span>
@@ -288,10 +307,35 @@ const capacityInfo = computed(() => {
   font-family: var(--font-ui);
 }
 
+.ctx-headline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ctx-headline > span:first-child { margin-right: auto; }
+.ctx-models {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.ctx-models dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  color: var(--color-text);
+  user-select: text;
+}
+/* 基准 .ctxbar（workbench.html:15/42-44）：8px 高、4px 圆角、--soft 底、
+   段间 1px 背景色切缝 + 最小 2px、空闲段描边、预留段 120° 斜纹。 */
 .ctx-composition-bar {
   display: flex;
-  gap: 1px;
-  height: var(--space-1-5);
+  gap: 0;
+  height: 8px;
+  border-radius: var(--r-ctxbar);
+  background: var(--soft);
   overflow: hidden;
 }
 .ctx-composition-seg,
@@ -299,40 +343,44 @@ const capacityInfo = computed(() => {
 .ctx-composition-buffer {
   display: block;
   height: 100%;
-  border-radius: 1px;
+  border-radius: 0;
 }
 .ctx-composition-seg {
   flex: none;
-  min-width: var(--space-1);
+  min-width: 2px;
   padding: 0;
   border: 0;
+  border-right: 1px solid var(--bg);
   background: var(--context-color, var(--color-text-faint));
 }
 .ctx-composition-free {
   flex: 1;
   min-width: 0;
-  background: var(--color-fill-2);
+  background: var(--soft);
+  border: var(--p-hairline) solid var(--line);
+  box-sizing: border-box;
 }
 .ctx-composition-buffer {
   flex: none;
   min-width: 2px;
   background: repeating-linear-gradient(
-    -45deg,
-    color-mix(in srgb, var(--color-text) 16%, var(--color-fill-2)) 0 2px,
-    var(--color-fill-2) 2px 4.5px
+    120deg,
+    var(--line) 0 3px,
+    transparent 3px 6px
   );
 }
 .ctx-composition-buffer.is-fill {
   flex: 1;
   min-width: 0;
 }
+/* 基准 :97 追踪用量条 10px。 */
 .is-expanded .ctx-composition-bar {
-  height: var(--space-3);
+  height: 10px;
 }
 .is-expanded .ctx-composition-seg,
 .is-expanded .ctx-composition-free,
 .is-expanded .ctx-composition-buffer {
-  border-radius: var(--radius-context-segment);
+  border-radius: 0;
 }
 button.ctx-composition-seg {
   cursor: pointer;
@@ -349,18 +397,21 @@ button.ctx-composition-seg:hover {
   flex-direction: column;
   gap: var(--space-1);
 }
+/* 基准 .ctxrow（workbench.html:15）：13px / padding 4px 5px / gap 8px /
+   9px 色块（3px 圆角）/ 数值等宽 / 百分比 12px 右对齐 min-width 42px。 */
 .ctx-role-row {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  font-size: var(--text-xs);
+  gap: 8px;
+  padding: 4px 5px;
+  font-size: 13px;
   white-space: nowrap;
   font-variant-numeric: proportional-nums;
 }
 .ctx-role-toggle {
   width: calc(100% + var(--space-2));
   margin: 0 calc(-1 * var(--space-1));
-  padding: var(--space-05) var(--space-1);
+  padding: 4px 5px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -383,9 +434,9 @@ button.ctx-composition-seg:hover {
   box-shadow: inset 0 0 0 var(--p-hairline) var(--context-color, var(--color-text-faint));
 }
 .ctx-role-marker {
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-context-segment);
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
   background: var(--context-color, var(--color-text-faint));
   flex: none;
 }
@@ -408,13 +459,15 @@ button.ctx-composition-seg:focus-visible {
 .ctx-capacity-tokens {
   margin-left: auto;
   color: var(--color-text-muted);
+  font: 13px var(--mono);
 }
 .ctx-role-share,
 .ctx-capacity-share {
-  width: 40px;
+  min-width: 42px;
   flex: none;
   text-align: right;
-  color: var(--color-text);
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .ctx-capacity-list {
@@ -429,15 +482,16 @@ button.ctx-composition-seg:focus-visible {
 .ctx-capacity-row {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  font-size: var(--text-xs);
+  gap: 8px;
+  padding: 4px 5px;
+  font-size: 13px;
   white-space: nowrap;
   font-variant-numeric: proportional-nums;
 }
 .ctx-capacity-marker {
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-context-segment);
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
   flex: none;
 }
 .ctx-capacity-marker.is-free {

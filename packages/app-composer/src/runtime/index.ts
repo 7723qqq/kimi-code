@@ -5,5 +5,5 @@ export {
   registerLiveComposerEditor,
   runComposerMenuEdit,
 } from './editorRegistry';
-export type { ComposerEditorApi, ComposerEditorOptions } from './contracts';
+export type { ComposerEditorApi, ComposerEditorOptions, ComposerMentionRef } from './contracts';
 export { discardStashedEditorState, onStashedStateDropped } from './editorStateCache';

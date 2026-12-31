@@ -16,7 +16,69 @@ export interface NativeTerminalSshTarget {
   identityFile?: string;
 }
 
+export type TerminalShell = 'pwsh' | 'bash' | 'default';
+export type TerminalSource = 'internal' | 'system';
+
+export interface TerminalProfile {
+  shell: TerminalShell;
+  source: TerminalSource;
+  exact?: boolean;
+}
+
+export interface TerminalRuntime {
+  shell: TerminalShell;
+  source: TerminalSource;
+  path: string;
+  name: string;
+  version: string | null;
+}
+
+export interface TerminalRuntimeCatalog {
+  windows: boolean;
+  runtimes: TerminalRuntime[];
+}
+
+export interface NativeTerminalInfo {
+  id: string;
+  shell: string;
+  cwd: string;
+  runtime?: TerminalRuntime;
+}
+
+export function normalizeTerminalProfile(value: unknown): TerminalProfile | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { shell, source, exact } = value as Record<string, unknown>;
+  if (shell !== 'pwsh' && shell !== 'bash' && shell !== 'default') return undefined;
+  if (source !== 'internal' && source !== 'system') return undefined;
+  if (shell === 'default' && source !== 'system') return undefined;
+  if (exact !== undefined && typeof exact !== 'boolean') return undefined;
+  return exact ? { shell, source, exact } : { shell, source };
+}
+
+export function isTerminalRuntime(value: unknown): value is TerminalRuntime {
+  if (!normalizeTerminalProfile(value)) return false;
+  const { path, name, version } = value as Record<string, unknown>;
+  return typeof path === 'string' && path !== '' && typeof name === 'string' && name !== '' &&
+    (version === null || (typeof version === 'string' && version !== ''));
+}
+
+/** A menu selection pins its source. Preferences may fall back to the same shell elsewhere. */
+export function selectTerminalRuntime(
+  catalog: TerminalRuntimeCatalog,
+  profile?: TerminalProfile,
+): TerminalRuntime | undefined {
+  const { runtimes } = catalog;
+  const preferred = profile ?? (catalog.windows
+    ? { shell: 'pwsh', source: 'internal' } as const
+    : { shell: 'default', source: 'system' } as const);
+  const matching = runtimes.filter(runtime => runtime.shell === preferred.shell);
+  const selected = matching.find(runtime => runtime.source === preferred.source);
+  if (selected || profile?.exact) return selected;
+  return matching[0] ?? (profile ? undefined : runtimes.find(runtime => runtime.shell === 'default'));
+}
+
 export interface NativeTerminalCreateOptions {
+  profile?: TerminalProfile;
   cwd?: string;
   cols?: number;
   rows?: number;
@@ -25,7 +87,8 @@ export interface NativeTerminalCreateOptions {
 
 export interface NativeTerminalBridge {
   inspectNativeTerminals?: (ids: string[]) => Promise<TerminalActivity[]>;
-  createNativeTerminal: (opts?: NativeTerminalCreateOptions) => Promise<{ id: string; shell: string; cwd: string }>;
+  getNativeTerminalRuntimes?: () => Promise<TerminalRuntimeCatalog>;
+  createNativeTerminal: (opts?: NativeTerminalCreateOptions) => Promise<NativeTerminalInfo>;
   nativeTerminalInput: (id: string, data: string) => void;
   nativeTerminalResize: (id: string, cols: number, rows: number) => void;
   closeNativeTerminal: (id: string) => void;

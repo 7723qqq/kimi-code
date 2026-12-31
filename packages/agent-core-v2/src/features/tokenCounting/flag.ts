@@ -10,7 +10,7 @@ export const contextInspectorFlag: FlagDefinitionInput = {
     'Show context usage and composition in the composer ring and session info.',
   env: CONTEXT_INSPECTOR_FLAG_ENV,
   stages: {
-    desktop: 'beta',
+    desktop: 'ga',
     web: 'beta',
   },
   effectTiming: 'immediate',

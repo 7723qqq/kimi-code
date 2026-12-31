@@ -430,9 +430,29 @@ jobs:
             apps/desktop/dist-app/*.blockmap
           if-no-files-found: error
 
+  native-package:
+    name: Build native desktop installers
+    needs: matrix-source
+    uses: ./.github/workflows/desktop-native-build.yml
+    with:
+      version: ${{ needs.matrix-source.outputs.canary-version }}
+      preview: ${{ inputs.preview == true }}
+      targets: ${{ needs.matrix-source.outputs.targets }}
+      artifact-prefix: ${{ needs.matrix-source.outputs.artifact-prefix }}
+      retention-days: ${{ inputs.retention-days || 7 }}
+    secrets:
+      APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_NOTARIZATION_KEY_P8: ${{ secrets.APPLE_NOTARIZATION_KEY_P8 }}
+      APPLE_NOTARIZATION_KEY_ID: ${{ secrets.APPLE_NOTARIZATION_KEY_ID }}
+      APPLE_NOTARIZATION_ISSUER_ID: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+
   publish-canary:
     name: Publish GitHub prerelease
-    needs: [matrix-source, package]
+    needs: [matrix-source, package, native-package]
     if: (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))) && !inputs.preview
     runs-on: ubuntu-latest
     permissions:

@@ -33,8 +33,9 @@
   --markdown-border-color: light-dark(rgb(0 0 0 / 13%), rgb(255 255 255 / 12%));
   --markdown-quote-rule-color: light-dark(rgb(0 0 0 / 15%), rgb(255 255 255 / 18%));
   --markdown-inline-code-background: var(--color-selected);
-  --markdown-code-background: light-dark(#ffffff, #292929);
-  --markdown-code-header-background: light-dark(rgb(255 255 255 / 90%), rgb(41 41 41 / 90%));
+  /* 基准 .snippet（workbench.html:14）：容器/头行/行号槽统一用 --side 侧栏底。 */
+  --markdown-code-background: var(--side);
+  --markdown-code-header-background: var(--side);
   --markdown-code-action-hover-background: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 5%));
   --markdown-code-toggle-background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 10%));
   --markdown-code-toggle-selected-background: light-dark(#ffffff, #4d4d4d);
@@ -73,7 +74,7 @@
   --markdown-inline-code-padding-inline: 0.25rem;
   --markdown-inline-code-padding-block: 0;
   --markdown-inline-code-radius: 0.25rem;
-  --markdown-code-gutter-background: light-dark(#ffffff, #292929);
+  --markdown-code-gutter-background: var(--side);
   --markdown-code-max-height: 31.25rem;
   --markdown-code-scrollbar-size: 0.625rem;
   --markdown-code-scrollbar-idle-size: 0.25rem;
@@ -82,13 +83,14 @@
   --markdown-code-scrollbar-idle-delay: 500ms;
   --markdown-code-scrollbar-thumb: light-dark(rgb(0 0 0 / 18%), rgb(255 255 255 / 16%));
   --markdown-code-scrollbar-thumb-hover: light-dark(rgb(0 0 0 / 55%), rgb(255 255 255 / 50%));
-  --markdown-code-radius: 1rem;
+  /* 基准 .snippet：12px 圆角；头行 padding 4px 10px 4px 15px。 */
+  --markdown-code-radius: 0.75rem;
   --markdown-code-border-width: var(--p-hairline);
   --markdown-code-padding-inline: 1rem;
-  --markdown-code-padding-bottom: 1rem;
-  --markdown-code-header-padding-start: 1rem;
+  --markdown-code-padding-bottom: 0.75rem;
+  --markdown-code-header-padding-start: 0.9375rem;
   --markdown-code-header-padding-end: 0.5rem;
-  --markdown-code-header-padding-block: 0.5rem;
+  --markdown-code-header-padding-block: 0.25rem;
   --markdown-code-header-min-height: calc(var(--markdown-code-action-size) + 2 * var(--markdown-code-header-padding-block));
   --markdown-code-action-gap: 0.375rem;
   --markdown-code-action-size: 1.625rem;

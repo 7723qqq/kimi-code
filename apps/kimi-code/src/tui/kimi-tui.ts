@@ -136,6 +136,7 @@ import {
 import { type ActivityPaneMode } from './components/panes/activity-pane';
 import { QueuePaneComponent } from './components/panes/queue-pane';
 import {
+  DEFAULT_DIFF_STYLE,
   removeLegacySurveySetting,
   resolveWheelScrollLines,
   transcriptGroupingActive,
@@ -281,6 +282,8 @@ import { hasActiveScreenTakeover } from './utils/screen-takeover';
 import { formatBashOutputForDisplay } from './utils/shell-output';
 import { combineStartupNotice, isOAuthLoginRequiredError } from './utils/startup';
 import { combineSteerInput } from './utils/steer-input';
+import { DiagnosticTerminal } from './utils/diagnostic-terminal';
+import { applyTerminalBackground, rememberTerminalBackground } from './utils/terminal-background-color';
 import { installTerminalFocusTracking } from './utils/terminal-focus';
 import { installTerminalThemeTracking } from './utils/terminal-theme';
 import { detectTmuxKeyboardWarning } from './utils/tmux-keyboard';
@@ -415,6 +418,7 @@ function createInitialAppState(input: KimiTUIStartupInput): AppState {
     streamingStartTime: 0,
     stepRetry: null,
     theme: input.tuiConfig.theme,
+    ...(input.tuiConfig.diffStyle === undefined ? {} : { diffStyle: input.tuiConfig.diffStyle }),
     tuiMode: input.tuiConfig.tuiMode,
     version: input.version,
     editorCommand: input.tuiConfig.editorCommand,
@@ -689,6 +693,7 @@ export class KimiTUI {
     this.onEmergencyExitHandler = startupInput.onEmergencyExit;
     this.startupNotice = startupInput.startupNotice;
     this.state = createTUIState(tuiOptions);
+    currentTheme.setDiffStyle(this.state.appState.diffStyle ?? DEFAULT_DIFF_STYLE);
     this.state.statsRegion.setSegmentsProvider(() => this.sessionStatSegments());
     this.programStatus = new ProgramStatusController(this.state, this.state.terminal);
     this.programResume = new ProgramResumeController(this.state, this.state.terminal, {
@@ -5982,9 +5987,24 @@ export class KimiTUI {
     );
     currentTheme.setPalette(palette, applied);
     this.setAppState({ theme: themeName });
+    this.syncThemeBackground();
     this.updateEditorBorderHighlight();
     invalidateThemedContent(this.state);
     this.state.ui.requestRender(true);
+  }
+
+  private syncThemeBackground(): void {
+    const background = currentTheme.color('background');
+    this.state.ui.setScreenBackground(background);
+    this.state.ui.setScreenForeground(currentTheme.color('text'));
+    currentTheme.setTerminalBackground(background);
+    this.applyTerminalThemeBackground();
+  }
+
+  private applyTerminalThemeBackground(): void {
+    const terminal = this.state.ui.terminal;
+    if (terminal instanceof DiagnosticTerminal && !terminal.active) return;
+    applyTerminalBackground(terminal, currentTheme.color('background'));
   }
 
   refreshTerminalThemeTracking(): void {
@@ -5995,7 +6015,9 @@ export class KimiTUI {
         void this.applyResolvedAutoTheme(resolved);
       },
       (background) => {
-        currentTheme.setTerminalBackground(background);
+        rememberTerminalBackground(background);
+        currentTheme.setTerminalBackground(currentTheme.color('background'));
+        this.applyTerminalThemeBackground();
         this.state.ui.requestRender();
       },
     );
@@ -6011,6 +6033,7 @@ export class KimiTUI {
     const palette = getBuiltInPalette(resolved);
     if (currentTheme.palette === palette) return;
     currentTheme.setPalette(palette, resolved);
+    this.syncThemeBackground();
     this.updateEditorBorderHighlight();
     invalidateThemedContent(this.state);
     this.state.ui.requestRender(true);

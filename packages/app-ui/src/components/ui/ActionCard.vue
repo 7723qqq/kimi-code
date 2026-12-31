@@ -45,8 +45,8 @@ defineEmits<{ select: [] }>();
   background: var(--color-surface);
 }
 .ui-action-card:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring-strong);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .ui-action-card:disabled {
   opacity: 0.5;

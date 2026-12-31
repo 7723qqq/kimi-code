@@ -950,6 +950,30 @@ export interface AppGoal {
   };
 }
 
+export interface AppGoalOptimizeOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface AppGoalOptimizeQuestion {
+  id: string;
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  allowOther?: boolean;
+  options: AppGoalOptimizeOption[];
+}
+
+export interface AppGoalOptimizeAnswer {
+  questionId: string;
+  answers: string[];
+}
+
+export type AppGoalOptimizeResult =
+  | { kind: 'questions'; questions: AppGoalOptimizeQuestion[] }
+  | { kind: 'result'; objective: string; completionCriterion?: string };
+
 export type SessionPlanReviewState = 'pending' | 'approved' | 'rejected' | 'cancelled';
 
 export interface SessionPlanReview {
@@ -1908,6 +1932,7 @@ export interface KimiWebApi {
       roles?: readonly string[];
       offset?: number;
       limit?: number;
+      includeSearchText?: boolean;
     },
     options?: ReadRequestOptions,
   ): Promise<SessionContextItemsResponse>;
@@ -2357,6 +2382,21 @@ export interface KimiWebApi {
     input: { text: string; recentTurns?: string[]; timeoutMs?: number; thinking?: string },
     opts?: { signal?: AbortSignal },
   ): Promise<{ prompt: string }>;
+  optimizeGoal(
+    sessionId: string,
+    input: {
+      objective: string;
+      completionCriterion?: string;
+      answers?: AppGoalOptimizeAnswer[];
+      timeoutMs?: number;
+      thinking?: string;
+    },
+    opts?: { signal?: AbortSignal },
+  ): Promise<AppGoalOptimizeResult>;
+  editSessionGoal(
+    sessionId: string,
+    input: { objective: string; completionCriterion?: string },
+  ): Promise<AppGoal | null>;
   runShellCommand(
     sessionId: string,
     input: { command: string; commandId?: string },
@@ -3024,6 +3064,7 @@ export interface SessionContextSummary {
   agent_id: string;
   captured_at: number;
   model?: string;
+  response_model?: string;
   tokens: {
     used: number;
     max?: number;
@@ -3042,6 +3083,10 @@ export interface SessionContextItemSummary {
   preview: string;
   tokens: number;
   has_media: boolean;
+  tool_call_id?: string;
+  is_error?: boolean;
+  duration_ms?: number;
+  search_text?: string;
 }
 
 export interface SessionContextItemsResponse {

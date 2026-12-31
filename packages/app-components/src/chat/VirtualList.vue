@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { useMeasuredRows } from './useMeasuredRows';
 
 const props = withDefaults(defineProps<{
   items: readonly T[];
@@ -9,7 +10,11 @@ const props = withDefaults(defineProps<{
   enabled?: boolean;
   overscan?: number;
   scrollRoot?: string;
+  measureKey?: string;
 }>(), { gap: 0, enabled: true, overscan: 1, scrollRoot: '' });
+
+const measured = useMeasuredRows<T>(props);
+const variable = computed(() => props.measureKey !== undefined);
 
 type Entry = { key: string; index: number; space: number };
 
@@ -21,10 +26,11 @@ let scroller: HTMLElement | null = null;
 let observer: ResizeObserver | null = null;
 
 const stride = computed(() => props.itemSize + props.gap);
-const keys = computed(() => props.items.map(props.itemKey));
+const keys = computed(() => variable.value ? [] : props.items.map(props.itemKey));
 const positions = computed(() => new Map(keys.value.map((key, index) => [key, index])));
 
 const layout = computed<{ entries: Entry[]; spaceAfter: number }>(() => {
+  if (variable.value) return measured.layout.value;
   const count = keys.value.length;
   if (!props.enabled || count === 0) return { entries: [], spaceAfter: 0 };
   const chosen = new Set<number>();
@@ -86,6 +92,7 @@ function release(): void {
 }
 
 function unbind(): void {
+  measured.unbind();
   scroller?.removeEventListener('scroll', measure);
   observer?.disconnect();
   observer = null;
@@ -98,6 +105,10 @@ function bind(el: HTMLElement | null): void {
   if (!el) return;
   scroller = (props.scrollRoot ? el.closest<HTMLElement>(props.scrollRoot) : null) ?? el.parentElement;
   if (!scroller) return;
+  if (variable.value) {
+    measured.bind(el, scroller);
+    return;
+  }
   scroller.addEventListener('scroll', measure, { passive: true });
   if (typeof ResizeObserver !== 'undefined') {
     observer = new ResizeObserver(measure);
@@ -106,7 +117,7 @@ function bind(el: HTMLElement | null): void {
   measure();
 }
 
-watch(root, bind, { flush: 'post' });
+watch([root, variable], ([el]) => { bind(el); }, { flush: 'post' });
 
 watch(keys, (next, previous) => {
   const current = viewport.value;
@@ -120,12 +131,19 @@ watch(keys, (next, previous) => {
 
 onBeforeUnmount(unbind);
 
-defineExpose({ reveal, release });
+defineExpose({
+  reveal,
+  release,
+  scrollToIndex: measured.scrollToIndex,
+  firstIndex: measured.firstIndex,
+  renderedCount: measured.renderedCount,
+});
 </script>
 
 <template>
   <template v-if="!enabled"><slot v-for="(item, index) in items" :key="itemKey(item, index)" :item="item" :index="index" /></template>
   <div v-else ref="root" class="virtual-list" @focusin="onFocusChange" @focusout="onFocusChange">
+    <div v-if="variable" class="virtual-space virtual-probe" aria-hidden="true" />
     <template v-for="entry in layout.entries" :key="entry.key">
       <div v-if="entry.space > 0" class="virtual-space" aria-hidden="true" :style="{ height: `${entry.space}px` }" />
       <slot :item="items[entry.index]!" :index="entry.index" />
@@ -137,4 +155,5 @@ defineExpose({ reveal, release });
 <style scoped>
 .virtual-list { min-width: 0; overflow-anchor: none; }
 .virtual-space { pointer-events: none; overflow-anchor: none; }
+.virtual-probe { position: absolute; visibility: hidden; width: 10ch; height: 1lh; }
 </style>

@@ -181,6 +181,7 @@ onMounted(() => {
         <Input
           ref="inputRef"
           v-model="query"
+          data-testid="sdQuery"
           :placeholder="t('sidebar.searchPlaceholder')"
           autocomplete="off"
           spellcheck="false"
@@ -200,7 +201,7 @@ onMounted(() => {
         </Tooltip>
       </div>
 
-      <div ref="listRef" class="sd-list" role="listbox">
+      <div ref="listRef" class="sd-list" data-testid="sdResults" role="listbox">
         <template v-if="items.length > 0">
           <template v-for="(item, i) in items" :key="item.key">
             <div v-if="item.section" class="sd-section" aria-hidden="true">

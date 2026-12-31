@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { OpenInServiceKey, type OpenInAppEntry } from '@moonshot-ai/app-client/contracts';
-import { resolvePreferredOpenInTarget, useDefaultOpenInTarget } from '../lib/openInTarget';
+import { resolvePreferredOpenInTarget, saveDefaultOpenInTarget, useDefaultOpenInTarget } from '../lib/openInTarget';
 import { copyTextToClipboard, nativePath } from '@moonshot-ai/app-core/lib';
 import { Icon, Menu, MenuItem, Tooltip } from '@moonshot-ai/app-ui';
 
@@ -55,6 +55,7 @@ function executeOpen(id: string): void {
 
 function handleOpenTarget(id: string): void {
   sessionTargetId.value = id;
+  saveDefaultOpenInTarget(id);
   closeMenu();
   executeOpen(id);
 }
@@ -155,6 +156,7 @@ async function copyPath(): Promise<void> {
       <button
         type="button"
         class="open-in-main"
+        data-testid="editorQuick"
         :disabled="!hasTarget"
         :aria-label="hasApps ? quickTooltipText : t('header.copyPath')"
         @click.stop="hasApps ? handleQuickOpen() : copyPath()"
@@ -162,6 +164,7 @@ async function copyPath(): Promise<void> {
         <template v-if="hasApps">
           <img v-if="quickTargetIcon !== ''" class="open-in-icon" :src="quickTargetIcon" alt="" />
           <Icon v-else name="external-link" size="sm" />
+          <span v-if="workDir && !filePath && quickTargetLabel" class="open-in-label">{{ quickTargetLabel }}</span>
         </template>
         <Icon v-else :name="copiedPath ? 'check' : 'link'" size="sm" />
       </button>
@@ -239,6 +242,20 @@ async function copyPath(): Promise<void> {
 }
 .open-in-main { width: 30px; }
 .open-in-caret { width: 22px; }
+.open-in-label { display: none; }
+@container (min-width: 580px) {
+  .open-in:has(.open-in-label) { height: 32px; }
+  .open-in-main:has(.open-in-label) { width: auto; padding: 0 10px; gap: 7px; color: var(--color-text); }
+  .open-in-label {
+    display: block;
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: var(--text-sm) var(--font-ui);
+  }
+  .open-in:has(.open-in-label) .open-in-caret { width: 28px; }
+}
 .open-in-main:hover:not(:disabled),
 .open-in-caret:hover:not(:disabled) {
   background: var(--color-hover);

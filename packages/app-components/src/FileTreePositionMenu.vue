@@ -33,15 +33,15 @@ function pick(next: FileTreePosition): void {
     <Transition name="ui-menu-pop">
       <Menu v-if="open" ref="menuRef" class="ui-menu-floating ftpm-menu" :style="menuStyle" @click.stop>
         <div class="anchored-menu-head">{{ t('fileTree.positionTitle') }}</div>
-        <MenuItem role="menuitemradio" :aria-checked="position === 'left'" @click="pick('left')">
-          <Icon v-if="position === 'left'" name="check" size="sm" />
+        <MenuItem role="menuitemradio" :aria-checked="position === 'top'" @click="pick('top')">
+          <Icon v-if="position === 'top'" name="check" size="sm" />
           <span v-else class="ftpm-check-slot" />
-          {{ t('fileTree.positionLeft') }}
+          {{ t('fileTree.positionTop') }}
         </MenuItem>
-        <MenuItem role="menuitemradio" :aria-checked="position === 'right'" @click="pick('right')">
-          <Icon v-if="position === 'right'" name="check" size="sm" />
+        <MenuItem role="menuitemradio" :aria-checked="position === 'bottom'" @click="pick('bottom')">
+          <Icon v-if="position === 'bottom'" name="check" size="sm" />
           <span v-else class="ftpm-check-slot" />
-          {{ t('fileTree.positionRight') }}
+          {{ t('fileTree.positionBottom') }}
         </MenuItem>
       </Menu>
     </Transition>

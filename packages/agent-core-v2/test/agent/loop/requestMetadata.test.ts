@@ -27,7 +27,9 @@ import type {
 } from '#/state/eventDispatcher';
 import type { FoldContext } from '#/state/state';
 
-const REPLAY_CLASSES: readonly Event2Class[] = [TurnPrompt, TurnEnded];
+import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
+
+const REPLAY_CLASSES: readonly Event2Class[] = [TurnPrompt, TurnEnded, ContextApplyCompaction, ContextClear];
 const TURN_SOURCE: AgentLLMRequestSource = { type: 'turn', turnId: 0, step: 1 };
 const COMPACT_SOURCE: AgentLLMRequestSource = { type: 'operation', requestKind: 'full_compaction' };
 
@@ -147,6 +149,40 @@ function createTracker(dispatcher: IEventDispatcher, bus: IEventBus): RequestMet
 }
 
 describe('request metadata session mode', () => {
+  it('opts in only Responses turns, and advances the window on commit and replay', async () => {
+    const dispatcher = new DispatcherStub();
+    const tracker = createTracker(dispatcher, new FakeBus().bus);
+    const resolver = createRequestMetadataResolver(tracker, () => false);
+    const request = {
+      protocol: { name: 'openai_responses' },
+      attributes: { kind: 'compaction', compactionMetadata: true, logFields: { compactionSource: 'manual' } },
+      endpoint: { headers: { 'x-existing': 'keep' } },
+    } as unknown as LlmRequest;
+    const ctl = { signal: new AbortController().signal, report: () => {}, appliedRecoveries: [] };
+    const before = await resolver.resolve(request, ctl);
+    expect(before.endpoint?.headers?.['x-existing']).toBe('keep');
+    expect(JSON.parse(String(before.endpoint?.headers?.['x-codex-turn-metadata']))).toMatchObject({
+      originator: 'kimi-code', request_kind: 'compaction', window_number: 0,
+      compaction: { trigger: 'manual' },
+    });
+    const disabled = { ...request, attributes: { kind: 'loop' } };
+    expect(await resolver.resolve(disabled, ctl)).toBe(disabled);
+    await dispatcher.dispatch(new ContextApplyCompaction({ agentId: 'main', compactedCount: 2, summary: 'ok' }));
+    await dispatcher.dispatch(turnPrompt(1));
+    const loop = { ...request, attributes: { kind: 'loop', compactionMetadata: true } };
+    const after = await resolver.resolve(loop, ctl);
+    expect(after.endpoint?.headers?.['x-codex-window-id']).not.toBe(before.endpoint?.headers?.['x-codex-window-id']);
+    const restored = new DispatcherStub();
+    restored.persisted.push(...dispatcher.persisted);
+    const replay = createTracker(restored, new FakeBus().bus);
+    await restored.restore();
+    expect(replay.windowHeaders(loop)).toEqual(tracker.windowHeaders(loop));
+    await dispatcher.dispatch(new ContextClear({ agentId: 'main' }));
+    expect(tracker.windowHeaders(loop)).not.toEqual(replay.windowHeaders(loop));
+    tracker.dispose();
+    replay.dispose();
+  });
+
   for (const sessionMode of ['interactive', 'non_interactive'] as const) {
     it(`reports session_mode=${sessionMode}`, () => {
       const tracker = new RequestMetadataTracker(

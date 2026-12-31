@@ -21,6 +21,9 @@ function deferred<T>() {
 
 const apiMock = {
   updateSession: vi.fn(async () => ({})),
+  editSessionGoal: vi.fn<
+    (sessionId: string, input: { objective: string; completionCriterion?: string }) => Promise<null>
+  >(() => Promise.resolve(null)),
 };
 
 beforeEach(() => {
@@ -29,6 +32,8 @@ beforeEach(() => {
   sessionsStore().setActiveSessionId(undefined);
   apiMock.updateSession.mockReset();
   apiMock.updateSession.mockResolvedValue({});
+  apiMock.editSessionGoal.mockReset();
+  apiMock.editSessionGoal.mockResolvedValue(null);
   setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
 });
 
@@ -186,8 +191,8 @@ describe('goalStore controlGoal', () => {
     sessionsStore().setActiveSessionId('s1');
 
     goalStore().controlGoal('pause');
-    await vi.waitFor(() =>
-      expect(apiMock.updateSession).toHaveBeenCalledWith('s1', { goalControl: 'pause' }),
+    await vi.waitFor(() =>{ 
+      expect(apiMock.updateSession).toHaveBeenCalledWith('s1', { goalControl: 'pause' }); },
     );
   });
 
@@ -205,24 +210,33 @@ describe('goalStore controlGoal', () => {
     setGoalHooks({ pushOperationFailure: failure });
 
     goalStore().controlGoal('resume');
-    await vi.waitFor(() =>
+    await vi.waitFor(() =>{ 
       expect(failure).toHaveBeenCalledWith(
         'controlGoal',
         expect.anything(),
         expect.objectContaining({ sessionId: 's1', message: 'warnings.goal.statusInvalid' }),
-      ),
+      ); },
     );
   });
 });
 
 describe('goalStore editGoalObjective', () => {
-  it('sends the trimmed objective through the session profile', async () => {
+  it('sends the trimmed objective through the goal route', async () => {
     sessionsStore().setActiveSessionId('s1');
 
     expect(await goalStore().editGoalObjective('  new  ')).toBe(true);
-    expect(apiMock.updateSession).toHaveBeenCalledExactlyOnceWith('s1', {
-      goalControl: 'edit',
-      goalObjective: 'new',
+    expect(apiMock.editSessionGoal).toHaveBeenCalledExactlyOnceWith('s1', {
+      objective: 'new',
+    });
+  });
+
+  it('sends the completion criterion when one is given', async () => {
+    sessionsStore().setActiveSessionId('s1');
+
+    expect(await goalStore().editGoalObjective('new', 'tests pass')).toBe(true);
+    expect(apiMock.editSessionGoal).toHaveBeenCalledExactlyOnceWith('s1', {
+      objective: 'new',
+      completionCriterion: 'tests pass',
     });
   });
 
@@ -230,7 +244,7 @@ describe('goalStore editGoalObjective', () => {
     sessionsStore().setActiveSessionId('s1');
     expect(await goalStore().editGoalObjective('   ')).toBe(false);
     expect(await goalStore().editGoalObjective('x'.repeat(4001))).toBe(false);
-    expect(apiMock.updateSession).not.toHaveBeenCalled();
+    expect(apiMock.editSessionGoal).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -241,7 +255,7 @@ describe('goalStore editGoalObjective', () => {
   ])('reports server error %i with a localized message', async (code, message) => {
     sessionsStore().setActiveSessionId('s1');
     goalStore().applyGoalFrame('s1', makeGoal('active'));
-    apiMock.updateSession.mockRejectedValue(
+    apiMock.editSessionGoal.mockRejectedValue(
       new DaemonApiError({ code, msg: 'x', requestId: 'r' }),
     );
     const failure = vi.fn();

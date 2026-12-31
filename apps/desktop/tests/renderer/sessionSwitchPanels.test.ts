@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import type { AppTask } from '@moonshot-ai/app-core/api';
+import type { TaskItem } from '@moonshot-ai/app-core/client/types';
 import { buildWholeFileDiffLines, type ChatTurn } from '@moonshot-ai/app-core/client';
 import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
@@ -16,6 +18,20 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
+  getClientApi: () => ({
+    getSessionContextItem: (sid: string, id: string) => Promise.resolve({
+      id, role: 'user', tokens: 1000, has_media: false, parts: [{ kind: 'text', text: sid }], raw: { sid },
+    }),
+    getSessionContextItems: (sid: string) => Promise.resolve({
+      summary: {
+        session_id: sid, agent_id: 'main', captured_at: 1000,
+        response_model: `served-${sid}`, tokens: { used: 1000, max: 10000 },
+        groups: [{ role: 'user', count: 1, tokens: 1000 }],
+      },
+      tools: [], items: [{ id: 'message-0', role: 'user', preview: sid, tokens: 1000, has_media: false }],
+      total: 1, has_more: false,
+    }),
+  }),
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => () => Promise.resolve([]),
   useKimiWebClient: () => mocks.client,
@@ -141,7 +157,8 @@ async function flushAnimationFrame(): Promise<void> {
   const pending = [...animationFrames.values()];
   animationFrames.clear();
   for (const cb of pending) cb(0);
-  await nextTick();
+  // Drain both the frame promise and Vue's queued updates before the next simulated frame.
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 async function settleTransitions(): Promise<void> {
@@ -159,12 +176,22 @@ function createMockClient() {
     status,
     activeSessionId,
     activeWorkspaceId: ref<string | null>('ws-1'),
-    activeAppTasks: ref([]),
+    activeAppTasks: ref<AppTask[]>([]),
+    findBashCommandForTask: () => undefined,
     pendingApprovals: ref([]),
-    tasks: ref([]),
+    tasks: ref<TaskItem[]>([]),
+    pendingTaskCancellations: {},
+    cancelTask: vi.fn(),
     todos: ref([]),
     goal: ref(null),
+    goalJudge: ref(null),
+    planMode: ref(false),
+    planArmed: ref(false),
     sessionPlans: ref({}),
+    gitInfo: ref<{ branch: string; ahead: number; behind: number } | null>(null),
+    gitDiffStats: ref<{ totalAdditions: number; totalDeletions: number } | null>(null),
+    changes: ref<{ path: string; status: string }[]>([]),
+    loadGitStatus: vi.fn(),
     questions: ref([]),
     turnActive: ref(false),
     isStartingFirstPrompt: ref(false),
@@ -336,7 +363,91 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
   return { panel, host, motion };
 }
 
+describe('activity panel', () => {
+  it('shows available git line counts, falling back to file counts when unavailable', async () => {
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    client.gitInfo.value = { branch: 'feature', ahead: 2, behind: 1 };
+    client.changes.value = [{ path: 'a.ts', status: 'modified' }, { path: 'b.ts', status: 'added' }];
+    client.gitDiffStats.value = { totalAdditions: 13, totalDeletions: 5 };
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openTab('activity');
+    await settleTransitions();
+    const git = host.querySelector<HTMLButtonElement>('.project-git');
+    expect(git?.textContent).toContain('feature');
+    expect(git?.textContent).toContain('↑2');
+    expect(git?.textContent).toContain('↓1');
+    expect(git?.querySelector('.git-add')?.textContent).toBe('+13');
+    expect(git?.querySelector('.git-del')?.textContent).toBe('−5');
+    client.gitDiffStats.value = null;
+    await nextTick();
+    expect(git?.querySelector('.git-add, .git-del')).toBeNull();
+    expect(git?.textContent).toContain('2 changed files');
+    client.gitInfo.value = null;
+    await nextTick();
+    expect(host.querySelector('.project-git')).toBeNull();
+  });
+
+  it('opens the selected agent from jobs and the grid, and a shell output tab by task id', async () => {
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    const common = { status: 'running', sessionId: 'session-a', createdAt: '' } as const;
+    client.activeAppTasks.value = [
+      { ...common, id: 'task-1', agentId: 'child', description: 'Review', kind: 'subagent' },
+      { ...common, id: 'task-2', description: 'Build', kind: 'bash' },
+    ];
+    client.tasks.value = [
+      { id: 'task-1', agentId: 'child', name: 'Review', kind: 'subagent', state: 'run',
+        timing: '', durationMs: 12000, progress: { done: 1, total: 3, current: 'Read files' } },
+      { id: 'task-2', name: 'Build', kind: 'bash', state: 'run', timing: '' },
+    ];
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    const activity = panel.openTab('activity');
+    await settleTransitions();
+    const review = host.querySelector<HTMLButtonElement>('.job[aria-label="Review"]');
+    expect(review?.textContent).toContain('Read files');
+    expect(review?.textContent).toContain('1/3');
+    expect(review?.querySelector('time')?.textContent).toContain('12');
+    host.querySelector<HTMLButtonElement>('.job-stop')?.click();
+    expect(client.cancelTask).toHaveBeenCalledWith('task-1');
+    expect(panel.activeTab.value?.type).toBe('activity');
+    review?.click();
+    await nextTick();
+    expect(panel.activeTab.value?.payload).toMatchObject({ sessionId: 'session-a', subagentId: 'child' });
+    panel.activateTab(activity.id);
+    await nextTick();
+    const agent = host.querySelector<HTMLButtonElement>('.wg-agent:not(:disabled)');
+    expect(agent?.textContent).toContain('1/3');
+    expect(agent?.querySelector('time')?.textContent).toContain('12');
+    expect(agent?.querySelector<HTMLElement>('.wg-track i')?.style.transform).toBe(`scaleX(${1 / 3})`);
+    agent?.click();
+    await nextTick();
+    expect(panel.activeTab.value?.payload).toMatchObject({ subagentId: 'child' });
+    panel.activateTab(activity.id);
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('.job[aria-label="Build"]')?.click();
+    await nextTick();
+    expect(panel.activeTab.value?.payload).toMatchObject({ subagentId: 'task-2', shellTask: true });
+  });
+});
+
 describe('session switch panel transitions', () => {
+  it('mounts context details through the registry and keeps the response model per session', async () => {
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openTab('context', { role: 'user' });
+    await settleTransitions();
+    expect(host.querySelector('.model-inspector .ctx-models')?.textContent).toContain('served-session-a');
+    expect(host.querySelector('.model-inspector [data-role-toggle="user"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('.model-inspector .ctx-composition')).toBeNull();
+    activeSessionId.value = 'session-b';
+    await settleTransitions();
+    expect(host.querySelector('.model-inspector')).toBeNull();
+    panel.openTab('context', {});
+    await settleTransitions();
+    expect(host.querySelector('.model-inspector .ctx-models')?.textContent).toContain('served-session-b');
+    activeSessionId.value = 'session-a';
+    await settleTransitions();
+    expect(host.querySelector('.model-inspector .ctx-models')?.textContent).toContain('served-session-a');
+  });
+
   it('snaps session info across session switches and slides it with same-session panel toggles', async () => {
     const { panel, host } = mountShell({});
     panel.openFilesPanel();
