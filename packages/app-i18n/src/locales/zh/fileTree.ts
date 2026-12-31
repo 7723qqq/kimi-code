@@ -15,6 +15,7 @@ export default {
   positionTitle: '文件树位置',
   positionTop: '预览上方',
   positionBottom: '预览下方',
+  resize: '调整文件树宽度',
   resizeHeight: '调整文件树高度',
   collapseAll: '折叠全部',
   expandAll: '展开全部',

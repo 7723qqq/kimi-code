@@ -3,7 +3,7 @@ import type { PanelTabType } from '@moonshot-ai/app-client/panel';
 import {
   AgentPanel,
   CompactionPanel,
-  DiffView,
+  ChangesPanel,
   FilePreviewPanel,
   FilesPanel,
   InspectorPane,
@@ -16,7 +16,7 @@ import ActivityPanel from './ActivityPanel.vue';
 export const panelComponents: Record<Exclude<PanelTabType, 'term' | 'browser'>, Component> = {
   file: FilePreviewPanel,
   files: FilesPanel,
-  diff: DiffView,
+  diff: ChangesPanel,
   'turn-diff': TurnDiffPanel,
   compaction: CompactionPanel,
   agent: AgentPanel,

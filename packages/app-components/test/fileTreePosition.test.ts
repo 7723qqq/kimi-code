@@ -367,3 +367,36 @@ describe('FileTreeSidebar fold all', () => {
     expect(store.isFileTreeExpanded('fold', 'src')).toBe(true);
   });
 });
+
+describe('FileTreeSidebarFrame horizontal positions', () => {
+  it('renders a horizontally resizable sidebar for right position while keeping top/bottom vertical', async () => {
+    const onWidth = vi.fn();
+    const rightRoot = mount({
+      render: () => h(FileTreeSidebarFrame, { position: 'right', 'onUpdate:width': onWidth }, {
+        default: () => h('div', { class: 'probe' }, 'tree'),
+      }),
+    });
+    const rightAside = rightRoot.querySelector<HTMLElement>('.fts-frame--right')!;
+    const rightSep = rightRoot.querySelector<HTMLElement>('[role="separator"]')!;
+    expect(rightAside).not.toBeNull();
+    expect(rightAside.style.width).toBe('224px');
+    expect(rightSep.getAttribute('aria-orientation')).toBe('vertical');
+    expect(rightSep.getAttribute('aria-label')).toBe('Resize file tree');
+    expect(onWidth).toHaveBeenCalled();
+
+    app?.unmount();
+    app = null;
+
+    const topRoot = mount({
+      render: () => h(FileTreeSidebarFrame, { position: 'top' }, {
+        default: () => h('div', { class: 'probe' }, 'tree'),
+      }),
+    });
+    const topAside = topRoot.querySelector<HTMLElement>('.fts-frame--top')!;
+    const topSep = topRoot.querySelector<HTMLElement>('[role="separator"]')!;
+    expect(topAside).not.toBeNull();
+    expect(topAside.style.height).toBe('224px');
+    expect(topSep.getAttribute('aria-orientation')).toBe('horizontal');
+    expect(topSep.getAttribute('aria-label')).toBe('Resize file tree height');
+  });
+});

@@ -89,7 +89,8 @@
       "test/buttonCallSiteStyles.test.ts",
       "test/goalOptimizeDialog.test.ts",
       "test/composerPromptOptimizeButton.test.ts",
-      "test/changesDiff.test.ts"
+      "test/changesDiff.test.ts",
+      "test/changesPanel.test.ts"
     ]
   }
 }

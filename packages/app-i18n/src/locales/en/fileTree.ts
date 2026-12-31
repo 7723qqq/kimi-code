@@ -15,6 +15,7 @@ export default {
   positionTitle: 'File tree position',
   positionTop: 'Above preview',
   positionBottom: 'Below preview',
+  resize: 'Resize file tree',
   resizeHeight: 'Resize file tree height',
   collapseAll: 'Collapse all',
   expandAll: 'Expand all',

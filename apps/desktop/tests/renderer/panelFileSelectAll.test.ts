@@ -5,10 +5,13 @@ import {
   SubagentEffortKey,
 } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { AgentPanel, DiffView, FilePreview } from '@moonshot-ai/app-components';
+import { AgentPanel, ChangesPanel, FilePreview } from '@moonshot-ai/app-components';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { changesStore } from '@moonshot-ai/app-client/stores';
+import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { useSidebarTabs } from '@moonshot-ai/app-core';
 import type { FileData } from '@moonshot-ai/app-core/client/types';
-import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +21,7 @@ import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicIn
 import agentDetailPanelSource from '../../../../packages/app-components/src/chat/AgentDetailPanel.vue?raw';
 import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
 import compactionPanelSource from '../../../../packages/app-components/src/chat/CompactionPanel.vue?raw';
-import diffViewSource from '../../../../packages/app-components/src/chat/DiffView.vue?raw';
+import changesPanelSource from '../../../../packages/app-components/src/changes/ChangesPanel.vue?raw';
 import sideChatPanelSource from '../../../../packages/app-components/src/chat/SideChatPanel.vue?raw';
 import turnDiffPanelSource from '../../../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
 import turnFailedCardSource from '../../../../packages/app-components/src/chat/TurnFailedCard.vue?raw';
@@ -41,7 +44,8 @@ function setApplePlatform(value: boolean): void {
   });
 }
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-client/client')>()),
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
   useKimiWebClient: () => mocks.client,
@@ -412,18 +416,29 @@ describe('right panel select-all scope across panel states', () => {
     expect(text).not.toContain('PANEL_TAB_SENTINEL');
   });
 
-  it('scopes select-all to the changed-file list in Diff list state', async () => {
-    saveDiffViewMode('list');
-    mountWorkspace(() =>
-      h(DiffView, {
-        mode: 'list',
-        changes: [{ path: 'src/diff-list-sentinel.ts', status: 'modified' }],
-        gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
+  it('scopes select-all to the changed-file list in the Changes panel', async () => {
+    changesStore().$reset();
+    initClientApi(createFakeKimiWebApi({
+      getGitStatus: async () => ({
+        branch: 'header-branch-sentinel',
+        ahead: 0,
+        behind: 0,
+        entries: {},
+        additions: 0,
+        deletions: 0,
+        pullRequest: null,
+        files: [{ path: 'src/diff-list-sentinel.ts', indexStatus: 'modified', worktreeStatus: 'unchanged' }],
       }),
-    );
-    await nextTick();
+      getFileDiff: async (_sid: string, path: string) => ({ path, diff: '', truncated: false }),
+      readFile: async () => ({ size: 1 }),
+    } as unknown as KimiWebApi));
+    mountWorkspace(() => h(ChangesPanel, { sessionId: 's-select', cwd: '/workspace' }));
+    for (let i = 0; i < 8; i += 1) {
+      await Promise.resolve();
+      await nextTick();
+    }
 
-    pointerDown(host.querySelector('.ch-list .fpath')!);
+    pointerDown(host.querySelector('.cp-list .cfc-path')!);
     pressSelectAll(document.body);
     await nextTick();
 
@@ -432,20 +447,32 @@ describe('right panel select-all scope across panel states', () => {
     expect(text).not.toContain('header-branch-sentinel');
     expect(text).not.toContain('PANEL_TAB_SENTINEL');
     expect(text).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
+    resetClientApi();
   });
 
-  it('scopes select-all to the changed-file tree in Diff tree state', async () => {
-    saveDiffViewMode('tree');
-    mountWorkspace(() =>
-      h(DiffView, {
-        mode: 'list',
-        changes: [{ path: 'src/diff-tree-sentinel.ts', status: 'added' }],
-        gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
+  it('scopes select-all to the changed-file tree in the Changes panel', async () => {
+    changesStore().$reset();
+    initClientApi(createFakeKimiWebApi({
+      getGitStatus: async () => ({
+        branch: 'header-branch-sentinel',
+        ahead: 0,
+        behind: 0,
+        entries: {},
+        additions: 0,
+        deletions: 0,
+        pullRequest: null,
+        files: [{ path: 'src/diff-tree-sentinel.ts', indexStatus: 'added', worktreeStatus: 'unchanged' }],
       }),
-    );
-    await nextTick();
+      getFileDiff: async (_sid: string, path: string) => ({ path, diff: '', truncated: false }),
+      readFile: async () => ({ size: 1 }),
+    } as unknown as KimiWebApi));
+    mountWorkspace(() => h(ChangesPanel, { sessionId: 's-select', cwd: '/workspace' }));
+    for (let i = 0; i < 8; i += 1) {
+      await Promise.resolve();
+      await nextTick();
+    }
 
-    pointerDown(host.querySelector('.ch-tree .tree-file .tree-name')!);
+    pointerDown(host.querySelector('.ctree .ctree-row.is-file .ctree-name')!);
     pressSelectAll(document.body);
     await nextTick();
 
@@ -454,20 +481,32 @@ describe('right panel select-all scope across panel states', () => {
     expect(text).not.toContain('header-branch-sentinel');
     expect(text).not.toContain('PANEL_TAB_SENTINEL');
     expect(text).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
+    resetClientApi();
   });
 
-  it('scopes select-all to the empty state in Diff clean state', async () => {
-    saveDiffViewMode('list');
-    mountWorkspace(() =>
-      h(DiffView, {
-        mode: 'list',
-        changes: [],
-        gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
+  it('scopes select-all to the empty state in the Changes clean state', async () => {
+    changesStore().$reset();
+    initClientApi(createFakeKimiWebApi({
+      getGitStatus: async () => ({
+        branch: 'header-branch-sentinel',
+        ahead: 0,
+        behind: 0,
+        entries: {},
+        additions: 0,
+        deletions: 0,
+        pullRequest: null,
+        files: [],
       }),
-    );
-    await nextTick();
+      getFileDiff: async (_sid: string, path: string) => ({ path, diff: '', truncated: false }),
+      readFile: async () => ({ size: 1 }),
+    } as unknown as KimiWebApi));
+    mountWorkspace(() => h(ChangesPanel, { sessionId: 's-select', cwd: '/workspace' }));
+    for (let i = 0; i < 8; i += 1) {
+      await Promise.resolve();
+      await nextTick();
+    }
 
-    pointerDown(host.querySelector('.changes-pane > .empty-state')!);
+    pointerDown(host.querySelector('.cp-body .cp-empty')!);
     pressSelectAll(document.body);
     await nextTick();
 
@@ -475,6 +514,7 @@ describe('right panel select-all scope across panel states', () => {
     expect(text).not.toContain('header-branch-sentinel');
     expect(text).not.toContain('PANEL_TAB_SENTINEL');
     expect(text).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
+    resetClientApi();
   });
 
   it('scopes select-all to command and output in Bash sub-agent panels', async () => {
@@ -539,7 +579,7 @@ describe('select-all scope contracts', () => {
     expect(compactionPanelSource).toMatch(/class="cp-scroll"[^>]*data-panel-content/);
     expect(compactionPanelSource).toMatch(/class="cp-empty"[^>]*data-panel-content/);
     expect(turnDiffPanelSource).toMatch(/class="td-body"[^>]*data-panel-content/);
-    expect(diffViewSource).toMatch(/class="dv-detail-body"[^>]*data-panel-content/);
+    expect(changesPanelSource).toMatch(/class="cp-body"[^>]*data-panel-content/);
   });
 
   it('keeps UI metadata and error action buttons out of text selections', () => {
