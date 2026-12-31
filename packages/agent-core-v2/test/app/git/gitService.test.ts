@@ -226,14 +226,34 @@ describe('GitService', () => {
       try {
         await expect(service.status(notRepo)).rejects.toMatchObject({
           code: ErrorCodes.FS_GIT_UNAVAILABLE,
+          details: { reason: 'not_a_repository' },
         });
         await expect(service.status(join(repo, '.git'))).rejects.toMatchObject({
           code: ErrorCodes.FS_GIT_UNAVAILABLE,
+          details: { reason: 'not_a_repository' },
         });
       } finally {
         rmSync(notRepo, { recursive: true, force: true });
       }
     });
+
+    for (const brokenCase of [
+      { broken: 'index', scopeToCwd: false },
+      { broken: 'index', scopeToCwd: true },
+      { broken: 'config', scopeToCwd: true },
+    ]) {
+      it(`says git failed when the ${brokenCase.broken} of a repository is broken (scopeToCwd ${brokenCase.scopeToCwd})`, async () => {
+        mkdirSync(join(repo, 'sub'));
+        writeFileSync(join(repo, 'sub', 'a.txt'), 'hello\n');
+        commitAll('init');
+        writeFileSync(join(repo, '.git', brokenCase.broken), '[broken');
+
+        await expect(service.status(join(repo, 'sub'), { scopeToCwd: brokenCase.scopeToCwd })).rejects.toMatchObject({
+          code: ErrorCodes.FS_GIT_UNAVAILABLE,
+          details: { reason: 'git_failed' },
+        });
+      });
+    }
 
     it('reports the seven-character head commit, upstream and detached state from porcelain v2 headers', async () => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
@@ -1562,7 +1582,10 @@ describe('GitService', () => {
       commitAll('init');
       const remote = remoteGitService(new Set(['git', 'gh']));
 
-      await expect(remote.service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
+      await expect(remote.service.status(repo)).rejects.toMatchObject({
+        code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        details: { reason: 'git_failed' },
+      });
       expect(remote.activeLeases()).toBe(0);
     });
 

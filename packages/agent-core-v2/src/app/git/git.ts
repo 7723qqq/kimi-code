@@ -175,6 +175,8 @@ export interface GitStatusOptions {
   includeStats?: boolean;
 }
 
+export type GitUnavailableReason = 'not_a_repository' | 'git_failed';
+
 export const fsGitStatusResponseSchema = z.object({
   branch: z.string(),
   ahead: z.number().int().nonnegative(),

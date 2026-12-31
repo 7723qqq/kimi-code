@@ -652,6 +652,11 @@ const sessionInfoAnimated = useSessionInfoMotion({
   rightPanelOpen,
   layoutMoving: computed(() => props.layoutMoving === true),
 });
+
+function startSessionInfoEnter(element: Element): void {
+  void (element as HTMLElement).offsetWidth;
+  element.classList.remove('session-info-slide-enter-from');
+}
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   questions.value.length > 0 ? questions.value[0] : undefined,
 );
@@ -1439,7 +1444,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
         @click="scrollToBottom(true)"
       />
       </div>
-      <Transition name="session-info-slide" :css="sessionInfoAnimated">
+      <Transition name="session-info-slide" :css="sessionInfoAnimated" @enter="startSessionInfoEnter">
       <SessionInfoPanel
         v-if="sessionInfoVisible"
         :key="sessionInfoMode"
@@ -1599,6 +1604,9 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;
   transition: width var(--motion-layout);
+}
+.chat-layout > .session-info-slide-leave-active.is-sidebar {
+  width: 0;
 }
 .chat-layout > .session-info-slide-enter-from.is-sidebar,
 .chat-layout > .session-info-slide-leave-to.is-sidebar {

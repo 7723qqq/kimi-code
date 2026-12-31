@@ -20,7 +20,7 @@ import type {
 import type { PromptAttachment, SideChatTurnError } from '@moonshot-ai/app-client/client';
 import type { OpenMediaRequest } from '../../types';
 import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
-import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
+import { useWorkspaceFiles, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { focusAfterTabClose } from './tabCloseFocus';
 
@@ -61,6 +61,7 @@ export interface PanelAdapterCtx {
 
 export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
   const { panel, client, filePreview } = ctx;
+  const { loadGitStatus } = useWorkspaceFiles();
   const closeThis = () => {
     panel.closeTab(tab.id);
     focusAfterTabClose();
@@ -147,6 +148,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         mode: panel.detailDiffMode.value,
         changes,
         gitInfo,
+        reading: sessionId === null ? 'unavailable' : filesStore().gitStatusReading(sessionId, root),
         roots,
         fileDiff: client.fileDiff.value,
         fullTexts: client.fileDiffTexts.value,
@@ -166,6 +168,9 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
           panel.detailDiffMode.value = 'list';
           panel.detailDiffPath.value = null;
           client.clearFileDiff();
+        },
+        onReload: () => {
+          if (sessionId !== null) void loadGitStatus(sessionId, root === undefined ? undefined : { root });
         },
         onRefresh: () => {
           const path = client.selectedDiffPath.value;
