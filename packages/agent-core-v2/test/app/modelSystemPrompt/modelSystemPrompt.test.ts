@@ -1,6 +1,6 @@
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -23,7 +23,7 @@ import { IOAuthService, IOAuthToolkit, type OAuthIdentityChange } from '#/featur
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
-import { waitForAssertion } from '../../helpers/waitFor';
+import { advanceTimersByTimeAsync, waitForAssertion } from '../../helpers/waitFor';
 
 const CLI = { platform: 'kimi_code_cli', version: '2.11.0' };
 
@@ -206,31 +206,49 @@ describe('ModelSystemPromptService', () => {
   });
 
   it('warns when skipping invalid rules and keeps previous rules when an update has a malformed rules field', async () => {
-    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, {
-      version: 3,
-      rules: [{ platform: 'kimi_code_cli', models: 'bad', system_prompt: 'drop' }, rule()],
-    });
-    const startup = services.holdNext('client-configs');
-    const service = create();
-    const first = service.resolveForModel(managedModel);
-    await startup.reached();
-    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, { rules: 'nope' });
-    startup.release();
+    jest.useFakeTimers();
+    try {
+      services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, {
+        version: 3,
+        rules: [{ platform: 'kimi_code_cli', models: 'bad', system_prompt: 'drop' }, rule()],
+      });
+      const startup = services.holdNext('client-configs');
+      const service = create();
+      const first = service.resolveForModel(managedModel);
+      await startup.reached();
+      services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, { rules: 'nope' });
+      startup.release();
 
-    await expect(first).resolves.toEqual({
-      systemPrompt: 'cloud',
-      configVersion: 3,
-    });
-    expect(warn).toHaveBeenCalledWith('skipped invalid model_system_prompt rules', { count: 1 });
+      await expect(first).resolves.toEqual({
+        systemPrompt: 'cloud',
+        configVersion: 3,
+      });
+      expect(warn).toHaveBeenCalledWith('skipped invalid model_system_prompt rules', { count: 1 });
 
-    await waitForAssertion(() => {
-      expect(
-        telemetry.filter((entry) => entry.event === 'client_config_refresh').map((entry) => entry.properties),
-      ).toContainEqual(expect.objectContaining({ name: MODEL_SYSTEM_PROMPT_CONFIG_NAME, outcome: 'invalid_schema' }));
-    });
-    await expect(service.resolveForModel(managedModel)).resolves.toEqual({
-      systemPrompt: 'cloud',
-      configVersion: 3,
-    });
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 5 * 60_000 - 1);
+      await service.resolveForModel(managedModel);
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 1);
+      expect(services.requests('client-configs')).toHaveLength(1);
+
+      await expect(service.resolveForModel(managedModel)).resolves.toEqual({
+        systemPrompt: 'cloud',
+        configVersion: 3,
+      });
+      await waitForAssertion(() => {
+        expect(
+          telemetry.filter((entry) => entry.event === 'client_config_refresh').map((entry) => entry.properties),
+        ).toContainEqual(expect.objectContaining({ name: MODEL_SYSTEM_PROMPT_CONFIG_NAME, outcome: 'invalid_schema' }));
+      });
+      await expect(service.resolveForModel(managedModel)).resolves.toEqual({
+        systemPrompt: 'cloud',
+        configVersion: 3,
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

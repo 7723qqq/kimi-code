@@ -1,6 +1,7 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { registerScopedService, ScopeActivation } from '#/_base/di/scope';
 import {
+  CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS,
   IKimiCodeClientConfigService,
   type KimiCodeClientConfig,
 } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
@@ -25,6 +26,7 @@ export class BusinessSystemPromptService
     this.prompt = this._register(
       clientConfigs.track({
         name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
+        minRefreshIntervalMs: CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS,
         schema: businessSystemPromptConfigSchema,
         workspace: 'business',
       }),

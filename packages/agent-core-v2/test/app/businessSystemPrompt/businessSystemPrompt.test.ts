@@ -200,6 +200,34 @@ describe('BusinessSystemPromptService', () => {
     });
   });
 
+  it('refreshes on the first new session after five minutes and serves the update to later sessions', async () => {
+    jest.useFakeTimers();
+    try {
+      services.accountReply('workspaces', { status: 200, body: BUSINESS_WORKSPACES });
+      services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, { enabled: true, system_prompt: 'V1' });
+      const service = createService('u_business');
+      await expect(service.captureForNewSession()).resolves.toBe('V1');
+
+      services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, { enabled: true, system_prompt: 'V2' });
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 5 * 60_000 - 1);
+      await expect(service.captureForNewSession()).resolves.toBe('V1');
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 1);
+      expect(services.requests('client-configs')).toHaveLength(1);
+
+      await expect(service.captureForNewSession()).resolves.toBe('V1');
+      await waitForAssertion(async () => {
+        await expect(service.captureForNewSession()).resolves.toBe('V2');
+      });
+      expect(services.requests('client-configs')).toHaveLength(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('skips the business_system_prompt request in a personal workspace', async () => {
     services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
       enabled: true,
@@ -238,71 +266,97 @@ describe('BusinessSystemPromptService', () => {
   });
 
   it('applies a shared client config background refresh to the next new session', async () => {
-    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
-      enabled: true,
-      system_prompt: 'V1',
-    });
-    const startup = services.holdNext('client-configs');
-    const service = createService();
-    const first = service.captureForNewSession();
+    jest.useFakeTimers();
+    try {
+      services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
+        enabled: true,
+        system_prompt: 'V1',
+      });
+      const startup = services.holdNext('client-configs');
+      const service = createService();
+      const first = service.captureForNewSession();
 
-    await startup.reached();
-    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
-      enabled: true,
-      system_prompt: 'V2',
-    });
-    const background = services.holdNext('client-configs');
-    startup.release();
+      await startup.reached();
+      services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
+        enabled: true,
+        system_prompt: 'V2',
+      });
+      const background = services.holdNext('client-configs');
+      startup.release();
 
-    await expect(first).resolves.toBe('V1');
-    await background.reached();
-    expect(services.requests('client-configs')).toHaveLength(2);
-    background.release();
-    await waitForAssertion(async () => {
-      await expect(service.captureForNewSession()).resolves.toBe('V2');
-    });
+      await expect(first).resolves.toBe('V1');
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 5 * 60_000);
+      await expect(service.captureForNewSession()).resolves.toBe('V1');
+      await background.reached();
+      expect(services.requests('client-configs')).toHaveLength(2);
+      background.release();
+      await waitForAssertion(async () => {
+        await expect(service.captureForNewSession()).resolves.toBe('V2');
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('shares one background refresh across concurrent session captures', async () => {
-    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
-      enabled: true,
-      system_prompt: 'V1',
-    });
-    const startup = services.holdNext('client-configs');
-    const background = services.holdNext('client-configs');
-    const service = createService();
-    const first = service.captureForNewSession();
-    startup.release();
-    await expect(first).resolves.toBe('V1');
-    await background.reached();
+    jest.useFakeTimers();
+    try {
+      services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
+        enabled: true,
+        system_prompt: 'V1',
+      });
+      const startup = services.holdNext('client-configs');
+      const background = services.holdNext('client-configs');
+      const service = createService();
+      const first = service.captureForNewSession();
+      startup.release();
+      await expect(first).resolves.toBe('V1');
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 5 * 60_000);
 
-    await expect(
-      Promise.all([service.captureForNewSession(), service.captureForNewSession()]),
-    ).resolves.toEqual(['V1', 'V1']);
-    expect(services.requests('client-configs')).toHaveLength(2);
-    background.release();
+      await expect(
+        Promise.all([service.captureForNewSession(), service.captureForNewSession()]),
+      ).resolves.toEqual(['V1', 'V1']);
+      await background.reached();
+      expect(services.requests('client-configs')).toHaveLength(2);
+      background.release();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps the committed value when a background refresh fails', async () => {
-    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
-      enabled: true,
-      system_prompt: 'V1',
-    });
-    const startup = services.holdNext('client-configs');
-    const service = createService();
-    const first = service.captureForNewSession();
-    await startup.reached();
-    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, serviceError(503));
-    const background = services.holdNext('client-configs');
-    startup.release();
+    jest.useFakeTimers();
+    try {
+      services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
+        enabled: true,
+        system_prompt: 'V1',
+      });
+      const startup = services.holdNext('client-configs');
+      const service = createService();
+      const first = service.captureForNewSession();
+      await startup.reached();
+      services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, serviceError(503));
+      const background = services.holdNext('client-configs');
+      startup.release();
 
-    await expect(first).resolves.toBe('V1');
-    await background.reached();
-    background.release();
-    await waitForAssertion(() => {
-      expect(warn).toHaveBeenCalledTimes(1);
-    });
-    await expect(service.captureForNewSession()).resolves.toBe('V1');
+      await expect(first).resolves.toBe('V1');
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 5 * 60_000);
+      await expect(service.captureForNewSession()).resolves.toBe('V1');
+      await background.reached();
+      background.release();
+      await waitForAssertion(() => {
+        expect(warn).toHaveBeenCalledTimes(1);
+      });
+      await expect(service.captureForNewSession()).resolves.toBe('V1');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('bounds a hanging token lookup by the five second refresh timeout', async () => {
