@@ -85,24 +85,33 @@ void mock.module('@moonshot-ai/kimi-code-account', () => {
   return {
     createKimiDeviceId: current.createKimiDeviceId,
     KIMI_CODE_PROVIDER_NAME: 'managed:kimi-code',
-    KIMI_REGION_PROFILES: {
-      'mainland-cn': {
-        oauthHost: 'https://auth.kimi.com',
-        baseUrl: 'https://api.kimi.com/coding/v1',
-        cdnBase: 'https://cdn.kimi.com/kimi-code',
-        siteBase: 'https://www.kimi.com',
-        relayOrigin: 'https://code-rc.kimi.com',
-        telemetryEndpoint: 'https://telemetry-logs.example.com/v1/event',
-      },
-      global: {
-        oauthHost: 'https://auth.kimi.ai',
-        baseUrl: 'https://api.kimi.ai/coding/v1',
-        cdnBase: 'https://cdn.kimi.ai/kimi-code',
-        siteBase: 'https://www.kimi.ai',
-        relayOrigin: 'https://code-rc.kimi.ai',
-        telemetryEndpoint: 'https://telemetry-logs.example.net/v1/event',
-      },
+  };
+});
+
+void mock.module('@moonshot-ai/agent-core-v2/features/serviceRegion/profile', () => ({
+  KIMI_REGION_PROFILES: {
+    'mainland-cn': {
+      oauthHost: 'https://auth.kimi.com',
+      baseUrl: 'https://api.kimi.com/coding/v1',
+      cdnBase: 'https://cdn.kimi.com/kimi-code',
+      siteBase: 'https://www.kimi.com',
+      relayOrigin: 'https://code-rc.kimi.com',
+      telemetryEndpoint: 'https://telemetry-logs.example.com/v1/event',
     },
+    global: {
+      oauthHost: 'https://auth.kimi.ai',
+      baseUrl: 'https://api.kimi.ai/coding/v1',
+      cdnBase: 'https://cdn.kimi.ai/kimi-code',
+      siteBase: 'https://www.kimi.ai',
+      relayOrigin: 'https://code-rc.kimi.ai',
+      telemetryEndpoint: 'https://telemetry-logs.example.net/v1/event',
+    },
+  },
+}));
+
+void mock.module('@moonshot-ai/agent-core-v2/features/serviceRegion/resolver', () => {
+  const current = host();
+  return {
     createKimiRegionResolver: current.createKimiRegionResolver,
   };
 });

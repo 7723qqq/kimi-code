@@ -17,7 +17,7 @@ import { installResolvedMarketplacePlugin, PluginService } from "#/features/plug
 import * as pluginStore from "#/features/plugin/app/store";
 import type { InstalledFile, InstalledRecord } from "#/features/plugin/app/store";
 import type { PluginMutationSummary, ReloadSummary } from "#/features/plugin/app/types";
-import { IRegionService } from "#/app/region/region";
+import { IRegionService } from "#/features/serviceRegion/serviceRegion";
 import { LifecycleScope } from "#/app/scopes";
 import { ITelemetryService, noopTelemetryService, type TelemetryAppenderRecord } from "#/app/telemetry/telemetry";
 import { TelemetryService } from "#/app/telemetry/telemetryService";

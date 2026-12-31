@@ -44,8 +44,8 @@ import { ConfigRegistry } from '#/app/config/configService';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { MODELS_SECTION } from '#/features/providerCatalog/config/configSection';
-import { IRegionService } from '#/app/region/region';
-import { RegionService } from '#/app/region/regionService';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
+import { RegionService } from '#/features/serviceRegion/service';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IModelService, type ModelRecord } from '#/llm-adapter/model/model';
 import {

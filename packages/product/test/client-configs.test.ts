@@ -4,7 +4,11 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { KIMI_REGION_PROFILES, type KimiRegion } from '@moonshot-ai/kimi-code-account';
+import {
+  KIMI_REGION_PROFILES,
+  kimiRegionProfile,
+  type KimiRegion,
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
@@ -20,7 +24,7 @@ let cacheDir: string | undefined;
 
 const client = new ClientConfigClient({
   region: () => region,
-  baseUrlOverride: () => baseUrlOverride,
+  baseUrlFor: (key) => baseUrlOverride ?? kimiRegionProfile(key).baseUrl,
   cacheDir: () => cacheDir,
 });
 
@@ -597,7 +601,7 @@ describe('region awareness', () => {
           current = 'mainland-cn';
           return value;
         },
-        baseUrlOverride: () => undefined,
+        baseUrlFor: (key) => kimiRegionProfile(key).baseUrl,
         cacheDir: () => dir,
       });
       const fetchImpl = jest.fn(async () => jsonResponse(ENVELOPE));

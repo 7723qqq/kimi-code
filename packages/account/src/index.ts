@@ -66,44 +66,7 @@ export {
 } from './identity';
 export type { KimiHostIdentity, KimiHostProbe, KimiIdentityOptions } from './identity';
 
-export { KIMI_CODE_FLOW_CONFIG } from './constants';
-
-export {
-  KIMI_REGION_MARKER_FILENAME,
-  KIMI_REGION_PROFILES,
-  kimiCdnContentUrl,
-  kimiRegionLoginHosts,
-  kimiRegionProfile,
-  kimiRegionSchema,
-  readKimiRegionMarker,
-  resolveKimiRegion,
-  resolveKimiRegionDetailed,
-  resolveKimiRegionFromParts,
-  resolveKimiRemoteControlAuth,
-} from './region';
-export type {
-  KimiRegion,
-  KimiRegionProfile,
-  KimiRegionResolution,
-  KimiRegionSource,
-  KimiRemoteControlAuth,
-  ResolveKimiRegionOptions,
-  ResolveKimiRegionParts,
-} from './region';
-
-export { createKimiRegionResolver, decideKimiRegion } from './region-resolver';
-export type {
-  CreateKimiRegionResolverOptions,
-  KimiRegionAuthRead,
-  KimiRegionAuthSnapshot,
-  KimiRegionCacheAction,
-  KimiRegionDecideInput,
-  KimiRegionDecision,
-  KimiRegionResolver,
-} from './region-resolver';
-
-export { collectLocalRegionSignals, detectKimiRegionFromLocalSignals } from './region-local';
-export type { LocalRegionDetection, LocalRegionSignals } from './region-local';
+export { DEFAULT_KIMI_CODE_OAUTH_HOST, KIMI_CODE_FLOW_CONFIG } from './constants';
 
 export {
   applyManagedApiKeyProviderModels,
@@ -159,6 +122,7 @@ export type {
 
 export {
   boosterWalletInfoSchema,
+  DEFAULT_KIMI_CODE_BASE_URL,
   fetchManagedUsage,
   formatDuration,
   isManagedKimiCodeBaseUrl,

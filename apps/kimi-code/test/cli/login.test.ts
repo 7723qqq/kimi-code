@@ -9,7 +9,8 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import type { Mock } from 'bun:test';
 
-import { KIMI_REGION_PROFILES, OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-account';
+import { OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import * as sdkModule from '@moonshot-ai/kimi-code-sdk';
 import * as telemetryModule from '@moonshot-ai/kimi-telemetry';
 import { Command } from 'commander';

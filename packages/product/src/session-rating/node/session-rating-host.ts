@@ -1,3 +1,4 @@
+import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { join } from 'node:path';
 
 import {
@@ -149,7 +150,7 @@ export class SessionRatingHost implements IDisposable {
       const oauth = core.accessor.get(IOAuthToolkit);
       const client = new ClientConfigClient({
         region: () => auth.getRegion(),
-        baseUrlOverride: () => bootstrap.getEnv('KIMI_CODE_BASE_URL'),
+        baseUrlFor: (region) => bootstrap.getEnv('KIMI_CODE_BASE_URL') ?? kimiRegionProfile(region).baseUrl,
         cacheDir: () => join(bootstrap.homeDir, CLIENT_CONFIG_CACHE_DIR),
       });
       this.config = new LazyConfigFeed(() =>

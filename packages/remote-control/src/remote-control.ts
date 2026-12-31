@@ -7,9 +7,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import {
   createKimiDeviceId,
   FileTokenStorage,
-  resolveKimiRemoteControlAuth,
   resolveKimiTokenStorageName,
 } from '@moonshot-ai/kimi-code-account';
+import { resolveKimiRemoteControlAuth } from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 import { makeNoProxyMatcher, resolveNoProxy } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 import { resolveHttpProxyUrls } from '@moonshot-ai/agent-core-v2/_base/utils/proxyEnv';
 import { t } from '@moonshot-ai/kimi-i18n';

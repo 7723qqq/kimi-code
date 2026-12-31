@@ -1,9 +1,4 @@
-import {
-  createKimiRegionResolver,
-  KIMI_CODE_PROVIDER_NAME,
-  type KimiRegion,
-  type KimiRegionResolution,
-} from '@moonshot-ai/kimi-code-account';
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
@@ -11,7 +6,10 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { LifecycleScope } from '#/app/scopes';
 import { IProviderService } from '#/llm-adapter/provider/provider';
 
-import { IRegionService } from './region';
+import type { KimiRegion } from './profile';
+import type { KimiRegionResolution } from './resolve';
+import { createKimiRegionResolver } from './resolver';
+import { IRegionService } from './serviceRegion';
 
 export interface KimiRegionEnv extends Record<string, string | undefined> {
   readonly KIMI_CODE_BASE_URL?: string | undefined;

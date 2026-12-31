@@ -1,4 +1,9 @@
-import { KIMI_REGION_PROFILES } from './region';
+import {
+  KIMI_OPEN_PLATFORM_API_BASE_CN,
+  KIMI_OPEN_PLATFORM_API_BASE_GLOBAL,
+  KIMI_OPEN_PLATFORM_CONSOLE_CN,
+  KIMI_OPEN_PLATFORM_CONSOLE_GLOBAL,
+} from '@moonshot-ai/runtime-shared';
 
 export interface OpenPlatformDefinition {
   readonly id: string;
@@ -13,15 +18,15 @@ export const OPEN_PLATFORMS: readonly OpenPlatformDefinition[] = [
   {
     id: 'moonshot-cn',
     name: 'Kimi Platform (API key · platform.kimi.com)',
-    baseUrl: KIMI_REGION_PROFILES['mainland-cn'].openPlatformApiBase,
-    consoleUrl: KIMI_REGION_PROFILES['mainland-cn'].openPlatformConsole,
+    baseUrl: KIMI_OPEN_PLATFORM_API_BASE_CN,
+    consoleUrl: KIMI_OPEN_PLATFORM_CONSOLE_CN,
     allowedPrefixes: ['kimi-k'],
   },
   {
     id: 'moonshot-ai',
     name: 'Kimi Platform (API key · platform.kimi.ai)',
-    baseUrl: KIMI_REGION_PROFILES.global.openPlatformApiBase,
-    consoleUrl: KIMI_REGION_PROFILES.global.openPlatformConsole,
+    baseUrl: KIMI_OPEN_PLATFORM_API_BASE_GLOBAL,
+    consoleUrl: KIMI_OPEN_PLATFORM_CONSOLE_GLOBAL,
     allowedPrefixes: ['kimi-k'],
   },
   {

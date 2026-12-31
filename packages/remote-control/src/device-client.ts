@@ -2,11 +2,13 @@ import { join } from 'node:path';
 
 import {
   FileTokenStorage,
-  resolveKimiRemoteControlAuth,
   resolveKimiTokenStorageName,
-  type KimiRemoteControlAuth,
   type TokenInfo,
 } from '@moonshot-ai/kimi-code-account';
+import {
+  resolveKimiRemoteControlAuth,
+  type KimiRemoteControlAuth,
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 import { errorMessage, isRecord } from '@moonshot-ai/runtime-shared';
 
 import { resolveRemoteControlRelayOrigin } from './remote-control';

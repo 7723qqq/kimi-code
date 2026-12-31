@@ -1,7 +1,8 @@
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-import { KIMI_REGION_PROFILES, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
+import { OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import { gt, valid } from 'semver';
 
 import type { FetchLike } from '#/_base/utils/fetchLike';

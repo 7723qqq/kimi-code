@@ -1,6 +1,6 @@
 import { describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
 
-import type { KimiRegionProfile } from '@moonshot-ai/kimi-code-account';
+import type { KimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 
 import { handleDesktopCommand, type DesktopCommandIO } from '#/tui/commands/desktop';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';

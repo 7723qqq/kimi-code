@@ -8,7 +8,7 @@ import { IPluginMarketplaceService } from "#/features/plugin/app/marketplaceServ
 import { IPluginService } from "#/features/plugin/app/plugin";
 import { ManagedPolicyErrors } from "#/app/managedPolicy/errors";
 import { normalizePluginId } from "#/features/plugin/app/types";
-import { IRegionService } from "#/app/region/region";
+import { IRegionService } from "#/features/serviceRegion/serviceRegion";
 import { LifecycleScope } from "#/app/scopes";
 import { Error2, isError2 } from "#/errors";
 import { IHostProcessService } from "#/os/interface/hostProcess";

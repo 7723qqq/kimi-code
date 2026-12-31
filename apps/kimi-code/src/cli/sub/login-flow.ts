@@ -8,9 +8,9 @@
 import type { ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk';
 import type {
   DeviceAuthorization,
-  KimiRegion,
   ManagedKimiConfigShape,
 } from '@moonshot-ai/kimi-code-account';
+import type { KimiRegion } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 
 import { finalizeHeadlessRun } from '#/cli/headless-exit';
 import { createKimiCodeHostIdentity } from '#/cli/version';
@@ -81,12 +81,14 @@ export async function runLoginFlow(
   // keeps its configured hosts).
   const [
     { persistedKimiOAuthRef, regionForBareLogin, currentKimiRegionResolution },
-    { OAuthAccessDeniedError, KIMI_REGION_PROFILES },
+    { OAuthAccessDeniedError },
+    { KIMI_REGION_PROFILES },
     createTelemetryHarness,
     { flushTelemetry, initializeTelemetry },
   ] = await Promise.all([
     import('#/utils/region'),
     loadOAuth(),
+    import('@moonshot-ai/agent-core-v2/features/serviceRegion/profile'),
     loadTelemetryHarness(),
     import('@moonshot-ai/kimi-telemetry'),
   ]);

@@ -1,4 +1,4 @@
-import { kimiRegionSchema } from '@moonshot-ai/kimi-code-account';
+import { kimiRegionSchema } from '#/features/serviceRegion/profile';
 import { z } from 'zod';
 
 import { isoDateTimeSchema } from '#/_base/utils/isoDateTime';

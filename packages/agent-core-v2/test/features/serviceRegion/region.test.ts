@@ -1,34 +1,48 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { DEFAULT_KIMI_CODE_OAUTH_HOST } from '#/constants';
-import { KIMI_CODE_OAUTH_KEY } from '#/managed-kimi-code';
-import { DEFAULT_KIMI_CODE_BASE_URL } from '#/managed-usage';
+import { afterEach, describe, expect, it } from 'bun:test';
+
 import {
-  KIMI_REGION_MARKER_FILENAME,
-  KIMI_REGION_PROFILES,
-  kimiRegionLoginHosts,
-  kimiRegionProfile,
-  kimiRegionSchema,
-  resolveKimiRegion,
-  resolveKimiRemoteControlAuth,
-} from '#/region';
+  DEFAULT_KIMI_CODE_BASE_URL,
+  DEFAULT_KIMI_CODE_OAUTH_HOST,
+  KIMI_CODE_OAUTH_KEY,
+} from '@moonshot-ai/kimi-code-account';
 import {
   KIMI_REGION_CACHE_FILENAME,
   type KimiRegionCacheRecord,
   readKimiRegionCache,
   writeKimiRegionCache,
-} from '#/region-cache';
-import { detectKimiRegionFromLocalSignals } from '#/region-local';
+} from '#/features/serviceRegion/cache';
+import { detectKimiRegionFromLocalSignals } from '#/features/serviceRegion/localSignals';
+import {
+  KIMI_REGION_PROFILES,
+  kimiRegionLoginHosts,
+  kimiRegionProfile,
+  kimiRegionSchema,
+} from '#/features/serviceRegion/profile';
+import {
+  KIMI_REGION_MARKER_FILENAME,
+  resolveKimiRegion,
+  resolveKimiRemoteControlAuth,
+} from '#/features/serviceRegion/resolve';
 import {
   createKimiRegionResolver,
   decideKimiRegion,
   type KimiRegionAuthRead,
   type KimiRegionAuthSnapshot,
-} from '#/region-resolver';
+} from '#/features/serviceRegion/resolver';
 
-import { createTempWorkDir, type TempDirHandle } from './helpers';
+interface TempDirHandle {
+  readonly path: string;
+  cleanup(): Promise<void>;
+}
+
+async function createTempWorkDir(): Promise<TempDirHandle> {
+  const path = await mkdtemp(join(tmpdir(), 'service-region-'));
+  return { path, cleanup: () => rm(path, { recursive: true, force: true }) };
+}
 
 describe('KIMI_REGION_PROFILES', () => {
   it('keeps the mainland-cn profile aligned with the shared defaults', () => {

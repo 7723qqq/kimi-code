@@ -22,7 +22,7 @@ import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { PluginService } from '#/features/plugin/app/pluginService';
 import { type PluginReloadEvent } from '#/features/plugin/app/types';
-import { IRegionService } from '#/app/region/region';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import { LifecycleScope } from '#/app/scopes';
 import { IAppStateService } from '#/app/state/appState';
 import { AppStateService } from '#/app/state/appStateService';

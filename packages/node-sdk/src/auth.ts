@@ -6,7 +6,6 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   describeManagedOAuthFailure,
-  kimiRegionLoginHosts,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeRuntimeAuth,
   type AuthManagedUsageResult,
@@ -15,7 +14,6 @@ import {
   type BearerTokenProvider,
   type KimiHostIdentity,
   type KimiOAuthLoginOptions,
-  type KimiRegion,
   type KimiTokenIdentity,
   type ManagedAccountProfile,
   type ManagedKimiConfigAdapter,
@@ -25,6 +23,10 @@ import {
   type OAuthRefreshOutcome,
   type WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
+import {
+  kimiRegionLoginHosts,
+  type KimiRegion,
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 
 import {
   loadRuntimeConfigSafe,

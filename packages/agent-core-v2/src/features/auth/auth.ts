@@ -8,7 +8,6 @@ import type {
   KimiOAuthQuotaResetCardsListOptions,
   KimiOAuthQuotaResetCardsOptions,
   KimiOAuthTokenRef,
-  KimiRegion,
   KimiOAuthWorkspaceOptions,
   KimiOAuthWorkspaceSwitchResult,
   KimiTokenIdentity,
@@ -19,6 +18,7 @@ import type {
   ManagedWorkspacesResult,
   WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
+import type { KimiRegion } from '#/features/serviceRegion/profile';
 import { apiKeyEnvMissingMessage } from '@moonshot-ai/kimi-code-account/provider-credential';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';

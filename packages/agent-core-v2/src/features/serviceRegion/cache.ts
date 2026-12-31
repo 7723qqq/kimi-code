@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { KimiRegion } from './region';
+import type { KimiRegion } from './profile';
 
 export const KIMI_REGION_CACHE_FILENAME = 'region.json';
 
@@ -33,7 +33,9 @@ function parseCache(raw: string): KimiRegionCacheRecord | undefined {
         source: 'local-signals',
       };
     }
-  } catch {}
+  } catch {
+    return undefined;
+  }
   return undefined;
 }
 
@@ -69,12 +71,16 @@ export function writeKimiRegionCache(homeDir: string, region: KimiRegion): void 
   } catch {
     try {
       unlinkSync(tempPath);
-    } catch {}
+    } catch {
+      return;
+    }
   }
 }
 
 export function clearKimiRegionCache(homeDir: string): void {
   try {
     unlinkSync(cachePath(homeDir));
-  } catch {}
+  } catch {
+    return;
+  }
 }
