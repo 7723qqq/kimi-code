@@ -184,6 +184,19 @@ it('plan mode lasts until the user approves the plan, whatever else they answer'
   expect(rejected.resolved).toEqual([expect.objectContaining({ outcome: 'rejected' })]);
   expect(await planPath()).toBe(plan);
 
+  const toolResults = (await session.persistedWireRecords()).flatMap(({ type, event }) =>
+    type === 'context.append_loop_event' && (event as { type: string }).type === 'tool.result' ? [event] : [],
+  );
+  expect(toolResults).toContainEqual(
+    expect.objectContaining({
+      result: {
+        output: 'Plan rejected by user. Plan mode remains active.',
+        isError: true,
+        stopTurn: true,
+      },
+    }),
+  );
+
   const approved = await submitPlan('And now?', { decision: 'approved', selectedLabel: 'Approach B' }, { approaches: APPROACHES });
   const results = model().requests('main').at(-1)!.texts('tool');
   expect(results.at(-2)).toContain('Plan rejected by user. Plan mode remains active.');

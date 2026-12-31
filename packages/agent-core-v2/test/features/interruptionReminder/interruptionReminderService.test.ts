@@ -1,55 +1,41 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { ILogService } from '#/_base/log/log';
+import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { IAgentLoopService } from '#/agent/loop/loop';
+import { TurnCancel } from '#/agent/loop/turnOps';
+import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { IAgentStateService } from '#/agent/state/agentState';
+import type { Event2 } from '#/app/event/event2';
 import { AgentInterruptionReminderService } from '#/features/interruptionReminder/interruptionReminderService';
 import {
   INTERRUPTION_REMINDER_VARIANT,
   InterruptionCancellationRequested,
   InterruptionReminderRecorded,
 } from '#/features/interruptionReminder/interruptionReminderOps';
-import type { ContextMessage } from '#/agent/contextMemory/types';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
-import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { IAgentStateService } from '#/agent/state/agentState';
-import type { Event2 } from '#/app/event/event2';
-import type { IEventBus } from '#/app/event/eventBus';
-import type { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 
 interface Harness {
   readonly service: AgentInterruptionReminderService;
   readonly dispatched: Event2<any>[];
-  readonly notifications: { content: string; variant?: string }[];
+  readonly reminders: { content: readonly { type: string; text?: string }[]; variant?: string }[];
   readonly warnings: string[];
   cancelled(event: { readonly turnId?: number; readonly target?: 'active' | 'queued'; readonly reason?: 'user_cancelled' | 'aborted' }): void;
-  ended(payload: {
-    readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
-    readonly interruptReason?: 'user_cancelled' | 'aborted';
-  }): void;
 }
 
 function createHarness(history: readonly ContextMessage[] = []): Harness {
   const dispatched: Event2<any>[] = [];
-  const notifications: { content: string; variant?: string }[] = [];
+  const reminders: { content: readonly { type: string; text?: string }[]; variant?: string }[] = [];
   const warnings: string[] = [];
-  let turnEndedHandler: ((event: CoreLoopEvent) => void) | undefined;
   let turnCancelHandler: ((event: TurnCancel) => void) | undefined;
 
-  const eventBus = {
-    _serviceBrand: undefined,
-    publish: () => {},
-    subscribe: (_type: unknown, handler: unknown) => {
-      turnEndedHandler = handler as (event: CoreLoopEvent) => void;
-      return { dispose: () => {} };
-    },
-  } as unknown as IEventBus;
   const context = { get: () => history } as unknown as { get(): readonly ContextMessage[] };
-  const reminder = {
-    notify: (content: string, notification?: { variant?: string }) => {
-      notifications.push({ content, variant: notification?.variant });
+  const loop = {
+    snapshot: () => ({ activeTurnId: 3 }),
+    remind: (message: { content: readonly { type: string; text?: string }[]; attributes?: { origin?: { variant?: string } } }) => {
+      reminders.push({ content: message.content, variant: message.attributes?.origin?.variant });
     },
-  } as unknown as IAgentReminderService;
+  } as unknown as IAgentLoopService;
   const agentState = {
     contributeState: () => ({ dispose: () => {} }),
   } as unknown as IAgentStateService;
@@ -84,9 +70,8 @@ function createHarness(history: readonly ContextMessage[] = []): Harness {
   } as unknown as ILogService;
 
   const service = new AgentInterruptionReminderService(
-    eventBus,
+    loop,
     context as never,
-    reminder,
     agentState,
     dispatcher,
     scope,
@@ -96,45 +81,21 @@ function createHarness(history: readonly ContextMessage[] = []): Harness {
   return {
     service,
     dispatched,
-    notifications,
+    reminders,
     warnings,
     cancelled: (payload) => {
       turnCancelHandler?.(
         new TurnCancel({ agentId: 'main', ...payload }),
       );
     },
-    ended: (payload) => {
-      const committed = new TurnEnded({ agentId: 'main', turnId: 3, durationMs: 5, ...payload });
-      const outcome =
-        payload.reason === 'completed'
-          ? { type: 'done' as const }
-          : payload.reason === 'cancelled'
-            ? {
-                type: 'aborted' as const,
-                reason:
-                  payload.interruptReason === 'user_cancelled'
-                    ? new Error('user_cancelled')
-                    : new Error('aborted'),
-              }
-            : payload.reason === 'blocked'
-              ? { type: 'blocked' as const, at: 'turn.starting' as const, cause: { by: 'loop', reason: 'blocked' } }
-              : { type: 'failed' as const, error: new Error('failed') };
-      turnEndedHandler?.(
-        new CoreLoopEvent({
-          agentId: 'main',
-          event: { type: 'turn.ended', turnId: 3, outcome , promptIds: []},
-          committed,
-        }),
-      );
-    },
   };
 }
 
 describe('AgentInterruptionReminderService', () => {
-  it('records the cancellation and the consumed reminder through the dispatcher', () => {
+  it('records the cancellation and queues the interruption reminder for the active turn', () => {
     const h = createHarness();
 
-    h.ended({ reason: 'cancelled', interruptReason: 'user_cancelled' });
+    h.cancelled({ turnId: 3, target: 'active', reason: 'user_cancelled' });
 
     expect(h.dispatched.map((event) => event.constructor)).toEqual([
       InterruptionCancellationRequested,
@@ -142,18 +103,9 @@ describe('AgentInterruptionReminderService', () => {
     ]);
     expect(h.dispatched[0]).toMatchObject({ agentId: 'main', turnId: 3 });
     expect(h.dispatched[1]).toMatchObject({ agentId: 'main', turnId: 3 });
-    expect(h.notifications).toHaveLength(1);
-    expect(h.notifications[0]?.variant).toBe(INTERRUPTION_REMINDER_VARIANT);
-  });
-
-  it('records nothing for a turn that was not cancelled by the user', () => {
-    const h = createHarness();
-
-    h.ended({ reason: 'completed' });
-    h.ended({ reason: 'cancelled', interruptReason: 'aborted' });
-
-    expect(h.dispatched).toEqual([]);
-    expect(h.notifications).toEqual([]);
+    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders[0]?.variant).toBe(INTERRUPTION_REMINDER_VARIANT);
+    expect(h.reminders[0]?.content[0]?.text).toContain('interrupted by the user');
   });
 
   it('records the cancellation through the explicit cancellation entry point', () => {
@@ -167,24 +119,20 @@ describe('AgentInterruptionReminderService', () => {
     ]);
     expect(h.dispatched[0]).toMatchObject({ agentId: 'main', turnId: 7 });
     expect(h.dispatched[1]).toMatchObject({ agentId: 'main', turnId: 7 });
-    expect(h.notifications).toEqual([]);
+    expect(h.reminders).toHaveLength(1);
   });
 
-  it('records active user cancellation exactly once from TurnCancel and still delivers the reminder at turn end', () => {
+  it('records active user cancellation exactly once from TurnCancel', () => {
     const h = createHarness();
 
     h.cancelled({ turnId: 3, target: 'active', reason: 'user_cancelled' });
-    expect(h.dispatched.map((event) => event.constructor)).toEqual([
-      InterruptionCancellationRequested,
-      InterruptionReminderRecorded,
-    ]);
-    h.ended({ reason: 'cancelled', interruptReason: 'user_cancelled' });
+    h.cancelled({ turnId: 3, target: 'active', reason: 'user_cancelled' });
 
     expect(h.dispatched.map((event) => event.constructor)).toEqual([
       InterruptionCancellationRequested,
       InterruptionReminderRecorded,
     ]);
-    expect(h.notifications).toHaveLength(1);
+    expect(h.reminders).toHaveLength(1);
   });
 
   it('ignores TurnCancel for non-active targets and programmatic aborts', () => {
@@ -194,6 +142,6 @@ describe('AgentInterruptionReminderService', () => {
     h.cancelled({ turnId: 5, target: 'active', reason: 'aborted' });
 
     expect(h.dispatched).toEqual([]);
-    expect(h.notifications).toEqual([]);
+    expect(h.reminders).toEqual([]);
   });
 });

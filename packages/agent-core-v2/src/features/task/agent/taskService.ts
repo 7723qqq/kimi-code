@@ -1646,6 +1646,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     if (this.deliveredNotificationKeys.has(key)) return;
     const handle = this.loop.notify({
       message: {
+        id: context.notification.id,
         role: 'user',
         content: [...context.content],
         toolCalls: [],

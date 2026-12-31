@@ -146,6 +146,9 @@
   "vitest-only-matcher": {
     "packages/kap-server/test/hosts.test.ts": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean; it uses vitest matchers that bun:test only aliases at runtime, and the fork's Bun-only runner does not execute this file."
   },
+  "captured-promise-matcher": {
+    "packages/agent-core-v2/test/project/projectFs/fsService.test.ts": "The test captures the rejection assertion before releasing a fake Git call so it can prove no unhandled rejection escapes; Bun settles .rejects eagerly, while the pending promise must remain unawaited until the release signal."
+  },
   "vi-binding": {
     "scripts/test/bun-vitest-compat.ts": "Compatibility preload for the fork's existing vitest-style web/desktop suites; it augments Bun's vi with the missing stubGlobal/unstubAllGlobals/stubEnv/setSystemTime helpers. Remove this entry together with the preload once those suites are ported to bun:test."
   },

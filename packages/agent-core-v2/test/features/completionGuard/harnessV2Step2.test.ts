@@ -236,7 +236,7 @@ describe('Step 2: CompletionGuardService oracle gate, anti-cheat, pseudo-blocker
         expect(violations).toContain('oracle_tampering');
       }
 
-      const startDecision = service.onStepStarting({ turnId: 1, step: 4, messages, profile: {} as never });
+      const startDecision = service.onStepStarting({ turnId: 1, step: 4, messages, profile: {} as never, append: () => {} });
       expect(startDecision?.messages).toBeDefined();
       const patchedAssistant = startDecision!.messages![messages.length - 1]!;
       expect(patchedAssistant.role).toBe('assistant');
@@ -249,7 +249,7 @@ describe('Step 2: CompletionGuardService oracle gate, anti-cheat, pseudo-blocker
         ...startDecision!.messages!,
         makeAssistantWithTools([{ id: 'r1', name: 'read_file', args: { path: 'math.test.ts' } }]),
       ];
-      const nextStart = service.onStepStarting({ turnId: 1, step: 5, messages: nextFollowup, profile: {} as never });
+      const nextStart = service.onStepStarting({ turnId: 1, step: 5, messages: nextFollowup, profile: {} as never, append: () => {} });
       expect(nextStart).toBeUndefined();
     } finally {
       await rm(repo, { recursive: true, force: true });

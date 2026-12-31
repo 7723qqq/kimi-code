@@ -87,6 +87,7 @@ function fakeSession(id: string, overrides: Record<string, unknown>): FakeSessio
       return () => listeners.delete(listener);
     },
     prompt: jest.fn(async (_input: unknown, _options?: unknown) => {}),
+    predictNextPrompt: jest.fn(() => Promise.resolve(null)),
     getStatus: async () => ({
       model: 'k2',
       thinkingEffort: 'off',

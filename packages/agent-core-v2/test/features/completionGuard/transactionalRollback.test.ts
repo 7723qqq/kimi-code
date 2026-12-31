@@ -272,7 +272,7 @@ describe('CompletionGuardService transactional rollback lifecycle', () => {
       createAssistantMessage([{ type: 'text', text: 'all done' }], []),
     ];
 
-    service.onStepStarting({ turnId: 1, step: 1, messages, profile: {} as never });
+    service.onStepStarting({ turnId: 1, step: 1, messages, profile: {} as never, append: () => {} });
     await service.whenSnapshotReady(1);
     writeFileSync(join(dir, 'stub.ts'), '// TODO: implement later\nexport const v = 0;\n', 'utf8');
 
@@ -346,7 +346,7 @@ describe('CompletionGuardService transactional rollback lifecycle', () => {
       createUserMessage('finish item 1'),
       createAssistantMessage([{ type: 'text', text: 'item 1 complete' }], []),
     ];
-    service.onStepStarting({ turnId: 10, step: 1, messages: messages1, profile: {} as never });
+    service.onStepStarting({ turnId: 10, step: 1, messages: messages1, profile: {} as never, append: () => {} });
     await service.whenSnapshotReady(10);
     writeFileSync(join(dir, 'item1.ts'), 'export const ITEM_1 = 1;\n', 'utf8');
 
@@ -361,7 +361,7 @@ describe('CompletionGuardService transactional rollback lifecycle', () => {
       createUserMessage('finish item 2'),
       createAssistantMessage([{ type: 'text', text: 'item 2 complete' }], []),
     ];
-    service.onStepStarting({ turnId: 11, step: 1, messages: messages2, profile: {} as never });
+    service.onStepStarting({ turnId: 11, step: 1, messages: messages2, profile: {} as never, append: () => {} });
     await service.whenSnapshotReady(11);
     writeFileSync(join(dir, 'item2.ts'), 'export function todoItem() { throw new Error("not implemented"); }\n', 'utf8');
 
@@ -401,7 +401,7 @@ describe('CompletionGuardService transactional rollback lifecycle', () => {
       createAssistantMessage([], []),
       createUserMessage('extra2'),
     ];
-    service.onStepStarting({ turnId: 21, step: 1, messages, profile: {} as never });
+    service.onStepStarting({ turnId: 21, step: 1, messages, profile: {} as never, append: () => {} });
     await service.whenSnapshotReady(21);
     writeFileSync(join(dir, 'app.ts'), 'export function add(): number { throw new Error("not implemented"); }\n', 'utf8');
 
@@ -414,7 +414,7 @@ describe('CompletionGuardService transactional rollback lifecycle', () => {
     expect(internal.editWatermarkSeqByTurn.get(21)).toBe(1);
 
     const trimmedSameAnchor: Message[] = messages.slice(0, 3);
-    service.onStepStarting({ turnId: 21, step: 2, messages: trimmedSameAnchor, profile: {} as never });
+    service.onStepStarting({ turnId: 21, step: 2, messages: trimmedSameAnchor, profile: {} as never, append: () => {} });
     expect(internal.editWatermarkSeqByTurn.get(21)).toBe(1);
 
     const compactedNewAnchor: Message[] = [
@@ -422,7 +422,7 @@ describe('CompletionGuardService transactional rollback lifecycle', () => {
       createAssistantMessage([], [{ type: 'function', id: 'r1', name: 'Read', arguments: JSON.stringify({ path: 'app.ts' }) }]),
       createToolMessage('r1', 'ok'),
     ];
-    service.onStepStarting({ turnId: 21, step: 3, messages: compactedNewAnchor, profile: {} as never });
+    service.onStepStarting({ turnId: 21, step: 3, messages: compactedNewAnchor, profile: {} as never, append: () => {} });
     expect(internal.editWatermarkSeqByTurn.has(21)).toBe(false);
 
     service.dispose();

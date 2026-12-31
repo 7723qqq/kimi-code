@@ -241,14 +241,14 @@ describe('progressive guidance', () => {
       ...fixtureHistory(),
       ...verify(`bun test ./${fixture}`, '0 pass\n0 fail\nRan 0 tests across 1 file.'),
     ];
-    const guidance = service.onStepStarting({ turnId, step: 3, messages, profile: {} as never });
+    const guidance = service.onStepStarting({ turnId, step: 3, messages, profile: {} as never, append: () => {} });
     const inline = extractText(guidance!.messages!.at(-1)!);
     expect(inline).toContain('E2E');
     expect(inline).not.toContain('bun test');
     const draft = [...messages, answer('All tests passed.')];
     const stop = await service.onStepStopping({ turnId, step: 3, draft: { type: 'done' }, messages: draft, tools: [] }, signal);
     expect(stop?.type).toBe('continue');
-    const followUp = service.onStepStarting({ turnId, step: 4, messages: draft, profile: {} as never });
+    const followUp = service.onStepStarting({ turnId, step: 4, messages: draft, profile: {} as never, append: () => {} });
     const nudge = followUp!.messages!.at(-1)!;
     expect(nudge.attributes?.source).toBe('completion_guard');
     expect(extractText(nudge)).toContain('No tests ran');
@@ -290,7 +290,7 @@ describe('progressive guidance', () => {
       { turnId: 1, step: 2, draft: { type: 'done' }, messages, tools: [] }, new AbortController().signal,
     );
     expect(result?.type).toBe('continue');
-    const nudge = guard.onStepStarting({ turnId: 1, step: 3, messages, profile: {} as never });
+    const nudge = guard.onStepStarting({ turnId: 1, step: 3, messages, profile: {} as never, append: () => {} });
     expect(extractText(nudge!.messages!.at(-1)!)).toContain('No tests ran');
     guard.dispose();
   });
@@ -302,7 +302,7 @@ describe('progressive guidance', () => {
       makeAssistantWithTools([{ id: 'bg', name: 'Bash', args: { command: 'bun test', run_in_background: true } }]),
       createToolMessage('bg', 'task_id: test-task\nstatus: running', { detached: true }),
     ];
-    const decision = service.onStepStarting({ turnId: 4, step: 3, messages, profile: {} as never });
+    const decision = service.onStepStarting({ turnId: 4, step: 3, messages, profile: {} as never, append: () => {} });
     const hint = extractText(decision!.messages!.at(-1)!);
     expect(hint).toContain('already running');
     expect(hint).not.toContain('run bun test');
@@ -315,7 +315,7 @@ describe('progressive guidance', () => {
       ...fixtureHistory(), answer('Previous answer.'),
       createUserMessage('unrelated question', { promptId: 'new-prompt' }),
     ];
-    service.onStepStarting({ turnId: 5, step: 1, messages, profile: {} as never });
+    service.onStepStarting({ turnId: 5, step: 1, messages, profile: {} as never, append: () => {} });
     const stop = await service.onStepStopping({
       turnId: 5, step: 1, draft: { type: 'done' }, tools: [],
       messages: [...messages, answer('Current answer.')],
@@ -334,7 +334,7 @@ describe('progressive guidance', () => {
       createToolMessage('read', 'export const value = 1;'),
     ];
     const step = (index: number) => service.onStepStarting({
-      turnId: 1, step: index, messages: [...messages], profile: {} as never,
+      turnId: 1, step: index, messages: [...messages], profile: {} as never, append: () => {},
     });
     const edit = (index: number, lines = 1) => {
       const id = `edit-${index}`;
@@ -370,7 +370,7 @@ describe('progressive guidance', () => {
       makeAssistantWithTools([{ id: 'w1', name: 'Write', args: { path: 'src/a.ts', content: 'export const a = 2;' } }]),
       createToolMessage('w1', 'ok'),
     ];
-    const decision = service.onStepStarting({ turnId: 1, step: 2, messages, profile: {} as never });
+    const decision = service.onStepStarting({ turnId: 1, step: 2, messages, profile: {} as never, append: () => {} });
     expect(decision?.messages).toBeDefined();
     const patched = decision!.messages!;
     expect(patched).toHaveLength(messages.length);
@@ -385,7 +385,7 @@ describe('progressive guidance', () => {
       makeAssistantWithTools([{ id: 'v1', name: 'Bash', args: { command: 'bun test src/a.test.ts' } }]),
       createToolMessage('v1', '1 pass'),
     ];
-    const afterVerify = service.onStepStarting({ turnId: 1, step: 3, messages: verified, profile: {} as never });
+    const afterVerify = service.onStepStarting({ turnId: 1, step: 3, messages: verified, profile: {} as never, append: () => {} });
     expect(afterVerify).toBeUndefined();
   });
 
@@ -404,7 +404,7 @@ describe('progressive guidance', () => {
       makeAssistantWithTools([{ id: 'v1', name: 'Bash', args: { command: 'bun test' } }]),
       createToolMessage('v1', 'error: expected 1\n  at src/a.ts(1,2)\nexit code 1', { isError: true }),
     ];
-    const decision = service.onStepStarting({ turnId: 2, step: 2, messages, profile: {} as never });
+    const decision = service.onStepStarting({ turnId: 2, step: 2, messages, profile: {} as never, append: () => {} });
     const tailText = extractText(decision!.messages!.at(-1)!);
     expect(tailText).toContain('Progress check: last verification failed');
     expect(tailText).toContain('src/a.ts:1:2');
@@ -424,10 +424,10 @@ describe('progressive guidance', () => {
       createToolMessage('r1', 'export const a = 1;'),
     ];
     expect(
-      service.onStepStarting({ turnId: 9, step: 1, messages: first, profile: {} as never }),
+      service.onStepStarting({ turnId: 9, step: 1, messages: first, profile: {} as never, append: () => {} }),
     ).toBeUndefined();
     const mutated: Message[] = [createUserMessage('changed question'), ...first.slice(1)];
-    service.onStepStarting({ turnId: 9, step: 2, messages: mutated, profile: {} as never });
+    service.onStepStarting({ turnId: 9, step: 2, messages: mutated, profile: {} as never, append: () => {} });
     expect(
       debugLog.some(
         (entry) => entry[0] === 'completionGuard detected prefix mutation inside frozen window',
@@ -458,7 +458,7 @@ describe('progressive guidance', () => {
       turnId: 7,
       step: 2,
       messages,
-      profile: {} as never,
+      profile: {} as never, append: () => {},
     });
     expect(started).toBeUndefined();
     const verdict = await service.onStepStopping(
@@ -510,13 +510,13 @@ describe('progressive guidance', () => {
       makeAssistantWithTools([{ id: 'w1', name: 'Write', args: { path: 'src/a.ts', content: 'export const a = 1;' } }]),
       createToolMessage('w1', 'ok'),
     ];
-    service.onStepStarting({ turnId: 1, step: 1, messages: prior, profile: {} as never });
+    service.onStepStarting({ turnId: 1, step: 1, messages: prior, profile: {} as never, append: () => {} });
     const nextTurn: Message[] = [
       ...prior,
       createUserMessage('what does this flag do?'),
       createAssistantMessage([{ type: 'text', text: 'It enables the feature.' }], []),
     ];
-    service.onStepStarting({ turnId: 2, step: 1, messages: nextTurn, profile: {} as never });
+    service.onStepStarting({ turnId: 2, step: 1, messages: nextTurn, profile: {} as never, append: () => {} });
     const verdict = await service.onStepStopping(
       { turnId: 2, step: 1, draft: { type: 'done' }, messages: nextTurn, tools: [] },
       new AbortController().signal,

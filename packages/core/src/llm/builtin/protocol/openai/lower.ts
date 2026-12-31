@@ -25,7 +25,7 @@ import type { MediaSupport } from '@moonshot-ai/core/llm/protocol/rules/media';
 
 import { sanitizeToolCallId } from '../tool-call-id';
 import type { OpenAIContentPart, OpenAIWireMessage, OpenAIWireToolCall } from './contract';
-import { REASONING_DETAILS_KEY } from './decode';
+import { DEFAULT_REASONING_KEY, REASONING_DETAILS_KEY } from './decode';
 import {
   openAIModelLegality,
   openAIThinkingHistoryPatterns,
@@ -199,15 +199,18 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
   } else {
     converted = { role: message.role, content: content ?? '' };
   }
+  const reasoningDetails: Record<string, unknown>[] = [];
   const stringFields = new Map<string, string>();
   let unstamped = '';
   let hasUnstamped = false;
   for (const part of message.content) {
     if (part.type !== 'think') continue;
     if (part.detailsIndex !== undefined) {
-      hasUnstamped = true;
-      if (includeHidden || part.hidden !== true) {
-        unstamped += part.think;
+      if (part.think.length > 0) {
+        reasoningDetails.push({ type: 'summary', summary: part.think });
+      }
+      if (part.encrypted !== undefined) {
+        reasoningDetails.push({ type: 'encrypted', encrypted: part.encrypted });
       }
       continue;
     }
@@ -227,11 +230,17 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
   if (hasUnstamped) {
     stringFields.set(reasoningKey, (stringFields.get(reasoningKey) ?? '') + unstamped);
   }
+  if (reasoningDetails.length > 0) {
+    (converted as Record<string, unknown>)[REASONING_DETAILS_KEY] = reasoningDetails;
+    (converted as Record<string, unknown>)[DEFAULT_REASONING_KEY] =
+      stringFields.get(DEFAULT_REASONING_KEY) ?? reasoningContent;
+  }
   for (const [key, value] of stringFields) {
     (converted as Record<string, unknown>)[key] = value;
   }
   if (
     stringFields.size === 0 &&
+    reasoningDetails.length === 0 &&
     (hasReasoningPart || (preserveThinking && message.role === 'assistant'))
   ) {
     (converted as Record<string, unknown>)[reasoningKey] = reasoningContent;

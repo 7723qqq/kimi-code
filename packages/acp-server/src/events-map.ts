@@ -61,10 +61,11 @@ export type TurnEndAnswer =
 export function answerForTurnEnd(
   reason: Extract<AgentEvent, { type: 'turn.ended' }>['reason'],
   error?: TurnEndError,
+  truncated = false,
 ): TurnEndAnswer {
   switch (reason) {
     case 'completed':
-      return { stopReason: 'end_turn' };
+      return { stopReason: truncated ? 'max_tokens' : 'end_turn' };
     case 'cancelled':
       return { stopReason: 'cancelled' };
     case 'blocked':

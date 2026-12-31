@@ -7,7 +7,7 @@ import {
   type Message,
 } from '@moonshot-ai/core/llm/message';
 
-import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
+import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { buildContextCompactionShape } from '#/agent/contextMemory/compactionHandoff';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { CompletionGuardConfig } from '#/features/completionGuard/completionGuardConfig';
@@ -72,7 +72,7 @@ describe('completion guard cross-turn ledger injection', () => {
       turnId: 2,
       step: 1,
       messages,
-      profile: {} as never,
+      profile: {} as never, append: () => {},
     });
 
     expect(decision?.messages).toBeUndefined();
@@ -92,7 +92,7 @@ describe('completion guard cross-turn ledger injection', () => {
       turnId: 3,
       step: 2,
       messages,
-      profile: {} as never,
+      profile: {} as never, append: () => {},
     });
 
     expect(decision?.messages).toBeDefined();
@@ -124,7 +124,7 @@ describe('completion guard cross-turn ledger injection', () => {
       createAssistantMessage([{ type: 'text', text: 'reply three' }], []),
       createUserMessage('latest'),
     ];
-    service.onStepStarting({ turnId: 4, step: 1, messages: longMessages, profile: {} as never });
+    service.onStepStarting({ turnId: 4, step: 1, messages: longMessages, profile: {} as never, append: () => {} });
 
     const shape = buildContextCompactionShape(historyFromContextPreservingToolNotes(history), {
       summary: 'Compacted summary.',
@@ -140,7 +140,7 @@ describe('completion guard cross-turn ledger injection', () => {
       turnId: 4,
       step: 2,
       messages: compacted,
-      profile: {} as never,
+      profile: {} as never, append: () => {},
     });
 
     expect(decision?.messages).toBeUndefined();
@@ -160,7 +160,7 @@ describe('completion guard cross-turn ledger injection', () => {
       createUserMessage('third'),
       createAssistantMessage([{ type: 'text', text: 'reply three' }], []),
     ];
-    service.onStepStarting({ turnId: 5, step: 1, messages: longMessages, profile: {} as never });
+    service.onStepStarting({ turnId: 5, step: 1, messages: longMessages, profile: {} as never, append: () => {} });
 
     const synthetic: Message[] = [
       createUserMessage('[compacted summary]'),
@@ -171,7 +171,7 @@ describe('completion guard cross-turn ledger injection', () => {
       turnId: 5,
       step: 2,
       messages: synthetic,
-      profile: {} as never,
+      profile: {} as never, append: () => {},
     });
     expect(decision?.messages).toBeDefined();
     const text = decision!.messages!.at(-1)!.content

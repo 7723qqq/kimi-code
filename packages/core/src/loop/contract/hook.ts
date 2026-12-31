@@ -1,6 +1,6 @@
 import type { ContentPart, Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import type { QueuedItem, TurnTrigger } from './inbox';
-import type { Cause, LoopLlmSettlement, RawToolOutcome, StepOutcome, TerminalTurnOutcome } from './outcome';
+import type { Cause, LoopLlmSettlement, RawToolOutcome, StepOutcome, TerminalTurnOutcome, TurnOutcome } from './outcome';
 import type { LoopProfile } from './profile';
 
 export interface HookToolResult {
@@ -35,6 +35,7 @@ export interface StepStartingEvent {
   readonly step: number;
   readonly messages: readonly Message[];
   readonly profile: LoopProfile;
+  append(message: Message): void;
 }
 
 export interface ToolBatchStartingEvent {
@@ -59,6 +60,13 @@ export interface StepContinuingEvent extends StepFactFields {
   readonly cause?: Cause;
 }
 
+export interface TurnEndingEvent {
+  readonly turnId: number;
+  readonly draft: TurnOutcome;
+  readonly messages: readonly Message[];
+  append(message: Message): void;
+}
+
 export type TurnStartingVerdict = { readonly type: 'blocked'; readonly cause: Cause };
 
 export type MessageAppendingDecision = { readonly message?: Message; readonly blocked?: Cause };
@@ -79,10 +87,11 @@ export type StepStoppingVerdict = {
 
 export type StepContinuingVerdict = { readonly type: 'done' | 'blocked'; readonly cause: Cause };
 
-type Hook<E, D> = (event: E, signal: AbortSignal) => Promise<void | D> | void | D;
+type Hook<E, D> = (event: Readonly<E>, signal: AbortSignal) => Promise<void | D> | void | D;
 
 export interface LoopHooks {
   readonly 'turn.starting': Hook<TurnStartingEvent, TurnStartingVerdict>;
+  readonly 'turn.ending': Hook<TurnEndingEvent, void>;
   readonly 'message.appending': Hook<MessageAppendingEvent, MessageAppendingDecision>;
   readonly 'step.starting': Hook<StepStartingEvent, StepStartingDecision>;
   readonly 'tool.batch-starting': Hook<ToolBatchStartingEvent, ToolBatchStartingDecision>;

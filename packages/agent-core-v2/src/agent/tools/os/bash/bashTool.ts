@@ -13,6 +13,8 @@ import type {
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
   applyToolUpdate,
+  failedToolReturn,
+  stopPreparedTool,
   toolResultToReturn,
   type AgentToolPrepared,
   type AgentToolUpdate,
@@ -95,9 +97,15 @@ interface BashExecutionState {
   output?: () => { readonly path?: string; readonly totalBytes: number; readonly error?: string };
 }
 
+interface BashStopContext {
+  readonly reason: unknown;
+  readonly abandon: (result?: ToolReturn) => void;
+}
+
 export interface BashPrepared extends AgentToolPrepared {
   readonly expectedGeneration: string | undefined;
   readonly state: BashExecutionState;
+  stop: (context: BashStopContext) => void;
 }
 
 export class BashTool implements IBashTool {
@@ -178,6 +186,9 @@ export class BashTool implements IBashTool {
       },
       approvalRule: literalRulePattern(this.name, args.command),
       matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.command, decision),
+      stop: ({ abandon }) => {
+        abandon(failedToolReturn('Aborted before command started'));
+      },
       expectedGeneration,
       state,
     };
@@ -219,6 +230,10 @@ export class BashTool implements IBashTool {
     const state = prepared?.state;
     if (prepared === undefined || state === undefined) {
       context.abandon();
+      return;
+    }
+    if (state.builder === undefined) {
+      stopPreparedTool(context);
       return;
     }
     if (!state.detached && isBashUserCancellation(context.reason)) {

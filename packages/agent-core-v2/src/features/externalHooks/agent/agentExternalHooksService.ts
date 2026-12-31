@@ -4,14 +4,14 @@ import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { USER_PROMPT_ORIGIN, type ContextMessage } from '#/agent/contextMemory/types';
+import { USER_PROMPT_ORIGIN, type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import {
   IAgentFullCompactionService,
   type FullCompactionTask,
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
-import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
+import { IAgentLoopService, type AfterStepContext, type AfterStepTool } from '#/agent/loop/loop';
 import { type PromptSubmitContext } from '#/agent/loop/loop';
 import {
   lastUserMessage,
@@ -47,14 +47,17 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ToolDecision, ToolPrepareContext } from '@moonshot-ai/core/tool/types';
 import { IWireService } from '#/wire/wire';
+
+import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 
 import { IAgentExternalHooksService } from './agentExternalHooks';
 import { IExternalHooksRunnerService, type HookExecutionError } from '../app/externalHooksRunner';
 import {
   blockDecision,
+  collectAdditionalContext,
   updatedInputDecision,
   updatedToolOutputDecision,
 } from '../internal/matchHooks';
@@ -85,6 +88,8 @@ export interface HookResultEvent extends Omit<HookResultPayload, 'agentId'> {
 }
 
 type StepFacts = Pick<AfterStepContext, 'turnId' | 'step' | 'firstStepOfTurn' | 'finishReason' | 'usage'>;
+
+const POST_TOOL_BATCH_TIMEOUT_MS = 5_000;
 
 export class AgentExternalHooksService extends Service implements IAgentExternalHooksService {
   declare readonly _serviceBrand: undefined;
@@ -377,7 +382,56 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
           finishReason: ctx.finishReason,
           usage: ctx.usage,
         });
+        const tools = ctx.tools ?? [];
+        if (tools.length > 0) {
+          try {
+            await this.runPostToolBatch(ctx.turnId, ctx.step, tools, ctx.signal);
+          } catch (error) {
+            void error;
+          }
+        }
       }),
+    );
+  }
+
+  private async runPostToolBatch(
+    turnId: number,
+    step: number,
+    tools: readonly AfterStepTool[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    await this.runner.settled();
+    if (!this.runner.hasHooksFor('PostToolBatch')) return;
+    if (signal.aborted) return;
+    const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(POST_TOOL_BATCH_TIMEOUT_MS)]);
+    const toolNames = tools.map((item) => item.toolCall.name);
+    const results = await this.runner.trigger('PostToolBatch', {
+      matcherValue: toolNames.join(','),
+      signal: batchSignal,
+      cwd: await this.hookCwd(),
+      sessionId: this.sessionContext.sessionId,
+      inputData: this.withSessionFacts({
+        turnId,
+        step,
+        agentId: this.scopeContext.agentId,
+        toolNames,
+        tools: tools.map((item) => ({
+          toolCallId: item.toolCall.id,
+          toolName: item.toolCall.name,
+          isError: item.outcome.isError === true,
+        })),
+      }),
+    });
+    if (signal.aborted) return;
+    const additionalContext = collectAdditionalContext(results);
+    if (additionalContext === undefined) return;
+    const loop = this.loop;
+    if (loop === undefined) return;
+    loop.remind(
+      createUserMessage(
+        wrapSystemReminder(`PostToolBatch hook additional context:\n${additionalContext}`),
+        { origin: { kind: 'injection', variant: 'post_tool_batch_hook' } as PromptOrigin },
+      ),
     );
   }
 

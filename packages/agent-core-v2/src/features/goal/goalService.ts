@@ -872,7 +872,8 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: AfterStepCon
     .get(IConfigService)
     .get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
   if (
-    ctx.finishReason === 'tool_calls' &&
+    (ctx.finishReason === 'tool_calls' || ctx.finishReason === 'completed') &&
+    (ctx.tools?.length ?? 0) > 0 &&
     !context.effects.budgetGraceTurns.has(ctx.turnId) &&
     hasStepBudgetRemaining(maxSteps, ctx.step)
   ) {
@@ -901,7 +902,10 @@ function enqueueGoalOutcomeContinuation(
   const maxSteps = context.runtime
     .get(IConfigService)
     .get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
-  if (!hasStepBudgetRemaining(maxSteps, ctx.step)) return;
+  if (!hasStepBudgetRemaining(maxSteps, ctx.step)) {
+    ctx.stopTurn = true;
+    return;
+  }
   context.runtime.get(IAgentLoopService).notify({ bypassMaxSteps: true });
 }
 

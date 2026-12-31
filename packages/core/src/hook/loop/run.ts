@@ -13,6 +13,7 @@ import type {
   ToolResult,
   ToolBatchStartingDecision,
   ToolBatchStartingEvent,
+  TurnEndingEvent,
   TurnStartingEvent,
   TurnStartingVerdict,
 } from '@moonshot-ai/core/loop/contract/hook';
@@ -117,6 +118,25 @@ export async function runTurnStarting(
   const run = await runItem('turn.starting', () => hook(event, signal), isTurnStartingVerdict);
   const blocked = run.decision?.cause ?? run.blocked;
   return blocked === undefined ? { failures: run.failures } : { blocked, failures: run.failures };
+}
+
+export interface TurnEndingRun {
+  readonly failures: readonly HookFailure[];
+}
+
+export async function runTurnEnding(
+  hooks: Partial<LoopHooks>,
+  event: TurnEndingEvent,
+  signal: AbortSignal,
+): Promise<TurnEndingRun> {
+  const hook = hooks['turn.ending'];
+  if (hook === undefined) return { failures: [] };
+  const run = await runItem(
+    'turn.ending',
+    () => hook(event, signal),
+    (value): value is void => value === undefined,
+  );
+  return { failures: run.failures };
 }
 
 export interface MessageAppendingRun {

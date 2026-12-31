@@ -20,11 +20,13 @@ import {
   runStepEnding as runStepEndingHooks,
   runStepStarting,
   runToolBatchStarting,
+  runTurnEnding,
   type StepEndingInput,
   type StepEndingRun,
   type StepStartingRun,
   type ToolBatchStartingRun,
 } from '#/hook/loop/run';
+import type { StepStartingEvent, TurnEndingEvent } from '../contract/hook';
 import { runLoopRequest, type LoopRequester, type LoopRequestProgress } from '../request';
 import type {
   Turn,
@@ -457,7 +459,8 @@ class ActorTurn implements Turn {
 
     const snapshotMessages = this.runtime.read().messages;
     const snapshotRevision = this.runtime.readRevision?.() ?? 0;
-    const starting = await proc.step(() => this.stepStarting(step, snapshotMessages));
+    const stepAppended: Message[] = [];
+    const starting = await proc.step(() => this.stepStarting(step, snapshotMessages, stepAppended));
     if (!this.accepts(step) || this.finishSteeredStep(proc, step)) return;
     this.runtime.transition(() => {
       if (starting.rewrittenBy !== undefined) {
@@ -486,6 +489,11 @@ class ActorTurn implements Turn {
     if (starting.blocked !== undefined) {
       this.finalizeStep(proc, step);
       return;
+    }
+
+    if (stepAppended.length > 0) {
+      const ok = await this.consumeStepAppended(proc, step, stepAppended);
+      if (!ok || !this.accepts(step) || this.finishSteeredStep(proc, step)) return;
     }
 
     this.setPhase(proc, 'requesting', step.number);
@@ -625,22 +633,64 @@ class ActorTurn implements Turn {
     this.finalizeStep(proc, step);
   }
 
-  private async stepStarting(step: TurnStep, messages: readonly Message[]): Promise<StepStartingRun> {
+  private async stepStarting(
+    step: TurnStep,
+    messages: readonly Message[],
+    appended: Message[],
+  ): Promise<StepStartingRun> {
     try {
-      const { profile } = this.runtime.read();
-      return await runStepStarting(
-        this.runtime.extensions,
-        {
-          turnId: this.id,
-          step: step.number,
-          messages,
-          profile,
-        },
-        step.scope.signal,
-      );
+      const { runtime } = this;
+      const event: StepStartingEvent = {
+        turnId: this.id,
+        step: step.number,
+        get messages() { return appended.length === 0 ? messages : [...messages, ...appended]; },
+        get profile() { return runtime.read().profile; },
+        append: (message) => { appended.push(message); },
+      };
+      const run = await runStepStarting(this.runtime.extensions, event, step.scope.signal);
+      Object.defineProperty(event, 'messages', { value: event.messages, configurable: true });
+      Object.defineProperty(event, 'profile', { value: event.profile, configurable: true });
+      return run;
     } catch (error) {
       return { messages, failures: [runtimeFailure(error)] };
     }
+  }
+
+  private async consumeStepAppended(
+    proc: TurnProcess,
+    step: TurnStep,
+    appended: Message[],
+  ): Promise<boolean> {
+    while (appended.length > 0) {
+      const message = appended.shift();
+      if (message === undefined) return true;
+      if (!(await this.appendStepMessage(proc, step, message))) return false;
+    }
+    return true;
+  }
+
+  private async appendStepMessage(
+    proc: TurnProcess,
+    step: TurnStep,
+    message: Message,
+  ): Promise<boolean> {
+    if (!this.acceptsInput(step)) return false;
+    const resumePhase = this.phase;
+    this.setPhase(proc, 'appending');
+
+    const run = await proc.step(() => runMessageAppending(
+      this.runtime.extensions,
+      { turnId: this.id, step: step.number, item: { kind: 'remind', message } },
+      step.scope.signal,
+    ));
+    if (!this.acceptsInput(step)) return false;
+
+    this.runtime.transition(() => {
+      this.commit({ kind: 'remind', message: run.message, blocked: run.blocked }, step);
+      if (run.failures.length > 0) this.runtime.queueInput(this.id, failureNotices(run.failures), 'head');
+    });
+    this.setPhase(proc, resumePhase, step.number);
+    return true;
   }
 
   private finishSteeredStep(proc: TurnProcess, step: TurnStep): boolean {
@@ -740,7 +790,8 @@ class ActorTurn implements Turn {
       if (outcome.type === 'aborted') {
         const preserved = step.partialMessage ?? message;
         if (preserved !== undefined && preserved !== null) {
-          const content = preserved.content.filter(meaningfulPart);
+          const filtered = preserved.content.filter(meaningfulPart);
+          const content = filtered.some((part) => part.type === 'text') ? filtered : [];
           if (content.length > 0) {
             this.emit({
               type: 'message.appended',
@@ -1040,6 +1091,30 @@ class ActorTurn implements Turn {
       this.setOutcome(proc, outcome);
     } finally {
       buffer.active = false;
+    }
+    const { runtime } = this;
+    let turnEndingActive = true;
+    try {
+      const turnEndingEvent: TurnEndingEvent = {
+        turnId: this.id,
+        draft: outcome,
+        get messages() { return runtime.read().messages; },
+        append: (message) => {
+          if (!turnEndingActive) throw new Error('turn.ending hook context is no longer active');
+          appended.push({ kind: 'remind', message });
+        },
+      };
+      const turnEndingRun = await this.closeStep(proc, () =>
+        runTurnEnding(this.runtime.extensions, turnEndingEvent, this.scope.signal));
+      if (turnEndingRun !== undefined) {
+        for (const failure of turnEndingRun.failures) {
+          this.runtime.report('turn.ending', this.point, hookFailureReports('turn.ending', [failure]), true);
+        }
+      }
+    } catch (error) {
+      this.runtime.report('turn.ending', this.point, hookFailureReports('turn.ending', [runtimeFailure(error)]), true);
+    } finally {
+      turnEndingActive = false;
     }
     const closingQueue = [...appended];
     try {

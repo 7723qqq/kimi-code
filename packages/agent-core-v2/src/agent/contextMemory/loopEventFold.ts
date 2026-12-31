@@ -7,7 +7,6 @@ import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import type { ContentPart, ToolCall } from '#human/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
-import { shouldRenderWallTime } from './toolResultRender';
 import type { ContextMessage, ContextContentTiming, ContextMessageTiming } from './types';
 import { isVacuousContentPart } from './vacuousContent';
 
@@ -18,6 +17,7 @@ export interface AssistantSealMeta {
   readonly responseModel?: string;
   readonly usage?: TokenUsage;
   readonly llmTiming?: ContextMessageTiming;
+  readonly providerMessageId?: string;
 }
 
 export type LoopRecordedEvent =
@@ -124,7 +124,7 @@ export function recordedToolCall(
   return {
     type: 'function',
     id: event.toolCallId,
-    rawId: event.rawId,
+    ...(event.rawId === undefined ? {} : { rawId: event.rawId }),
     name: event.name,
     arguments: event.argsRaw ?? (legacyArgs === undefined ? null : JSON.stringify(legacyArgs)),
     ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
@@ -332,7 +332,6 @@ function createLoopEventFoldWithState(
         }
         case 'tool.result': {
           if (!pending.has(event.toolCallId)) return;
-          const toolName = pending.get(event.toolCallId)!;
           pending.delete(event.toolCallId);
           const output = event.result.output;
           const message: ContextMessage = {
@@ -342,7 +341,7 @@ function createLoopEventFoldWithState(
             ),
             isError: event.result.isError,
             note: event.result.note,
-            durationMs: shouldRenderWallTime(toolName) ? event.result.durationMs : undefined,
+            durationMs: event.result.durationMs,
           };
           if (openCallIndexes === undefined) {
             sink.pushToolMessage(message, time);
@@ -515,6 +514,7 @@ function createFoldSink(initial: readonly ContextMessage[], initialMutable: bool
         usage: meta?.usage,
         responseModel: meta?.responseModel,
         llmTiming: meta?.llmTiming,
+        providerMessageId: meta?.providerMessageId,
         partial: undefined,
       }));
       openIndex = -1;
@@ -578,8 +578,15 @@ function stepEndSealMeta(
     llmStreamDurationMs: event.llmStreamDurationMs,
   };
   const hasTiming = Object.values(timing).some((value) => value !== undefined);
-  if (event.usage === undefined && !hasTiming && !event.responseModel) return undefined;
-  return { usage: event.usage, llmTiming: hasTiming ? timing : undefined, responseModel: event.responseModel };
+  if (event.usage === undefined && !hasTiming && event.messageId === undefined && event.responseModel === undefined) {
+    return undefined;
+  }
+  return {
+    usage: event.usage,
+    llmTiming: hasTiming ? timing : undefined,
+    providerMessageId: event.messageId,
+    responseModel: event.responseModel,
+  };
 }
 
 export function foldBeforeCompaction(state: readonly ContextMessage[]): readonly ContextMessage[] {

@@ -439,23 +439,17 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
           isError: event.outcome.isError ?? (event.outcome.type === 'succeeded' ? undefined : true),
         })).catch(onUnexpectedError);
       }
-      const projected: LoopEmitted = event.type === 'prompt.notified' &&
-        this.turns.hasActiveTurn &&
-        event.message.attributes?.promptId !== undefined &&
-        (event.message.attributes as { origin?: { kind?: string } } | undefined)?.origin?.kind !== 'task'
-        ? { type: 'prompt.steered', promptIds: [event.message.attributes.promptId], messages: [event.message] }
-        : event;
-      if (projected.type !== 'turn.ended' || !this.turns.commitsTurnEnded(projected)) {
-        this.publishCoreEvent(projected);
+      if (event.type !== 'turn.ended' || !this.turns.commitsTurnEnded(event)) {
+        this.publishCoreEvent(event);
       }
       this.notifications.project(event);
-      this.turns.project(projected, loop);
-      this.projectTaskEvent(projected);
-      this.journal.append(projected);
-      this.prompts.project(projected);
-      if (projected.type === 'turn.ended') {
-        this.completionGuard?.current?.clearTurn(projected.turnId);
-        if (projected.outcome.type === 'blocked') this.adoptExternalContext();
+      this.turns.project(event, loop);
+      this.projectTaskEvent(event);
+      this.journal.append(event);
+      this.prompts.project(event);
+      if (event.type === 'turn.ended') {
+        this.completionGuard?.current?.clearTurn(event.turnId);
+        if (event.outcome.type === 'blocked') this.adoptExternalContext();
       }
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);

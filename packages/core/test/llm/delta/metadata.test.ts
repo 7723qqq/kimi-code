@@ -6,9 +6,9 @@ import { googleAIPlanProtocol } from '#/llm/builtin/protocol/google-ai-plan/inde
 import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
 import { openAIResponsesProtocol } from '#/llm/builtin/protocol/openai-responses/index';
-import { llmErrorName, llmErrorRequestId } from '#/llm/response';
+import { llmErrorName, llmErrorRequestId, llmOutcomeRequestId, type LlmOutcome } from '#/llm/response';
 
-import { asyncChunks, doneOutcome, openAIChunk, runGenerate, testModule } from '../harness';
+import { asyncChunks, doneOutcome, failedOutcome, openAIChunk, runGenerate, testModule } from '../harness';
 
 describe('LLM response metadata', () => {
   it('reads the model from each provider response envelope', () => {
@@ -95,6 +95,72 @@ describe('LLM response metadata', () => {
       usage: { inputOther: 8, output: 2 },
       message: { attributes: { messageId: 'msg-1', finish, responseModel: 'served-v2', model: { model: 'test-model' } } },
     });
+  });
+
+  it('as an API consumer, I want failed outcomes to carry the error request id without synthetic stream deltas', async () => {
+    const protocol = {
+      ...openAIResponsesProtocol,
+      sendStream: async (): Promise<never> => {
+        throw new Error('request failed');
+      },
+      decodeError: () => ({
+        kind: 'status' as const,
+        message: 'request failed',
+        statusCode: 429,
+        requestId: 'req-http-429',
+        retryAfterMs: null,
+        headers: { 'x-request-id': 'req-http-429', 'x-trace-id': 'trace-http-429' },
+        retryable: false,
+      }),
+    };
+    const result = await runGenerate(protocol, { module: testModule() });
+    const failed = failedOutcome(result.outcome);
+    expect(failed.requestId).toBe('req-http-429');
+    expect(result.events.some((event) => event.type === 'llm.delta.request_id')).toBe(false);
+    expect(result.events.some((event) => event.type === 'llm.delta.response_header')).toBe(false);
+    expect(result.events.at(-1)).toMatchObject({
+      type: 'llm.ended',
+      outcome: { type: 'failed', requestId: 'req-http-429' },
+    });
+  });
+
+  it('as an API consumer, I want a mid-stream failure to keep the streamed top-level request id over error ids', async () => {
+    const protocol = {
+      ...openAIResponsesProtocol,
+      sendStream: async () => ({
+        body: asyncChunks([
+          { type: 'response.output_text.delta', delta: 'partial' },
+          { type: 'error', code: 'server_error', message: 'stream failed' },
+        ]),
+        headers: { 'x-request-id': 'req-stream-top', 'x-trace-id': 'trace-stream-fallback' },
+      }),
+    };
+    const result = await runGenerate(protocol, { module: testModule() });
+    const failed = failedOutcome(result.outcome);
+    expect(result.events.some((event) => event.type === 'llm.delta.request_id' && event.requestId === 'req-stream-top')).toBe(true);
+    expect(failed.requestId).toBe('req-stream-top');
+  });
+
+  it('normalizes failed outcome request ids with top-level priority and blank filtering', () => {
+    const status = {
+      kind: 'status' as const,
+      message: 'failure',
+      statusCode: 503,
+      requestId: 'req-err',
+      retryAfterMs: null,
+      headers: { 'x-trace-id': 'trace-err' },
+      retryable: true,
+    };
+    expect(llmOutcomeRequestId({ type: 'failed', requestId: 'req-top', error: status })).toBe('req-top');
+    expect(llmOutcomeRequestId({ type: 'failed', error: status })).toBe('req-err');
+    expect(llmOutcomeRequestId({ type: 'failed', error: { ...status, requestId: null } })).toBe('trace-err');
+    expect(llmOutcomeRequestId({ type: 'failed', error: { ...status, requestId: '   ' } })).toBeUndefined();
+    expect(llmOutcomeRequestId({
+      type: 'failed',
+      error: { ...status, requestId: null, headers: { 'x-trace-id': '  ' } },
+    })).toBeUndefined();
+    const aborted: LlmOutcome = { type: 'aborted', message: null };
+    expect(llmOutcomeRequestId(aborted)).toBeUndefined();
   });
 
   it('as an SDK consumer, I want stable error names for display and telemetry', () => {

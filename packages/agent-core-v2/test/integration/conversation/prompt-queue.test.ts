@@ -6,8 +6,11 @@ import { bash, held, reply, say } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it } from 'bun:test';
 
 import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { PromptSteered } from '#/agent/prompt/promptEvents';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFileService } from '#/app/file/fileService';
 import type { HookBlockDecision } from '#/features/externalHooks/internal/types';
@@ -22,7 +25,9 @@ import {
   type TestAgentContext,
   type TestAgentInput,
 } from '../../harness';
+import { waitForAssertion } from '../../helpers/waitFor';
 
+const WAIT = { timeout: 5000, interval: 10 };
 const model = useTestkitModel();
 let session: TestAgentContext;
 
@@ -49,6 +54,38 @@ function heldCommand() {
   });
   return { services, started: started.promise, finish: finish.resolve };
 }
+
+function backgroundCommands() {
+  const codes = new Map<string, ReturnType<typeof deferred<number>>>();
+  const runner = createCommandRunner('');
+  const codeOf = (args: string) => {
+    const name = /run-(\w+)/.exec(args)?.[1] ?? '';
+    return codes.get(name) ?? codes.set(name, deferred<number>()).get(name)!;
+  };
+  const services = execEnvServices({
+    processRunner: {
+      ...runner,
+      spawn: async (...args: Parameters<typeof runner.spawn>) => {
+        const code = codeOf(JSON.stringify(args));
+        let ended: number | null = null;
+        void code.promise.then((value) => { ended = value; });
+        return {
+          ...await runner.spawn(...args),
+          get exitCode() { return ended; },
+          wait: () => code.promise,
+          kill: async () => { code.resolve(143); },
+        };
+      },
+    },
+  });
+  return { services, finish: (name: string, code = 0) => { codeOf(`run-${name}`).resolve(code); } };
+}
+
+const inBackground = (name: string, timeout?: number) =>
+  bash({ command: `run-${name}`, description: name, run_in_background: true, timeout });
+const heardOf = () =>
+  model().requests('main').at(-1)!.texts('user').flatMap((message) =>
+    [...message.matchAll(/^(\w+) (completed|failed|killed|timed out)/gm)].map(([, name, status]) => `${name} ${status}`));
 
 const loop = () => session.get(IAgentLoopService);
 const user = (extra: Partial<Extract<PromptOrigin, { kind: 'user' }>> = {}): PromptOrigin => ({ kind: 'user', ...extra });
@@ -346,4 +383,89 @@ it('[L0:core.first-turn] finishes a first turn and carries the exchange into the
   } finally {
     await agent.dispose();
   }
+});
+
+for (const kind of ['user steer', 'background notify'] as const) {
+  it(`${kind} during a tool call passes core prompt.notified through and uses the shared steer channel`, async () => {
+    const command = heldCommand();
+    await open(command.services);
+    const bus = session.get(IEventBus);
+    const coreEvents: Array<{ type: string; promptId?: string }> = [];
+    const steered: PromptSteered[] = [];
+    const subscription = bus.subscribe(CoreLoopEvent, ({ event }) => {
+      if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
+      else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
+    });
+    bus.subscribe(PromptSteered, (event) => steered.push(event));
+    let steerSignal: AbortSignal | undefined;
+    session.get(IAgentToolExecutorService).registerHook({
+      starting: (context) => {
+        if (context.call.name === 'Bash') steerSignal = context.context.steerSignal;
+      },
+    });
+    model().script(bash('sleep'), say('Done.'));
+    submit('active');
+    await command.started;
+    expect(loop().snapshot().turn).toMatchObject({ step: 1, phase: 'tool_call' });
+    expect(steerSignal?.aborted).toBe(false);
+
+    const messageText = kind === 'user steer' ? 'Change of plan.' : 'The build completed.';
+    const content = [text(messageText)];
+    const origin: PromptOrigin = kind === 'user steer'
+      ? user()
+      : { kind: 'task', taskId: 'task-1', status: 'completed', notificationId: 'task:task-1:completed' };
+    const input = { role: 'user' as const, content, attributes: { promptId: 'incoming', origin } };
+    const { id } = kind === 'user steer' ? loop().sendNow(input) : loop().notify(input);
+
+    expect(id).toBe('incoming');
+    expect(coreEvents).toEqual([{ type: 'prompt.notified', promptId: id }]);
+    expect(steered).toMatchObject([{ activePromptId: 'active', promptIds: [id], messageId: id, content }]);
+    expect(steerSignal?.aborted).toBe(true);
+    expect(loop().promptSnapshot(id)?.state).toBe('steered');
+
+    command.finish();
+    await loop().settled();
+    expect(asked()).toEqual([['active'], [messageText]]);
+    expect(loop().promptSnapshot(id)?.state).toBe('completed');
+    expect((await session.persistedWireRecords()).filter(({ type }) => type === 'prompt.steered')).toMatchObject([
+      { activePromptId: 'active', promptIds: [id], messageId: id, content },
+    ]);
+    subscription.dispose();
+  });
+}
+
+it('a background command finishing during a running turn passes core prompt.notified through and records prompt.steered', async () => {
+  const commands = backgroundCommands();
+  await open(commands.services);
+  model().script(inBackground('build'), say('Started.'));
+  submit('start');
+  await loop().settled();
+  const [task] = await session.rpc.getTasks({ activeOnly: true });
+  const noticeId = `task:${task!.taskId}:completed`;
+
+  const coreEvents: Array<{ type: string; promptId?: string }> = [];
+  const subscription = session.get(IEventBus).subscribe(CoreLoopEvent, ({ event }) => {
+    if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
+    else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
+  });
+  model().script(held('answer', say('Working.')), say('The build is done.'));
+  submit('active');
+  await model().hold('answer').reached();
+  expect(loop().snapshot().turn?.step).toBe(1);
+
+  commands.finish('build', 0);
+  await waitForAssertion(() => expect(loop().promptSnapshot(noticeId)?.state).toBe('steered'), WAIT);
+  expect(coreEvents).toEqual([{ type: 'prompt.notified', promptId: noticeId }]);
+  expect(told('steered').filter(({ promptIds }) => promptIds?.includes(noticeId))).toMatchObject([
+    { activePromptId: 'active', promptIds: [noticeId], messageId: noticeId },
+  ]);
+
+  model().hold('answer').release();
+  await loop().settled();
+  expect(heardOf()).toEqual(['build completed']);
+  expect(loop().promptSnapshot(noticeId)?.state).toBe('completed');
+  expect((await session.persistedWireRecords()).filter(({ type }) => type === 'prompt.steered')).toMatchObject([
+    { activePromptId: 'active', promptIds: [noticeId], messageId: noticeId },
+  ]);
+  subscription.dispose();
 });

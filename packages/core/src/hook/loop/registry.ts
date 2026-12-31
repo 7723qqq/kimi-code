@@ -182,6 +182,15 @@ const chains: HookChains<LoopHooks> = {
   'turn.starting': (items, [event, signal], control) =>
     runFirst(items, [event, signal], control, isTurnStartingVerdict, (run) =>
       firstResult(run, (cause) => ({ type: 'blocked' as const, cause }))),
+  'turn.ending': async (items, [event, signal], control) => {
+    for (const item of items) {
+      try {
+        await control.invoke(item, [event, signal]);
+      } catch (error) {
+        control.fail(item, error);
+      }
+    }
+  },
   'message.appending': async (items, [event, signal], control) => {
     const failures: HookFailure[] = [];
     let message: Message = event.item.message;

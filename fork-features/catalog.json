@@ -1331,7 +1331,7 @@
         "contains:packages/agent-core-v2/src/agent/knowledge/knowledgeLearner.ts::learnWithEdge",
         "contains:packages/agent-core-v2/src/features/toolSelect/toolSelectService.ts::warmToolRerankCache",
         "contains:packages/agent-core-v2/src/features/superAgent/execution/superAgentService.ts::edge-prefilter",
-        "contains:packages/kap-server/src/start.ts::activateEdgeRuntimeForHost",
+        "contains:packages/kap-server/src/start.ts::serverEdgeRuntime.acquire",
         "contains:packages/acp-server/src/start.ts::activateEdgeRuntimeForHost",
         "contains:packages/node-sdk/src/sdk-rpc-client-v2.ts::activateEdgeRuntimeForHost",
         "contains:apps/vscode/src/runtime/kimi-runtime.ts::activateEdgeRuntimeForHost",

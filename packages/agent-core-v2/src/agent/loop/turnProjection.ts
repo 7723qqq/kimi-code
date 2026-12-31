@@ -558,7 +558,6 @@ export class AgentTurnProjection {
       }
       case 'prompt.notified':
       case 'prompt.steered': {
-        if (event.type === 'prompt.notified' && (event.message.attributes as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'task') return;
         if (this.options.prompts.projectSteered(event, this.active?.turn)) {
           const turn = this.active;
           const ids = event.type === 'prompt.steered' ? event.promptIds : [];

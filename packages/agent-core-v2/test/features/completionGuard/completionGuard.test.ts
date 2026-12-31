@@ -718,7 +718,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
         turnId: 7,
         step: 2,
         messages,
-        profile: {} as never,
+        profile: {} as never, append: () => {},
       });
       expect(start1?.messages).toBeDefined();
       const rewritten = start1!.messages!;
@@ -749,7 +749,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
         turnId: 7,
         step: 4,
         messages,
-        profile: {} as never,
+        profile: {} as never, append: () => {},
       });
       const think2 = start2!.messages![4]!.content.find((p) => p.type === 'think');
       expect(think2?.type === 'think' ? think2.encrypted : undefined).toBe('sig_premature_64');
@@ -822,7 +822,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
 
     const startRun = await runStepStarting(
       registry.hook,
-      { turnId: 42, step: 2, messages, profile: {} as never },
+      { turnId: 42, step: 2, messages, profile: {} as never, append: () => {} },
       ctrl.signal,
     );
     expect(startRun.rewrittenBy).toBeDefined();
@@ -1176,7 +1176,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
     const v1 = await service.onStepStopping({ turnId: 11, step: 1, draft: { type: 'done' }, messages: msgs, tools: [] }, ctrl.signal);
     expect(v1?.type).toBe('continue');
 
-    const s1 = service.onStepStarting({ turnId: 11, step: 2, messages: msgs, profile: {} as never });
+    const s1 = service.onStepStarting({ turnId: 11, step: 2, messages: msgs, profile: {} as never, append: () => {} });
     expect(s1?.messages).toBeDefined();
     const tail = s1!.messages!.at(-1)!;
     expect(tail.role).toBe('assistant');
@@ -1200,7 +1200,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
 
     const v2 = await service.onStepStopping({ turnId: 11, step: 3, draft: { type: 'done' }, messages: msgs, tools: [] }, ctrl.signal);
     expect(v2?.type).toBe('continue');
-    const s2 = service.onStepStarting({ turnId: 11, step: 4, messages: msgs, profile: {} as never });
+    const s2 = service.onStepStarting({ turnId: 11, step: 4, messages: msgs, profile: {} as never, append: () => {} });
     expect(s2!.messages!.at(-1)?.role).toBe('user');
   });
 
@@ -1219,7 +1219,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
     });
 
     const longHistory = makePrematureStopHistory().slice(0, 4);                                                      
-    const proactive = service.onStepStarting({ turnId: 20, step: 3, messages: longHistory, profile: {} as never });
+    const proactive = service.onStepStarting({ turnId: 20, step: 3, messages: longHistory, profile: {} as never, append: () => {} });
     expect(proactive?.messages).toBeDefined();
                                                                                 
     const origThink = proactive!.messages![1]!.content.find((p) => p.type === 'think');
@@ -1234,13 +1234,13 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
       createAssistantMessage([], []),
       createUserMessage('continue'),
     ];
-    service.onStepStarting({ turnId: 20, step: 4, messages: expanded, profile: {} as never });
+    service.onStepStarting({ turnId: 20, step: 4, messages: expanded, profile: {} as never, append: () => {} });
     const compacted: Message[] = [
       createUserMessage('[compacted summary]'),
       makeAssistantWithTools([{ id: 'cx', name: 'Read', args: { path: 'manifest.py' } }]),
       createToolMessage('cx', '# manifest'),
     ];
-    const rehydrated = service.onStepStarting({ turnId: 20, step: 5, messages: compacted, profile: {} as never });
+    const rehydrated = service.onStepStarting({ turnId: 20, step: 5, messages: compacted, profile: {} as never, append: () => {} });
     expect(rehydrated?.messages).toBeDefined();
     expect(service.getDiagnostics().compactionRehydrations).toBe(1);
     const rehydratedText = rehydrated!.messages!.at(-1)!.content
@@ -1256,7 +1256,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
       makeAssistantWithTools([{ id: 'rx', name: 'Read', args: { path: 'README.md' } }]),
       createToolMessage('rx', '# readme'),
     ];
-    const deduped = service.onStepStarting({ turnId: 20, step: 6, messages: unchangedWithRead, profile: {} as never });
+    const deduped = service.onStepStarting({ turnId: 20, step: 6, messages: unchangedWithRead, profile: {} as never, append: () => {} });
     expect(deduped).toBeUndefined();
   });
 
@@ -1292,7 +1292,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
       createToolMessage('s1', ''),
       createToolMessage('s2', ''),
     ];
-    const proactive = service.onStepStarting({ turnId: 21, step: 3, messages: history, profile: {} as never });
+    const proactive = service.onStepStarting({ turnId: 21, step: 3, messages: history, profile: {} as never, append: () => {} });
     expect(proactive?.messages).toBeDefined();
     const ledgerText = proactive!.messages!.at(-1)!.content
       .filter((p) => p.type === 'text')
@@ -1620,7 +1620,7 @@ describe('refiner LLM wiring', () => {
       turnId: 1,
       step: 2,
       messages,
-      profile: {} as never,
+      profile: {} as never, append: () => {},
     });
     expect(JSON.stringify(offStarted?.messages ?? [])).not.toContain('REFINED_THINKING_MARKER');
 
@@ -1636,7 +1636,7 @@ describe('refiner LLM wiring', () => {
       turnId: 1,
       step: 2,
       messages,
-      profile: {} as never,
+      profile: {} as never, append: () => {},
     });
     expect(JSON.stringify(onStarted?.messages ?? [])).toContain('REFINED_THINKING_MARKER');
   });
@@ -1919,7 +1919,7 @@ describe('implicit verification inference without goal_check_cmd', () => {
         ac.signal,
       );
       expect(v1?.type).toBe('continue');
-      const s1 = service.onStepStarting({ turnId: 7, step: 2, messages: failing, profile: {} as never });
+      const s1 = service.onStepStarting({ turnId: 7, step: 2, messages: failing, profile: {} as never, append: () => {} });
       expect(s1?.messages).toBeDefined();
 
       const fixed: Message[] = [
@@ -2594,7 +2594,7 @@ describe('thinking-chain rewrite hardening', () => {
     expect(strongCalls).toBe(1);
     expect(primaryCalls).toBe(0);
 
-    const s1 = service.onStepStarting({ turnId: 51, step: 2, messages: history, profile: {} as never });
+    const s1 = service.onStepStarting({ turnId: 51, step: 2, messages: history, profile: {} as never, append: () => {} });
     const tail1 = s1?.messages?.at(-1)?.content.find((p) => p.type === 'think');
     expect(tail1?.type === 'think' ? tail1.think : '').toContain('strong refiner');
 
@@ -2607,7 +2607,7 @@ describe('thinking-chain rewrite hardening', () => {
     expect(strongCalls).toBe(2);
     expect(primaryCalls).toBe(1);
 
-    const s2 = service.onStepStarting({ turnId: 52, step: 11, messages: history, profile: {} as never });
+    const s2 = service.onStepStarting({ turnId: 52, step: 11, messages: history, profile: {} as never, append: () => {} });
     const tail2 = s2?.messages?.at(-1)?.content.find((p) => p.type === 'think');
     expect(tail2?.type === 'think' ? tail2.think : '').toContain('Fallback primary refiner');
   });
