@@ -313,11 +313,8 @@ apps/desktop/e2e/desktop-feedback.spec.ts
 packages/agent-core-v2/src/project/sessionLifecycle/sessionMetadataPatch.ts
 packages/kap-server/test/worktreeInventory.test.ts
 packages/kap-server/test/worktrees.test.ts
-# Upstream #5672 / #5673 turn submodules: this fork runs turn machinery directly in
-# packages/core/src/loop/loop-actor.ts instead of splitting turn/{contract,create-turn}.ts,
-# and carries the envelope stamping and dangling-tool-call pruning in loop-actor.ts/record.ts/request.ts.
-packages/core/src/loop/turn/contract.ts
-packages/core/src/loop/turn/create-turn.ts
+# Upstream #5672 / #5673 turn submodules were later ported via #5236
+# (packages/core/src/loop/turn/{contract,create-turn}.ts now live in this fork).
 # More Playwright e2e specs from the suite this fork does not carry (#5583, #5585).
 tests/e2e/scenarios/conversation/reopening-with-an-unfinished-background-task-waits-for-the-user.spec.ts
 tests/e2e/scenarios/config/permission-rules-from-the-config-file-apply.spec.ts
@@ -443,3 +440,7 @@ apps/desktop/tests/renderer/contextPanel.test.ts
 # not yet in HEAD (the merge is uncommitted); completeness compares HEAD, so allowlist it until
 # the branch is committed.
 .github/actions/setup-windows-test-bash/action.yml
+
+# Relocated to packages/agent-core-v2/src/features/compaction/fullCompactionService.ts
+# (#5236 abort guard restored at 8de3ef34f7).
+packages/agent-core-v2/src/agent/fullCompaction/fullCompactionService.ts
