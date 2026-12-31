@@ -1,12 +1,17 @@
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import {
   type FsDiffResponse,
+  type FsGitRevisionRequest,
+  type FsGitRevisionResponse,
   type FsGitStatusResponse,
   type FsPullRequest,
   type FsPullRequestLookup,
+  type FsScopedDiffResponse,
+  type GitScopedDiffOptions,
   type GitStatusOptions,
   IGitService,
 } from '#/app/git/git';
+import { Error2, ErrorCodes } from '#/errors';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 
 import type { IProjectGitService } from './projectGit';
@@ -41,5 +46,25 @@ export class WorkspaceGitService implements IProjectGitService {
 
   diffAt(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse> {
     return this.git.current!.diff(cwd, relPath, absPath);
+  }
+
+  revisionChangesAt(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse> {
+    const git = this.git.current!;
+    if (git.revisionChanges === undefined) {
+      throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git revision queries are unavailable at ${cwd}`, {
+        details: { cwd },
+      });
+    }
+    return git.revisionChanges(cwd, req);
+  }
+
+  scopedDiffAt(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse> {
+    const git = this.git.current!;
+    if (git.scopedDiff === undefined) {
+      throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git scoped diff is unavailable at ${cwd}`, {
+        details: { cwd },
+      });
+    }
+    return git.scopedDiff(cwd, options);
   }
 }

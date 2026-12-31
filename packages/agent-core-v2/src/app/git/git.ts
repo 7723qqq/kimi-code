@@ -55,11 +55,114 @@ export const fsPullRequestRequestSchema = z.object({
 });
 export type FsPullRequestRequest = z.infer<typeof fsPullRequestRequestSchema>;
 
+export const gitChangeScopeSchema = z.enum([
+  'uncommitted',
+  'staged',
+  'unstaged',
+  'commit',
+  'branch',
+]);
+export type GitChangeScope = z.infer<typeof gitChangeScopeSchema>;
+
+export const gitFileStatusCodeSchema = z.enum([
+  'modified',
+  'added',
+  'deleted',
+  'renamed',
+  'copied',
+  'typechange',
+  'untracked',
+  'conflicted',
+  'unchanged',
+]);
+export type GitFileStatusCode = z.infer<typeof gitFileStatusCodeSchema>;
+
+export const gitLineStatsSchema = z.object({
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  binary: z.boolean().optional(),
+});
+export type GitLineStats = z.infer<typeof gitLineStatsSchema>;
+
+export const gitFileChangeSchema = z.object({
+  path: z.string(),
+  index_status: gitFileStatusCodeSchema,
+  worktree_status: gitFileStatusCodeSchema,
+  renamed_from: z.string().optional(),
+  staged_stats: gitLineStatsSchema.optional(),
+  unstaged_stats: gitLineStatsSchema.optional(),
+  uncommitted_stats: gitLineStatsSchema.optional(),
+});
+export type GitFileChange = z.infer<typeof gitFileChangeSchema>;
+
+export const gitRepoOperationSchema = z.object({
+  kind: z.enum(['rebase', 'merge', 'cherry-pick', 'revert', 'bisect']),
+  step: z.number().int().positive().optional(),
+  total: z.number().int().positive().optional(),
+  onto: z.string().optional(),
+});
+export type GitRepoOperation = z.infer<typeof gitRepoOperationSchema>;
+
+export const gitCommitSummarySchema = z.object({
+  sha: z.string(),
+  short_sha: z.string(),
+  parents: z.array(z.string()),
+  author: z.string(),
+  email: z.string(),
+  date: z.string(),
+  subject: z.string(),
+  body: z.string(),
+  local: z.boolean(),
+});
+export type GitCommitSummary = z.infer<typeof gitCommitSummarySchema>;
+
+export const gitRefSummarySchema = z.object({
+  name: z.string(),
+  full_name: z.string(),
+  kind: z.enum(['local', 'remote']),
+  sha: z.string(),
+  upstream: z.string().optional(),
+  is_head: z.boolean().optional(),
+});
+export type GitRefSummary = z.infer<typeof gitRefSummarySchema>;
+
+export interface FsGitRevisionRequest {
+  scope: 'commit' | 'branch';
+  ref?: string;
+  base?: string;
+  pathFilter?: ReadonlySet<string>;
+  scopeToCwd?: boolean;
+}
+
+export const fsGitRevisionResponseSchema = z.object({
+  files: z.array(gitFileChangeSchema),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  commit: gitCommitSummarySchema.optional(),
+  merge_base: z.string().optional(),
+  base: z.string().optional(),
+});
+export type FsGitRevisionResponse = z.infer<typeof fsGitRevisionResponseSchema>;
+
+export interface GitScopedDiffOptions {
+  scope: GitChangeScope;
+  relPath: string;
+  absPath: string;
+  ref?: string;
+  base?: string;
+  contextLines?: number;
+  originalPath?: string;
+}
+
 export interface GitStatusOptions {
   pathFilter?: ReadonlySet<string>;
   scopeToCwd?: boolean;
   includePullRequest?: boolean;
   includeUntracked?: boolean;
+  includeFileDetails?: boolean;
+  includeRepoOperation?: boolean;
+  commitLimit?: number;
+  includeRefs?: boolean;
   includeStats?: boolean;
 }
 
@@ -77,6 +180,11 @@ export const fsGitStatusResponseSchema = z.object({
   stats_error: z.string().optional(),
   pull_request_status: fsPullRequestStatusSchema.optional(),
   pull_request_error: z.string().optional(),
+  files: z.array(gitFileChangeSchema).optional(),
+  operation: gitRepoOperationSchema.nullable().optional(),
+  commits: z.array(gitCommitSummarySchema).optional(),
+  refs: z.array(gitRefSummarySchema).optional(),
+  default_branch: z.string().optional(),
 });
 export type FsGitStatusResponse = z.infer<typeof fsGitStatusResponseSchema>;
 
@@ -124,6 +232,11 @@ export const fsDiffResponseSchema = z.object({
 });
 export type FsDiffResponse = z.infer<typeof fsDiffResponseSchema>;
 
+export const fsScopedDiffResponseSchema = fsDiffResponseSchema.extend({
+  binary: z.boolean().optional(),
+});
+export type FsScopedDiffResponse = z.infer<typeof fsScopedDiffResponseSchema>;
+
 export interface IGitService {
   readonly _serviceBrand: undefined;
 
@@ -132,6 +245,8 @@ export interface IGitService {
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
   pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
+  revisionChanges?(cwd: string, req: FsGitRevisionRequest): Promise<FsGitRevisionResponse>;
+  scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsScopedDiffResponse>;
   findWorkTree(cwd: string): Promise<GitWorkTree | null>;
 }
 
